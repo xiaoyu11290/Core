@@ -72,6 +72,7 @@ class CodexStateReadError extends Schema.TaggedError<CodexStateReadError>()("Cod
 const METADATA_READ_BYTES = 8 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 1024 * 1024;
 const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
+const MAX_CODEX_PROJECT_INDEX_BYTES = 16 * 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
 const MAX_SAVED_CODEX_PROJECT_ROOTS = 1_000;
 
@@ -157,6 +158,21 @@ const CodexSessionIndexEntry = Schema.Struct({
   thread_name: Schema.String,
 });
 
+const decodeCodexDesktopProjectIndex = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      "local-projects": Schema.Record(
+        Schema.String,
+        Schema.Struct({ rootPaths: Schema.Array(Schema.String) }),
+      ),
+      "thread-project-assignments": Schema.Record(
+        Schema.String,
+        Schema.Struct({ projectId: Schema.String, projectKind: Schema.String }),
+      ),
+    }),
+  ),
+);
+
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 const decodeTranscriptRecord = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptRecord));
@@ -217,6 +233,7 @@ export interface AgentSessionThread {
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
   readonly omittedMessageCount: number;
+  readonly archived?: boolean;
 }
 
 export type AgentSessionRecentThread =
@@ -256,6 +273,8 @@ interface RawCandidate {
     readonly filePath: string;
     readonly mtimeMs: number | null;
     readonly projectRoots?: ReadonlyArray<string> | undefined;
+    readonly assignedProjectRoot?: string | undefined;
+    readonly archived?: boolean;
   }>;
 }
 
@@ -266,6 +285,8 @@ interface TranscriptCandidate {
   readonly homePath: string;
   readonly identity: TranscriptIdentity;
   readonly projectRoots?: ReadonlyArray<string> | undefined;
+  readonly assignedProjectRoot?: string | undefined;
+  readonly archived?: boolean;
 }
 
 interface MetadataReadBudget {
@@ -1509,7 +1530,8 @@ export const make = Effect.gen(function* () {
         .prepare(
           `SELECT project_roots.path, projects.name, projects.updated_at_ms
            FROM projects JOIN project_roots ON project_roots.project_id = projects.id
-           ORDER BY projects.position, projects.id, project_roots.position LIMIT ?`,
+           WHERE project_roots.position = 0
+           ORDER BY projects.position, projects.id LIMIT ?`,
         )
         .all(MAX_SAVED_CODEX_PROJECT_ROOTS + 1);
       const projects: Array<RawCandidate> = [];
@@ -1533,12 +1555,48 @@ export const make = Effect.gen(function* () {
       return { projects, truncated: rows.length > MAX_SAVED_CODEX_PROJECT_ROOTS };
     }).pipe(Effect.orElseSucceed(() => ({ projects: [], truncated: false })));
 
-  // Only chats left in an excluded folder, such as Codex's scratch folder, take their project's root.
-  const projectCwd = (cwd: string, projectRoots: ReadonlyArray<string> | undefined) =>
-    projectRoots !== undefined &&
-    isExcludedProjectPath(path.resolve(expandHomePath(cwd.trim(), homeDir)))
-      ? projectRoots[0]!
-      : cwd;
+  const readCodexDesktopProjectAssignments = Effect.fn(
+    "AgentSessionScanner.readCodexDesktopProjectAssignments",
+  )(function* (homePath: string) {
+    const roots = new Map<string, string>();
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(path.join(homePath, ".codex-global-state.json"), {
+          flag: "r",
+        });
+        const size = Number((yield* file.stat).size);
+        if (size === 0 || size > MAX_CODEX_PROJECT_INDEX_BYTES) return roots;
+        const bytes = yield* file.readAlloc(size);
+        if (Option.isNone(bytes)) return roots;
+        const index = decodeCodexDesktopProjectIndex(new TextDecoder().decode(bytes.value));
+        if (Option.isNone(index)) return roots;
+        const value = index.value;
+        for (const [threadId, assignment] of Object.entries(value["thread-project-assignments"])) {
+          if (assignment.projectKind !== "local") continue;
+          const root = value["local-projects"][assignment.projectId]?.rootPaths[0]?.trim();
+          if (root !== undefined && path.isAbsolute(expandHomePath(root, homeDir))) {
+            roots.set(threadId, root);
+          }
+        }
+        return roots;
+      }),
+    ).pipe(Effect.orElseSucceed(() => roots));
+  });
+
+  // A desktop assignment records where the chat was filed, separately from its rollout cwd.
+  const projectCwd = (
+    cwd: string,
+    transcript: Pick<TranscriptCandidate, "projectRoots" | "assignedProjectRoot">,
+  ) => {
+    const root = transcript.projectRoots?.[0];
+    return (
+      transcript.assignedProjectRoot ??
+      (root !== undefined &&
+      isExcludedProjectPath(path.resolve(expandHomePath(cwd.trim(), homeDir)))
+        ? root
+        : cwd)
+    );
+  };
 
   const discoverCodexTranscripts = Effect.fn("AgentSessionScanner.discoverCodexTranscripts")(
     function* (homePath: string, providerInstanceId: ProviderInstanceId, operationBudget: number) {
@@ -1555,6 +1613,39 @@ export const make = Effect.gen(function* () {
         operationsRemaining -= 1;
         return listDirectory(directory);
       };
+      const projectRoots = yield* readCodexProjectRoots(homePath);
+      const desktopAssignments = yield* readCodexDesktopProjectAssignments(homePath);
+      const addTranscript = Effect.fnUntraced(function* (
+        directory: string,
+        entry: string,
+        archived: boolean,
+      ) {
+        const threadId = CODEX_ROLLOUT_ID_PATTERN.exec(entry)?.[1];
+        const roots = threadId === undefined ? undefined : projectRoots.get(threadId);
+        const assigned = threadId === undefined ? undefined : desktopAssignments.get(threadId);
+        const assignedProjectRoot = archived ? (assigned ?? roots?.[0]) : assigned;
+        // Keep archived project chats, leaving unrelated archived history outside Core.
+        if (archived && assignedProjectRoot === undefined) return;
+        operationsRemaining -= 1;
+        const filePath = path.join(directory, entry);
+        const stats = yield* statOption(filePath);
+        if (
+          Option.isSome(stats) &&
+          stats.value.type === "File" &&
+          Option.isSome(stats.value.mtime)
+        ) {
+          transcripts.push({
+            filePath,
+            mtimeMs: stats.value.mtime.value.getTime(),
+            providerInstanceId,
+            homePath,
+            identity: transcriptIdentity(filePath, stats.value),
+            projectRoots: roots,
+            assignedProjectRoot,
+            ...(archived ? { archived: true } : {}),
+          });
+        }
+      });
       for (const year of (yield* readDirectory(sessionsDir)).toSorted().toReversed()) {
         if (operationsRemaining <= 0) {
           truncated = true;
@@ -1586,33 +1677,25 @@ export const make = Effect.gen(function* () {
                 truncated = true;
                 break;
               }
-              const filePath = path.join(directory, entry);
-              operationsRemaining -= 1;
-              const stats = yield* statOption(filePath);
-              if (
-                Option.isSome(stats) &&
-                stats.value.type === "File" &&
-                Option.isSome(stats.value.mtime)
-              ) {
-                transcripts.push({
-                  filePath,
-                  mtimeMs: stats.value.mtime.value.getTime(),
-                  providerInstanceId,
-                  homePath,
-                  identity: transcriptIdentity(filePath, stats.value),
-                });
-              }
+              yield* addTranscript(directory, entry, false);
             }
           }
         }
       }
-      const projectRoots = yield* readCodexProjectRoots(homePath);
+      if (projectRoots.size > 0 || desktopAssignments.size > 0) {
+        const archivedDirectory = path.join(homePath, "archived_sessions");
+        for (const entry of (yield* readDirectory(archivedDirectory)).toSorted().toReversed()) {
+          if (operationsRemaining <= 0) {
+            truncated = true;
+            break;
+          }
+          if (entry.startsWith("rollout-") && CODEX_ROLLOUT_ID_PATTERN.test(entry)) {
+            yield* addTranscript(archivedDirectory, entry, true);
+          }
+        }
+      }
       return {
-        transcripts: transcripts.map((transcript) => {
-          const threadId = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath)?.[1];
-          const roots = threadId === undefined ? undefined : projectRoots.get(threadId);
-          return roots === undefined ? transcript : { ...transcript, projectRoots: roots };
-        }),
+        transcripts,
         truncated,
         operationsUsed: operationBudget - operationsRemaining,
       };
@@ -1707,7 +1790,7 @@ export const make = Effect.gen(function* () {
             sameTranscriptIdentity(imported.source, transcript.identity),
         )?.cwd ?? (yield* readCwd(source, transcript, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
-      const cwd = projectCwd(rolloutCwd, transcript.projectRoots);
+      const cwd = projectCwd(rolloutCwd, transcript);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
       const existing = byOwnerAndCwd.get(key);
       if (existing) {
@@ -2087,7 +2170,7 @@ export const make = Effect.gen(function* () {
       for (const transcript of candidate.transcripts) {
         if (
           transcript.mtimeMs === null ||
-          transcript.mtimeMs < cutoffMs ||
+          (transcript.mtimeMs < cutoffMs && transcript.assignedProjectRoot === undefined) ||
           transcript.mtimeMs > nowMs
         ) {
           continue;
@@ -2210,13 +2293,18 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const expandedCwd = expandHomePath(
-            projectCwd(snapshot.cwd.value, transcript.projectRoots).trim(),
+            projectCwd(snapshot.cwd.value, transcript).trim(),
             homeDir,
           );
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          const worktree = yield* rootWorktree(path.resolve(expandedCwd));
+          const actualCwd = expandHomePath(snapshot.cwd.value.trim(), homeDir);
+          const resolvedCwd = path.resolve(actualCwd);
+          const worktree =
+            path.isAbsolute(actualCwd) && (yield* belongsToRoot(resolvedCwd))
+              ? yield* rootWorktree(resolvedCwd)
+              : null;
 
           const inheritedRecords =
             candidate.source === "codex"
@@ -2278,8 +2366,11 @@ export const make = Effect.gen(function* () {
           importedSessions.add(sessionKey);
           return Option.some<AgentSessionRecentThread>({
             _tag: "Importable",
-            thread:
-              savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
+            thread: {
+              ...parsedThread,
+              title: savedTitle ?? parsedThread.title,
+              ...(transcript.archived ? { archived: true } : {}),
+            },
             source,
             worktree,
           });

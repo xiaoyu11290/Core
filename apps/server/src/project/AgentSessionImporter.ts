@@ -385,7 +385,7 @@ const make = Effect.gen(function* () {
             forkedFrom: null,
             createdAt,
             updatedAt,
-            archivedAt: null,
+            archivedAt: thread.archived === true ? updatedAt : null,
             settledOverride: "settled",
             settledAt: updatedAt,
             unsettledAt: null,

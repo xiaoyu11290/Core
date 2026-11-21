@@ -1926,6 +1926,69 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("imports desktop-assigned Codex chats under the primary workspace", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const now = Date.parse("2026-11-21T12:00:00.000Z");
+        yield* TestClock.setTime(now);
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const workspaceRoot = yield* makeTempDir("t3code-workspace-");
+        const extraRoot = yield* makeTempDir("t3code-extra-root-");
+        const activeId = "019a5f00-0000-7000-8000-00000000000a";
+        const archivedId = "019a5f00-0000-7000-8000-00000000000b";
+        const unassignedId = "019a5f00-0000-7000-8000-00000000000c";
+        yield* fs.writeFileString(
+          path.join(codexHomePath, ".codex-global-state.json"),
+          JSON.stringify({
+            "local-projects": { paper: { rootPaths: [workspaceRoot, extraRoot] } },
+            "thread-project-assignments": {
+              [activeId]: { projectId: "paper", projectKind: "local" },
+              [archivedId]: { projectId: "paper", projectKind: "local" },
+              [unassignedId]: { projectId: "paper", projectKind: "remote" },
+            },
+          }),
+        );
+        for (const [id, archived] of [
+          [activeId, false],
+          [archivedId, true],
+          [unassignedId, true],
+        ] as const) {
+          const folder = archived ? ["archived_sessions"] : ["sessions", "2026", "10", "01"];
+          yield* writeTranscript({
+            filePath: path.join(
+              codexHomePath,
+              ...folder,
+              `rollout-2026-10-01T08-00-00-${id}.jsonl`,
+            ),
+            contents: [
+              encodeTranscriptRecord({ type: "session_meta", payload: { id, cwd: extraRoot } }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: "Original conversation" },
+              }),
+            ].join("\n"),
+            mtimeMs: Date.parse("2026-10-01T08:00:00.000Z"),
+          });
+        }
+        const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });
+        expect(
+          threads
+            .toSorted((left, right) =>
+              left.providerSessionId.localeCompare(right.providerSessionId),
+            )
+            .map((thread) => [thread.providerSessionId, thread.archived === true]),
+        ).toEqual([
+          [activeId, false],
+          [archivedId, true],
+        ]);
+        expect(
+          yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot: extraRoot }),
+        ).toEqual([]);
+      }),
+    );
+
     it.effect("imports a rewound Codex thread with the history its new rollout inherits", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

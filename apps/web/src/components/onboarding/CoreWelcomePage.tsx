@@ -43,7 +43,7 @@ export function CoreWelcomePage({
   const scan = scans[0];
   const projectImport = useProjectImport({
     scans,
-    includeHistory: false,
+    selectAllProjects: true,
     importSelection: projectSelection,
     onImportSelectionChange: setProjectSelection,
     isImporting,
@@ -133,7 +133,7 @@ export function CoreWelcomePage({
         {
           label: "导入项目",
           title: "导入已有项目",
-          detail: "从这台 Mac 上的 Codex、Claude Code 和 Pi 查找项目。选中的项目会使用原有目录。",
+          detail: "沿用本机 Codex、Claude Code 和 Pi 的工程目录，并把找到的会话导入对应项目。",
         },
         {
           label: "模型备注",
@@ -153,7 +153,7 @@ export function CoreWelcomePage({
           label: "Import projects",
           title: "Import existing projects",
           detail:
-            "Find projects from Codex, Claude Code, and Pi on this Mac. Selected projects use their existing folders.",
+            "Use your existing folders and import conversations from Codex, Claude Code, and Pi into their projects.",
         },
         {
           label: "Model notes",
@@ -168,8 +168,8 @@ export function CoreWelcomePage({
     selectedProjects.length === 0
       ? nextLabel
       : zh
-        ? `导入 ${selectedProjects.length} 个项目并继续`
-        : `Import ${selectedProjects.length} and continue`;
+        ? `导入 ${selectedProjects.length} 个项目及其会话`
+        : `Import ${selectedProjects.length} projects and their conversations`;
 
   function continueWithProjects() {
     if (selectedProjects.length === 0) {
@@ -216,8 +216,8 @@ export function CoreWelcomePage({
               projectImport.candidates.length === 0 && !scanning && scan?.error === null ? (
                 <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
                   {zh
-                    ? "没有发现可导入的新项目。进入 Core 后也可以添加项目文件夹。"
-                    : "No new projects were found. You can add a project folder after opening Core."}
+                    ? "没有发现可导入的项目或会话。进入 Core 后也可以添加项目文件夹。"
+                    : "No projects or conversations were found. You can add a project folder after opening Core."}
                 </p>
               ) : (
                 <ProjectsSection

@@ -816,7 +816,6 @@ export function ProjectsSection({
   const {
     canWrite,
     candidates,
-    includeHistory,
     isNew,
     recent,
     selected,
@@ -894,15 +893,11 @@ export function ProjectsSection({
           </RowIcon>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium text-foreground">
-              {includeHistory
-                ? canWrite && selected.length > 0
-                  ? locale === "zh-CN"
-                    ? `导入 ${selected.length} 个项目及其会话`
-                    : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"} and their threads`
-                  : tx("Import projects and their threads")
-                : locale === "zh-CN"
-                  ? `已选 ${selected.length} 个项目`
-                  : `${selected.length} projects selected`}
+              {canWrite && selected.length > 0
+                ? locale === "zh-CN"
+                  ? `导入 ${selected.length} 个项目及其会话`
+                  : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"} and their threads`
+                : tx("Import projects and their threads")}
             </span>
             <span className="block text-xs text-muted-foreground">
               {locale === "zh-CN"
@@ -1509,7 +1504,7 @@ const IMPORT_PERMISSION_MESSAGE = "This connection cannot import projects or thr
 // second Start resumes instead of recreating projects.
 export function useProjectImport({
   scans,
-  includeHistory = true,
+  selectAllProjects = false,
   importSelection,
   onImportSelectionChange,
   isImporting,
@@ -1518,7 +1513,7 @@ export function useProjectImport({
   onDone,
 }: {
   readonly scans: ReturnType<typeof useProjectScans>;
-  readonly includeHistory?: boolean;
+  readonly selectAllProjects?: boolean;
   readonly importSelection: WelcomeImportSelection | null;
   readonly onImportSelectionChange: (next: WelcomeImportSelection) => void;
   readonly isImporting: boolean;
@@ -1559,7 +1554,7 @@ export function useProjectImport({
     };
   }, []);
 
-  const { available, recent: recentActive } = partitionOnboardingProjects(
+  const { available: candidates, recent: recentActive } = partitionOnboardingProjects(
     scans.flatMap((scan) =>
       (scan.data?.candidates ?? []).map((candidate) => ({
         ...candidate,
@@ -1573,8 +1568,7 @@ export function useProjectImport({
   const projects = useProjects();
   const isNewProject = isNewOnboardingProject(projects);
   const isNew = (candidate: ImportCandidate) => isNewProject(candidate.environmentId, candidate);
-  const candidates = includeHistory ? available : available.filter(isNew);
-  const recent = includeHistory ? recentActive.filter(isNew) : candidates;
+  const recent = selectAllProjects ? candidates : recentActive.filter(isNew);
   const recentKeys = new Set(recent.map((candidate) => candidate.key));
   const knownKeys = new Set(importSelection?.knownKeys);
   const pickedKeys = new Set(importSelection?.keys);
@@ -1710,12 +1704,6 @@ export function useProjectImport({
           stopForDeniedAccess();
           return false;
         }
-        if (!includeHistory) {
-          importedProjectsCount += 1;
-          importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
-          continue;
-        }
-
         const threadImportResult = await importThreads({
           environmentId,
           input: { projectId, expectedWorkspaceRoot: candidate.path },
@@ -1755,13 +1743,7 @@ export function useProjectImport({
     setIsImporting(false);
     const importedThreadCount = importedThreadTotal();
     if (importedProjectsCount < selection.length) {
-      if (!includeHistory) {
-        const missed = selection.length - importedProjectsCount;
-        importWarningRef.current =
-          locale === "zh-CN"
-            ? `有 ${missed} 个项目未能导入。你可以返回上一步重试。`
-            : `${missed} project(s) could not be imported. Go back to try again.`;
-      } else if (importedThreadCount > 0 && skippedThreadCount > 0) {
+      if (importedThreadCount > 0 && skippedThreadCount > 0) {
         importWarningRef.current =
           locale === "zh-CN"
             ? `已导入 ${importedThreadCount} 个会话，${skippedThreadCount} 个会话无法导入。`
@@ -1786,7 +1768,6 @@ export function useProjectImport({
   return {
     canWrite,
     candidates,
-    includeHistory,
     isNew,
     recent,
     selected,
