@@ -2,7 +2,7 @@
 
 Core 是一款在 Mac 上组织 AI 编程项目的桌面应用。每个项目可用主对话协调任务，让多个本机 Agent 在子对话中并行处理，并在项目内查看进度和交付文件。
 
-当前版本为 **0.1.0-beta.4**，面向 Apple Silicon Mac 的私有测试。首次启动会检测本机 Agent，可导入 Codex、Claude Code 和 Pi 的已有项目及会话，并为常用模型填写全局使用备注。模型调用使用各 Agent 的本机登录和额度。
+当前版本为 **0.1.0-beta.5**，面向 Apple Silicon Mac 的私有测试。首次启动会检测本机 Agent，可导入 Codex、Claude Code 和 Pi 的已有项目及会话，并为常用模型填写全局使用备注。模型调用使用各 Agent 的本机登录和额度。
 
 ## 本地开发
 
