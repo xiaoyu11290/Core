@@ -1,0 +1,309 @@
+import {
+  projectMemoryEntries,
+  readProjectMemory,
+  reportRevision,
+  searchProjectMemoryPage,
+  reportedFiles,
+} from "@t3tools/shared/coreProjectMemory";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  NodeId,
+  type OrchestrationV2Subagent,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  prepareProjectIndex,
+  projectDispatchIssue,
+  projectTurnText,
+} from "./projectCoordinator.ts";
+
+const root = ThreadId.make("main");
+const child = ThreadId.make("child");
+const config = {
+  enabled: true,
+  rootThreadId: root,
+  instructions: "引用页码",
+  workerPolicy: "mixed" as const,
+};
+const rootThread = {
+  id: root,
+  lineage: { rootThreadId: root, parentThreadId: null, relationshipToParent: null },
+};
+const childThread = {
+  id: child,
+  lineage: { rootThreadId: root, parentThreadId: root, relationshipToParent: "subagent" as const },
+};
+const model = (slug: string): ServerProviderModel => ({
+  slug,
+  name: slug,
+  isCustom: false,
+  capabilities: null,
+});
+const google = {
+  driver: ProviderDriverKind.make("antigravity"),
+  instanceId: ProviderInstanceId.make("google-profile"),
+  models: [model("gemini-flash")],
+};
+const gpt = {
+  driver: ProviderDriverKind.make("codex"),
+  instanceId: ProviderInstanceId.make("codex"),
+  models: [model("gpt-sol")],
+};
+
+describe("native project coordination", () => {
+  it("supplies project context to the main chat, delegated tasks and adopted conversations", () => {
+    expect(projectTurnText(config, rootThread, "检查")).toContain("引用页码");
+    expect(projectTurnText(config, childThread, "追问")).toContain("引用页码");
+    const existing = { ...rootThread, id: child };
+    const adopted = projectTurnText(config, existing, "接着核对");
+    expect(adopted).toContain("引用页码");
+    expect(adopted).toContain("项目的子对话");
+    expect(adopted).not.toContain("你是项目负责人");
+    for (const excluded of [
+      { ...existing, lineage: { ...existing.lineage, sideChat: true } },
+      { ...existing, archivedAt: "archived" },
+      { ...existing, deletedAt: "deleted" },
+      { ...existing, delegatedFrom: { threadId: ThreadId.make("remote") } },
+    ])
+      expect(projectTurnText(config, excluded, "普通对话")).toBe("普通对话");
+    expect(projectTurnText({ ...config, enabled: false }, childThread, "普通")).toBe("普通");
+    expect(projectTurnText(config, rootThread, "/compact")).toBe("/compact");
+    expect(projectTurnText(config, rootThread, "/repo/docs/guide.md 帮我核查")).toContain(
+      "你是项目负责人",
+    );
+  });
+  it("merges decisions from concurrent writers by key and retains provenance across restarts", () => {
+    const project = ProjectId.make("one");
+    const enabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      projectCoordinators: { [project]: config },
+    });
+    let state = enabled;
+    for (const key of ["a", "b"])
+      state = applyServerSettingsPatch(state, {
+        projectCoordinators: {
+          [project]: { decisions: { [key]: { text: key, sourceThreadId: child } } },
+        },
+      });
+    const reopened = JSON.parse(JSON.stringify(state.projectCoordinators[project]));
+    expect(Object.keys(reopened.decisions)).toEqual(["a", "b"]);
+    expect(projectTurnText(reopened, rootThread, "继续")).toContain(" · 决定 · b");
+    const brief = projectTurnText(reopened, childThread, "继续");
+    expect(brief).toContain("引用页码");
+    expect(brief).toContain(" · 决定 · b");
+    expect(brief).not.toContain("你是项目负责人");
+    const removed = applyServerSettingsPatch(state, {
+      projectCoordinators: { [project]: { decisions: { a: null } } },
+    });
+    expect(removed.projectCoordinators[project]?.decisions?.b?.text).toBe("b");
+    expect(removed.projectCoordinators[project]?.rootThreadId).toBe(root);
+  });
+  it("briefs the lead on live owners and waiting tasks without sending transcripts", () => {
+    const active: OrchestrationV2Subagent = {
+      id: NodeId.make("task"),
+      threadId: root,
+      runId: null,
+      parentNodeId: NodeId.make("parent"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: gpt.driver,
+      providerInstanceId: gpt.instanceId,
+      providerThreadId: null,
+      childThreadId: child,
+      nativeTaskRef: null,
+      prompt: "private execution transcript",
+      title: "核对账本",
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe(0),
+    };
+    const waiting = {
+      ...active,
+      childThreadId: ThreadId.make("other"),
+      status: "waiting" as const,
+      title: "等待工作范围",
+    };
+    const text = projectTurnText(config, rootThread, "继续", [
+      active,
+      waiting,
+      { ...active, status: "cancelled", title: "取消项目" },
+    ]);
+    expect(text).toContain("共 2 项");
+    expect(text.indexOf("等待中 · 等待工作范围")).toBeLessThan(text.indexOf("执行中 · 核对账本"));
+    expect(text).not.toContain(active.prompt);
+    expect(text).not.toContain("取消项目");
+    expect(projectTurnText(config, childThread, "继续", [active])).not.toContain("现有分工");
+  });
+  it("briefs a new worker on an older sibling's matching files and reads only the chosen record", () => {
+    const reports: OrchestrationV2Subagent[] = Array.from({ length: 16 }, (_, i) => ({
+      id: NodeId.make("historical-long-id-" + i),
+      threadId: root,
+      runId: null,
+      parentNodeId: NodeId.make("parent"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: gpt.driver,
+      providerInstanceId: gpt.instanceId,
+      providerThreadId: null,
+      childThreadId: ThreadId.make("sibling-" + i),
+      nativeTaskRef: null,
+      prompt: "PRIVATE raw conversation",
+      title: "交付记录 " + i,
+      model: null,
+      status: "completed",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe(i),
+      result:
+        i === 0
+          ? "入口与校准数据见 [工作说明](<reports/数据 汇总.md>) 和 `metrics.json`。\n" +
+            "明细".repeat(3000)
+          : "其他记录 " + i,
+    }));
+    const brief = projectTurnText(config, childThread, "查找数据 汇总.md", reports);
+    expect(brief).toContain("数据 汇总.md");
+    expect(brief).toContain("t3_project_memory");
+    expect(brief).not.toMatch(/PRIVATE|明细|historical-long-id/);
+    expect(brief.length).toBeLessThan(1400);
+    const directory = projectMemoryEntries(config, reports);
+    const oldest = directory.at(-1)!;
+    const reviewed = projectMemoryEntries(
+      {
+        ...config,
+        decisions: { saved: { text: "复核标注", sourceThreadId: root } },
+        reportReviews: {
+          [oldest.id]: {
+            revision: reportRevision(oldest),
+            outcome: "needs_work",
+            note: "请复核置信区间",
+          },
+        },
+      },
+      reports,
+    );
+    const firstPage = searchProjectMemoryPage(reviewed, "", "all", 0);
+    expect(firstPage.total).toBe(17);
+    expect(firstPage.nextOffset).toBe(12);
+    const lastPage = searchProjectMemoryPage(reviewed, "", "all", 24);
+    expect(lastPage.entries).toHaveLength(5);
+    expect(lastPage.offset).toBe(12);
+    expect(lastPage.nextOffset).toBeNull();
+    expect(lastPage.entries.map((e) => e.id)).not.toEqual(
+      expect.arrayContaining([firstPage.entries[0]!.id]),
+    );
+    const matching = searchProjectMemoryPage(reviewed, "置信区间", "needs_work", 0);
+    expect(matching.entries.map((e) => e.id)).toEqual([oldest.id]);
+    expect(JSON.stringify(matching)).not.toMatch(/明细|PRIVATE|置信区间/);
+    expect(searchProjectMemoryPage(reviewed, "", "pending", 0).total).toBe(15);
+    expect(searchProjectMemoryPage(reviewed, "", "decision", 0).total).toBe(1);
+    const changed = projectMemoryEntries(
+      {
+        ...config,
+        reportReviews: {
+          [oldest.id]: { revision: reportRevision(oldest), outcome: "accepted", note: "旧版" },
+        },
+      },
+      reports.map((r) => (r.childThreadId === oldest.source ? { ...r, result: "修订了成果" } : r)),
+    );
+    expect(searchProjectMemoryPage(changed, "", "accepted", 0).total).toBe(0);
+    const found = readProjectMemory(directory, { query: "metrics.json" })!;
+    expect(found.text).toContain(directory.at(-1)!.id);
+    expect(found.text).not.toContain("明细");
+    const selected = readProjectMemory(directory, { entryId: directory.at(-1)!.id })!;
+    expect(selected.text).toContain("来源对话 sibling-0");
+    expect(selected.text).toContain("reports/数据 汇总.md");
+    expect(selected.nextOffset).toBe(3200);
+    expect(
+      readProjectMemory(directory, { entryId: directory.at(-1)!.id, offset: 3200 })!.text,
+    ).toContain("明细");
+    expect(readProjectMemory(directory, {})!.nextOffset).toBe(8);
+    expect(readProjectMemory(directory, { offset: 8 })!.nextOffset).toBeNull();
+    expect(readProjectMemory(directory, { entryId: "missing" })).toBeUndefined();
+    expect(
+      reportedFiles("`cat numbers.txt` [网站](https://example.org/a.txt) `numbers.txt`"),
+    ).toEqual(["numbers.txt"]);
+    expect(
+      projectMemoryEntries({ ...config, rootThreadId: ThreadId.make("other-project") }, reports),
+    ).toHaveLength(0);
+  });
+  it("sends directory changes per accepted native context, including revisions and removals", () => {
+    const decision = (text: string) => ({ text, sourceThreadId: child });
+    const cfg = {
+      ...config,
+      decisions: { spec: decision("总额见 metrics.json"), scope: decision("仅核对三项") },
+    };
+    const first = prepareProjectIndex(cfg, [], "核对");
+    expect(first.text).toContain("仅核对三项");
+    expect(first.text).not.toContain("metrics.json");
+    expect(prepareProjectIndex(cfg, [], "谢谢", first.receipt).text).toBe("");
+    // An independent worker or refused first send has no acceptance receipt.
+    expect(prepareProjectIndex(cfg, [], "核对").text).toBe(first.text);
+    const changed = { ...cfg, decisions: { spec: decision("现以 ledger.csv 为准") } };
+    const delta = prepareProjectIndex(changed, [], "继续", first.receipt);
+    expect(delta.text).toContain("ledger.csv");
+    expect(delta.text).toContain("已移出");
+    expect(delta.text).not.toContain("metrics.json");
+    expect(prepareProjectIndex(changed, [], "继续", delta.receipt).text).toBe("");
+    const followup = projectTurnText(changed, childThread, "再核对", [], "mixed", false, true, "");
+    expect(followup).toContain("引用页码");
+    expect(followup).not.toContain("项目记忆索引（");
+  });
+  it("surfaces an older match even after the recent index has been delivered", () => {
+    const cfg = {
+      ...config,
+      decisions: Object.fromEntries(
+        Array.from({ length: 10 }, (_, i) => [
+          "2026-01-" + String(i + 10).padStart(2, "0") + "T00:00:00Z",
+          { text: i === 0 ? "归档资料在 old-design.pdf" : "最新条目 " + i, sourceThreadId: child },
+        ]),
+      ),
+    };
+    const recent = prepareProjectIndex(cfg, [], "开始");
+    expect(recent.text).not.toContain("old-design.pdf");
+    const older = prepareProjectIndex(cfg, [], "old-design.pdf", recent.receipt);
+    expect(older.text).toContain("old-design.pdf");
+    expect(older.text).not.toContain("最新条目");
+    expect(prepareProjectIndex(cfg, [], "谢谢", older.receipt).text).toBe("");
+  });
+  it("requires a choice from the main conversation and preserves its model options", () => {
+    const task = "整理资料";
+    const target = { providerInstanceId: google.instanceId, model: "gemini-flash" };
+    expect(projectDispatchIssue({ task }, [google])).toBeDefined();
+    expect(projectDispatchIssue({ task, target }, [gpt])).toBeDefined();
+    expect(projectDispatchIssue({ task, target }, [google])).toBeUndefined();
+    const provider = {
+      ...google,
+      models: [
+        {
+          ...model("gemini-flash"),
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "effort",
+                label: "Effort",
+                type: "select" as const,
+                options: [{ id: "low", label: "Low" }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    expect(projectDispatchIssue({ task, target }, [provider])).toContain("effort");
+    expect(
+      projectDispatchIssue(
+        { task, target: { ...target, options: [{ id: "effort", value: "low" }] } },
+        [provider],
+      ),
+    ).toBeUndefined();
+  });
+});

@@ -1,0 +1,122 @@
+import * as Schema from "effect/Schema";
+import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2AppThreadLineage,
+} from "./orchestrationV2.ts";
+
+export interface CoreConversationRef {
+  readonly id: ThreadId;
+  readonly lineage: OrchestrationV2AppThreadLineage;
+  readonly delegatedFrom?:
+    | Pick<NonNullable<OrchestrationV2AppThread["delegatedFrom"]>, "threadId">
+    | null
+    | undefined;
+  readonly deletedAt?: string | OrchestrationV2AppThread["deletedAt"] | undefined;
+  readonly archivedAt?: string | OrchestrationV2AppThread["archivedAt"] | undefined;
+}
+
+/** The caller resolves the project binding from the thread's own environment and project. */
+export function isAdoptedProjectConversation(
+  rootId: ThreadId | null | undefined,
+  thread: CoreConversationRef,
+): boolean {
+  return (
+    !!rootId &&
+    thread.id !== rootId &&
+    !thread.lineage.sideChat &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    thread.delegatedFrom == null &&
+    thread.deletedAt == null &&
+    thread.archivedAt == null
+  );
+}
+
+export function isProjectTaskBranch(
+  rootId: ThreadId | null | undefined,
+  lineage: OrchestrationV2AppThreadLineage,
+  parent: { id: ThreadId; lineage: OrchestrationV2AppThreadLineage } | null | undefined,
+): boolean {
+  return (
+    !!rootId &&
+    !lineage.sideChat &&
+    lineage.relationshipToParent === "fork" &&
+    lineage.rootThreadId === rootId &&
+    parent?.id === lineage.parentThreadId &&
+    parent?.lineage.relationshipToParent === "subagent" &&
+    parent.lineage.parentThreadId === rootId
+  );
+}
+
+export const CoreOpenProject = Schema.Struct({
+  projectId: ProjectId,
+  fallback: Schema.optionalKey(ModelSelection),
+});
+export const CoreProposal = Schema.Struct({
+  id: CommandId,
+  threadId: ThreadId,
+  title: Schema.String,
+  recommendation: ModelSelection,
+  choices: Schema.Array(ModelSelection),
+  deadline: Schema.NullOr(Schema.Number),
+});
+export type CoreProposal = typeof CoreProposal.Type;
+export const CoreDecision = Schema.Struct({
+  id: CommandId,
+  threadId: ThreadId,
+  action: Schema.Literals(["shown", "accept", "choose", "cancel"]),
+  selection: Schema.optionalKey(ModelSelection),
+});
+export type CoreDecision = typeof CoreDecision.Type;
+export const CoreMemoryFilter = Schema.Literals([
+  "all",
+  "pending",
+  "needs_work",
+  "accepted",
+  "decision",
+]);
+export type CoreMemoryFilter = typeof CoreMemoryFilter.Type;
+export const CoreMemorySearch = Schema.Struct({
+  projectId: ProjectId,
+  rootThreadId: ThreadId,
+  query: Schema.String.check(Schema.isMaxLength(500)),
+  filter: CoreMemoryFilter,
+  offset: NonNegativeInt,
+});
+export type CoreMemorySearch = typeof CoreMemorySearch.Type;
+export const CoreMemoryLookup = Schema.Struct({
+  projectId: ProjectId,
+  rootThreadId: ThreadId,
+  id: Schema.String,
+  source: ThreadId,
+});
+export type CoreMemoryLookup = typeof CoreMemoryLookup.Type;
+export const CoreMemorySummary = Schema.Struct({
+  id: Schema.String,
+  source: ThreadId,
+  title: Schema.String,
+  date: Schema.String,
+  status: Schema.Literals(["pending", "needs_work", "accepted", "decision"]),
+});
+export const CoreMemoryPage = Schema.Struct({
+  entries: Schema.Array(CoreMemorySummary),
+  offset: NonNegativeInt,
+  total: NonNegativeInt,
+  nextOffset: Schema.NullOr(NonNegativeInt),
+});
+export const CoreMemoryBody = Schema.Struct({
+  text: Schema.String,
+  files: Schema.Array(Schema.String),
+  reviewNote: Schema.optionalKey(Schema.String),
+  decisionKey: Schema.optionalKey(Schema.String),
+  sourceAvailable: Schema.Boolean,
+  worktreePath: Schema.NullOr(Schema.String),
+});
+export type CoreMemorySummary = typeof CoreMemorySummary.Type;
+export type CoreMemoryPage = typeof CoreMemoryPage.Type;
+export type CoreMemoryBody = typeof CoreMemoryBody.Type;
+export class CoreProjectError extends Schema.TaggedError<CoreProjectError>()("CoreProjectError", {
+  message: Schema.String,
+}) {}

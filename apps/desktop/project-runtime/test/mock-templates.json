@@ -1,0 +1,78 @@
+{
+  "initialize": {
+    "userAgent": "T3 Code/0.157.0 (Mac OS 27.0.0; arm64) unknown (T3 Code; 0.0.45)",
+    "codexHome": "/home/replay-user/.codex",
+    "platformFamily": "unix",
+    "platformOs": "macos"
+  },
+  "thread/start": {
+    "thread": {
+      "id": "01a10004-0a27-7421-852d-0f7f99ace2d6",
+      "environments": [
+        {
+          "environmentId": "local",
+          "cwd": "/home/replay-user/t3code/apps/server",
+          "runtimeWorkspaceRoots": ["/home/replay-user/t3code/apps/server"]
+        }
+      ],
+      "extra": null,
+      "sessionId": "01a10004-0a27-7421-852d-0f7f99ace2d6",
+      "forkedFromId": null,
+      "parentThreadId": null,
+      "preview": "",
+      "ephemeral": false,
+      "section": null,
+      "sectionEnteredAt": null,
+      "projectId": null,
+      "historyMode": "paginated",
+      "modelProvider": "cpa",
+      "model": "gpt-6-luna",
+      "reasoningEffort": null,
+      "createdAt": 1791001627,
+      "updatedAt": 1791001627,
+      "recencyAt": 1791001627,
+      "status": { "type": "idle" },
+      "path": "/home/replay-user/.codex/sessions/2026/10/03/rollout-2026-10-03T00-27-07-01a10004-0a27-7421-852d-0f7f99ace2d6.jsonl",
+      "cwd": "/home/replay-user/t3code/apps/server",
+      "cliVersion": "0.157.0",
+      "originator": "T3 Code",
+      "source": "vscode",
+      "canAcceptDirectInput": true,
+      "threadSource": null,
+      "agentNickname": null,
+      "agentRole": null,
+      "gitInfo": null,
+      "name": null,
+      "daybreakEnabled": null,
+      "turns": []
+    },
+    "model": "gpt-6-luna",
+    "modelProvider": "cpa",
+    "serviceTier": "default",
+    "disabledPluginIds": [],
+    "cwd": "/home/replay-user/t3code/apps/server",
+    "runtimeWorkspaceRoots": ["/home/replay-user/t3code/apps/server"],
+    "instructionSources": [
+      "/home/replay-user/.codex/AGENTS.md",
+      "/home/replay-user/t3code/AGENTS.md"
+    ],
+    "approvalPolicy": "on-request",
+    "approvalsReviewer": "user",
+    "sandbox": { "type": "readOnly", "networkAccess": false },
+    "activePermissionProfile": { "id": ":read-only", "extends": null },
+    "reasoningEffort": null,
+    "multiAgentMode": "explicitRequestOnly"
+  },
+  "turn/start": {
+    "turn": {
+      "id": "01a10004-0b1b-78f0-a41c-b253bded078e",
+      "items": [],
+      "itemsView": "notLoaded",
+      "status": "inProgress",
+      "error": null,
+      "startedAt": null,
+      "completedAt": null,
+      "durationMs": null
+    }
+  }
+}
