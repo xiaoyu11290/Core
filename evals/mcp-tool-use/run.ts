@@ -51,6 +51,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import { projectTurnText } from "../../apps/server/src/orchestration-v2/projectCoordinator.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
@@ -313,6 +314,8 @@ export const McpToolUseCase = Schema.Struct({
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
+    /** Applies Core's project coordinator instructions to a top-level user turn. */
+    coreProjectMain: Schema.optional(Schema.Boolean),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -1099,8 +1102,21 @@ export const buildMessages = (sample: Sample) => {
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+  const rootThreadId = ThreadId.make("core-main:acme-project");
+  const projectPrompt = testCase.setup.coreProjectMain
+    ? projectTurnText(
+        { enabled: true, rootThreadId },
+        {
+          id: rootThreadId,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
+        },
+        userText,
+      )
+    : userText;
   const prompt =
-    sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
+    sideChatContext === undefined
+      ? projectPrompt
+      : withInlineContext(sideChatContext, projectPrompt);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));

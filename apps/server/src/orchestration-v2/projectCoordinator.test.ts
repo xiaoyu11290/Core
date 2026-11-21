@@ -79,6 +79,18 @@ describe("native project coordination", () => {
       "你是项目负责人",
     );
   });
+  it("delegates new plans even when the project's evidence is already available", () => {
+    const request = "基于现有核验结果，制定接下来的计划";
+    const brief = projectTurnText(config, rootThread, request);
+    expect(brief).toContain("只有极简单、无需额外判断或执行即可完成的请求");
+    expect(brief).toContain("需要独立判断、动手执行或形成实质性成果的工作，一律先交给合适的子对话");
+    expect(brief).toContain("拿不准是否在直接处理的范围内时，先派单");
+    expect(brief).toContain("已有资料和结论用于向子对话交接和验收，不能扩大主会话的执行范围");
+    expect(projectTurnText(config, childThread, request)).not.toContain("主会话直接工作的范围");
+    expect(brief).not.toContain("已有可靠结论直接回答");
+    expect(brief).toMatch(new RegExp(request + "$"));
+  });
+
   it("merges decisions from concurrent writers by key and retains provenance across restarts", () => {
     const project = ProjectId.make("one");
     const enabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
