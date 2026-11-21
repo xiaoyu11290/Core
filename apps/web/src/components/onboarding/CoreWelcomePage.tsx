@@ -2,10 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import { coreModelVisible } from "@t3tools/shared/coreModelGuidance";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { projectModelName } from "../../deepSeekHarness";
 import { completeOnboarding } from "../../onboarding/firstRun";
+import { useProjectScans } from "../../onboarding/useProjectScans";
+import type { WelcomeImportSelection } from "../../onboarding/welcomeState";
 import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -15,7 +17,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
-import { AgentsSection } from "./WelcomePage";
+import { AgentsSection, ProjectsSection, useProjectImport } from "./WelcomePage";
 
 type NoteEdit = {
   instanceId: string;
@@ -32,7 +34,30 @@ export function CoreWelcomePage({
 }) {
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [projectSelection, setProjectSelection] = useState<WelcomeImportSelection | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importWarning, setImportWarning] = useState("");
+  const holdPageRef = useRef(false);
+  const scans = useProjectScans([environmentId]);
+  const scan = scans[0];
+  const projectImport = useProjectImport({
+    scans,
+    includeHistory: false,
+    importSelection: projectSelection,
+    onImportSelectionChange: setProjectSelection,
+    isImporting,
+    setIsImporting,
+    holdPageRef,
+    onDone: async (_projectRef, warning) => {
+      setImportWarning(warning ?? "");
+      setIsImporting(false);
+      setStep(3);
+      return true;
+    },
+  });
+  const selectedProjects = projectImport.canWrite ? projectImport.selected : [];
+  const scanning = scan?.isPending && scan.data === null;
   const [selected, setSelected] = useState("");
   const [edits, setEdits] = useState<Record<string, NoteEdit>>({});
   const [saving, setSaving] = useState(false);
@@ -76,13 +101,19 @@ export function CoreWelcomePage({
       if (count) {
         const notes: Record<string, Record<string, string | null>> = {};
         for (const edit of Object.values(edits)) {
-          (notes[edit.instanceId] ??= {})[edit.slug] = edit.text.trim() || null;
+          const providerNotes = notes[edit.instanceId] ?? {};
+          providerNotes[edit.slug] = edit.text.trim() || null;
+          notes[edit.instanceId] = providerNotes;
         }
         const result = await update({
           environmentId,
           input: { patch: { coreModelUsageNotes: notes } },
         });
-        if (result._tag === "Failure") throw new Error("notes");
+        if (result._tag === "Failure") {
+          setError(true);
+          setSaving(false);
+          return;
+        }
       }
       await completeOnboarding();
       await onDone();
@@ -92,7 +123,61 @@ export function CoreWelcomePage({
     }
   }
 
-  const labels = zh ? ["连接 Agent", "模型备注"] : ["Connect agents", "Model notes"];
+  const steps = zh
+    ? [
+        {
+          label: "连接 Agent",
+          title: "连接本机 Agent",
+          detail: "Core 会检测这台 Mac 上的 Agent。使用已有账号，也可以稍后在设置中连接。",
+        },
+        {
+          label: "导入项目",
+          title: "导入已有项目",
+          detail: "从这台 Mac 上的 Codex、Claude Code 和 Pi 查找项目。选中的项目会使用原有目录。",
+        },
+        {
+          label: "模型备注",
+          title: "给常用模型加备注",
+          detail:
+            "写下你希望什么时候调用这个模型。主会话会在所有项目中参考你的备注，每个项目仍可单独调整。",
+        },
+      ]
+    : [
+        {
+          label: "Connect agents",
+          title: "Connect your local agents",
+          detail:
+            "Core checks this Mac for agents. Use an existing account or connect one later in Settings.",
+        },
+        {
+          label: "Import projects",
+          title: "Import existing projects",
+          detail:
+            "Find projects from Codex, Claude Code, and Pi on this Mac. Selected projects use their existing folders.",
+        },
+        {
+          label: "Model notes",
+          title: "Add notes to your go-to models",
+          detail:
+            "Tell Core when to use each model. Your notes guide all projects, and individual projects can override them.",
+        },
+      ];
+  const currentStep = steps[step - 1]!;
+  const nextLabel = zh ? "下一步" : "Next";
+  const continueLabel =
+    selectedProjects.length === 0
+      ? nextLabel
+      : zh
+        ? `导入 ${selectedProjects.length} 个项目并继续`
+        : `Import ${selectedProjects.length} and continue`;
+
+  function continueWithProjects() {
+    if (selectedProjects.length === 0) {
+      setStep(3);
+    } else {
+      void projectImport.runImport(selectedProjects);
+    }
+  }
   return (
     <SidebarInset className="h-dvh min-h-0">
       <WorkspacePageHeader electron />
@@ -105,7 +190,7 @@ export function CoreWelcomePage({
             <span className="text-xl font-semibold tracking-tight">Core</span>
           </div>
           <ol aria-label={zh ? "配置进度" : "Setup progress"} className="mt-8 flex gap-3">
-            {labels.map((label, i) => (
+            {steps.map(({ label }, i) => (
               <li key={label} className="flex-1" aria-current={step === i + 1 ? "step" : undefined}>
                 <div
                   className={i < step ? "h-1 rounded-full bg-primary" : "h-1 rounded-full bg-muted"}
@@ -122,27 +207,25 @@ export function CoreWelcomePage({
               </li>
             ))}
           </ol>
-          <h1 className="mt-9 text-2xl font-semibold tracking-tight">
-            {step === 1
-              ? zh
-                ? "连接本机 Agent"
-                : "Connect your local agents"
-              : zh
-                ? "给常用模型加备注"
-                : "Add notes to your go-to models"}
-          </h1>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            {step === 1
-              ? zh
-                ? "Core 会检测这台 Mac 上的 Agent。使用已有账号，也可以稍后在设置中连接。"
-                : "Core checks this Mac for agents. Use an existing account or connect one later in Settings."
-              : zh
-                ? "写下你希望什么时候调用这个模型。主会话会在所有项目中参考你的备注，每个项目仍可单独调整。"
-                : "Tell Core when to use each model. Your notes guide all projects, and individual projects can override them."}
-          </p>
+          <h1 className="mt-9 text-2xl font-semibold tracking-tight">{currentStep.title}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{currentStep.detail}</p>
           <div className="mt-6">
             {step === 1 ? (
               <AgentsSection environmentId={environmentId} label={zh ? "这台 Mac" : "this Mac"} />
+            ) : step === 2 ? (
+              projectImport.candidates.length === 0 && !scanning && scan?.error === null ? (
+                <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
+                  {zh
+                    ? "没有发现可导入的新项目。进入 Core 后也可以添加项目文件夹。"
+                    : "No new projects were found. You can add a project folder after opening Core."}
+                </p>
+              ) : (
+                <ProjectsSection
+                  scan={scan}
+                  projectImport={projectImport}
+                  isImporting={isImporting}
+                />
+              )
             ) : current ? (
               <div className="space-y-5 rounded-xl border border-border p-5">
                 <div className="grid gap-2">
@@ -224,27 +307,47 @@ export function CoreWelcomePage({
                 : "Setup could not be saved. Your edits are still here. Try again."}
             </p>
           )}
-          <div className="mt-7 flex items-center justify-between gap-3">
-            {step === 2 ? (
-              <Button variant="ghost-muted" disabled={saving} onClick={() => setStep(1)}>
+          {importWarning && step === 3 && (
+            <p role="status" className="mt-4 text-sm text-muted-foreground">
+              {importWarning}
+            </p>
+          )}
+          <div className="mt-7 flex flex-wrap items-center justify-between gap-3">
+            {step > 1 ? (
+              <Button
+                variant="ghost-muted"
+                disabled={saving || isImporting}
+                onClick={() => setStep(step === 3 ? 2 : 1)}
+              >
                 {zh ? "上一步" : "Back"}
               </Button>
             ) : (
               <span />
             )}
-            <Button disabled={saving} onClick={step === 1 ? () => setStep(2) : () => void finish()}>
-              {step === 1
-                ? zh
-                  ? "下一步"
-                  : "Next"
-                : saving
+            {step === 2 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {(scanning || selectedProjects.length > 0) && (
+                  <Button variant="ghost-muted" disabled={isImporting} onClick={() => setStep(3)}>
+                    {zh ? "稍后导入" : "Skip import"}
+                  </Button>
+                )}
+                <Button disabled={isImporting || scanning} onClick={continueWithProjects}>
+                  {isImporting ? (zh ? "正在导入…" : "Importing…") : continueLabel}
+                </Button>
+              </div>
+            ) : step === 1 ? (
+              <Button onClick={() => setStep(2)}>{nextLabel}</Button>
+            ) : (
+              <Button disabled={saving} onClick={() => void finish()}>
+                {saving
                   ? zh
                     ? "正在保存…"
                     : "Saving…"
                   : zh
                     ? "完成，进入 Core"
                     : "Finish and open Core"}
-            </Button>
+              </Button>
+            )}
           </div>
         </div>
       </div>

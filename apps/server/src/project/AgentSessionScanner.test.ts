@@ -1797,9 +1797,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const projectDir = path.join(homeDir, "code", "my-project");
         const scratchDir = path.join(homeDir, "Documents", "Codex", "2026-11-08", "new-chat");
         const otherDir = path.join(homeDir, "code", "other-project");
+        const savedOnlyDir = path.join(homeDir, "code", "saved-without-chats");
+        const missingDir = path.join(homeDir, "code", "removed-workspace");
         yield* fileSystem.makeDirectory(projectDir, { recursive: true });
         yield* fileSystem.makeDirectory(scratchDir, { recursive: true });
         yield* fileSystem.makeDirectory(otherDir, { recursive: true });
+        yield* fileSystem.makeDirectory(savedOnlyDir, { recursive: true });
 
         const projectId = "019a5f00-0000-7000-8000-000000000001";
         const chats = [
@@ -1878,13 +1881,16 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 project_id TEXT REFERENCES projects(id) ON DELETE SET NULL
               );
             `);
-            db.prepare("INSERT INTO projects VALUES (?, ?, '{}', 0, ?, ?)").run(
-              projectId,
-              "my-project",
-              nowMs,
-              nowMs,
-            );
-            db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)").run(projectId, projectDir);
+            const insertProject = db.prepare("INSERT INTO projects VALUES (?, ?, '{}', ?, ?, ?)");
+            const insertRoot = db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)");
+            insertProject.run(projectId, "Renamed workspace", 0, nowMs, nowMs);
+            insertRoot.run(projectId, projectDir);
+            insertProject.run("saved-only", "Saved in Codex", 1, nowMs, nowMs);
+            insertRoot.run("saved-only", savedOnlyDir);
+            insertProject.run("removed", "Removed", 2, nowMs, nowMs);
+            insertRoot.run("removed", missingDir);
+            insertProject.run("scratch", "Scratch", 3, nowMs, nowMs);
+            insertRoot.run("scratch", scratchDir);
             const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?)");
             for (const [index, chat] of chats.entries()) {
               insertThread.run(chat.id, rolloutPaths[index]!, chat.cwd, projectId);
@@ -1910,11 +1916,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         );
         expect(
           result.candidates
-            .map(({ path, threadCount }) => ({ path, threadCount }))
+            .map(({ path, title, threadCount }) => ({ path, title, threadCount }))
             .toSorted((left, right) => left.path.localeCompare(right.path)),
         ).toEqual([
-          { path: projectDir, threadCount: 3 },
-          { path: otherDir, threadCount: 1 },
+          { path: projectDir, title: "Renamed workspace", threadCount: 3 },
+          { path: otherDir, title: "other-project", threadCount: 1 },
+          { path: savedOnlyDir, title: "Saved in Codex", threadCount: 0 },
         ]);
       }),
     );

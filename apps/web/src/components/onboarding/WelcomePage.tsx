@@ -798,7 +798,7 @@ function AgentLogoStack({
   );
 }
 
-function ProjectsSection({
+export function ProjectsSection({
   scan,
   projectImport,
   isImporting,
@@ -816,6 +816,7 @@ function ProjectsSection({
   const {
     canWrite,
     candidates,
+    includeHistory,
     isNew,
     recent,
     selected,
@@ -893,11 +894,15 @@ function ProjectsSection({
           </RowIcon>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium text-foreground">
-              {canWrite && selected.length > 0
-                ? locale === "zh-CN"
-                  ? `导入 ${selected.length} 个项目及其会话`
-                  : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"} and their threads`
-                : tx("Import projects and their threads")}
+              {includeHistory
+                ? canWrite && selected.length > 0
+                  ? locale === "zh-CN"
+                    ? `导入 ${selected.length} 个项目及其会话`
+                    : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"} and their threads`
+                  : tx("Import projects and their threads")
+                : locale === "zh-CN"
+                  ? `已选 ${selected.length} 个项目`
+                  : `${selected.length} projects selected`}
             </span>
             <span className="block text-xs text-muted-foreground">
               {locale === "zh-CN"
@@ -1502,8 +1507,9 @@ const IMPORT_PERMISSION_MESSAGE = "This connection cannot import projects or thr
 
 // Creates the selected projects, then imports each one's agent history. Owns retry state so a
 // second Start resumes instead of recreating projects.
-function useProjectImport({
+export function useProjectImport({
   scans,
+  includeHistory = true,
   importSelection,
   onImportSelectionChange,
   isImporting,
@@ -1512,6 +1518,7 @@ function useProjectImport({
   onDone,
 }: {
   readonly scans: ReturnType<typeof useProjectScans>;
+  readonly includeHistory?: boolean;
   readonly importSelection: WelcomeImportSelection | null;
   readonly onImportSelectionChange: (next: WelcomeImportSelection) => void;
   readonly isImporting: boolean;
@@ -1552,7 +1559,7 @@ function useProjectImport({
     };
   }, []);
 
-  const { available: candidates, recent: recentActive } = partitionOnboardingProjects(
+  const { available, recent: recentActive } = partitionOnboardingProjects(
     scans.flatMap((scan) =>
       (scan.data?.candidates ?? []).map((candidate) => ({
         ...candidate,
@@ -1566,7 +1573,8 @@ function useProjectImport({
   const projects = useProjects();
   const isNewProject = isNewOnboardingProject(projects);
   const isNew = (candidate: ImportCandidate) => isNewProject(candidate.environmentId, candidate);
-  const recent = recentActive.filter(isNew);
+  const candidates = includeHistory ? available : available.filter(isNew);
+  const recent = includeHistory ? recentActive.filter(isNew) : candidates;
   const recentKeys = new Set(recent.map((candidate) => candidate.key));
   const knownKeys = new Set(importSelection?.knownKeys);
   const pickedKeys = new Set(importSelection?.keys);
@@ -1702,6 +1710,12 @@ function useProjectImport({
           stopForDeniedAccess();
           return false;
         }
+        if (!includeHistory) {
+          importedProjectsCount += 1;
+          importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
+          continue;
+        }
+
         const threadImportResult = await importThreads({
           environmentId,
           input: { projectId, expectedWorkspaceRoot: candidate.path },
@@ -1741,7 +1755,13 @@ function useProjectImport({
     setIsImporting(false);
     const importedThreadCount = importedThreadTotal();
     if (importedProjectsCount < selection.length) {
-      if (importedThreadCount > 0 && skippedThreadCount > 0) {
+      if (!includeHistory) {
+        const missed = selection.length - importedProjectsCount;
+        importWarningRef.current =
+          locale === "zh-CN"
+            ? `有 ${missed} 个项目未能导入。你可以返回上一步重试。`
+            : `${missed} project(s) could not be imported. Go back to try again.`;
+      } else if (importedThreadCount > 0 && skippedThreadCount > 0) {
         importWarningRef.current =
           locale === "zh-CN"
             ? `已导入 ${importedThreadCount} 个会话，${skippedThreadCount} 个会话无法导入。`
@@ -1766,6 +1786,7 @@ function useProjectImport({
   return {
     canWrite,
     candidates,
+    includeHistory,
     isNew,
     recent,
     selected,
@@ -1944,6 +1965,11 @@ function ImportCandidateRow({
   readonly checked: boolean;
   readonly onCheckedChange: (checked: boolean) => void;
 }) {
+  const title =
+    label ??
+    (path !== undefined && splitOnboardingProjectPath(path).name !== candidate.title
+      ? candidate.title
+      : undefined);
   return (
     <label
       className={cn(
@@ -1956,13 +1982,13 @@ function ImportCandidateRow({
         <TooltipTrigger
           render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
         >
-          {label !== undefined ? (
-            <span className="truncate text-sm font-medium">{label}</span>
+          {title !== undefined ? (
+            <span className="truncate text-sm font-medium">{title}</span>
           ) : null}
           {path !== undefined ? (
             <ProjectPathText
               path={path}
-              className={label === undefined ? "text-xs" : "text-2xs text-muted-foreground"}
+              className={title === undefined ? "text-xs" : "text-2xs text-muted-foreground"}
             />
           ) : null}
         </TooltipTrigger>

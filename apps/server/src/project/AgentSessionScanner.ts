@@ -73,6 +73,7 @@ const METADATA_READ_BYTES = 8 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 1024 * 1024;
 const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
+const MAX_SAVED_CODEX_PROJECT_ROOTS = 1_000;
 
 const MAX_TRANSCRIPTS_PER_SOURCE = 5000;
 
@@ -245,6 +246,7 @@ type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
 
 interface RawCandidate {
   readonly cwd: string;
+  readonly title?: string;
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
   readonly homePath: string;
@@ -1463,39 +1465,73 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const readCodexProjectRoots = Effect.fn("AgentSessionScanner.readCodexProjectRoots")(function* (
-    homePath: string,
-  ) {
-    const rootsByThread = new Map<string, Array<string>>();
+  function readCodexState<T>(homePath: string, read: (database: NodeSqlite.DatabaseSync) => T) {
     const databasePath = path.join(homePath, CODEX_STATE_DATABASE);
-    return yield* Effect.try({
+    return Effect.try({
       try: () => {
         const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
         try {
           database.exec("PRAGMA busy_timeout = 100");
-          const rows = database
-            .prepare(
-              `SELECT threads.id AS id, project_roots.path AS path
-               FROM threads JOIN project_roots ON project_roots.project_id = threads.project_id
-               ORDER BY threads.rowid DESC, project_roots.position LIMIT ?`,
-            )
-            .all(MAX_CODEX_PROJECT_ROOT_ROWS);
-          for (const { id, path: root } of rows) {
-            if (typeof id !== "string" || typeof root !== "string" || root.trim().length === 0) {
-              continue;
-            }
-            const roots = rootsByThread.get(id);
-            if (roots === undefined) rootsByThread.set(id, [root]);
-            else roots.push(root);
-          }
-          return rootsByThread;
+          return read(database);
         } finally {
           database.close();
         }
       },
       catch: (cause) => new CodexStateReadError({ databasePath, cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyMap<string, ReadonlyArray<string>> => new Map()));
-  });
+    });
+  }
+
+  const readCodexProjectRoots = (homePath: string) =>
+    readCodexState(homePath, (database): ReadonlyMap<string, ReadonlyArray<string>> => {
+      const rootsByThread = new Map<string, Array<string>>();
+      const rows = database
+        .prepare(
+          `SELECT threads.id AS id, project_roots.path AS path
+           FROM threads JOIN project_roots ON project_roots.project_id = threads.project_id
+           ORDER BY threads.rowid DESC, project_roots.position LIMIT ?`,
+        )
+        .all(MAX_CODEX_PROJECT_ROOT_ROWS);
+      for (const { id, path: root } of rows) {
+        if (typeof id !== "string" || typeof root !== "string" || root.trim().length === 0) {
+          continue;
+        }
+        const roots = rootsByThread.get(id);
+        if (roots === undefined) rootsByThread.set(id, [root]);
+        else roots.push(root);
+      }
+      return rootsByThread;
+    }).pipe(Effect.orElseSucceed(() => new Map()));
+
+  // A saved Codex project can have no rollout files at all.
+  const readSavedCodexProjects = (homePath: string, providerInstanceId: ProviderInstanceId) =>
+    readCodexState(homePath, (database) => {
+      const rows = database
+        .prepare(
+          `SELECT project_roots.path, projects.name, projects.updated_at_ms
+           FROM projects JOIN project_roots ON project_roots.project_id = projects.id
+           ORDER BY projects.position, projects.id, project_roots.position LIMIT ?`,
+        )
+        .all(MAX_SAVED_CODEX_PROJECT_ROOTS + 1);
+      const projects: Array<RawCandidate> = [];
+      for (const row of rows.slice(0, MAX_SAVED_CODEX_PROJECT_ROOTS)) {
+        if (typeof row.path !== "string" || row.path.trim().length === 0) continue;
+        const title = typeof row.name === "string" ? row.name.trim() : "";
+        projects.push({
+          cwd: row.path,
+          ...(title.length > 0 ? { title } : {}),
+          source: "codex",
+          providerInstanceId,
+          homePath,
+          lastActiveAtMs:
+            typeof row.updated_at_ms === "number" && Number.isFinite(row.updated_at_ms)
+              ? row.updated_at_ms
+              : null,
+          threadCount: 0,
+          transcripts: [],
+        });
+      }
+      return { projects, truncated: rows.length > MAX_SAVED_CODEX_PROJECT_ROOTS };
+    }).pipe(Effect.orElseSucceed(() => ({ projects: [], truncated: false })));
 
   // Only chats left in an excluded folder, such as Codex's scratch folder, take their project's root.
   const projectCwd = (cwd: string, projectRoots: ReadonlyArray<string> | undefined) =>
@@ -1799,6 +1835,11 @@ export const make = Effect.gen(function* () {
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
         homes.push({ homePath, providerInstanceId: instanceId });
+        if (source === "codex") {
+          const saved = yield* readSavedCodexProjects(homePath, instanceId);
+          raw.push(...saved.projects);
+          truncated ||= saved.truncated;
+        }
       }
 
       const transcriptCandidates: Array<TranscriptCandidate> = [];
@@ -1884,6 +1925,7 @@ export const make = Effect.gen(function* () {
       string,
       {
         path: string;
+        title: string | undefined;
         sources: Array<AgentSessionSource>;
         threadCount: number;
         lastActiveAtMs: number | null;
@@ -1907,6 +1949,7 @@ export const make = Effect.gen(function* () {
       if (!existing) {
         merged.set(project.key, {
           path: project.path,
+          title: candidate.title,
           sources: [candidate.source],
           threadCount: candidate.threadCount,
           lastActiveAtMs: candidate.lastActiveAtMs,
@@ -1917,6 +1960,7 @@ export const make = Effect.gen(function* () {
       if (!existing.sources.includes(candidate.source)) {
         existing.sources.push(candidate.source);
       }
+      existing.title ??= candidate.title;
       existing.threadCount += candidate.threadCount;
       existing.lastActiveAtMs =
         existing.lastActiveAtMs === null || candidate.lastActiveAtMs === null
@@ -1947,7 +1991,7 @@ export const make = Effect.gen(function* () {
       const candidatePath = importedProject?.workspaceRoot ?? entry.path;
       candidates.push({
         path: candidatePath,
-        title: path.basename(candidatePath) || candidatePath,
+        title: entry.title ?? (path.basename(candidatePath) || candidatePath),
         ...(importedProject === undefined ? {} : { projectId: importedProject.id }),
         sources: entry.sources,
         threadCount: entry.threadCount,
