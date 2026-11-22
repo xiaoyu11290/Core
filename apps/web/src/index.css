@@ -175,7 +175,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @theme inline {
-
   /* Two steps below Tailwind's text-xs (12px) for dense UI: metadata rows,
      badges, counters, keyboard hints and diagnostics tables. 2xs is 11px,
      3xs is 10px. Provider icon overlays use 4xs (8px) and 5xs (7px) to fit
@@ -2651,15 +2650,98 @@ code {
   outline: none;
 }
 
-/* The input retains native keyboard and pointer behavior above the visual track. */
-/* The native range owns pointer capture, keyboard steps and assistive values. */
-.core-effort-control { padding: .65rem .6rem .5rem; }
-.core-effort-track { position: relative; height: 1.5rem; margin: .65rem 0 .15rem; }
-.core-effort-rail { position: absolute; inset: 0; overflow: hidden; border-radius: 1rem; background: var(--muted); }
-.core-effort-fill { height: 100%; width: calc(.7rem + (100% - 1.4rem) * var(--effort-position)); border-radius: inherit; background: linear-gradient(100deg,#2454d9,#7463ef 66%,#aa75fa); }
-.core-effort-track input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 1rem; outline: none; appearance: none; background: transparent; cursor: pointer; }
-.core-effort-track input::-webkit-slider-thumb { appearance: none; width: 1.45rem; height: 1.45rem; border-radius: 50%; background: white; border: 1px solid #0002; box-shadow: 0 1px 3px #0003; }
-.core-effort-track input::-moz-range-thumb { width: 1.35rem; height: 1.35rem; border-radius: 50%; background: white; border: 1px solid #0002; }
-.core-effort-track input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.core-effort-track input:disabled { cursor: default; }
-@media (forced-colors: active) { .core-effort-rail { visibility: hidden; } .core-effort-track input { appearance: auto; } }
+/* The native range snaps to the same datalist options that draw the dots. */
+.core-effort-control {
+  padding: 0.65rem 0.6rem 0.5rem;
+}
+.core-effort-track {
+  --effort-thumb-size: 1.45rem;
+  position: relative;
+  height: 1.5rem;
+  margin: 0.65rem 0 0.15rem;
+}
+.core-effort-rail {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: var(--muted);
+}
+.core-effort-fill {
+  height: 100%;
+  width: calc(
+    var(--effort-thumb-size) / 2 + (100% - var(--effort-thumb-size)) * var(--effort-position)
+  );
+  border-radius: inherit;
+  background: linear-gradient(100deg, #2454d9, #7463ef 66%, #aa75fa);
+}
+.core-effort-stops {
+  --effort-dot-size: 0.25rem;
+  position: absolute;
+  inset: 0 calc((var(--effort-thumb-size) - var(--effort-dot-size)) / 2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.core-effort-stops option {
+  flex: none;
+  width: var(--effort-dot-size);
+  height: var(--effort-dot-size);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+  font-size: 0;
+}
+.core-effort-stops option[data-filled] {
+  background: rgb(255 255 255 / 72%);
+}
+.core-effort-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 1rem;
+  outline: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.core-effort-track input::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: 50%;
+  background: white;
+  border: 1px solid #0002;
+  box-shadow: 0 1px 3px #0003;
+}
+.core-effort-track input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: 50%;
+  background: white;
+  border: 1px solid #0002;
+}
+.core-effort-track input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.core-effort-track input:disabled {
+  cursor: default;
+}
+@media (forced-colors: active) {
+  .core-effort-rail {
+    visibility: hidden;
+  }
+  .core-effort-track input {
+    appearance: auto;
+  }
+}
