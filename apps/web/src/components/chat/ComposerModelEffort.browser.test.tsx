@@ -6,11 +6,16 @@ import {
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
 
 import { render } from "../../../test/render";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  describeComposerEffort,
+  QuickComposerEffort,
+} from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -125,6 +130,65 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
     .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
     .toBeInTheDocument();
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+});
+
+it("follows the pointer between marked effort levels, catches nearby and saves once on release", async () => {
+  const save = vi.fn<(options: ReadonlyArray<ProviderOptionSelection> | undefined) => void>();
+  await using screen = await render(
+    <QuickComposerEffort traits={traitsInput([], save)} suffix="Medium" disabled={false} />,
+    { router: false },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Reasoning effort" }));
+  const slider = page.getByRole("slider", { name: "Thinking" });
+  await userEvent.hover(slider);
+  const input = slider.element() as HTMLInputElement;
+  const fill = input.parentElement!.querySelector(".core-effort-fill")!;
+  const marks = Array.from(input.list?.options ?? []);
+  expect(marks.map((mark) => mark.value)).toEqual(["0", "1", "2"]);
+  const bounds = input.getBoundingClientRect();
+  const frame = window.frameElement?.getBoundingClientRect();
+  const pointer = (type: "mousePressed" | "mouseMoved" | "mouseReleased", fraction: number) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: (frame?.left ?? 0) + bounds.left + bounds.width * fraction,
+      y: (frame?.top ?? 0) + bounds.top + bounds.height / 2,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+
+  await pointer("mousePressed", 0.5);
+  try {
+    for (const [index, mark] of marks.entries()) {
+      const dot = mark.getBoundingClientRect();
+      expect(dot.width).toBeGreaterThan(0);
+      const center = dot.left + dot.width / 2;
+      const inward = index === marks.length - 1 ? -1 : 1;
+      await pointer("mouseMoved", (center - bounds.left + 2 * inward) / bounds.width);
+      expect(input.valueAsNumber).toBe(index);
+      expect(Math.abs(fill.getBoundingClientRect().right - center)).toBeLessThan(1);
+      const outside = center + 8 * inward;
+      await pointer("mouseMoved", (outside - bounds.left) / bounds.width);
+      expect(Math.abs(fill.getBoundingClientRect().right - outside)).toBeLessThan(1);
+    }
+    for (const [fraction, level] of [
+      [0.59, "Medium"],
+      [0.84, "High"],
+      [0.18, "Low"],
+      [0.86, "High"],
+    ] as const) {
+      await pointer("mouseMoved", fraction);
+      const cursorX = bounds.left + bounds.width * fraction;
+      expect(input.valueAsNumber).not.toBe(Math.round(input.valueAsNumber));
+      expect(Math.abs(fill.getBoundingClientRect().right - cursorX)).toBeLessThan(2);
+      await expect.element(slider).toHaveAttribute("aria-valuetext", level);
+    }
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    await pointer("mouseReleased", 0.86);
+  }
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0]![0]).toContainEqual({ id: "thought_level", value: "high" });
 });
 
 function SpeedPicker({ ultrafast }: { ultrafast: boolean }) {
