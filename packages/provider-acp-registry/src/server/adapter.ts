@@ -35,6 +35,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -70,6 +71,9 @@ export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_R
 
 const DEFAULT_ACP_REGISTRY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({});
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const decodeWorkBuddyAuthenticationError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ code: Schema.Literal(-32000) })),
+);
 
 export interface AcpRegistryAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
@@ -135,6 +139,25 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   });
 }
 
+/** WorkBuddy puts its auth error in the metadata of a successful RPC response. */
+export function workBuddyPromptFailure(result: EffectAcpSchema.PromptResponse) {
+  const error = result._meta?.["codebuddy.ai/errorMessage"];
+  if (
+    result.stopReason !== "refusal" ||
+    typeof error !== "string" ||
+    error.length > 4096 ||
+    Option.isNone(decodeWorkBuddyAuthenticationError(error))
+  ) {
+    return undefined;
+  }
+  return makeProviderFailure({
+    message: "WorkBuddy could not access the desktop sign-in from Core.",
+    code: "workbuddy_auth_required",
+    class: "permission_error",
+    retryable: false,
+  });
+}
+
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
@@ -192,6 +215,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
   const isDevin = registryAgentId === "devin";
+  const isWorkBuddy = AcpRegistrySupport.isWorkBuddyAcpLaunch(
+    options.settings,
+    options.environment,
+  );
   const isOmp =
     options.settings.source === "local" &&
     /^omp(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
@@ -258,6 +285,12 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
     ...(registryAgentId === "glm-acp-agent" ? { reportsPerTurnPromptUsage: true } : {}),
     ...(watchKimiPromptOutcome === undefined ? {} : { watchPromptOutcome: watchKimiPromptOutcome }),
+    ...(isWorkBuddy
+      ? {
+          watchPromptOutcome: () =>
+            Effect.succeed((result) => Effect.succeed(workBuddyPromptFailure(result))),
+        }
+      : {}),
     ...(registryAgentId === "mistral-vibe"
       ? { registerExtensions: registerMistralVibeAcpExtensions }
       : {}),

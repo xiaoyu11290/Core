@@ -1,4 +1,5 @@
 import { harnessIcon, isHarnessConfig, projectModelName } from "./deepSeekHarness";
+import workBuddyIcon from "./assets/workbuddy.svg";
 import { pipe } from "effect/Function";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
@@ -145,10 +146,13 @@ function applyProviderInstanceBranding(
       : null;
   if (config?.source === "local") {
     const nativeHarness = isHarnessConfig(config);
+    const nativeWorkBuddy = explicitInstance.environment?.some(
+      (entry) => entry.name === "CODEBUDDY_HOST" && entry.value === "workbuddy-desktop",
+    );
     return {
       ...entry,
       acpRegistryAgentId: undefined,
-      acpRegistryIconUrl: nativeHarness ? harnessIcon : undefined,
+      acpRegistryIconUrl: nativeHarness ? harnessIcon : nativeWorkBuddy ? workBuddyIcon : undefined,
       ...(nativeHarness && {
         models: entry.models.map((model) => {
           const name = projectModelName(model.slug, model.name);

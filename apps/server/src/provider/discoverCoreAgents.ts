@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
   ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
   type ProviderInstanceConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -13,6 +14,9 @@ import {
   harnessInstanceId,
   harnessModels,
 } from "@t3tools/shared/deepSeekHarness";
+
+const WORKBUDDY_ID = "workbuddy";
+const WORKBUDDY_CLI = "Resources/app.asar.unpacked/cli";
 
 export async function discoverCoreAgents(
   home: string,
@@ -44,7 +48,7 @@ export async function discoverCoreAgents(
     }
     return undefined;
   };
-  const [codex, claude, agy, dsh] = await Promise.all([
+  const [codex, claude, agy, dsh, workBuddyBundles] = await Promise.all([
     firstExecutable(
       search("codex", [
         "Codex.app/Contents/Resources/codex",
@@ -54,6 +58,23 @@ export async function discoverCoreAgents(
     firstExecutable(search("claude", [])),
     firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin", "agy")])),
     firstExecutable(search("dsh", ["DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"])),
+    Promise.all(
+      applications.map(async (root) => {
+        const bundle = NodePath.join(root, "WorkBuddy.app", "Contents");
+        const executable = NodePath.join(bundle, "MacOS", "Electron");
+        const launcher = NodePath.join(bundle, WORKBUDDY_CLI, "bin", "codebuddy");
+        const product = NodePath.join(bundle, WORKBUDDY_CLI, "product.json");
+        if (!(await firstExecutable([executable])) || !(await firstExecutable([launcher]))) {
+          return undefined;
+        }
+        try {
+          await NodeFSP.access(product, NodeFS.constants.R_OK);
+          return { executable, launcher, product };
+        } catch {
+          return undefined;
+        }
+      }),
+    ),
   ]);
   const instances: Record<string, ProviderInstanceConfig> = {};
   for (const [kind, executable] of [
@@ -80,6 +101,44 @@ export async function discoverCoreAgents(
         customModels: harnessModels,
       },
     };
+  const workBuddy = workBuddyBundles.find((bundle) => bundle !== undefined);
+  if (workBuddy) {
+    const configDir = NodePath.join(home, ".workbuddy");
+    instances[WORKBUDDY_ID] = {
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "WorkBuddy",
+      enabled: true,
+      config: {
+        source: "local",
+        commandPath: workBuddy.executable,
+        commandArgs: [
+          workBuddy.launcher,
+          "--serve",
+          "--acp",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "0",
+          "--auth",
+          "password",
+        ],
+      },
+      environment: Object.entries({
+        ELECTRON_RUN_AS_NODE: "1",
+        CODEBUDDY_FORCE_LITE_WB_BUNDLE: "1",
+        CODEBUDDY_HOST: "workbuddy-desktop",
+        CODEBUDDY_CONFIG_DIR: configDir,
+        WORKBUDDY_CONFIG_DIR: configDir,
+        ACC_PRODUCT_CONFIG_PATH: workBuddy.product,
+        CODEBUDDY_DISABLE_CRON: "1",
+        DISABLE_AUTOUPDATER: "1",
+      }).map(([name, value]) => ({
+        name: ProviderInstanceEnvironmentVariableName.make(name),
+        value,
+        sensitive: false,
+      })),
+    };
+  }
   return instances;
 }
 
@@ -94,11 +153,17 @@ export function addNewlyDiscoveredAgents(
   const instances = { ...settings.providerInstances };
   for (const [id, instance] of additions) {
     seen.add(id);
-    const alreadyConfigured = Object.values(instances).some(
-      (existing) =>
-        existing.driver === instance.driver &&
-        (id !== harnessInstanceId || isHarnessConfig(existing.config)),
-    );
+    const alreadyConfigured = Object.values(instances).some((existing) => {
+      if (existing.driver !== instance.driver) return false;
+      if (id === harnessInstanceId) return isHarnessConfig(existing.config);
+      if (id === WORKBUDDY_ID)
+        return (
+          existing.environment?.some(
+            (entry) => entry.name === "CODEBUDDY_HOST" && entry.value === "workbuddy-desktop",
+          ) ?? false
+        );
+      return true;
+    });
     if (!Object.hasOwn(instances, id) && !alreadyConfigured)
       Object.assign(instances, { [id]: instance });
   }

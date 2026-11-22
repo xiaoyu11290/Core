@@ -12,11 +12,11 @@ import { useI18n } from "../../i18n/WebI18nContext";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
 
-function ProviderCustomColorPanel(props: {
+export function CustomAccentColorPanel(props: {
   readonly value: string;
-  readonly onPreview: (value: string) => void;
+  readonly onPreview?: (value: string) => void;
   readonly onCommit: (value: string) => void;
-  readonly showAddButton: boolean;
+  readonly showAddButton?: boolean;
 }) {
   const { t, locale } = useI18n();
   const { onCommit, onPreview } = props;
@@ -48,7 +48,7 @@ function ProviderCustomColorPanel(props: {
       return;
     }
     drag.current = color;
-    onPreview(color);
+    onPreview?.(color);
   };
   const endDrag = () => {
     const color = drag.current;
@@ -147,7 +147,7 @@ function ProviderCustomColorPicker(props: {
         }
       />
       <PopoverPopup side="bottom" align="start" sideOffset={6} padding="none">
-        <ProviderCustomColorPanel
+        <CustomAccentColorPanel
           value={normalized ?? FALLBACK_ACCENT_COLOR}
           onPreview={props.onPreview}
           onCommit={props.onCommit}

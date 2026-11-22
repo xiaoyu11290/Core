@@ -175,6 +175,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @theme inline {
+  --leading-chat-reply: 1.75;
+
   /* Two steps below Tailwind's text-xs (12px) for dense UI: metadata rows,
      badges, counters, keyboard hints and diagnostics tables. 2xs is 11px,
      3xs is 10px. Provider icon overlays use 4xs (8px) and 5xs (7px) to fit
@@ -1139,9 +1141,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --placeholder: var(--muted-foreground);
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
-  /* One step past the accent, so a user turn stands off the near-white canvas. */
-  --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
-  --message-foreground: var(--foreground);
+  --message-surface: light-dark(#daf0e2, #183126);
+  --message-foreground: light-dark(#193923, #dbf2e3);
+  --chat-link-foreground: light-dark(#367d42, #83d593);
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
   --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
@@ -1210,8 +1212,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --muted-foreground: var(--color-neutral-400);
     --accent: --alpha(var(--color-white) / 4%);
     --accent-foreground: var(--color-neutral-100);
-    /* A user turn sits above the composer tone, level with the selected sidebar row. */
-    --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
     --tool-error-icon: #fca5a5;
@@ -1361,8 +1361,8 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --icon-muted: var(--app-theme-icon-muted);
   --accent: var(--app-theme-accent-surface);
   --accent-foreground: var(--app-theme-accent-surface-foreground);
-  --message-surface: var(--app-theme-message-surface);
-  --message-foreground: var(--app-theme-message-foreground);
+  --message-surface: var(--chat-accent-surface, var(--app-theme-message-surface));
+  --message-foreground: var(--chat-accent-ink, var(--app-theme-message-foreground));
   --message-action: var(--app-theme-message-action);
   --message-action-foreground: var(--app-theme-message-action-foreground);
   --message-action-hover: var(--app-theme-message-action-hover);
@@ -2044,6 +2044,23 @@ code {
   display: inline-block;
 }
 
+:root[data-custom-chat-accent] {
+  --chat-accent-surface: light-dark(
+    oklch(from var(--custom-chat-accent) 0.94 min(c, 0.035) h),
+    oklch(from var(--custom-chat-accent) 0.29 min(c, 0.048) h)
+  );
+  --chat-accent-ink: light-dark(
+    oklch(from var(--custom-chat-accent) 0.3 min(c, 0.055) h),
+    oklch(from var(--custom-chat-accent) 0.94 min(c, 0.055) h)
+  );
+  --message-surface: var(--chat-accent-surface);
+  --message-foreground: var(--chat-accent-ink);
+  --chat-link-foreground: light-dark(
+    oklch(from var(--custom-chat-accent) 0.51 min(c, 0.16) h),
+    oklch(from var(--custom-chat-accent) 0.81 min(c, 0.16) h)
+  );
+}
+
 .chat-markdown a {
   text-decoration: none;
 }
@@ -2051,6 +2068,7 @@ code {
 /* Triple-click selection stops at block-level boxes, flex items included, so file chips in
    prose stay inline-level down to the icon and label. */
 .chat-markdown-file-link {
+  --context-chip-accent: var(--chat-link-foreground);
   display: inline-block;
   overflow-x: clip;
   text-overflow: ellipsis;
@@ -2069,7 +2087,7 @@ code {
 
 /* File links and context chips own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
-  color: var(--info-foreground);
+  color: var(--chat-link-foreground);
 }
 
 .chat-markdown

@@ -90,6 +90,15 @@ function startClientAppearance(): void {
     if (previous?.chatWidth !== settings.chatWidth) {
       root.dataset.chatWidth = settings.chatWidth;
     }
+    if (previous?.chatAccentColor !== settings.chatAccentColor) {
+      if (settings.chatAccentColor) {
+        root.style.setProperty("--custom-chat-accent", settings.chatAccentColor);
+        root.dataset.customChatAccent = "";
+      } else {
+        root.style.removeProperty("--custom-chat-accent");
+        delete root.dataset.customChatAccent;
+      }
+    }
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }

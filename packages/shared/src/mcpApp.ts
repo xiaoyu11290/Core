@@ -133,11 +133,13 @@ export function mcpAppReferencesEqual(left: McpAppReference, right: McpAppRefere
   );
 }
 
-/** Reads a tool's `_meta.ui.resourceUri`, or the deprecated flat `ui/resourceUri`. */
+/** Reads the standard resource URI and its older MCP Apps and ChatGPT aliases. */
 export function mcpAppToolResourceUri(meta: unknown): string | undefined {
   if (!Predicate.isObject(meta)) return undefined;
   const uri =
-    (Predicate.isObject(meta.ui) ? meta.ui.resourceUri : undefined) ?? meta["ui/resourceUri"];
+    (Predicate.isObject(meta.ui) ? meta.ui.resourceUri : undefined) ??
+    meta["ui/resourceUri"] ??
+    meta["openai/outputTemplate"];
   return typeof uri === "string" &&
     uri.length <= MAX_RESOURCE_URI_LENGTH &&
     uri.startsWith(MCP_APP_RESOURCE_SCHEME)

@@ -92,6 +92,7 @@ export interface AcpSpawnInput {
   readonly env?: NodeJS.ProcessEnv;
   readonly extendEnv?: boolean;
   readonly shell?: false;
+  readonly transformStdout?: EffectAcpClient.AcpClientOptions["transformStdout"];
 }
 
 export interface AcpSessionRuntimeOptions {
@@ -1678,9 +1679,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     Effect.forkIn(runtimeScope),
   );
 
+  const transformStdout = options.transformStdout ?? options.spawn.transformStdout;
   const acpContext = yield* Layer.build(
     EffectAcpClient.layerChildProcess(child, {
-      ...(options.transformStdout ? { transformStdout: options.transformStdout } : {}),
+      ...(transformStdout ? { transformStdout } : {}),
       ...(options.transformSessionUpdate
         ? { transformSessionUpdate: options.transformSessionUpdate }
         : {}),

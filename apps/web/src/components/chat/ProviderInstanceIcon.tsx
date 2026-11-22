@@ -1,4 +1,5 @@
 import { harnessIcon } from "../../deepSeekHarness";
+import workBuddyIcon from "../../assets/workbuddy.svg";
 import { type CSSProperties, memo } from "react";
 
 import {
@@ -114,8 +115,14 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
+  const localAgentIcon =
+    isAcpRegistry &&
+    (props.acpRegistryIconUrl === harnessIcon || props.acpRegistryIconUrl === workBuddyIcon)
+      ? props.acpRegistryIconUrl
+      : undefined;
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
   const isCustomEndpoint = props.driverKind === "openaiCompatible";
+  const showBadge = props.showBadge && !localAgentIcon && !isCustomEndpoint;
   const acpRegistryIconUrl = resolveProviderInstanceAcpRegistryIconUrl({
     driverKind: props.driverKind,
     agentId: props.acpRegistryAgentId,
@@ -131,9 +138,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry && props.acpRegistryIconUrl === harnessIcon ? (
+      {localAgentIcon ? (
         <img
-          src={harnessIcon}
+          src={localAgentIcon}
           alt=""
           aria-hidden
           className={cn("size-5 shrink-0", iconClassName)}
@@ -180,7 +187,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           {providerInstanceInitials(props.displayName)}
         </span>
       )}
-      {isCustomEndpoint ? null : props.showBadge ? (
+      {showBadge ? (
         <span
           className={cn(
             "pointer-events-none absolute right-0 bottom-0 z-10 flex h-3.5 min-w-3.5 items-center justify-center rounded-full border px-0.5 text-4xs font-semibold leading-none shadow-sm",

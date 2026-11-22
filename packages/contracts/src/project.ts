@@ -473,6 +473,7 @@ export const ProjectFileOperation = Schema.Literals([
   "read",
   "close",
   "make-directory",
+  "remove-directory",
   "write-file",
 ]);
 export type ProjectFileOperation = typeof ProjectFileOperation.Type;
@@ -524,6 +525,13 @@ export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+
+export const ProjectModifyFolderInput = Schema.Struct({
+  cwd: ProjectWriteFileInput.fields.cwd,
+  relativePath: ProjectWriteFileInput.fields.relativePath,
+  action: Schema.Literals(["create", "remove-empty"]),
+});
+export type ProjectModifyFolderInput = typeof ProjectModifyFolderInput.Type;
 
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,

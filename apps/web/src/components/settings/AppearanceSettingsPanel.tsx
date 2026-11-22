@@ -4,6 +4,7 @@ import { translateWebSource } from "~/i18n/messages";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 import {
+  DEFAULT_CHAT_ACCENT_COLOR,
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
   type EffortDisplay,
@@ -24,6 +25,8 @@ import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -36,6 +39,7 @@ import {
 import { searchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
+import { CustomAccentColorPanel } from "./ProviderAccentColorPicker";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 
@@ -96,6 +100,8 @@ export function AppearanceSettingsPanel() {
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const chatAccentColor = settings.chatAccentColor ?? DEFAULT_CHAT_ACCENT_COLOR;
+  const chatAccentLabel = translateWebSource(locale, "Chat accent color");
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
   const environmentIdentificationOptionList =
@@ -165,6 +171,41 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={translateWebSource(locale, "Interface")}>
+        <SettingsRow
+          {...searchableSetting("chat-accent-color")}
+          description={translateWebSource(
+            locale,
+            "Set the color of your message bubbles, links, and file references.",
+          )}
+          resetAction={
+            settings.chatAccentColor ? (
+              <SettingResetButton
+                label={chatAccentLabel}
+                onClick={() => updateSettings({ chatAccentColor: null })}
+              />
+            ) : null
+          }
+          control={
+            <Popover>
+              <PopoverTrigger
+                render={<Button variant="outline" size="compact" aria-label={chatAccentLabel} />}
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-4 rounded-full border border-border"
+                  style={{ backgroundColor: chatAccentColor }}
+                />
+                <span className="font-mono">{chatAccentColor}</span>
+              </PopoverTrigger>
+              <PopoverPopup align="end" padding="none">
+                <CustomAccentColorPanel
+                  value={chatAccentColor}
+                  onCommit={(value) => updateSettings({ chatAccentColor: value.toLowerCase() })}
+                />
+              </PopoverPopup>
+            </Popover>
+          }
+        />
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={translateWebSource(
@@ -342,10 +383,10 @@ export function AppearanceSettingsPanel() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="label">
-                    {translateWebSource(locale, "Word (default)")}
+                  <SelectItem value="bars">
+                    {translateWebSource(locale, "Bars (default)")}
                   </SelectItem>
-                  <SelectItem value="bars">{translateWebSource(locale, "Bars")}</SelectItem>
+                  <SelectItem value="label">{translateWebSource(locale, "Word")}</SelectItem>
                 </SelectPopup>
               </Select>
             </div>

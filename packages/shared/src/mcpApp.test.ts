@@ -165,9 +165,13 @@ describe("readMcpAppReference", () => {
 });
 
 describe("tool metadata", () => {
-  it("reads the resource URI from either spelling and honors app visibility", () => {
+  it("reads the resource URI from standard and legacy metadata and honors app visibility", () => {
     const uri = "ui://weather/card.html";
     expect(mcpAppToolResourceUri({ ui: { resourceUri: uri } })).toBe(uri);
+    expect(mcpAppToolResourceUri({ "openai/outputTemplate": uri })).toBe(uri);
+    expect(
+      mcpAppToolResourceUri({ ui: { resourceUri: uri }, "openai/outputTemplate": "ui://other" }),
+    ).toBe(uri);
     expect(
       mcpAppToolResourceUri({ ui: { visibility: ["model", "app"] }, "ui/resourceUri": uri }),
     ).toBe(uri);

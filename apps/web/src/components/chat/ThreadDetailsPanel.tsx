@@ -1,8 +1,10 @@
 import { ProjectChildrenPanel } from "../sidebar/ProjectCoordinator";
 import { Link } from "@tanstack/react-router";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { useEnvironmentScope } from "../../state/session";
 import { useI18n } from "~/i18n/WebI18nContext";
+import { translateWebSource } from "~/i18n/messages";
+import { useRightPanelStore } from "../../rightPanelStore";
 import type {
   EditorId,
   EnvironmentId,
@@ -99,7 +101,7 @@ interface ThreadDetailsPanelProps extends Pick<
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const { t: controlsT } = useI18n();
+  const { t: controlsT, locale } = useI18n();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const fileScripts = useT3ProjectFileScripts(
@@ -112,6 +114,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
   const canReadProject = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
+  const canReadFiles = useEnvironmentScope(props.environmentId, AuthFilesystemReadScope);
   const showDeliverables =
     canReadProject &&
     project &&
@@ -284,6 +287,22 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </ThreadDetailsSection>
               ) : null}
 
+              {project && props.isServerThread && canReadFiles && (
+                <ThreadDetailsSection
+                  headingId="thread-details-project-folders"
+                  title="Project folders"
+                  showHeading={false}
+                >
+                  <ThreadDetailsControl
+                    onClick={() => useRightPanelStore.getState().open(activeThreadRef, "files")}
+                  >
+                    <FolderOpenIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                    <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                      {translateWebSource(locale, "Project folders")}
+                    </span>
+                  </ThreadDetailsControl>
+                </ThreadDetailsSection>
+              )}
               {showDeliverables && (
                 <ThreadDetailsSection
                   headingId="thread-details-deliverables-heading"

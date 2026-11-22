@@ -67,6 +67,7 @@ const makeHarness = (
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
+  workBuddy = false,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -87,7 +88,11 @@ const makeHarness = (
       instanceId: providerInstanceId,
       settings,
       cwd: "/workspace",
-      environment: { PATH: "/tools", OVERRIDE: "base" },
+      environment: {
+        PATH: "/tools",
+        OVERRIDE: "base",
+        ...(workBuddy ? { CODEBUDDY_HOST: "workbuddy-desktop" } : {}),
+      },
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
@@ -108,11 +113,19 @@ const makeHarness = (
           let elicitation:
             | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleElicitation"]>[0]
             | undefined;
+          let notifyAuthUrl: Effect.Effect<void, import("effect-acp/errors").AcpError> | undefined;
           return {
             initialize: () => Effect.succeed(initialized),
             handleElicitation: (handler) =>
               Effect.sync(() => {
                 elicitation = handler;
+              }),
+            handleExtNotification: (name, schema, handler) =>
+              Effect.sync(() => {
+                assert.equal(name, "_codebuddy.ai/authUrl");
+                notifyAuthUrl = Schema.decodeUnknownOption(schema)({
+                  authUrl: "https://www.codebuddy.cn/login",
+                }).pipe(Option.match({ onSome: handler, onNone: () => Effect.void }));
               }),
             authenticate: (methodId) =>
               Effect.gen(function* () {
@@ -120,6 +133,7 @@ const makeHarness = (
                 if (authenticateError !== undefined) {
                   return yield* authenticateError;
                 }
+                if (notifyAuthUrl) return yield* notifyAuthUrl;
                 if (elicitation)
                   yield* elicitation(
                     {
@@ -241,6 +255,30 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
       owner: "provider",
       key: "acp:local:test-agent",
     });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("shows the WorkBuddy browser URL when the agent sends its ACP login notification", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({
+        source: "local",
+        commandPath: "/Applications/WorkBuddy.app/Contents/MacOS/Electron",
+        commandArgs: [
+          "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+        ],
+      }),
+      instanceId,
+      undefined,
+      true,
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const waiting = yield* h.phase("waiting");
+    assert.equal(waiting.authorizationUrl, "https://www.codebuddy.cn/login");
+    yield* Deferred.succeed(h.verify, undefined);
+    yield* h.phase("succeeded");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

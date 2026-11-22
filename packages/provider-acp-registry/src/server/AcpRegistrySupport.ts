@@ -463,6 +463,19 @@ export function resolveAcpRegistryDistribution(input: {
   return undefined;
 }
 
+export function isWorkBuddyAcpLaunch(
+  settings: AcpRegistrySettings,
+  environment: NodeJS.ProcessEnv,
+): boolean {
+  return (
+    settings.source === "local" &&
+    environment.CODEBUDDY_HOST === "workbuddy-desktop" &&
+    settings.commandArgs[0]?.endsWith(
+      "/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+    ) === true
+  );
+}
+
 export interface ResolvedAcpRegistryAgent {
   readonly agent?: AcpRegistryAgent;
   readonly distribution: AcpRegistryDistributionKind | "local";
@@ -1870,9 +1883,31 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         yield* validateLocalExecutable(command);
+        const workBuddy = isWorkBuddyAcpLaunch(settings, env);
         return {
           distribution: "local",
-          spawn: { command, args: settings.commandArgs, cwd, env, shell: false },
+          spawn: {
+            command,
+            args: settings.commandArgs,
+            cwd,
+            env,
+            shell: false,
+            // The bundled gateway prints a startup banner on stdout before it begins ACP.
+            ...(workBuddy
+              ? {
+                  transformStdout: (stdout) =>
+                    stdout.pipe(
+                      Stream.decodeText(),
+                      Stream.splitLines,
+                      Stream.dropWhile(
+                        (line) => !/^\s*(?:\{|\[).*"jsonrpc"\s*:\s*"2\.0"/.test(line),
+                      ),
+                      Stream.map((line) => `${line}\n`),
+                      Stream.encodeText,
+                    ),
+                }
+              : {}),
+          },
         } satisfies ResolvedAcpRegistryAgent;
       }
       const agentId = settings.agentId.trim();

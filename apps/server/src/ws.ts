@@ -3011,6 +3011,22 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectsModifyFolder]: (input) =>
+          workspaceFileSystem.modifyFolder(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectWriteFileError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                  ...(cause._tag === "WorkspaceFileSystemOperationError" &&
+                  (cause.cause as NodeJS.ErrnoException).code === "ENOTEMPTY"
+                    ? { message: "This folder is not empty." }
+                    : {}),
+                  ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
+          ),
         [WS_METHODS.projectsMutate]: (mutation) =>
           startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(

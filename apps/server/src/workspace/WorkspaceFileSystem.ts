@@ -6,6 +6,7 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  ProjectModifyFolderInput,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -52,6 +53,7 @@ export class WorkspaceFileSystemOperationError extends Schema.TaggedError<Worksp
       "read",
       "close",
       "make-directory",
+      "remove-directory",
       "write-file",
     ]),
     cause: Schema.Defect(),
@@ -126,6 +128,14 @@ export class WorkspaceFileSystem extends Context.Service<
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
+    ) => Effect.Effect<
+      ProjectWriteFileResult,
+      | WorkspaceFileSystemError
+      | WorkspacePaths.WorkspacePathOutsideRootError
+      | KnownWorkspaces.UnknownWorkspaceError
+    >;
+    readonly modifyFolder: (
+      input: ProjectModifyFolderInput,
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
@@ -494,7 +504,7 @@ export const make = Effect.gen(function* () {
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
-    input: ProjectWriteFileInput,
+    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
   ) {
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
@@ -571,7 +581,12 @@ export const make = Effect.gen(function* () {
         resolvedPath: realTargetPath,
       });
     }
-    return { relativePath: target.relativePath, realTargetPath };
+    return {
+      relativePath: target.relativePath,
+      realTargetPath,
+      namedTargetPath,
+      realWorkspaceRoot,
+    };
   });
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
@@ -632,7 +647,42 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  const modifyFolder: WorkspaceFileSystem["Service"]["modifyFolder"] = Effect.fn(
+    "WorkspaceFileSystem.modifyFolder",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const target = yield* resolveWriteTarget(input);
+    if (
+      target.realTargetPath === target.realWorkspaceRoot ||
+      target.realTargetPath !== target.namedTargetPath ||
+      (yield* isServerInternalPath(target.realTargetPath))
+    ) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
+    const operation = input.action === "create" ? "make-directory" : "remove-directory";
+    yield* Effect.tryPromise({
+      try: () =>
+        input.action === "create"
+          ? NodeFSP.mkdir(target.realTargetPath)
+          : NodeFSP.rmdir(target.realTargetPath),
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: target.realTargetPath,
+          operationPath: target.realTargetPath,
+          operation,
+          cause,
+        }),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: target.relativePath };
+  });
+
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, modifyFolder });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

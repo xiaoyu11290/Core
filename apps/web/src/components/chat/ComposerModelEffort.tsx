@@ -79,8 +79,7 @@ type ColumnControl =
   | { kind: "boolean"; descriptor: BooleanDescriptor };
 
 /**
- * The column lists the model's reasoning levels under the header that names it. Other options,
- * such as an agent's session mode, sit below as one row each.
+ * Reasoning belongs to the composer control. The model picker lists the other provider options.
  */
 function columnControls(
   selects: ReadonlyArray<SelectDescriptor>,
@@ -121,7 +120,7 @@ export function describeComposerEffort(
     modelSelection,
     reportedModelSelection: traits.reportedModelSelection,
   });
-  // The same reasoning control the column lists, wherever the agent put it among its options.
+  // Reasoning can appear anywhere among the provider's options.
   const reasoning =
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
@@ -280,79 +279,36 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   next.scrollIntoView({ block: "nearest" });
 }
 
-function EffortLevels(props: { traits: TraitsSelectionInput; quick?: boolean }) {
+function QuickEffortLevels(props: { traits: TraitsSelectionInput }) {
   const { locale: incrementalLocale } = useI18n();
   const traits = useTraitsSelection(props.traits);
-  const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  const { effort } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  if (!effort) return <NoEffortRow />;
+  const descriptor = effort.descriptor;
   if (traits.modelIsUnavailable) {
+    const value = traits.currentLabel(descriptor);
     return (
-      <>
-        {traits.descriptors.map((descriptor) => {
-          const value = traits.currentLabel(descriptor);
-          return value ? (
-            <div key={descriptor.id}>
-              <div className={COLUMN_LABEL}>
-                {translateWebSource(incrementalLocale, descriptor.label)}
-              </div>
-              <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
-                {translateWebSource(incrementalLocale, value)}
-              </div>
-            </div>
-          ) : null;
-        })}
-      </>
+      <div className="p-2 text-sm text-muted-foreground">
+        {translateWebSource(incrementalLocale, value ?? descriptor.label)}
+      </div>
     );
   }
-  if (!effort && others.length === 0) return <NoEffortRow />;
-  // Ultrathink in the prompt locks the levels; the first option then holds the tab stop.
+  const model = props.traits.models.find((model) => model.slug === props.traits.model);
   const locked =
-    effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+    descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
   return (
-    <>
-      {effort ? (
-        <EffortRows
-          key={JSON.stringify([props.traits.instanceId, props.traits.model, effort.descriptor.id])}
-          control={effort}
-          traits={traits}
-          locked={locked}
-          speed={<SpeedControl traits={props.traits} />}
-          modelLabel={
-            props.traits.models.find((m) => m.slug === props.traits.model)?.name ??
-            props.traits.model
-          }
-          modelDefault={
-            props.traits.models
-              .find((model) => model.slug === props.traits.model)
-              ?.capabilities?.optionDescriptors?.find(
-                (option) => option.id === effort.descriptor.id,
-              )?.currentValue
-          }
-        />
-      ) : null}
-      {!props.quick && others.length > 0 ? (
-        <div
-          className={cn("flex flex-col gap-0.5", effort && "mt-1 border-t border-border/70 pt-1")}
-        >
-          {others.map((control, index) =>
-            control.kind === "boolean" ? (
-              <OptionSwitchRow
-                key={control.descriptor.id}
-                descriptor={control.descriptor}
-                traits={traits}
-                tabStop={index === 0}
-              />
-            ) : (
-              <OptionMenuRow
-                key={control.descriptor.id}
-                descriptor={control.descriptor}
-                traits={traits}
-                tabStop={index === 0}
-              />
-            ),
-          )}
-        </div>
-      ) : null}
-    </>
+    <EffortRows
+      key={JSON.stringify([props.traits.instanceId, props.traits.model, descriptor.id])}
+      control={effort}
+      traits={traits}
+      locked={locked}
+      speed={<SpeedControl traits={props.traits} />}
+      modelLabel={model?.name ?? props.traits.model}
+      modelDefault={
+        model?.capabilities?.optionDescriptors?.find((option) => option.id === descriptor.id)
+          ?.currentValue
+      }
+    />
   );
 }
 
@@ -675,39 +631,62 @@ function NoEffortRow() {
   );
 }
 
-/** The model picker's effort column: the selected model's levels and its other options. */
-export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | null }) {
+export function ComposerModelOptionsColumn(props: { traits: TraitsSelectionInput }) {
   const { locale: incrementalLocale } = useI18n();
   const picker = use(DockedPickerContext);
-  const visibility = props.traits ? getTraitsSectionVisibility(props.traits) : null;
-  const controls =
-    props.traits && visibility
-      ? columnControls(visibility.selectDescriptors, visibility.booleanDescriptors)
-      : null;
+  const traits = useTraitsSelection(props.traits);
+  const { others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  const visibleOptions = traits.modelIsUnavailable
+    ? others.filter(({ descriptor }) => traits.currentLabel(descriptor))
+    : others;
+  if (visibleOptions.length === 0) return null;
   return (
     <>
-      {/* Matches the search row's box, so one rule runs across the top of the popup. */}
       <div className="shrink-0 px-3 pt-2.5">
         <div className="flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm">
           <span className="shrink-0 text-xs font-medium text-muted-foreground">
-            {translateWebSource(
-              incrementalLocale,
-              controls?.effort?.descriptor.label ??
-                (controls?.others.length ? "Options" : "Effort"),
-            )}
+            {translateWebSource(incrementalLocale, "Options")}
           </span>
           <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
             {picker.modelLabel}
           </span>
         </div>
       </div>
-      {/* pt-2.5 puts the first level on the same line as the first model. */}
       <div
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-2.5 pb-1.5"
         // Capture, so Up and Down on an option row move rows instead of opening its menu.
         onKeyDownCapture={moveBetweenRows}
       >
-        {props.traits ? <EffortLevels traits={props.traits} /> : <NoEffortRow />}
+        {visibleOptions.map((control, index) => {
+          const { descriptor } = control;
+          if (traits.modelIsUnavailable) {
+            return (
+              <div key={descriptor.id}>
+                <div className={COLUMN_LABEL}>
+                  {translateWebSource(incrementalLocale, descriptor.label)}
+                </div>
+                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
+                  {translateWebSource(incrementalLocale, traits.currentLabel(descriptor) ?? "")}
+                </div>
+              </div>
+            );
+          }
+          return control.kind === "boolean" ? (
+            <OptionSwitchRow
+              key={descriptor.id}
+              descriptor={control.descriptor}
+              traits={traits}
+              tabStop={index === 0}
+            />
+          ) : (
+            <OptionMenuRow
+              key={descriptor.id}
+              descriptor={control.descriptor}
+              traits={traits}
+              tabStop={index === 0}
+            />
+          );
+        })}
       </div>
     </>
   );
@@ -815,6 +794,7 @@ export function QuickComposerEffort(props: {
   disabled: boolean;
 }) {
   const { locale } = useI18n();
+  const popupRef = useRef<HTMLDivElement>(null);
   return (
     <Popover>
       <PopoverTrigger
@@ -823,6 +803,7 @@ export function QuickComposerEffort(props: {
             type="button"
             disabled={props.disabled}
             data-core-quick-effort
+            data-composer-shortcut="composer.effort"
             aria-label={translateWebSource(locale, "Reasoning effort")}
             className="inline-flex min-h-7 shrink-0 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
@@ -830,8 +811,23 @@ export function QuickComposerEffort(props: {
       >
         {props.suffix}
       </PopoverTrigger>
-      <PopoverPopup side="top" align="end" padding="none" className="w-64">
-        <EffortLevels traits={props.traits} quick />
+      <PopoverPopup
+        ref={popupRef}
+        side="top"
+        align="end"
+        padding="none"
+        className="w-64"
+        initialFocus={(interaction) => {
+          if (interaction === "touch") return false;
+          return (
+            popupRef.current?.querySelector<HTMLElement>(
+              '[data-effort-level]:is(input, [aria-checked="true"]):not(:disabled)',
+            ) ?? true
+          );
+        }}
+        onKeyDownCapture={moveBetweenRows}
+      >
+        <QuickEffortLevels traits={props.traits} />
       </PopoverPopup>
     </Popover>
   );

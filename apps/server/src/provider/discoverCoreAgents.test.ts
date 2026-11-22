@@ -30,6 +30,34 @@ it("discovers an executable in a user's Applications folder without a shell or T
       commandPath: binary,
       commandArgs: ["--profile", "acp"],
     });
+    const workBuddyBundle = NodePath.join(directory, "WorkBuddy.app", "Contents");
+    const workBuddyCli = NodePath.join(workBuddyBundle, "Resources/app.asar.unpacked/cli");
+    const launcher = NodePath.join(workBuddyCli, "bin/codebuddy");
+    const executable = NodePath.join(workBuddyBundle, "MacOS/Electron");
+    await NodeFSP.mkdir(NodePath.dirname(launcher), { recursive: true });
+    await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
+    await NodeFSP.writeFile(executable, "#!/bin/sh\n", { mode: 0o755 });
+    await NodeFSP.writeFile(launcher, "#!/bin/sh\n", { mode: 0o755 });
+    await NodeFSP.writeFile(NodePath.join(workBuddyCli, "product.json"), "{}");
+    const withWorkBuddy = await discoverCoreAgents(home, "", [directory]);
+    expect(withWorkBuddy.workbuddy?.config).toMatchObject({
+      source: "local",
+      commandPath: executable,
+      commandArgs: [
+        launcher,
+        "--serve",
+        "--acp",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--auth",
+        "password",
+      ],
+    });
+    const both = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, withWorkBuddy);
+    expect(both.providerInstances).toHaveProperty("workbuddy.displayName", "WorkBuddy");
+    expect(both.providerInstances).toHaveProperty(key);
     const registered = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, found);
     const removed = { ...registered, providerInstances: {} };
     expect(addNewlyDiscoveredAgents(removed, found)).toBe(removed);

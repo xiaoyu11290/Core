@@ -49,7 +49,10 @@ export const formatFailureDetail = (detail: string, cause?: unknown): string => 
 type Runtime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
->;
+> &
+  Partial<Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "handleExtNotification">>;
+
+const WorkBuddyAuthUrl = Schema.Struct({ authUrl: Schema.String });
 
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -235,6 +238,28 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const runtime = yield* makeRuntime(resolved.spawn).pipe(
           Effect.provideService(Scope.Scope, runtimeScope),
         );
+        if (
+          runtime.handleExtNotification &&
+          AcpRegistrySupport.isWorkBuddyAcpLaunch(options.settings, options.environment)
+        ) {
+          // The agent waits for the browser callback itself. This notification
+          // carries the URL so the client can show an explicit open button.
+          yield* runtime.handleExtNotification(
+            "_codebuddy.ai/authUrl",
+            WorkBuddyAuthUrl,
+            ({ authUrl }) => {
+              const url = normalizeAcpRegistryWebUrl(authUrl);
+              return url
+                ? context.setInteraction({
+                    type: "browser",
+                    id: "workbuddy-login",
+                    url,
+                    requiresConsent: false,
+                  })
+                : Effect.void;
+            },
+          );
+        }
         yield* runtime.handleElicitation((request) =>
           Effect.gen(function* () {
             if (

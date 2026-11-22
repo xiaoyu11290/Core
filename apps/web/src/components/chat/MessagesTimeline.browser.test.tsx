@@ -218,6 +218,24 @@ function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelinePr
   );
 }
 
+it("separates a progress update and interim reply from the final message", async () => {
+  setup();
+  const entries = (
+    [
+      ["progress", "commentary", "Checking the test reports"],
+      ["partial", "partial_answer", "The signed package passed verification"],
+      ["reply", "final_answer", "The release is ready"],
+    ] as const
+  ).map(([id, phase, text]) => ({
+    ...message(text, { role: "assistant" }, id),
+    projectedItem: v2Item("assistant_message", { id, phase }),
+  }));
+  await using screen = await renderTimeline(entries);
+  await expect.element(screen.getByText("Progress update", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Interim reply", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("The release is ready", { exact: true })).toBeVisible();
+});
+
 async function click(element: HTMLElement) {
   await act(async () => element.click());
 }

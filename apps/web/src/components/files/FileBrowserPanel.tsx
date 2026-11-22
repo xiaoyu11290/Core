@@ -5,16 +5,28 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type EnvironmentId,
+  type ProjectEntry,
+} from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, FolderPlusIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -41,6 +53,9 @@ import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathR
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useProjectPathSearch } from "~/state/queries";
+import { projectEnvironment } from "~/state/projects";
+import { useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { isMacPlatform } from "~/lib/utils";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 
@@ -178,6 +193,21 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
+  const canEditWorkspace = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canEditFolders = canEditWorkspace && !hostFolder;
+  const modifyFolder = useAtomCommand(projectEnvironment.modifyFolder, { reportFailure: false });
+  const [folderAction, setFolderAction] = useState<{
+    kind: "create" | "remove-empty";
+    path: string;
+  } | null>(null);
+  const [folderName, setFolderName] = useState("");
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [savingFolder, setSavingFolder] = useState(false);
+  const showFolderAction = (kind: "create" | "remove-empty", path: string) => {
+    setFolderName("");
+    setFolderError(null);
+    setFolderAction({ kind, path });
+  };
   const {
     entries: directoryEntries,
     load,
@@ -229,12 +259,26 @@ export default function FileBrowserPanel({
         workspaceRoot: cwd,
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+      const canEditDirectory =
+        canEditFolders && entryKindsRef.current.get(relativePath) === "directory";
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
             ...fileMenuItems,
+            ...(canEditDirectory
+              ? [
+                  {
+                    id: "create-folder",
+                    label: translateWebSource(newCopyLocale, "New subfolder"),
+                  },
+                  {
+                    id: "remove-folder",
+                    label: translateWebSource(newCopyLocale, "Delete empty folder"),
+                  },
+                ]
+              : []),
             {
               id: "copy-mention",
               label: translateWebSource(newCopyLocale, "Copy mention"),
@@ -247,6 +291,10 @@ export default function FileBrowserPanel({
           position,
         );
         if (clicked === null) return;
+        if (canEditDirectory && (clicked === "create-folder" || clicked === "remove-folder")) {
+          showFolderAction(clicked === "create-folder" ? "create" : "remove-empty", relativePath);
+          return;
+        }
         // Open-with submenu ids are absent from the top-level item list.
         const isFileMenuAction =
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
@@ -465,6 +513,43 @@ export default function FileBrowserPanel({
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
+  const saveFolder = async () => {
+    if (!folderAction || !canEditFolders || savingFolder) return;
+    const name = folderName.trim();
+    if (
+      folderAction.kind === "create" &&
+      (!name || name === "." || name === ".." || /[/\\]/.test(name))
+    ) {
+      setFolderError(translateWebSource(newCopyLocale, "Enter a single folder name."));
+      return;
+    }
+    const relativePath =
+      folderAction.kind === "create"
+        ? [folderAction.path, name].filter(Boolean).join("/")
+        : folderAction.path;
+    setSavingFolder(true);
+    setFolderError(null);
+    try {
+      const result = await modifyFolder({
+        environmentId,
+        input: { cwd, relativePath, action: folderAction.kind },
+      });
+      if (result._tag === "Success") {
+        setFolderAction(null);
+        handleRefresh();
+      } else if (result._tag === "Failure") {
+        const error = squashAtomCommandFailure(result);
+        setFolderError(
+          translateWebSource(
+            newCopyLocale,
+            error instanceof Error ? error.message : "Could not update the folder.",
+          ),
+        );
+      }
+    } finally {
+      setSavingFolder(false);
+    }
+  };
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
     refresh: () => {
@@ -599,6 +684,74 @@ export default function FileBrowserPanel({
         data-surface-subheader
       >
         <RefreshFilesButton isPending={isPending} onRefresh={handleRefresh} />
+        {canEditFolders && (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={translateWebSource(newCopyLocale, "New folder")}
+            title={translateWebSource(newCopyLocale, "New folder")}
+            onClick={() => showFolderAction("create", "")}
+          >
+            <FolderPlusIcon aria-hidden />
+          </Button>
+        )}
+        <Dialog
+          open={folderAction !== null}
+          onOpenChange={(open) => {
+            if (!open && !savingFolder) setFolderAction(null);
+          }}
+        >
+          <DialogPopup>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveFolder();
+              }}
+            >
+              <DialogTitle>
+                {translateWebSource(
+                  newCopyLocale,
+                  folderAction?.kind === "remove-empty" ? "Delete empty folder" : "New folder",
+                )}
+              </DialogTitle>
+              <DialogDescription>{folderAction?.path || projectName}</DialogDescription>
+              {folderAction?.kind === "create" && (
+                <Input
+                  className="mt-4"
+                  aria-label={translateWebSource(newCopyLocale, "Folder name")}
+                  value={folderName}
+                  onChange={(event) => setFolderName(event.currentTarget.value)}
+                />
+              )}
+              {folderError && (
+                <p role="alert" className="mt-3 text-sm text-destructive">
+                  {folderError}
+                </p>
+              )}
+              <DialogFooter className="mt-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={savingFolder}
+                  onClick={() => setFolderAction(null)}
+                >
+                  {translateWebSource(newCopyLocale, "Cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={savingFolder}
+                  variant={folderAction?.kind === "remove-empty" ? "destructive" : "default"}
+                >
+                  {translateWebSource(
+                    newCopyLocale,
+                    folderAction?.kind === "remove-empty" ? "Delete" : "Create",
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogPopup>
+        </Dialog>
         <FileSearchField
           ref={searchInputRef}
           name="project-files-search"

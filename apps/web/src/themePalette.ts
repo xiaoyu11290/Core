@@ -440,10 +440,9 @@ export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors
   return (standardLightThemeColors ??= decodeThemeColors(T3_CODE_LIGHT_THEME_COLORS));
 }
 
-// index.css paints the light bubble a step darker than the shared palette mobile uses.
 const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
-  light: { messageSurface: "#ebebed" },
-  dark: { canvas: "#000000", messageSurface: "#1e1e1e" },
+  light: { messageSurface: "#daf0e2", messageForeground: "#193923" },
+  dark: { canvas: "#000000", messageSurface: "#183126", messageForeground: "#dbf2e3" },
 };
 
 /** The standard theme as index.css paints it, for solves that measure the page. */

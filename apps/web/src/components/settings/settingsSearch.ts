@@ -372,6 +372,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["red green blue orange additions deletions changes counts palette colorblind"],
   },
   {
+    id: "chat-accent-color",
+    title: "Chat accent color",
+    to: "/settings/appearance",
+    searchTerms: [
+      "accent color green bubble message links files color picker 聊天气泡 链接 文件 配色",
+    ],
+  },
+  {
     id: "chat-width",
     title: "Chat width",
     to: "/settings/appearance",
@@ -934,7 +942,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Welcome page",
     to: "/settings/about",
     primaryEnvironmentOnly: true,
-    searchTerms: ["onboarding setup first run getting started agents model notes 首次配置 模型备注"],
+    searchTerms: [
+      "onboarding setup first run getting started agents model notes 首次配置 模型备注",
+    ],
   },
   {
     id: "privacy-policy",
