@@ -20,8 +20,10 @@ import {
 import {
   type CSSProperties,
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
   use,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -309,6 +311,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput; quick?: boolean }) 
     <>
       {effort ? (
         <EffortRows
+          key={JSON.stringify([props.traits.instanceId, props.traits.model, effort.descriptor.id])}
           control={effort}
           traits={traits}
           locked={locked}
@@ -364,6 +367,8 @@ function EffortRows(props: {
   modelDefault?: string | boolean | undefined;
 }) {
   const { locale: incrementalLocale } = useI18n();
+  const stopsId = useId();
+  const [drag, setDrag] = useState<{ pointerId: number; position: number } | null>(null);
   const { control, traits } = props;
   const { descriptor } = control;
   if (control.kind === "boolean") {
@@ -390,12 +395,18 @@ function EffortRows(props: {
   const choices = selectableProviderOptionChoices(control.descriptor);
   const selectedIndex = choices.findIndex((option) => option.id === value);
   const index = locked ? Math.max(0, choices.length - 1) : Math.max(0, selectedIndex);
-  const current = choices[selectedIndex];
   const defaultChoice =
     choices.find((option) => option.isDefault) ??
     choices.find((option) => option.id === props.modelDefault);
   if (!choices.length) return <NoEffortRow />;
   const disabled = locked || choices.length === 1;
+  const unspecified = !locked && selectedIndex < 0 && choices.length > 1;
+  const minimum = unspecified ? -1 : 0;
+  const preview = disabled ? undefined : drag?.position;
+  const position = preview ?? (unspecified ? -1 : index);
+  const current = choices[preview === undefined ? selectedIndex : Math.round(preview)];
+  const steps = choices.length - 1 - minimum;
+  const fraction = steps > 0 ? (position - minimum) / steps : 1;
   const label = translateWebSource(incrementalLocale, descriptor.label);
   const currentLabel = locked
     ? "Ultrathink"
@@ -403,11 +414,13 @@ function EffortRows(props: {
         incrementalLocale,
         current?.label ?? traits.currentLabel(descriptor) ?? "Default",
       );
-  const unspecified = !locked && selectedIndex < 0 && choices.length > 1;
-  const minimum = unspecified ? -1 : 0;
-  const position = unspecified ? -1 : index;
-  const steps = choices.length - 1 - minimum;
-  const fraction = steps > 0 ? (position - minimum) / steps : 1;
+  const commit = (rawPosition: number) => {
+    const next = choices[Math.round(rawPosition)];
+    if (!disabled && next && next.id !== value) traits.changeSelect(control.descriptor, next.id);
+  };
+  const cancelDrag = (event: PointerEvent<HTMLInputElement>) => {
+    if (drag?.pointerId === event.pointerId) setDrag(null);
+  };
   return (
     <section className="core-effort-control">
       <div className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.75rem] items-start gap-1">
@@ -433,18 +446,48 @@ function EffortRows(props: {
       <div className="core-effort-track" style={{ "--effort-position": fraction } as CSSProperties}>
         <div className="core-effort-rail" aria-hidden>
           <div className="core-effort-fill" />
+          <datalist id={stopsId} className="core-effort-stops">
+            {unspecified && (
+              <option
+                value={-1}
+                label={translateWebSource(incrementalLocale, "Default")}
+                data-filled
+              />
+            )}
+            {choices.map((choice, stop) => (
+              <option
+                key={choice.id}
+                value={stop}
+                label={translateWebSource(incrementalLocale, choice.label)}
+                data-filled={stop <= position || undefined}
+              />
+            ))}
+          </datalist>
         </div>
         <input
           type="range"
+          list={stopsId}
           min={minimum}
           max={Math.max(1, choices.length - 1)}
-          step={1}
+          step={drag ? "any" : 1}
           value={position}
           aria-label={label}
           aria-valuetext={currentLabel}
           disabled={disabled}
           data-effort-level
           data-effort-row
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0 || drag) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setDrag({ pointerId: event.pointerId, position });
+          }}
+          onPointerUp={(event) => {
+            if (drag?.pointerId !== event.pointerId) return;
+            commit(event.currentTarget.valueAsNumber);
+            setDrag(null);
+          }}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={cancelDrag}
           onKeyDown={(event) => {
             if (
               ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)
@@ -452,8 +495,9 @@ function EffortRows(props: {
               event.stopPropagation();
           }}
           onChange={(event) => {
-            const next = choices[event.currentTarget.valueAsNumber];
-            if (next) traits.changeSelect(control.descriptor, next.id);
+            const next = event.currentTarget.valueAsNumber;
+            if (drag) setDrag({ ...drag, position: next });
+            else commit(next);
           }}
         />
       </div>
