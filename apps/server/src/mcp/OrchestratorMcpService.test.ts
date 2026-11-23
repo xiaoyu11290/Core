@@ -4587,7 +4587,7 @@ describe("OrchestratorMcpService thread lookup", () => {
               .sendToThread(scope, { threadId: archived.id, message: "resume", mode })
               .pipe(Effect.flip);
             assert.equal(error.code, "capability_denied");
-            assert.include(error.message, "新建子对话");
+            assert.include(error.message, "接手这项交付");
           }
           assert.equal(yield* Ref.get(sent), 0);
         }).pipe(
@@ -5245,6 +5245,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   task: id,
                   clientRequestId: id,
                   continueDispatch: more,
+                  independentWork: { deliverable: id, reason: "separate_deliverable" },
                 })
                 .pipe(Effect.forkScoped);
             const accept = () =>
@@ -5356,6 +5357,7 @@ describe("OrchestratorMcpService thread stop", () => {
             .delegateTask(scope, {
               ...args,
               task: "Inspect the test index",
+              independentWork: { deliverable: "Test index review", reason: "independent_review" },
               clientRequestId: "core-sibling",
               mode: "async",
             })

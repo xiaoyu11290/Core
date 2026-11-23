@@ -177,6 +177,19 @@ const continueDispatch = Schema.optional(
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   continueDispatch,
+  independentWork: Schema.optional(
+    Schema.Struct({
+      deliverable: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+      reason: Schema.Literals([
+        "separate_deliverable",
+        "independent_review",
+        "different_capability",
+      ]),
+    }).annotate({
+      description:
+        "Core project main with an existing assignment: name the separate output that needs a new owner and why. Revisions to the same output use t3_thread_send.",
+    }),
+  ),
   afterTaskId: Schema.optional(
     NodeId.annotate({
       description:

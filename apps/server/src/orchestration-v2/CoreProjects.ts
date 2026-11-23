@@ -1,4 +1,5 @@
 import { coreReasoningDescriptor, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
+import { newCoreTaskIssue, readCoreTaskRouting } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import {
   CommandId,
@@ -137,6 +138,12 @@ const make = Effect.gen(function* () {
     const outcome = yield* Effect.result(
       Effect.gen(function* () {
         if (!(yield* threads.hasReceipt(id))) {
+          const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
+          const issue = newCoreTaskIssue(context, {
+            independent: cmd.coreRouting?.independent ?? false,
+            ...(cmd.coreRouting ? { revision: cmd.coreRouting.revision } : {}),
+          });
+          if (issue) return yield* err(issue);
           const conf = yield* settings.getSettings;
           const c = conf.projectCoordinators[r.project_id];
           if (!c?.enabled || c.rootThreadId !== r.thread_id)
@@ -272,11 +279,20 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     cmd: Dispatch,
     choices: ReadonlyArray<ModelSelection>,
+    routing?: { readonly independent: boolean },
   ) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const sub = yield* PubSub.subscribe(changes);
         yield* Effect.gen(function* () {
+          if (yield* row(cmd.commandId)) return;
+          const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
+          const independent = routing?.independent ?? false;
+          const issue = newCoreTaskIssue(context, { independent });
+          if (issue) return yield* err(issue);
+          const checkedCommand = context
+            ? { ...cmd, coreRouting: { revision: context.revision, independent } }
+            : cmd;
           const config = yield* settings.getSettings;
           const seconds =
             config.projectCoordinators[projectId]?.confirmationSeconds ??
@@ -286,7 +302,7 @@ const make = Effect.gen(function* () {
           const rows = yield* sql<
             Pick<Row, "id" | "thread_id">
           >`INSERT OR IGNORE INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created,deadline)
-            VALUES(${cmd.commandId},${cmd.parentThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(cmd)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
+            VALUES(${cmd.commandId},${cmd.parentThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(checkedCommand)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
           if (rows[0]) {
             yield* schedule(rows[0], deadline);
             yield* notice(cmd.parentThreadId);
@@ -502,7 +518,23 @@ const make = Effect.gen(function* () {
         source.deletedAt === null,
     };
   });
-  return { open, watch, decide, request, restore, searchMemory, lookupMemory, remember };
+  const taskRouting = (threadId: ThreadId, runId: Dispatch["parentRunId"]) =>
+    readCoreTaskRouting(threadId, runId).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.mapError(errorOf),
+    );
+
+  return {
+    open,
+    watch,
+    decide,
+    request,
+    restore,
+    searchMemory,
+    lookupMemory,
+    remember,
+    taskRouting,
+  };
 });
 export class CoreProjects extends Context.Service<CoreProjects, Effect.Success<typeof make>>()(
   "t3/orchestration-v2/CoreProjects",

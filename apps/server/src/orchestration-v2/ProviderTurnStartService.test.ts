@@ -1297,6 +1297,16 @@ function makeLocalCommandHarness(input: {
           getTurnStartContext,
           getRuntimeRecoveryProjection,
           getRun,
+          getCoreTaskRouting: () =>
+            Effect.succeed(
+              input.projectIndex
+                ? {
+                    revision: MessageId.make("routing-revision"),
+                    steering: false,
+                    owners: [{ threadId: ThreadId.make("existing-worker"), title: "核对人" }],
+                  }
+                : null,
+            ),
           getTurnStartHistory: () =>
             input.sideChat !== undefined
               ? Effect.succeed([])
@@ -2138,6 +2148,7 @@ effectIt.effect(
         expect(prompts[1]).toBe(prompts[0]);
         expect(prompts[2]).not.toContain("核对导入账本");
         expect(prompts[2]).toContain("你是项目负责人");
+        expect(prompts[2]).toContain("核对人 (existing-worker)");
         expect(prompts[2]).toContain("继续梳理进度");
       }).pipe(Effect.provide(harness.layer));
     }),

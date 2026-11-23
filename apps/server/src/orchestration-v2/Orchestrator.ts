@@ -1,3 +1,4 @@
+import { newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -9430,6 +9431,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Parent run ${command.parentRunId} is stopping.`,
         });
+      }
+      if ((yield* ConfirmedProjectDispatch) === command.commandId) {
+        const context = yield* projectionStore
+          .getCoreTaskRouting(command.parentThreadId, command.parentRunId)
+          .pipe(mapDispatchError(command));
+        const issue = newCoreTaskIssue(context, {
+          independent: command.coreRouting?.independent ?? false,
+          ...(command.coreRouting ? { revision: command.coreRouting.revision } : {}),
+        });
+        if (issue) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: issue,
+          });
+        }
       }
       const parentNode = parentProjection.nodes.find(
         (candidate) => candidate.id === command.parentNodeId,

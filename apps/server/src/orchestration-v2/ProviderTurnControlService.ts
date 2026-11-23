@@ -19,6 +19,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -116,12 +118,14 @@ export const layer: Layer.Layer<
   | EventSink.EventSinkV2
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
+  | ServerSettingsService
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const settings = yield* ServerSettingsService;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -445,6 +449,26 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
+          const coordinator =
+            message.createdBy === "user" && message.notification === undefined
+              ? (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null)))
+                  ?.projectCoordinators
+              : undefined;
+          const routingBrief =
+            coordinator &&
+            Object.values(coordinator).some(
+              (project) => project.enabled && project.rootThreadId === input.threadId,
+            )
+              ? coreTaskRoutingBrief(
+                  yield* projections
+                    .getCoreTaskRouting(input.threadId, run.id)
+                    .pipe(Effect.orElseSucceed(() => null)),
+                )
+              : "";
+          const text = projectComposerContextForProvider({
+            text: message.text,
+            records: message.context?.records ?? [],
+          });
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -459,10 +483,7 @@ export const layer: Layer.Layer<
                 ...(loaded.session.value.driver === "codex"
                   ? { pluginMentions: codexPluginInputs(message.text) }
                   : {}),
-                text: projectComposerContextForProvider({
-                  text: message.text,
-                  records: message.context?.records ?? [],
-                }),
+                text: routingBrief ? `${routingBrief}\n\n${text}` : text,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,

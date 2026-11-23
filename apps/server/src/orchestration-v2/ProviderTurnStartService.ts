@@ -1,3 +1,4 @@
+import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import { codexPluginInputs } from "@t3tools/shared/codexPluginMentions";
 import {
@@ -942,6 +943,14 @@ export const layer: Layer.Layer<
                 .map((thread) => thread.id),
             )
           : undefined;
+      const routingBrief =
+        coreProjectMain && showIndex
+          ? coreTaskRoutingBrief(
+              yield* projectionStore
+                .getCoreTaskRouting(projection.thread.id, run.id)
+                .pipe(Effect.orElseSucceed(() => null)),
+            )
+          : "";
       const directoryKey = (nativeId: string | null | undefined) =>
         nativeId
           ? JSON.stringify([
@@ -970,7 +979,7 @@ export const layer: Layer.Layer<
             configuration.success.coreDefaultWorkerPolicy,
             workerBranch,
             showIndex,
-            index?.text,
+            [routingBrief, index?.text].filter(Boolean).join("\n"),
             reusableChildThreads,
           ),
           index,

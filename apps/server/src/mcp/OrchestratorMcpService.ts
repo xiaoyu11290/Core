@@ -1,3 +1,4 @@
+import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import { coreModelGuidance, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
@@ -1462,7 +1463,7 @@ const make = Effect.gen(function* () {
     if (scope.coreProjectMain && target.thread.archivedAt !== null) {
       return yield* failure(
         "capability_denied",
-        "该子对话已归档。后续相关任务请用 delegate_task 新建子对话。",
+        "该子对话已归档。请先查找其他能够接手这项交付的子对话。",
       );
     }
     return { ...caller, target } as const;
@@ -2698,6 +2699,9 @@ const make = Effect.gen(function* () {
         );
         if (!entry || reportRevision(entry) !== input.revision)
           return yield* failure("invalid_request", "成果已更新或不属于本项目。请重新读取该条目。");
+        const latest = latestCoreTaskForOwner(records.subagents, entry.source);
+        if (latest && !projectMemoryEntries(config, [latest]).some((item) => item.id === entry.id))
+          return yield* failure("invalid_request", "该负责人有更新的任务版本。请按最新要求验收。");
         yield* serverSettings
           .updateSettings({
             projectCoordinators: {
@@ -3126,7 +3130,9 @@ const make = Effect.gen(function* () {
           target.modelSelection,
         );
         const taskId = yield* gate.value
-          .request(parent.thread.projectId, dispatch, choices)
+          .request(parent.thread.projectId, dispatch, choices, {
+            independent: input.independentWork !== undefined || input.afterTaskId !== undefined,
+          })
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         // Returning a terminal result as observed here would swallow the wake if the child finished during handoff.
         if (!input.continueDispatch) yield* waitForManagerYield(parent.thread, parentRun.id);
@@ -3818,14 +3824,32 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
+      const ownerRun = parent && ThreadManagementService.latestActiveRun(parent);
+      if (
+        scope.coreProjectMain &&
+        parent &&
+        ownerRun &&
+        !(yield* threadManagement.hasReceipt(commandId))
+      ) {
+        const gate = yield* Effect.serviceOption(CoreProjects);
+        if (Option.isSome(gate)) {
+          const context = yield* gate.value
+            .taskRouting(parent.thread.id, ownerRun.id)
+            .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+          const issue = coreTaskSendIssue(context, input.threadId);
+          if (issue) return yield* failure("invalid_request", issue);
+          if (context?.steering && context.owners.length && input.freshContext)
+            return yield* failure(
+              "invalid_request",
+              "引导续办需要保留负责人已有的上下文。请省略 freshContext。",
+            );
+        }
+      }
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           ...(input.continueDispatch ? { continueDispatch: true } : {}),
@@ -3863,8 +3887,7 @@ const make = Effect.gen(function* () {
         manager &&
         manager.enabled &&
         manager.rootThreadId === parent?.thread.id;
-      const owner = parent && ThreadManagementService.latestActiveRun(parent);
-      if (handingOff && parent && owner) yield* waitForManagerYield(parent.thread, owner.id);
+      if (handingOff && parent && ownerRun) yield* waitForManagerYield(parent.thread, ownerRun.id);
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
