@@ -21,7 +21,11 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
+import {
+  normalizeAcpRegistryAuthMethods,
+  normalizeAcpRegistryWebUrl,
+  readCodeBuddyAccountStatus,
+} from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -50,9 +54,14 @@ type Runtime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
 > &
-  Partial<Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "handleExtNotification">>;
+  Partial<
+    Pick<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      "handleExtNotification" | "requestExtension"
+    >
+  >;
 
-const WorkBuddyAuthUrl = Schema.Struct({ authUrl: Schema.String });
+const CodeBuddyAuthUrl = Schema.Struct({ authUrl: Schema.String });
 
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -73,6 +82,11 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   );
   const agentKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : options.settings.agentId;
+  const isWorkBuddy = AcpRegistrySupport.isWorkBuddyAcpLaunch(
+    options.settings,
+    options.environment,
+  );
+  const isCodeBuddyCli = AcpRegistrySupport.isCodeBuddyCliAcpLaunch(options.settings);
   const failure = (operation: string, code: ProviderAuthMessageCode, cause?: unknown) =>
     new ProviderSetupError({
       instanceId: options.instanceId,
@@ -238,15 +252,12 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const runtime = yield* makeRuntime(resolved.spawn).pipe(
           Effect.provideService(Scope.Scope, runtimeScope),
         );
-        if (
-          runtime.handleExtNotification &&
-          AcpRegistrySupport.isWorkBuddyAcpLaunch(options.settings, options.environment)
-        ) {
+        if (runtime.handleExtNotification && (isWorkBuddy || isCodeBuddyCli)) {
           // The agent waits for the browser callback itself. This notification
           // carries the URL so the client can show an explicit open button.
           yield* runtime.handleExtNotification(
             "_codebuddy.ai/authUrl",
-            WorkBuddyAuthUrl,
+            CodeBuddyAuthUrl,
             ({ authUrl }) => {
               const url = normalizeAcpRegistryWebUrl(authUrl);
               return url
@@ -314,9 +325,25 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // Legacy env_var methods use the secret-backed environment fields in
           // provider settings. Never send their ID to authenticate.
           yield* context.verifying;
-          yield* runtime
+          const verify = runtime
             .start()
             .pipe(Effect.mapError((cause) => failure("verify", "acp.sessionFailed", cause)));
+          yield* isWorkBuddy || isCodeBuddyCli
+            ? verify.pipe(
+                Effect.timeoutOrElse({
+                  duration: "30 seconds",
+                  orElse: () => Effect.fail(failure("verify", "acp.sessionFailed")),
+                }),
+              )
+            : verify;
+          if (isCodeBuddyCli) {
+            const status = runtime.requestExtension
+              ? yield* readCodeBuddyAccountStatus(runtime.requestExtension)
+              : Option.none();
+            if (!Option.contains(status, true)) {
+              return yield* failure("verify", "acp.completeFailed");
+            }
+          }
         }
       }),
     );

@@ -31,6 +31,7 @@ export interface ProjectMetaUpdateCommand {
   readonly projectId: ProjectId;
   readonly title?: string;
   readonly workspaceRoot?: string;
+  readonly additionalFolders?: ReadonlyArray<string>;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null;
   readonly autoPull?: boolean;
@@ -193,6 +194,13 @@ export function planProjectCommand(input: {
         const conflict = requireWorkspaceAvailable(command.workspaceRoot);
         if (conflict !== undefined) return Result.fail(conflict);
       }
+      const workspaceRoot = command.workspaceRoot ?? project.workspaceRoot;
+      const additionalFolders =
+        command.additionalFolders === undefined && command.workspaceRoot === undefined
+          ? undefined
+          : [...new Set(command.additionalFolders ?? project.additionalFolders ?? [])].filter(
+              (folder) => folder !== workspaceRoot,
+            );
       return Result.succeed({
         ...base,
         type: "project.meta-updated",
@@ -200,6 +208,7 @@ export function planProjectCommand(input: {
           projectId: command.projectId,
           ...(command.title === undefined ? {} : { title: command.title }),
           ...(command.workspaceRoot === undefined ? {} : { workspaceRoot: command.workspaceRoot }),
+          ...(additionalFolders === undefined ? {} : { additionalFolders }),
           ...(command.defaultModelSelection === undefined
             ? {}
             : { defaultModelSelection: command.defaultModelSelection }),

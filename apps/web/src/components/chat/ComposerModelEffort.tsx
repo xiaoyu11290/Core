@@ -39,6 +39,7 @@ import {
 } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
@@ -73,6 +74,14 @@ function splitSpeed(
     ),
   };
 }
+
+const ADVANCED_OPTION_DESCRIPTIONS = new Map([
+  ["_t3/session-mode", "Chooses how the provider runs this session."],
+  ["mode", "Chooses how the provider runs this session."],
+  ["sandbox", "Chooses whether tools run locally or in the provider’s isolated environment."],
+  ["multitask", "Lets CodeBuddy handle parallel tasks within this session."],
+  ["auto_approve", "Controls whether the provider requests tool approval."],
+]);
 
 type ColumnControl =
   | { kind: "select"; descriptor: SelectDescriptor }
@@ -114,7 +123,9 @@ export function describeComposerEffort(
       : null;
   const primary = visibility.primarySelectDescriptor;
   const display = buildTraitsTriggerDisplay({
-    descriptors: visibility.descriptors,
+    descriptors: visibility.descriptors.filter(
+      (descriptor) => !ADVANCED_OPTION_DESCRIPTIONS.has(descriptor.id),
+    ),
     primarySelectDescriptorId: primary?.id ?? null,
     ultrathinkPromptControlled: visibility.ultrathinkPromptControlled,
     modelSelection,
@@ -157,10 +168,11 @@ export function describeComposerEffort(
       modelSelection,
       traits.reportedModelSelection,
     );
-  const detail = display.label
-    .split(" · ")
-    .map((label) => translateWebSource(locale, label))
-    .join(" · ");
+  const detail =
+    display.label
+      .split(" · ")
+      .map((label) => translateWebSource(locale, label))
+      .join(" · ") || null;
   if (!word && !glyph && !fast && !display.ultracode && !contextWindow)
     return { suffix: null, detail };
   return {
@@ -478,7 +490,7 @@ function EffortRows(props: {
 const OPTION_ROW = cn(COLUMN_ROW, "h-auto py-1");
 
 /** An option's name over its current value. */
-function OptionRowText(props: { label: string; value: string }) {
+function OptionRowText(props: { label: string; value: string; description?: string | undefined }) {
   const { locale: incrementalLocale } = useI18n();
   return (
     <span className="flex min-w-0 flex-1 flex-col">
@@ -486,6 +498,11 @@ function OptionRowText(props: { label: string; value: string }) {
         {translateWebSource(incrementalLocale, props.label)}
       </span>
       <span className="truncate">{translateWebSource(incrementalLocale, props.value)}</span>
+      {props.description && (
+        <span className="mt-0.5 text-2xs text-muted-foreground">
+          {translateWebSource(incrementalLocale, props.description)}
+        </span>
+      )}
     </span>
   );
 }
@@ -497,6 +514,7 @@ function OptionRowText(props: { label: string; value: string }) {
 function OptionMenuRow(props: {
   descriptor: SelectDescriptor;
   traits: TraitsSelection;
+  description?: string | undefined;
   /** Holds the column's tab stop when the model has no levels. */
   tabStop: boolean;
 }) {
@@ -540,7 +558,7 @@ function OptionMenuRow(props: {
           />
         }
       >
-        <OptionRowText label={descriptor.label} value={current} />
+        <OptionRowText label={descriptor.label} value={current} description={props.description} />
         <ChevronRightIcon
           aria-hidden="true"
           className="-me-1 size-3.5 shrink-0 text-muted-foreground"
@@ -602,6 +620,7 @@ function OptionMenuRow(props: {
 function OptionSwitchRow(props: {
   descriptor: BooleanDescriptor;
   traits: TraitsSelection;
+  description?: string | undefined;
   tabStop: boolean;
 }) {
   const { locale: incrementalLocale } = useI18n();
@@ -609,7 +628,11 @@ function OptionSwitchRow(props: {
   const checked = descriptor.currentValue === true;
   return (
     <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.09]")}>
-      <OptionRowText label={descriptor.label} value={checked ? "On" : "Off"} />
+      <OptionRowText
+        label={descriptor.label}
+        value={checked ? "On" : "Off"}
+        description={props.description}
+      />
       <Switch
         size="sm"
         checked={checked}
@@ -632,7 +655,7 @@ function NoEffortRow() {
 }
 
 export function ComposerModelOptionsColumn(props: { traits: TraitsSelectionInput }) {
-  const { locale: incrementalLocale } = useI18n();
+  const { locale } = useI18n();
   const picker = use(DockedPickerContext);
   const traits = useTraitsSelection(props.traits);
   const { others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
@@ -640,53 +663,86 @@ export function ComposerModelOptionsColumn(props: { traits: TraitsSelectionInput
     ? others.filter(({ descriptor }) => traits.currentLabel(descriptor))
     : others;
   if (visibleOptions.length === 0) return null;
+
+  const advanced = visibleOptions.filter(({ descriptor }) =>
+    ADVANCED_OPTION_DESCRIPTIONS.has(descriptor.id),
+  );
+  const quick = visibleOptions.filter(
+    ({ descriptor }) => !ADVANCED_OPTION_DESCRIPTIONS.has(descriptor.id),
+  );
+  const optionRow = (control: ColumnControl, tabStop: boolean) => {
+    const { descriptor } = control;
+    if (traits.modelIsUnavailable) {
+      return (
+        <div key={descriptor.id}>
+          <div className={COLUMN_LABEL}>{translateWebSource(locale, descriptor.label)}</div>
+          <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
+            {translateWebSource(locale, traits.currentLabel(descriptor) ?? "")}
+          </div>
+        </div>
+      );
+    }
+    const description =
+      descriptor.label === "Permission Mode"
+        ? "Controls when CodeBuddy asks before running tools."
+        : ADVANCED_OPTION_DESCRIPTIONS.get(descriptor.id);
+    return control.kind === "boolean" ? (
+      <OptionSwitchRow
+        key={descriptor.id}
+        descriptor={control.descriptor}
+        description={description}
+        traits={traits}
+        tabStop={tabStop}
+      />
+    ) : (
+      <OptionMenuRow
+        key={descriptor.id}
+        descriptor={control.descriptor}
+        description={description}
+        traits={traits}
+        tabStop={tabStop}
+      />
+    );
+  };
   return (
     <>
-      <div className="shrink-0 px-3 pt-2.5">
-        <div className="flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm">
-          <span className="shrink-0 text-xs font-medium text-muted-foreground">
-            {translateWebSource(incrementalLocale, "Options")}
-          </span>
-          <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
-            {picker.modelLabel}
-          </span>
+      {quick.length > 0 && (
+        <div className="shrink-0 px-3 pt-2.5">
+          <div className="flex h-8 items-center gap-2 border-b border-border/70 pb-1.5">
+            <span className="shrink-0 text-xs font-medium text-muted-foreground">
+              {translateWebSource(locale, "Options")}
+            </span>
+            <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
+              {picker.modelLabel}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
       <div
-        className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-2.5 pb-1.5"
-        // Capture, so Up and Down on an option row move rows instead of opening its menu.
+        className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-2"
         onKeyDownCapture={moveBetweenRows}
       >
-        {visibleOptions.map((control, index) => {
-          const { descriptor } = control;
-          if (traits.modelIsUnavailable) {
-            return (
-              <div key={descriptor.id}>
-                <div className={COLUMN_LABEL}>
-                  {translateWebSource(incrementalLocale, descriptor.label)}
-                </div>
-                <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
-                  {translateWebSource(incrementalLocale, traits.currentLabel(descriptor) ?? "")}
-                </div>
+        {quick.map((control, index) => optionRow(control, index === 0))}
+        {advanced.length > 0 && (
+          <Collapsible key={props.traits.instanceId} className="min-w-0">
+            <CollapsibleTrigger
+              data-effort-row
+              tabIndex={quick.length === 0 ? 0 : -1}
+              className="group flex w-full items-center justify-between gap-1 rounded-md px-2 py-2 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-foreground/[0.07] hover:text-foreground focus-visible:bg-foreground/[0.09]"
+            >
+              {translateWebSource(locale, "Advanced runtime options")}
+              <ChevronRightIcon
+                aria-hidden
+                className="size-3.5 shrink-0 group-aria-expanded:rotate-90"
+              />
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <div className="flex flex-col gap-0.5">
+                {advanced.map((control) => optionRow(control, true))}
               </div>
-            );
-          }
-          return control.kind === "boolean" ? (
-            <OptionSwitchRow
-              key={descriptor.id}
-              descriptor={control.descriptor}
-              traits={traits}
-              tabStop={index === 0}
-            />
-          ) : (
-            <OptionMenuRow
-              key={descriptor.id}
-              descriptor={control.descriptor}
-              traits={traits}
-              tabStop={index === 0}
-            />
-          );
-        })}
+            </CollapsiblePanel>
+          </Collapsible>
+        )}
       </div>
     </>
   );

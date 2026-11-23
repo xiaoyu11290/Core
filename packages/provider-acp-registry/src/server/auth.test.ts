@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as AcpSchema from "effect-acp/compat";
 import { AcpRequestError } from "effect-acp/errors";
 
@@ -68,6 +69,7 @@ const makeHarness = (
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
   workBuddy = false,
+  codeBuddyAccount?: object,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -116,6 +118,10 @@ const makeHarness = (
           let notifyAuthUrl: Effect.Effect<void, import("effect-acp/errors").AcpError> | undefined;
           return {
             initialize: () => Effect.succeed(initialized),
+            requestExtension: (name) => {
+              assert.equal(name, "_codebuddy.ai/getUserInfo");
+              return Effect.succeed(codeBuddyAccount ?? {});
+            },
             handleElicitation: (handler) =>
               Effect.sync(() => {
                 elicitation = handler;
@@ -258,7 +264,7 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("shows the WorkBuddy browser URL when the agent sends its ACP login notification", () =>
+it.effect("shows WorkBuddy's ACP browser URL and ends a stalled account check", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(
       browserMethod,
@@ -273,6 +279,31 @@ it.effect("shows the WorkBuddy browser URL when the agent sends its ACP login no
       instanceId,
       undefined,
       true,
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const waiting = yield* h.phase("waiting");
+    assert.equal(waiting.authorizationUrl, "https://www.codebuddy.cn/login");
+    yield* h.phase("verifying");
+    yield* TestClock.adjust("31 seconds");
+    const failed = yield* h.phase("failed");
+    assert.equal(failed.messageDescriptor?.code, "acp.sessionFailed");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("confirms a CodeBuddy CLI browser login through its public account endpoint", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({
+        source: "local",
+        commandPath: "/usr/local/bin/codebuddy",
+        commandArgs: ["--acp"],
+      }),
+      instanceId,
+      undefined,
+      false,
+      { userInfo: { userId: "codebuddy-test" } },
     );
     yield* h.controller.start("owner", Effect.void, "browser");
     const waiting = yield* h.phase("waiting");

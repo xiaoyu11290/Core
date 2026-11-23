@@ -39,6 +39,9 @@ it("discovers an executable in a user's Applications folder without a shell or T
     await NodeFSP.writeFile(executable, "#!/bin/sh\n", { mode: 0o755 });
     await NodeFSP.writeFile(launcher, "#!/bin/sh\n", { mode: 0o755 });
     await NodeFSP.writeFile(NodePath.join(workBuddyCli, "product.json"), "{}");
+    const codeBuddy = NodePath.join(home, ".local", "bin", "codebuddy");
+    await NodeFSP.mkdir(NodePath.dirname(codeBuddy), { recursive: true });
+    await NodeFSP.writeFile(codeBuddy, "#!/bin/sh\n", { mode: 0o755 });
     const withWorkBuddy = await discoverCoreAgents(home, "", [directory]);
     expect(withWorkBuddy.workbuddy?.config).toMatchObject({
       source: "local",
@@ -57,6 +60,12 @@ it("discovers an executable in a user's Applications folder without a shell or T
     });
     const both = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, withWorkBuddy);
     expect(both.providerInstances).toHaveProperty("workbuddy.displayName", "WorkBuddy");
+    expect(both.providerInstances).toMatchObject({
+      codebuddy: {
+        displayName: "CodeBuddy Code",
+        config: { commandPath: codeBuddy, commandArgs: ["--acp"] },
+      },
+    });
     expect(both.providerInstances).toHaveProperty(key);
     const registered = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, found);
     const removed = { ...registered, providerInstances: {} };

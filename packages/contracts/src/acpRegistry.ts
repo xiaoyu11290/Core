@@ -268,6 +268,7 @@ export const AcpRegistryProbeModel = Schema.Struct({
   id: AcpRegistryProbeText,
   name: AcpRegistryProbeText,
   description: AcpRegistryProbeDescription,
+  creditMultiplier: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   // The reasoning control the agent advertises for this model; null when it has none.
   reasoningEffort: Schema.optionalKey(Schema.NullOr(ProviderOptionDescriptor)),
 });
@@ -349,3 +350,18 @@ export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOpe
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}
+
+export function isCodeBuddyCliAcpLaunch(settings: unknown): boolean {
+  return (
+    settings !== null &&
+    typeof settings === "object" &&
+    "source" in settings &&
+    settings.source === "local" &&
+    "commandPath" in settings &&
+    typeof settings.commandPath === "string" &&
+    /(?:^|[\\/])(?:codebuddy(?:-code)?|cbc)(?:\.(?:exe|cmd))?$/i.test(settings.commandPath) &&
+    "commandArgs" in settings &&
+    Array.isArray(settings.commandArgs) &&
+    settings.commandArgs.includes("--acp")
+  );
+}

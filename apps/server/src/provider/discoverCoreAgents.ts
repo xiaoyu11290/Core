@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import { isCodeBuddyCliAcpLaunch } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
@@ -17,6 +18,7 @@ import {
 
 const WORKBUDDY_ID = "workbuddy";
 const WORKBUDDY_CLI = "Resources/app.asar.unpacked/cli";
+const CODEBUDDY_ID = "codebuddy";
 
 export async function discoverCoreAgents(
   home: string,
@@ -48,7 +50,7 @@ export async function discoverCoreAgents(
     }
     return undefined;
   };
-  const [codex, claude, agy, dsh, workBuddyBundles] = await Promise.all([
+  const [codex, claude, agy, dsh, codeBuddy, workBuddyBundles] = await Promise.all([
     firstExecutable(
       search("codex", [
         "Codex.app/Contents/Resources/codex",
@@ -58,6 +60,7 @@ export async function discoverCoreAgents(
     firstExecutable(search("claude", [])),
     firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin", "agy")])),
     firstExecutable(search("dsh", ["DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"])),
+    firstExecutable(search("codebuddy", [])),
     Promise.all(
       applications.map(async (root) => {
         const bundle = NodePath.join(root, "WorkBuddy.app", "Contents");
@@ -100,6 +103,13 @@ export async function discoverCoreAgents(
         commandArgs: ["--profile", "acp"],
         customModels: harnessModels,
       },
+    };
+  if (codeBuddy)
+    instances[CODEBUDDY_ID] = {
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "CodeBuddy Code",
+      enabled: true,
+      config: { source: "local", commandPath: codeBuddy, commandArgs: ["--acp"] },
     };
   const workBuddy = workBuddyBundles.find((bundle) => bundle !== undefined);
   if (workBuddy) {
@@ -156,6 +166,7 @@ export function addNewlyDiscoveredAgents(
     const alreadyConfigured = Object.values(instances).some((existing) => {
       if (existing.driver !== instance.driver) return false;
       if (id === harnessInstanceId) return isHarnessConfig(existing.config);
+      if (id === CODEBUDDY_ID) return isCodeBuddyCliAcpLaunch(existing.config);
       if (id === WORKBUDDY_ID)
         return (
           existing.environment?.some(

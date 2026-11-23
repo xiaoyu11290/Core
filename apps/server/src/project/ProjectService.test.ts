@@ -367,6 +367,38 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 
+  it.effect("keeps project folders on the same project across primary changes and unlinking", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const projectId = ProjectId.make("project:folders");
+      const created = yield* service.create({
+        commandId: CommandId.make("command:folders:create"),
+        projectId,
+        title: "Folders",
+        workspaceRoot: "/work/main",
+      });
+      assert.deepEqual(created.additionalFolders, []);
+      const updated = yield* service.update({
+        commandId: CommandId.make("command:folders:update"),
+        projectId,
+        workspaceRoot: "/work/secondary",
+        additionalFolders: ["/work/main", "/work/secondary/", "/work/docs/", "/work/docs"],
+      });
+      assert.equal(updated.id, projectId);
+      assert.equal(updated.workspaceRoot, "/work/secondary");
+      assert.deepEqual(updated.additionalFolders, ["/work/main", "/work/docs"]);
+      const current = Option.getOrThrow(yield* service.getById(projectId));
+      assert.deepEqual(current.additionalFolders, ["/work/main", "/work/docs"]);
+      const unlinked = yield* service.update({
+        commandId: CommandId.make("command:folders:unlink"),
+        projectId,
+        additionalFolders: [],
+      });
+      assert.deepEqual(unlinked.additionalFolders, []);
+      assert.equal(unlinked.workspaceRoot, "/work/secondary");
+    }),
+  );
+
   it.effect("auto-bootstraps a workspace exactly once", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;

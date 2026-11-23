@@ -274,6 +274,7 @@ function makeHarness(options: HarnessOptions = {}) {
               defaultModelSelection: project.defaultModelSelection,
               defaultThreadEnvMode: null,
               hasCustomTitle: false,
+              additionalFolders: [],
               autoPull: false,
               faviconPath: null,
               projectIcon: null,

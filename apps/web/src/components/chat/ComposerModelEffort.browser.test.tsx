@@ -83,9 +83,14 @@ function traitsInput(
 function Column() {
   const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
   const traits = traitsInput(options, (next) => setOptions(next ?? []));
-  const { suffix } = describeComposerEffort(traits, DEFAULT_CLIENT_SETTINGS.effortDisplay, "sm");
+  const { suffix, detail } = describeComposerEffort(
+    traits,
+    DEFAULT_CLIENT_SETTINGS.effortDisplay,
+    "sm",
+  );
   return (
     <>
+      <output aria-label="Model summary">{detail}</output>
       <div data-model-picker-effort>
         <ComposerModelOptionsColumn traits={traits} />
       </div>
@@ -126,6 +131,16 @@ it("keeps reasoning in the composer bar and model options in the picker", async 
   await userEvent.keyboard("{Escape}");
   await expect.element(slider).not.toBeInTheDocument();
 
+  await expect
+    .element(screen.getByRole("status", { name: "Model summary" }))
+    .toHaveTextContent("Medium · Standard");
+  const advanced = screen.getByRole("button", { name: "Advanced runtime options" });
+  await expect.element(advanced).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(screen.getByRole("switch", { name: "Auto-approve tools" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(advanced);
+  await expect.element(advanced).toHaveAttribute("aria-expanded", "true");
   await userEvent.click(screen.getByText("Auto-approve tools"));
   await expect
     .element(screen.getByRole("switch", { name: "Auto-approve tools" }))

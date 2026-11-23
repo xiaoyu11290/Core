@@ -1,5 +1,9 @@
 import { useI18n } from "~/i18n/WebI18nContext";
-import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import {
+  type ProviderAccountUsage,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
@@ -11,10 +15,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { formatCreditMultiplier, formatProviderAccountUsage } from "../usage/providerAccountUsage";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
   remainingPercent?: number | undefined;
+  accountUsage?: ProviderAccountUsage | undefined;
+  creditMultiplier?: number | undefined;
   slug: string;
   name: string;
   aliases?: ReadonlyArray<string> | undefined;
@@ -48,6 +55,17 @@ export const ModelListRow = memo(function ModelListRow(props: {
   };
 
   const remaining = props.remainingPercent;
+  const accountUsage = props.accountUsage;
+  const modelMultiplier =
+    props.creditMultiplier ??
+    (accountUsage?.kind === "credits" && Object.hasOwn(accountUsage.modelMultipliers, props.slug)
+      ? accountUsage.modelMultipliers[props.slug]
+      : undefined);
+  const hasOnlineOnlyBalance =
+    accountUsage?.kind === "credits" &&
+    accountUsage.balanceUrl &&
+    accountUsage.amount === undefined;
+  const chinese = locale === "zh-CN";
   const quotaLabel =
     remaining === undefined
       ? "渠道额度未知"
@@ -75,48 +93,54 @@ export const ModelListRow = memo(function ModelListRow(props: {
       )}
     >
       {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
-      <span
-        role="img"
-        aria-label={quotaLabel}
-        className={cn(
-          "inline-flex shrink-0 items-center gap-1 text-2xs tabular-nums",
-          remaining === undefined || remaining === 0
-            ? "text-muted-foreground"
-            : remaining < 20
-              ? "text-warning"
-              : "text-primary",
-        )}
-      >
-        <svg
-          viewBox="0 0 16 16"
-          className="size-3.5 text-current"
-          aria-hidden="true"
-          fill="none"
-          strokeWidth="2"
+      {hasOnlineOnlyBalance ? null : accountUsage ? (
+        <span className="max-w-32 shrink-0 truncate text-2xs tabular-nums text-muted-foreground">
+          {formatProviderAccountUsage(accountUsage, locale)}
+        </span>
+      ) : (
+        <span
+          role="img"
+          aria-label={quotaLabel}
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 text-2xs tabular-nums",
+            remaining === undefined || remaining === 0
+              ? "text-muted-foreground"
+              : remaining < 20
+                ? "text-warning"
+                : "text-primary",
+          )}
         >
-          <circle
-            cx="8"
-            cy="8"
-            r="6"
-            stroke="currentColor"
-            opacity={remaining === undefined ? 0.6 : 0.25}
-            strokeDasharray={remaining === undefined ? "2 2" : undefined}
-          />
-          {remaining !== undefined && remaining > 0 && (
+          <svg
+            viewBox="0 0 16 16"
+            className="size-3.5 text-current"
+            aria-hidden="true"
+            fill="none"
+            strokeWidth="2"
+          >
             <circle
               cx="8"
               cy="8"
               r="6"
-              pathLength="100"
-              transform="rotate(-90 8 8)"
               stroke="currentColor"
-              strokeDasharray={`${remaining} 100`}
-              className="motion-safe:transition-[stroke-dasharray] motion-safe:duration-300"
+              opacity={remaining === undefined ? 0.6 : 0.25}
+              strokeDasharray={remaining === undefined ? "2 2" : undefined}
             />
-          )}
-        </svg>
-        <span aria-hidden="true">{amount}</span>
-      </span>
+            {remaining !== undefined && remaining > 0 && (
+              <circle
+                cx="8"
+                cy="8"
+                r="6"
+                pathLength="100"
+                transform="rotate(-90 8 8)"
+                stroke="currentColor"
+                strokeDasharray={`${remaining} 100`}
+                className="motion-safe:transition-[stroke-dasharray] motion-safe:duration-300"
+              />
+            )}
+          </svg>
+          <span aria-hidden="true">{amount}</span>
+        </span>
+      )}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
@@ -146,6 +170,15 @@ export const ModelListRow = memo(function ModelListRow(props: {
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+        {accountUsage?.kind === "credits" || modelMultiplier !== undefined ? (
+          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+            {modelMultiplier === undefined
+              ? chinese
+                ? "倍率未提供"
+                : "Rate unavailable"
+              : formatCreditMultiplier(modelMultiplier, locale)}
+          </span>
+        ) : null}
         {props.subProvider ? (
           <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
             {props.subProvider}

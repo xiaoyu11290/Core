@@ -155,6 +155,55 @@ describe("native project coordination", () => {
     expect(text).not.toContain("取消项目");
     expect(projectTurnText(config, childThread, "继续", [active])).not.toContain("现有分工");
   });
+  it("offers the most recent completed owner for a revision without resurrecting archived tasks", () => {
+    const completed: OrchestrationV2Subagent = {
+      id: NodeId.make("comparison-task"),
+      threadId: root,
+      runId: null,
+      parentNodeId: NodeId.make("parent"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: gpt.driver,
+      providerInstanceId: gpt.instanceId,
+      providerThreadId: null,
+      childThreadId: child,
+      nativeTaskRef: null,
+      prompt: "Compare the methods.",
+      title: "算法优势对比",
+      model: null,
+      status: "completed",
+      result: "Private transcript and evidence",
+      startedAt: null,
+      completedAt: DateTime.makeUnsafe(2),
+      updatedAt: DateTime.makeUnsafe(2),
+    };
+    const busy = ThreadId.make("busy");
+    const tasks = [
+      { ...completed, title: "旧题目", updatedAt: DateTime.makeUnsafe(1) },
+      { ...completed, childThreadId: ThreadId.make("archived"), title: "已归档题目" },
+      { ...completed, childThreadId: busy, title: "上次的交付" },
+      { ...completed, childThreadId: busy, title: "进行中的续办", status: "running" as const },
+      completed,
+    ];
+    const request = "我指的是宏观层面的优势，再从那个角度提炼一下";
+    const brief = projectTurnText(
+      config,
+      rootThread,
+      request,
+      tasks,
+      "mixed",
+      false,
+      true,
+      "",
+      new Set([child, busy]),
+    );
+    expect(brief).toContain("追问、反馈和修订沿用该交付物的原子对话，即使它已经完成");
+    expect(brief).toContain("仅在确定需要新建子对话之后，调用 orchestrator_capabilities");
+    expect(brief).toContain("算法优势对比 · child");
+    expect(brief).toContain("进行中的续办 · busy");
+    expect(brief).not.toMatch(/旧题目|已归档题目|上次的交付|Private transcript/);
+  });
+
   it("briefs a new worker on an older sibling's matching files and reads only the chosen record", () => {
     const reports: OrchestrationV2Subagent[] = Array.from({ length: 16 }, (_, i) => ({
       id: NodeId.make("historical-long-id-" + i),

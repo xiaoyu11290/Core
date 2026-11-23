@@ -180,8 +180,10 @@ const instanceId = ProviderInstanceId.make("codex");
 const environments = [primaryId, remoteId].map((environmentId) => ({
   environmentId,
   label: environmentId,
+  entry: { target: { _tag: "PrimaryConnectionTarget" } },
   connection: { phase: "connected" },
   serverConfig: {
+    availableEditors: [],
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     settings: DEFAULT_SERVER_SETTINGS,
     environment: { platform: { machine: "server" }, capabilities: { projectOrganization: true } },
@@ -315,7 +317,11 @@ async function mountPanel(
     // The panel's own route tree validates settings search params, which the default router lacks.
     await render(content(locale), { router: false }),
   );
-  await vi.waitFor(() => expect(nameInput(screen)).not.toBeNull());
+  await vi.waitFor(() =>
+    expect(
+      nameInput(screen) || screen.container.querySelector("[data-project-folders-editor]"),
+    ).not.toBeNull(),
+  );
   stack.move();
   return {
     ...screen,
@@ -401,6 +407,31 @@ describe("project organization", () => {
       [remoteId, true],
     ]);
   });
+});
+
+it("saves a staged folder add, primary switch, and unlink through one project update", async () => {
+  setup();
+  state.projects = [{ ...state.projects[0]!, additionalFolders: ["/work/docs"] }];
+  await using screen = await mountPanel();
+  await screen.getByRole("button", { name: "Edit project", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit project" });
+  await expect.element(dialog.getByText("/work/docs")).toBeVisible();
+  await dialog.getByRole("button", { name: "Add folder", exact: true }).click();
+  await userEvent.fill(dialog.getByRole("textbox", { name: "Folder path" }), "/work/notes");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Make primary", exact: true }).last().click();
+  await dialog.getByRole("button", { name: "Remove folder from project · /work/docs" }).click();
+  expect(state.update).not.toHaveBeenCalled();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  expect(state.update).toHaveBeenCalledExactlyOnceWith({
+    environmentId: primaryId,
+    input: {
+      projectId: state.projects[0]!.id,
+      workspaceRoot: "/work/notes",
+      additionalFolders: [`/work/${primaryId}`],
+    },
+  });
+  await expect.element(dialog).not.toBeInTheDocument();
 });
 
 describe("project settings permissions", () => {

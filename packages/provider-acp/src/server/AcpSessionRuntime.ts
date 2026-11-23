@@ -1121,6 +1121,7 @@ export class AcpSessionRuntime extends Context.Service<
     readonly handleUnknownExtNotification: EffectAcpClient.AcpClient["Service"]["handleUnknownExtNotification"];
     readonly handleExtRequest: EffectAcpClient.AcpClient["Service"]["handleExtRequest"];
     readonly handleExtNotification: EffectAcpClient.AcpClient["Service"]["handleExtNotification"];
+    readonly requestExtension: EffectAcpClient.AcpClient["Service"]["raw"]["request"];
     /** Reads capabilities without authentication, session creation, or MCP startup. */
     readonly initialize: () => Effect.Effect<
       EffectAcpSchema.InitializeResponse,
@@ -1480,6 +1481,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ...(options.ownDetachedProcessGroup === undefined
           ? {}
           : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
+        // Short-lived checks and logins must finish releasing their scope even if
+        // the agent gets stuck in its SIGTERM handler.
+        ...(options.ownDetachedProcessGroup === true ? {} : { forceKillAfter: "1 second" }),
         shell: containedSpawnCommand.shell,
       }),
     )
@@ -2486,6 +2490,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     handleUnknownExtNotification: acp.handleUnknownExtNotification,
     handleExtRequest: acp.handleExtRequest,
     handleExtNotification: acp.handleExtNotification,
+    requestExtension: (method, payload) =>
+      initialize.pipe(Effect.andThen(acp.raw.request(method, payload))),
     initialize: () => initialize,
     authenticate: (methodId) =>
       initialize.pipe(

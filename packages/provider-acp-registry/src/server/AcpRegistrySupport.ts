@@ -476,6 +476,8 @@ export function isWorkBuddyAcpLaunch(
   );
 }
 
+export { isCodeBuddyCliAcpLaunch } from "@t3tools/contracts";
+
 export interface ResolvedAcpRegistryAgent {
   readonly agent?: AcpRegistryAgent;
   readonly distribution: AcpRegistryDistributionKind | "local";

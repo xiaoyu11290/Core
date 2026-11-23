@@ -33,6 +33,7 @@ import {
   type RefObject,
 } from "react";
 import { ModelListRow } from "./ModelListRow";
+import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -807,6 +808,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+  const selectedAccountUsage = selectedEntry?.snapshot.accountUsage;
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -1137,12 +1139,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const provider = entryByInstanceId.get(model.instanceId);
                 return (
                   <ModelListRow
                     key={modelKey}
                     index={index}
                     slug={model.slug}
                     remainingPercent={quotas.get(modelKey)}
+                    accountUsage={provider?.snapshot.accountUsage}
+                    creditMultiplier={
+                      provider?.models.find((entry) => entry.slug === model.slug)?.creditMultiplier
+                    }
                     name={model.name}
                     aliases={model.aliases}
                     isDefault={model.isDefault}
@@ -1183,6 +1190,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {!isSearching &&
+            selectedAccountUsage?.kind === "credits" &&
+            selectedAccountUsage.balanceUrl ? (
+              <div className="flex justify-end border-t px-3 py-2">
+                <ProviderCreditsLink url={selectedAccountUsage.balanceUrl} />
+              </div>
+            ) : null}
             {props.listFooter}
           </div>
         </Combobox>

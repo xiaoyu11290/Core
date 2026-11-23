@@ -20,12 +20,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
+import { parseCreditMultiplier } from "./accountUsage.ts";
 import {
   findModelConfigOption,
   parseSessionModeState,
@@ -89,43 +91,57 @@ function advertisedReasoningEffort(
   );
 }
 
-// DeepSeek Harness reports thought_level only after selecting that exact model.
+// Some agents report thought_level only after selecting that exact model.
 // Use the disposable probe session, and keep the initial model as the published default.
-export const readDeepSeekModelEfforts = Effect.fn("AcpRegistry.readDeepSeekModelEfforts")(
-  function* (
-    configuration: AcpRegistryLiveConfiguration,
-    modelConfigId: string,
-    select: AcpSessionRuntime.AcpSessionRuntime["Service"]["setConfigOption"],
-  ) {
-    const efforts = new Map<string, AcpRegistryProbeModel["reasoningEffort"]>();
-    const candidates = configuration.models.filter(
-      (model) => model.id !== configuration.currentModelId && model.reasoningEffort === undefined,
+export const readModelEfforts = Effect.fn("AcpRegistry.readModelEfforts")(function* (
+  configuration: AcpRegistryLiveConfiguration,
+  modelConfigId: string,
+  select: AcpSessionRuntime.AcpSessionRuntime["Service"]["setConfigOption"],
+) {
+  const efforts = new Map<string, AcpRegistryProbeModel["reasoningEffort"]>();
+  const candidates = configuration.models.filter(
+    (model) => model.id !== configuration.currentModelId && model.reasoningEffort === undefined,
+  );
+  // A slow or unreachable route must not turn a healthy agent into a failed provider.
+  yield* Effect.forEach(
+    candidates,
+    (model) =>
+      Effect.gen(function* () {
+        const response = yield* Effect.option(select(modelConfigId, model.id));
+        if (Option.isNone(response)) return;
+        const options = response.value.configOptions;
+        if (findModelConfigOption(options)?.currentValue !== model.id) return;
+        const effort = acpProviderOptionDescriptors({
+          configOptions: options,
+          modeState: undefined,
+        }).find((option) => option.type === "select" && option.role === "reasoning");
+        efforts.set(model.id, effort ?? null);
+      }),
+    { concurrency: 1, discard: true },
+  ).pipe(Effect.timeoutOption("5 seconds"));
+  return {
+    ...configuration,
+    models: configuration.models.map((model) =>
+      efforts.has(model.id) ? { ...model, reasoningEffort: efforts.get(model.id) ?? null } : model,
+    ),
+  };
+});
+
+const decodeCodeBuddyAccount = Schema.decodeUnknownOption(
+  Schema.Struct({ userInfo: Schema.Struct({ userId: Schema.String }) }),
+);
+
+export const readCodeBuddyAccountStatus = Effect.fn("AcpRegistry.readCodeBuddyAccountStatus")(
+  function* (request: AcpSessionRuntime.AcpSessionRuntime["Service"]["requestExtension"]) {
+    const response = yield* request("_codebuddy.ai/getUserInfo", {}).pipe(
+      Effect.timeoutOption("5 seconds"),
+      Effect.orElseSucceed(Option.none),
     );
-    // A slow or unreachable route must not turn a healthy agent into a failed provider.
-    yield* Effect.forEach(
-      candidates,
-      (model) =>
-        Effect.gen(function* () {
-          const response = yield* Effect.option(select(modelConfigId, model.id));
-          if (Option.isNone(response)) return;
-          const options = response.value.configOptions;
-          if (findModelConfigOption(options)?.currentValue !== model.id) return;
-          const effort = acpProviderOptionDescriptors({
-            configOptions: options,
-            modeState: undefined,
-          }).find((option) => option.type === "select" && option.role === "reasoning");
-          efforts.set(model.id, effort ?? null);
-        }),
-      { concurrency: 1, discard: true },
-    ).pipe(Effect.timeoutOption("5 seconds"));
-    return {
-      ...configuration,
-      models: configuration.models.map((model) =>
-        efforts.has(model.id)
-          ? { ...model, reasoningEffort: efforts.get(model.id) ?? null }
-          : model,
+    return Option.map(response, (account) =>
+      decodeCodeBuddyAccount(account).pipe(
+        Option.exists(({ userInfo }) => userInfo.userId.trim().length > 0),
       ),
-    };
+    );
   },
 );
 
@@ -276,11 +292,18 @@ export function normalizeAcpRegistryLiveConfiguration(
       : (boundedOpaqueValue(currentModelId, MAX_ID_LENGTH) ?? null);
   const effortOption = configOptions.find((option) => option.category === "thought_level");
   const models = normalizeModels(candidates, boundedCurrentModelId).map((model) => {
-    const reasoningEffort = advertisedReasoningEffort(
-      effortOption,
-      modelState?.availableModels.find((info) => info.modelId === model.id)?._meta,
-    );
-    return reasoningEffort === undefined ? model : { ...model, reasoningEffort };
+    const meta = modelState?.availableModels.find((info) => info.modelId === model.id)?._meta;
+    const reasoningEffort = advertisedReasoningEffort(effortOption, meta);
+    // Model-select updates have the current rate even if the legacy list is unchanged.
+    const creditMultiplier =
+      (model.description && /\scredits$/i.test(model.description)
+        ? parseCreditMultiplier(model.description)
+        : undefined) ?? parseCreditMultiplier(meta?.credits);
+    return {
+      ...model,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      ...(creditMultiplier !== undefined ? { creditMultiplier } : {}),
+    };
   });
   const descriptors = acpProviderOptionDescriptors({ configOptions, modeState });
   const modelOptionIds = new Set(
@@ -417,6 +440,7 @@ type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
 
 export interface AcpRegistryConfigurationProbeResult {
   readonly probe: AcpRegistryProbeResult;
+  readonly accountAuthenticated?: boolean;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
 }
@@ -589,17 +613,25 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
 
       const modelOption = findModelConfigOption(configOptions);
+      const isCodeBuddyCli = AcpRegistrySupport.isCodeBuddyCliAcpLaunch(input.settings);
+      const isWorkBuddy = AcpRegistrySupport.isWorkBuddyAcpLaunch(
+        input.settings,
+        input.environment,
+      );
+      const account = isCodeBuddyCli
+        ? yield* readCodeBuddyAccountStatus(runtime.requestExtension)
+        : Option.none();
       return {
         resolved,
         started,
+        ...(Option.isSome(account) ? { accountAuthenticated: account.value } : {}),
         commands: yield* Ref.get(commandsRef),
         liveConfiguration:
-          started.initializeResult.agentInfo?.name === "deepseek-harness-acp" && modelOption
-            ? yield* readDeepSeekModelEfforts(
-                liveConfiguration,
-                modelOption.id,
-                runtime.setConfigOption,
-              )
+          modelOption &&
+          (isCodeBuddyCli ||
+            isWorkBuddy ||
+            started.initializeResult.agentInfo?.name === "deepseek-harness-acp")
+            ? yield* readModelEfforts(liveConfiguration, modelOption.id, runtime.setConfigOption)
             : liveConfiguration,
       };
     }).pipe(
@@ -629,6 +661,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         },
         result.liveConfiguration,
       ),
+      ...(result.accountAuthenticated === undefined
+        ? {}
+        : { accountAuthenticated: result.accountAuthenticated }),
       slashCommands: result.commands.slashCommands,
       skills: result.commands.skills,
     };

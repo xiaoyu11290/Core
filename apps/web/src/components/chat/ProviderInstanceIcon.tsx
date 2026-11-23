@@ -1,5 +1,6 @@
 import { harnessIcon } from "../../deepSeekHarness";
 import workBuddyIcon from "../../assets/workbuddy.svg";
+import codeBuddyIcon from "../../assets/codebuddy.svg";
 import { type CSSProperties, memo } from "react";
 
 import {
@@ -117,7 +118,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const isAcpRegistry = props.driverKind === "acpRegistry";
   const localAgentIcon =
     isAcpRegistry &&
-    (props.acpRegistryIconUrl === harnessIcon || props.acpRegistryIconUrl === workBuddyIcon)
+    (props.acpRegistryIconUrl === harnessIcon ||
+      props.acpRegistryIconUrl === workBuddyIcon ||
+      props.acpRegistryIconUrl === codeBuddyIcon)
       ? props.acpRegistryIconUrl
       : undefined;
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.

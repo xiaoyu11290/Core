@@ -12,10 +12,13 @@ import {
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
+import { readDeepSeekAccountUsage, readWorkBuddyAccountUsage } from "./accountUsage.ts";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import { deepSeekUsageReader } from "./deepSeekUsage.ts";
-import type * as Path from "effect/Path";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -207,6 +210,9 @@ function modelsFromDiscovery(
           slug: model.id,
           name: model.name,
           isCustom: false,
+          ...(model.creditMultiplier !== undefined
+            ? { creditMultiplier: model.creditMultiplier }
+            : {}),
           ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
           capabilities: capabilitiesFor(model),
         }));
@@ -383,6 +389,9 @@ export function applyAcpRegistryLiveConfiguration(
           id: model.slug,
           name: model.name,
           description: null,
+          ...(model.creditMultiplier !== undefined
+            ? { creditMultiplier: model.creditMultiplier }
+            : {}),
         })),
         currentModelId: selectedProbedModelId,
       };
@@ -490,7 +499,12 @@ export function buildCheckedAcpRegistrySnapshot(
     auth: input.probe
       ? {
           // Discovery sessions and an empty auth-method list do not prove sign-in.
-          status: "unknown",
+          status:
+            input.probe.accountAuthenticated === undefined
+              ? "unknown"
+              : input.probe.accountAuthenticated
+                ? "authenticated"
+                : "unauthenticated",
           canLogout: input.probe.probe.sessionManagement.canLogout,
         }
       : input.probeError?.reason === "authentication_failed"
@@ -642,6 +656,8 @@ export const AcpRegistryDriver: ProviderDriver<
     }
     const random = yield* SecureRandom.SecureRandom;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
     const host = yield* ProviderHost.ProviderHost;
     const continuationIdentity = defaultProviderContinuationIdentity({
@@ -659,6 +675,30 @@ export const AcpRegistryDriver: ProviderDriver<
       environment,
       hostEnvironment,
     );
+    // Tencent's CLI reads the working directory during startup. On desktop the
+    // server defaults to $HOME, where a status probe can stall on protected folders.
+    const isHarness = isHarnessConfig(effectiveConfig);
+    const isCodeBuddy = AcpRegistrySupport.isCodeBuddyCliAcpLaunch(effectiveConfig);
+    const isWorkBuddy = AcpRegistrySupport.isWorkBuddyAcpLaunch(
+      effectiveConfig,
+      processEnvironment,
+    );
+    const needsProbeDirectory = isHarness || isCodeBuddy || isWorkBuddy;
+    let probeCwd = host.paths.cwd;
+    if (needsProbeDirectory) {
+      probeCwd = path.join(host.paths.providerStatusCacheDir, "acp-account-probe");
+      yield* fileSystem.makeDirectory(probeCwd, { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: "Could not prepare the ACP account check directory.",
+              cause,
+            }),
+        ),
+      );
+    }
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -752,12 +792,49 @@ export const AcpRegistryDriver: ProviderDriver<
           ),
         ),
       ),
+      Effect.flatMap(
+        Effect.fnUntraced(function* (provider) {
+          if (!provider.enabled || !provider.installed) return provider;
+          if (isHarness) {
+            const accountUsage = yield* readDeepSeekAccountUsage(
+              effectiveConfig,
+              processEnvironment,
+              probeCwd,
+            );
+            return { ...provider, accountUsage };
+          }
+          if (isWorkBuddy) {
+            const accountUsage = yield* readWorkBuddyAccountUsage(
+              effectiveConfig,
+              processEnvironment,
+            );
+            return { ...provider, accountUsage };
+          }
+          if (isCodeBuddy) {
+            return {
+              ...provider,
+              accountUsage: {
+                kind: "credits" as const,
+                balanceUrl:
+                  processEnvironment.CODEBUDDY_INTERNET_ENVIRONMENT === "external"
+                    ? "https://www.codebuddy.ai/profile/usage"
+                    : "https://www.codebuddy.cn/profile/usage",
+                modelMultipliers: {},
+              },
+            };
+          }
+          return provider;
+        }),
+      ),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
       Effect.flatMap(withLiveRuntimeState),
     );
     const enrichProvider = checkAcpRegistryProviderStatus(
       {
         ...readinessInput,
-        cwd: host.paths.cwd,
+        cwd: probeCwd,
       },
       probeAcpRegistryConfiguration,
     ).pipe(
@@ -849,7 +926,14 @@ export const AcpRegistryDriver: ProviderDriver<
                   Ref.get(enrichmentCache).pipe(
                     Effect.flatMap((current) =>
                       current.generation === generation
-                        ? withLiveRuntimeState(provider).pipe(Effect.flatMap(publishSnapshot))
+                        ? getSnapshot.pipe(
+                            Effect.flatMap(({ accountUsage }) =>
+                              withLiveRuntimeState(
+                                accountUsage ? { ...provider, accountUsage } : provider,
+                              ),
+                            ),
+                            Effect.flatMap(publishSnapshot),
+                          )
                         : Effect.void,
                     ),
                   ),
@@ -965,7 +1049,7 @@ export const AcpRegistryDriver: ProviderDriver<
     const controller = yield* AcpRegistryAuth.makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
-      cwd: host.paths.cwd,
+      cwd: probeCwd,
       environment: processEnvironment,
       onChanged: (authenticated) =>
         confirmedAuthentication

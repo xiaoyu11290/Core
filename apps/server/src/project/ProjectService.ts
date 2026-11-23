@@ -198,6 +198,7 @@ export const make = Effect.gen(function* () {
     id: row.projectId,
     title: row.title,
     workspaceRoot: row.workspaceRoot,
+    additionalFolders: row.additionalFolders,
     repositoryIdentity: enrichment?.repositoryIdentity ?? null,
     faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
     defaultModelSelection: row.defaultModelSelection,
@@ -431,12 +432,22 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
       }
+      const additionalFolders =
+        input.additionalFolders === undefined
+          ? undefined
+          : yield* Effect.forEach(input.additionalFolders, (folder) =>
+              // Existing entries can be offline or on unmounted volumes.
+              folder === previousRoot || existing.value.additionalFolders.includes(folder)
+                ? Effect.succeed(folder)
+                : normalizeWorkspaceRoot({ projectId: input.projectId, workspaceRoot: folder }),
+            );
       yield* commit({
         type: "project.meta.update",
         commandId: input.commandId,
         projectId: input.projectId,
         ...(input.title === undefined ? {} : { title: input.title }),
-        ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
+        ...(input.workspaceRoot === undefined ? {} : { workspaceRoot }),
+        ...(additionalFolders === undefined ? {} : { additionalFolders }),
         ...(input.defaultModelSelection === undefined
           ? {}
           : { defaultModelSelection: input.defaultModelSelection }),

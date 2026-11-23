@@ -43,6 +43,8 @@ import {
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
+import { formatProviderAccountUsage } from "./providerAccountUsage";
+import { ProviderCreditsLink } from "./ProviderCreditsLink";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
@@ -442,6 +444,7 @@ export function UsageLimitsSection({
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly now: number;
 }) {
+  const { locale } = useI18n();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
@@ -472,5 +475,40 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  const accounts = [...selected].flatMap(([environmentId, presentation]) =>
+    (presentation.serverConfig?.providers ?? []).flatMap((provider) =>
+      provider.enabled && provider.accountUsage
+        ? [{ environmentId, provider, usage: provider.accountUsage }]
+        : [],
+    ),
+  );
+  return (
+    <>
+      {accounts.length > 0 ? (
+        <div className="mb-4 divide-y rounded-lg border">
+          {accounts.map(({ environmentId, provider, usage }) => (
+            <div
+              key={`${environmentId}:${provider.instanceId}`}
+              className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
+            >
+              <span>{provider.displayName ?? provider.instanceId}</span>
+              <span className="text-right tabular-nums">
+                {usage.kind === "credits" && usage.balanceUrl ? (
+                  <ProviderCreditsLink url={usage.balanceUrl} />
+                ) : (
+                  formatProviderAccountUsage(usage, locale)
+                )}
+                {usage.kind === "credits" && usage.recordedAt ? (
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    {locale === "zh-CN" ? "手动记录" : "Recorded manually"}
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <UsageLimitsPooled presentations={selected} now={now} />
+    </>
+  );
 }

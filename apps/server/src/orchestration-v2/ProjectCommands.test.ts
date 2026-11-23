@@ -20,6 +20,7 @@ const row = (overrides: Partial<ProjectRow> = {}): ProjectRow => ({
   defaultModelSelection: null,
   defaultThreadEnvMode: null,
   hasCustomTitle: false,
+  additionalFolders: [],
   autoPull: false,
   faviconPath: null,
   projectIcon: null,

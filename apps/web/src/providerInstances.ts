@@ -1,7 +1,9 @@
 import { harnessIcon, isHarnessConfig, projectModelName } from "./deepSeekHarness";
 import workBuddyIcon from "./assets/workbuddy.svg";
+import codeBuddyIcon from "./assets/codebuddy.svg";
 import { pipe } from "effect/Function";
 import {
+  isCodeBuddyCliAcpLaunch,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   resolveProjectProviderInstanceEnabled,
@@ -152,7 +154,13 @@ function applyProviderInstanceBranding(
     return {
       ...entry,
       acpRegistryAgentId: undefined,
-      acpRegistryIconUrl: nativeHarness ? harnessIcon : nativeWorkBuddy ? workBuddyIcon : undefined,
+      acpRegistryIconUrl: nativeHarness
+        ? harnessIcon
+        : isCodeBuddyCliAcpLaunch(config)
+          ? codeBuddyIcon
+          : nativeWorkBuddy
+            ? workBuddyIcon
+            : undefined,
       ...(nativeHarness && {
         models: entry.models.map((model) => {
           const name = projectModelName(model.slug, model.name);

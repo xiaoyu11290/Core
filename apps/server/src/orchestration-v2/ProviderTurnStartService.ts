@@ -919,6 +919,29 @@ export const layer: Layer.Layer<
         : showIndex
           ? (yield* projectionStore.getThreadRecords(rootId, ["subagents"])).subagents
           : [];
+      const reusableChildThreads =
+        coreProjectMain &&
+        showIndex &&
+        memory.some(
+          (task) =>
+            task.origin === "app_owned" &&
+            task.status === "completed" &&
+            task.childThreadId &&
+            !task.remoteChild,
+        )
+          ? new Set(
+              (yield* projectionStore
+                .listActiveThreads(projection.thread.projectId)
+                .pipe(Effect.orElseSucceed(() => [])))
+                .filter(
+                  (thread) =>
+                    thread.lineage.relationshipToParent === "subagent" &&
+                    thread.lineage.parentThreadId === projection.thread.id &&
+                    !thread.lineage.sideChat,
+                )
+                .map((thread) => thread.id),
+            )
+          : undefined;
       const directoryKey = (nativeId: string | null | undefined) =>
         nativeId
           ? JSON.stringify([
@@ -948,6 +971,7 @@ export const layer: Layer.Layer<
             workerBranch,
             showIndex,
             index?.text,
+            reusableChildThreads,
           ),
           index,
         };

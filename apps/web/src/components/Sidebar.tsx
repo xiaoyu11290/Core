@@ -122,6 +122,7 @@ import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
+import { ProjectFoldersDialog } from "./settings/ProjectFoldersDialog";
 import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
@@ -1453,6 +1454,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reportFailure: true,
     label: "打开项目文件夹",
   });
+  const [projectFoldersEditor, setProjectFoldersEditor] = useState<{
+    project: SidebarProjectSnapshot["memberProjects"][number];
+    canRename: boolean;
+  } | null>(null);
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1498,6 +1503,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           label: translateWebSource(releaseLocale, "Pin project"),
                           icon: "pin",
                         },
+                  ]
+                : []),
+              ...(member && !member.isScratch && member.additionalFolders !== undefined
+                ? [
+                    {
+                      id: "edit-project-folders",
+                      label: translateWebSource(
+                        releaseLocale,
+                        group.memberProjects.length === 1 ? "Edit project" : "Edit project folders",
+                      ),
+                    },
                   ]
                 : []),
               {
@@ -1624,6 +1640,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "pin":
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "edit-project-folders":
+            if (member) {
+              if (isMobile) setOpenMobile(false);
+              setProjectFoldersEditor({
+                project: member,
+                canRename: group.memberProjects.length === 1,
+              });
+            }
             return;
           case "project-settings":
             openProjectSettings(group);
@@ -4066,6 +4091,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter />
+      {projectFoldersEditor && (
+        <ProjectFoldersDialog
+          {...projectFoldersEditor}
+          onClose={() => setProjectFoldersEditor(null)}
+        />
+      )}
     </SidebarFolderDrop>
   );
 }

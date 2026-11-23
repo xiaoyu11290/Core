@@ -12,6 +12,8 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { fileBasename, isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { lazy, Suspense } from "react";
 import SideChatPane from "./SideChatPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -56,6 +58,8 @@ interface RightPanelFileProps {
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;
+  readonly projectRoot: string | undefined;
+  readonly additionalFolders: ReadonlyArray<string> | undefined;
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
   readonly onOpenFile: (relativePath: string) => void;
@@ -212,8 +216,59 @@ export function RightPanelSurfaceContent(props: {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+      const paths =
+        !attachment && files.workspaceRoot && files.additionalFolders?.length
+          ? [
+              ...new Set([
+                files.workspaceRoot,
+                files.projectRoot ?? files.workspaceRoot,
+                ...files.additionalFolders,
+              ]),
+            ]
+          : [];
+      const activePath =
+        surface.kind === "file" && isHostPath(surface.relativePath)
+          ? paths
+              .filter((root) => workspaceRelativeFilePath(surface.relativePath, root) !== null)
+              .reduce<string | undefined>(
+                (longest, root) => (!longest || root.length > longest.length ? root : longest),
+                undefined,
+              )
+          : files.workspaceRoot;
       return (
         <Suspense fallback={null}>
+          {paths.length > 1 && (
+            <div className="shrink-0 border-b border-border/65 px-2 py-1.5">
+              <Select
+                value={activePath ?? null}
+                onValueChange={(path) => {
+                  if (path) files.onOpenFile(path === files.workspaceRoot ? "." : path);
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={translateWebSource(locale, "Source folders")}
+                  className="w-full"
+                >
+                  <SelectValue>
+                    {activePath
+                      ? fileBasename(activePath)
+                      : translateWebSource(locale, "Source folders")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {paths.map((path) => (
+                    <SelectItem key={path} value={path} title={path}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{fileBasename(path)}</span>
+                        <span className="truncate text-xs text-muted-foreground">{path}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          )}
           <FilePreviewPanel
             key={`${props.environmentId}:${
               attachment ? `attachment:${attachment.id}` : files.workspaceRoot
