@@ -1,0 +1,195 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
+import { ArchiveIcon, EllipsisIcon, MoonIcon, SunIcon } from "lucide-react";
+import type { Ref } from "react";
+
+import { projectModelName } from "../../deepSeekHarness";
+import { translateWebSource } from "../../i18n/messages";
+import { useI18n } from "../../i18n/WebI18nContext";
+import { cn } from "../../lib/utils";
+import { parseTimestampDate } from "../../timestampFormat";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import type { ProjectDiscussion } from "./projectTaskState";
+import type { SidebarProviderEntry } from "./SidebarThreadRow";
+import { TaskStatusDot } from "./TaskStatusDot";
+
+export function ProjectDiscussionRow({
+  discussion: { thread, state, forkParentTitle },
+  provider,
+  dates,
+  selected,
+  compact,
+  inCenter,
+  jumpLabel,
+  revealRef,
+  onOpen,
+  onRest,
+  onArchive,
+}: {
+  discussion: ProjectDiscussion;
+  provider: SidebarProviderEntry | undefined;
+  dates: { short: Intl.DateTimeFormat; full: Intl.DateTimeFormat };
+  selected?: boolean | undefined;
+  compact?: boolean;
+  inCenter?: boolean;
+  jumpLabel?: string | undefined;
+  revealRef?: Ref<HTMLLIElement> | undefined;
+  onOpen?: (() => void) | undefined;
+  onRest?: (() => void) | undefined;
+  onArchive?: (() => void) | undefined;
+}) {
+  const { locale, t } = useI18n();
+  const copy = (source: string) => translateWebSource(locale, source);
+  const selection = thread.modelSelection;
+  const instanceId = selection?.instanceId ?? thread.providerInstanceId;
+  const driverKind = provider?.driverKind ?? ProviderDriverKind.make(instanceId);
+  const providerName = provider?.displayName ?? PROVIDER_DISPLAY_NAMES[driverKind] ?? instanceId;
+  const model =
+    selection &&
+    projectModelName(
+      selection.model,
+      provider?.models.find((m) => m.slug === selection.model)?.name,
+    );
+  const date = parseTimestampDate(thread.updatedAt);
+  const status = copy(state.label);
+  const modelLabel = [providerName, model].filter(Boolean).join(" · ");
+  const fork =
+    thread.lineage.relationshipToParent === "fork"
+      ? [t("chatResidual.copy72"), forkParentTitle].filter(Boolean).join(" · ")
+      : undefined;
+  const context = contextUsageLabel(thread.contextWindowUsage, locale, t);
+  const updated = date
+    ? t("diagnostics.state.updated", { time: dates.full.format(date) })
+    : undefined;
+  const current = inCenter ? copy("Current conversation") : undefined;
+  const details = [current, status, modelLabel, fork, context, updated].filter(Boolean).join(" · ");
+  const triggerClass =
+    "flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
+  return (
+    <li
+      ref={revealRef}
+      data-task-group={state.group}
+      className={cn(
+        "group/discussion relative flex min-w-0 items-center gap-1 rounded-md px-2.5 text-sm hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover",
+        compact ? "min-h-7" : "min-h-9",
+        (selected || inCenter) && "bg-sidebar-row-active",
+      )}
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            onOpen || inCenter ? (
+              <button
+                type="button"
+                className={triggerClass}
+                onClick={inCenter ? undefined : onOpen}
+                aria-label={thread.title}
+                aria-description={details}
+                aria-current={selected || inCenter ? "page" : undefined}
+                aria-disabled={inCenter || undefined}
+              />
+            ) : (
+              <span tabIndex={0} className={triggerClass} aria-description={details} />
+            )
+          }
+        >
+          <span
+            data-project-model-icon
+            aria-hidden
+            className="grid size-4.5 shrink-0 place-items-center"
+          >
+            <ProviderInstanceIcon
+              driverKind={driverKind}
+              displayName={providerName}
+              accentColor={provider?.accentColor}
+              acpRegistryAgentId={provider?.acpRegistryAgentId}
+              acpRegistryIconUrl={provider?.acpRegistryIconUrl}
+              size="compact"
+              className="size-4"
+              iconClassName="size-4"
+            />
+          </span>
+          <span className="truncate text-foreground">{thread.title}</span>
+        </TooltipTrigger>
+        <TooltipPopup role="tooltip" align="start" side="bottom">
+          <div className="font-medium">{thread.title}</div>
+          {current && <div>{current}</div>}
+          <div>
+            {status} · {modelLabel}
+          </div>
+          {fork && <div>{fork}</div>}
+          {context && <div>{context}</div>}
+          {updated && <div>{updated}</div>}
+        </TooltipPopup>
+      </Tooltip>
+      {jumpLabel && (
+        <Kbd aria-hidden data-jump-hint>
+          {jumpLabel}
+        </Kbd>
+      )}
+      {!jumpLabel &&
+        compact &&
+        (state.working || state.group === "approval" || state.group === "user") && (
+          <TaskStatusDot group={state.group} className="size-1.5" />
+        )}
+      {(onArchive || onRest) && (
+        <div className="pointer-events-none relative z-10 shrink-0 opacity-0 group-hover/discussion:pointer-events-auto group-hover/discussion:opacity-100 group-focus-within/discussion:pointer-events-auto group-focus-within/discussion:opacity-100 has-[button[aria-expanded=true]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={`${copy("Discussion actions")} · ${thread.title}`}
+                />
+              }
+            >
+              <EllipsisIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {onRest && (
+                <MenuItem onClick={onRest}>
+                  {state.resting ? <SunIcon /> : <MoonIcon />}
+                  {copy(state.resting ? "Wake discussion" : "Put discussion to rest")}
+                </MenuItem>
+              )}
+              {onArchive && (
+                <MenuItem onClick={onArchive}>
+                  <ArchiveIcon />
+                  {copy("Archive discussion")}
+                </MenuItem>
+              )}
+            </MenuPopup>
+          </Menu>
+        </div>
+      )}
+      {date && !compact && (
+        <time
+          dateTime={thread.updatedAt}
+          className="pointer-events-none shrink-0 pl-1 text-right text-xs whitespace-nowrap text-muted-foreground"
+        >
+          {dates.short.format(date)}
+        </time>
+      )}
+    </li>
+  );
+}
+
+function contextUsageLabel(
+  usage: EnvironmentThreadShell["contextWindowUsage"],
+  locale: string,
+  t: ReturnType<typeof useI18n>["t"],
+) {
+  if (!usage) return undefined;
+  const used = usage.usedTokens.toLocaleString(locale);
+  const limit = usage.maxTokens;
+  return limit && limit > 0
+    ? t("chatResidual.contextUsed", {
+        amount: `${used} / ${limit.toLocaleString(locale)} (${Math.round((usage.usedTokens / limit) * 100)}%)`,
+      })
+    : t("contextWindow.usedTokens", { tokens: used });
+}

@@ -4,6 +4,7 @@ import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import type { PullRequestListPreferences } from "./components/pullRequest/pullRequestListPreferences";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
+import { hasValidProjectWorkspaceView } from "./rightPanelProjectView";
 import {
   rightPanelHostRef,
   type RightPanelSurface,
@@ -125,6 +126,10 @@ export async function reopenClosedView(
   )
     return false;
   switch (surface.kind) {
+    case "project":
+      if (!options.workspaceAvailable || !hasValidProjectWorkspaceView(surface)) return false;
+      panels.openProjectView(ref, surface.view, "history");
+      break;
     case "preview":
       if (surface.resourceId !== null) return false;
       panels.openBrowser(ref, null);
@@ -159,7 +164,7 @@ export async function reopenClosedView(
       panels.openPullRequest(ref, surface);
       break;
     case "side-chat":
-      panels.openSideChat(ref, surface.threadId);
+      panels.openSideChat(ref, surface.threadId, surface.projectRootId);
       break;
     default:
       panels.open(ref, surface.kind);

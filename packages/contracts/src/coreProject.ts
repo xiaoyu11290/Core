@@ -7,6 +7,9 @@ import type {
   OrchestrationV2AppThreadLineage,
 } from "./orchestrationV2.ts";
 
+/** Relative to the checkout where the project thread performs its work. */
+export const CORE_PROJECT_ARTIFACTS_DIRECTORY = "artifacts";
+
 export interface CoreConversationRef {
   readonly id: ThreadId;
   readonly lineage: OrchestrationV2AppThreadLineage;

@@ -1,4 +1,3 @@
-import { ProjectChildrenPanel } from "../sidebar/ProjectCoordinator";
 import { Link } from "@tanstack/react-router";
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { useEnvironmentScope } from "../../state/session";
@@ -44,7 +43,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
-import { FolderOpenIcon, SlidersHorizontalIcon } from "lucide-react";
+import { FolderOpenIcon, MessagesSquare, SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -327,12 +326,17 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </ThreadDetailsSection>
               )}
 
-              {showChildren && project && (
-                <ProjectChildrenPanel
-                  key={props.threadId}
-                  project={project}
-                  rootId={props.threadId}
-                />
+              {showChildren && (
+                <ThreadDetailsControl
+                  onClick={() =>
+                    useRightPanelStore.getState().openProjectView(activeThreadRef, "threads")
+                  }
+                >
+                  <MessagesSquare className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                  <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                    {translateWebSource(locale, "Discussions")}
+                  </span>
+                </ThreadDetailsControl>
               )}
               {density === "full" && !props.draftId && visible.servers ? (
                 <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />

@@ -50,12 +50,19 @@ export function resolveThreadOpenRoute(
       : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
-  useRightPanelStore.getState().openSideChat(parentRef, threadRef.threadId);
+  useRightPanelStore
+    .getState()
+    .openSideChat(
+      parentRef,
+      threadRef.threadId,
+      projectChild && !lineage?.sideChat ? (projectRootId ?? undefined) : undefined,
+    );
   return parentRef;
 }
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
     coreFullWidthThread?: string;
+    coreProjectOverview?: string | undefined;
   }
 }

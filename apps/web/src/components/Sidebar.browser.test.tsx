@@ -1,5 +1,6 @@
 import appCss from "../index.css?inline";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -26,6 +27,7 @@ import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/en
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useUiStateStore } from "../uiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -135,6 +137,89 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     title: `Thread ${index}`,
   });
 }
+
+it("discloses the selected project's conversations in a narrow sidebar and navigates workers by their visible order", async () => {
+  using stack = new DisposableStack();
+  const savedUiState = useUiStateStore.getState();
+  stack.defer(() => {
+    useUiStateStore.setState(savedUiState);
+    vi.mocked(useProjects).mockReset();
+    vi.mocked(useQuietThreadShells).mockReset();
+    vi.mocked(useThreadRouteTarget).mockReset();
+    vi.mocked(useEnvironmentScope).mockReset();
+    vi.mocked(useServerConfigs).mockReset();
+  });
+  const styles = document.createElement("style");
+  styles.textContent = appCss;
+  document.head.append(styles);
+  stack.defer(() => styles.remove());
+  const active = project("navigation");
+  const other = project("another");
+  const main = threadShell(active.id, 0);
+  const worker = {
+    ...threadShell(active.id, 1),
+    title: "Review the measurements from the experimental control group",
+    lineage: {
+      rootThreadId: main.id,
+      parentThreadId: main.id,
+      relationshipToParent: "subagent" as const,
+    },
+  };
+  const older = { ...threadShell(active.id, 2), settledOverride: "settled" as const };
+  const mainRef = { environmentId: active.environmentId, threadId: main.id };
+  vi.mocked(useProjects).mockReturnValue([active, other]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([main, older, worker, threadShell(other.id, 3)]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: mainRef });
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        active.environmentId,
+        {
+          settings: {
+            projectCoordinators: { [active.id]: { enabled: true, rootThreadId: main.id } },
+          },
+        } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
+  await using screen = await render(
+    <SidebarProvider style={{ width: 216 }}>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const left = screen.getByRole("navigation", { name: "Project conversations" });
+  const row = left.getByRole("button", { name: worker.title, exact: true });
+  const disclosure = left.getByRole("button", { name: "Project conversations", exact: true });
+  await expect
+    .element(left.getByRole("button", { name: main.title }))
+    .toHaveAttribute("aria-current", "page");
+  await expect.element(left.getByRole("button", { name: older.title })).toBeVisible();
+  await expect.element(row).toBeVisible();
+  const nav = left.element() as HTMLElement;
+  expect(nav.scrollWidth).toBeLessThanOrEqual(nav.clientWidth);
+  expect(nav.querySelectorAll("[data-project-model-icon]")).toHaveLength(3);
+
+  await userEvent.click(disclosure);
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+  await expect.element(row).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(row).toBeVisible();
+  using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${modifier}>}2{/${modifier}}`);
+  expect(navigate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      params: { environmentId: worker.environmentId, threadId: worker.id },
+      state: {
+        coreFullWidthThread: scopedThreadKey({
+          environmentId: worker.environmentId,
+          threadId: worker.id,
+        }),
+      },
+    }),
+  );
+});
 
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads

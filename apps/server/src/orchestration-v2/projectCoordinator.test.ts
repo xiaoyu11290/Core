@@ -59,11 +59,28 @@ const gpt = {
 
 describe("native project coordination", () => {
   it("supplies project context to the main chat, delegated tasks and adopted conversations", () => {
-    expect(projectTurnText(config, rootThread, "检查")).toContain("引用页码");
-    expect(projectTurnText(config, childThread, "追问")).toContain("引用页码");
+    const main = projectTurnText(config, rootThread, "检查");
+    const worker = projectTurnText(config, childThread, "追问");
     const existing = { ...rootThread, id: child };
     const adopted = projectTurnText(config, existing, "接着核对");
-    expect(adopted).toContain("引用页码");
+    const branch = projectTurnText(
+      config,
+      {
+        id: ThreadId.make("worker-fork"),
+        lineage: { parentThreadId: child, rootThreadId: root, relationshipToParent: "fork" },
+      },
+      "继续整理",
+      [],
+      "mixed",
+      true,
+    );
+    for (const brief of [main, worker, adopted, branch]) {
+      expect(brief).toContain("引用页码");
+      expect(brief).toContain("artifacts/");
+    }
+    expect(
+      projectTurnText(config, { ...childThread, interactionMode: "plan" }, "制定计划"),
+    ).not.toContain("artifacts/");
     expect(adopted).toContain("项目的子对话");
     expect(adopted).not.toContain("你是项目负责人");
     for (const excluded of [

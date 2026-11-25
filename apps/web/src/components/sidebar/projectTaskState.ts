@@ -1,49 +1,61 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  isAdoptedProjectConversation,
+  isProjectTaskBranch,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 
 export const projectTaskGroups = {
-  working: "进行中",
-  user: "等待用户",
   approval: "等待确认",
-  idle: "休息中",
+  user: "等待用户",
+  working: "进行中",
+  idle: "空闲",
+  resolved: "已解决",
   sleeping: "休眠中",
-  archived: "归档",
+  archived: "已归档",
 } as const;
 
-type TaskGroup = keyof typeof projectTaskGroups;
+export type TaskGroup = keyof typeof projectTaskGroups;
+export const projectTaskGroupOrder = Object.keys(projectTaskGroups) as TaskGroup[];
+export const englishProjectTaskGroups: Record<TaskGroup, string> = {
+  approval: "Awaiting approval",
+  user: "Needs your input",
+  working: "In progress",
+  idle: "Idle",
+  resolved: "Resolved",
+  sleeping: "Resting",
+  archived: "Archived",
+};
 
-export const projectTaskTones: Record<
-  TaskGroup,
-  { dot: string; text: string; attention: boolean }
-> = {
+export const projectTaskTones: Record<TaskGroup, { dot: string; text: string }> = {
   working: {
     dot: "bg-info",
     text: "text-info-foreground",
-    attention: false,
   },
   user: {
     dot: "bg-warning",
     text: "text-warning-foreground",
-    attention: true,
   },
   approval: {
     dot: "bg-approval",
     text: "text-approval-foreground",
-    attention: true,
   },
   idle: {
+    dot: "bg-muted-foreground/60",
+    text: "text-muted-foreground",
+  },
+  resolved: {
     dot: "bg-success",
     text: "text-success-foreground",
-    attention: false,
   },
   sleeping: {
     dot: "bg-muted-foreground/40",
     text: "text-muted-foreground",
-    attention: false,
   },
   archived: {
     dot: "bg-muted-foreground/25",
     text: "text-muted-foreground",
-    attention: false,
   },
 };
 export type TaskFilter = TaskGroup | "all";
@@ -59,36 +71,34 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
     phase === "queued" ||
     phase === "running" ||
     phase === "waiting";
-  let request: string | undefined;
-  if (thread.source.pendingRuntimeRequest?.kind === "auth_refresh") request = "等待重新认证";
+  let request: { group: "approval" | "user"; label: string } | undefined;
+  if (thread.source.pendingRuntimeRequest?.kind === "auth_refresh")
+    request = { group: "user", label: "Awaiting sign-in" };
   else if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval")
-    request = "等待批准";
+    request = { group: "approval", label: "Awaiting approval" };
   else if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input")
-    request = "等你答复";
-  else if (thread.pendingGuestMessageCount) request = "有待处理的访客消息";
+    request = { group: "user", label: "Waiting for your reply" };
+  else if (thread.pendingGuestMessageCount)
+    request = { group: "user", label: "Pending guest messages" };
   else if (thread.interactionMode === "plan" && thread.hasActionableProposedPlan && !working)
-    request = "等待确认计划";
+    request = { group: "approval", label: "Waiting for plan approval" };
 
   const canChangeRest = !working && !request;
   const resting = canChangeRest && thread.settledOverride === "settled";
-  const group: TaskGroup = thread.archivedAt
-    ? "archived"
-    : request === "等待批准" || request === "等待确认计划"
-      ? "approval"
-      : request || (phase === "failed" && !resting)
-        ? "user"
-        : working
-          ? "working"
-          : resting
-            ? "sleeping"
-            : "idle";
+  let group: TaskGroup = "idle";
+  if (thread.archivedAt) group = "archived";
+  else if (request) group = request.group;
+  else if (phase === "failed" && !resting) group = "user";
+  else if (working) group = "working";
+  else if (resting) group = "sleeping";
+  else if (phase === "completed" && run?.status === "completed") group = "resolved";
   const label =
-    request ??
+    request?.label ??
     (working && thread.blockedOnThreadWait
-      ? "等待子任务"
+      ? "Waiting for child tasks"
       : phase
         ? taskPhaseLabels[phase]
-        : "待开始");
+        : "Not started");
   return {
     group,
     label,
@@ -99,37 +109,89 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
 }
 
 const taskPhaseLabels = {
-  preparing: "准备中",
-  starting: "启动中",
-  queued: "已排队",
-  running: "进行中",
-  waiting: "等待中",
-  completed: "已完成",
-  interrupted: "已中断",
-  failed: "失败",
-  cancelled: "已取消",
-  rolled_back: "已回滚",
+  preparing: "Preparing",
+  starting: "Starting",
+  queued: "Queued",
+  running: "Running",
+  waiting: "Waiting",
+  completed: "Completed",
+  interrupted: "Interrupted",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  rolled_back: "Rolled back",
 } as const;
 
-const priority: Record<TaskGroup, number> = {
-  approval: 0,
-  user: 1,
-  working: 2,
-  idle: 3,
-  sleeping: 4,
-  archived: 5,
-};
+export interface ProjectDiscussion {
+  thread: EnvironmentThreadShell;
+  state: ReturnType<typeof projectTaskState>;
+  forkParentTitle: string | undefined;
+}
 
-export function compareProjectTasks(
-  left: {
-    thread: Pick<EnvironmentThreadShell, "id" | "updatedAt">;
-    state: ReturnType<typeof projectTaskState>;
-  },
-  right: typeof left,
+export function listProjectConversations(
+  project: Pick<SidebarProjectGroupMember, "environmentId" | "id">,
+  rootId: ThreadId,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
 ) {
-  return (
-    priority[left.state.group] - priority[right.state.group] ||
-    right.thread.updatedAt.localeCompare(left.thread.updatedAt) ||
-    left.thread.id.localeCompare(right.thread.id)
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId === project.environmentId &&
+        thread.projectId === project.id &&
+        !thread.deletedAt &&
+        !thread.archivedAt,
+    )
+    .sort(
+      (a, b) =>
+        Number(b.id === rootId) - Number(a.id === rootId) ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        a.id.localeCompare(b.id),
+    );
+}
+
+export function groupProjectDiscussions(
+  project: Pick<SidebarProjectGroupMember, "environmentId" | "id">,
+  rootId: ThreadId,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  archivedThreads: ReadonlyArray<EnvironmentThreadShell>,
+) {
+  const inProject = (thread: EnvironmentThreadShell) =>
+    thread.environmentId === project.environmentId &&
+    thread.projectId === project.id &&
+    !thread.deletedAt;
+  const available = threads.filter((thread) => inProject(thread) && !thread.archivedAt);
+  const archived = archivedThreads.filter((thread) => inProject(thread) && thread.archivedAt);
+  // A live shell takes precedence if an archived snapshot still includes a restored discussion.
+  const byId = new Map([...archived, ...available].map((thread) => [thread.id, thread]));
+  const groups = new Map<TaskGroup, ProjectDiscussion[]>();
+  const discussions: EnvironmentThreadShell[] = [];
+  const related: ProjectDiscussion[] = [];
+  const sorted = [...byId.values()].sort(
+    (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
   );
+  for (const thread of sorted) {
+    if (thread.id === rootId || thread.lineage.sideChat) continue;
+    const { parentThreadId, relationshipToParent } = thread.lineage;
+    const parent = parentThreadId ? byId.get(parentThreadId) : undefined;
+    const entry = {
+      thread,
+      state: projectTaskState(thread),
+      forkParentTitle: relationshipToParent === "fork" ? parent?.title : undefined,
+    };
+    const belongs =
+      (relationshipToParent === "subagent" && parentThreadId === rootId) ||
+      isProjectTaskBranch(rootId, thread.lineage, parent) ||
+      isAdoptedProjectConversation(
+        rootId,
+        thread.archivedAt ? { ...thread, archivedAt: null } : thread,
+      );
+    if (!belongs) {
+      if (!thread.archivedAt) related.push(entry);
+      continue;
+    }
+    if (!thread.archivedAt) discussions.push(thread);
+    const group = groups.get(entry.state.group);
+    if (group) group.push(entry);
+    else groups.set(entry.state.group, [entry]);
+  }
+  return { available, groups, discussions, related };
 }

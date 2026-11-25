@@ -8,6 +8,7 @@ import type {
   ProjectId,
   ResolvedKeybindingsConfig,
   ScopedThreadRef,
+  ThreadId,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -38,6 +39,16 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const ProjectWorkspaceFiles = lazy(() =>
+  import("../files/ProjectWorkspaceFiles").then((module) => ({
+    default: module.ProjectWorkspaceFiles,
+  })),
+);
+const ProjectChildrenPanel = lazy(() =>
+  import("../sidebar/ProjectCoordinator").then((module) => ({
+    default: module.ProjectChildrenPanel,
+  })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -85,12 +96,65 @@ export function RightPanelSurfaceContent(props: {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly files: RightPanelFileProps;
+  readonly projectWorkspace: {
+    readonly rootId: ThreadId;
+    readonly onOpenBrowser: (() => void) | undefined;
+    readonly onBrowseFiles: () => void;
+  } | null;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { locale } = useI18n();
   const { surface, threadRef, visible, onCloseSurface } = props;
   if (surface === null) return null;
   switch (surface.kind) {
+    case "project": {
+      const { projectWorkspace, files } = props;
+      if (!projectWorkspace || !files.projectId) {
+        return (
+          <p className="m-auto p-4 text-sm text-muted-foreground">
+            {translateWebSource(locale, "Project workspace unavailable")}
+          </p>
+        );
+      }
+      const key = scopedThreadKey(threadRef);
+      if (surface.view === "threads") {
+        return (
+          <Suspense fallback={null}>
+            <ProjectChildrenPanel
+              key={key}
+              project={{ environmentId: props.environmentId, id: files.projectId }}
+              rootId={projectWorkspace.rootId}
+              centralThreadId={threadRef.threadId}
+            />
+          </Suspense>
+        );
+      }
+      if (!files.workspaceRoot) return null;
+      return (
+        <Suspense fallback={null}>
+          <ProjectWorkspaceFiles
+            key={key}
+            view={surface.view}
+            threadRef={threadRef}
+            projectId={files.projectId}
+            projectName={files.projectName ?? ""}
+            workspaceRoot={files.workspaceRoot}
+            projectRoot={files.projectRoot}
+            visible={visible}
+            workspaceMutationId={props.workspaceMutationId}
+            additionalFolders={[
+              ...(files.projectRoot && files.projectRoot !== files.workspaceRoot
+                ? [files.projectRoot]
+                : []),
+              ...(files.additionalFolders ?? []),
+            ]}
+            onOpenFile={files.onOpenFile}
+            onOpenBrowser={projectWorkspace.onOpenBrowser}
+            onBrowseFiles={projectWorkspace.onBrowseFiles}
+          />
+        </Suspense>
+      );
+    }
     case "preview":
       return (
         <Suspense fallback={null}>
@@ -185,12 +249,14 @@ export function RightPanelSurfaceContent(props: {
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "side-chat":
+      if (surface.threadId === threadRef.threadId) return null;
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
         <SideChatPane
           key={surface.id}
           parentRef={threadRef}
           threadId={surface.threadId}
+          projectDiscussion={surface.projectRootId !== undefined}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
         />

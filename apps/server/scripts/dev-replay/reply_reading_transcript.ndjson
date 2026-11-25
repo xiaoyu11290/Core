@@ -1,0 +1,4 @@
+{"type":"transcript_start","provider":"acpRegistry","protocol":"acp.ndjson-jsonrpc","version":1,"scenario":"assistant_reading","metadata":{"generatedBy":"local typography example"}}
+{"type":"expect_outbound","frame":{"kind":"request","method":"session/prompt","params":"<any>"}}
+{"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":"dev-replay-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"结论：先把源文件和生成文件分开，再按修改日期查看本轮产物。\n\n原始资料可能会反复使用，放在固定的位置，后续就能找到同一份输入。每次运行产生的表格、图和笔记可以单独放进一个文件夹。再跑一次时，给新的结果另建文件夹，两次运行就可以直接比较。即使以后打开的是另一个子对话，仍然能沿着同一目录找到当时使用的材料。\n\n## 怎么整理\n\n- **源文件**保留原始命名，方便检索和引用。\n- **生成文件**按实验分组，图表和运行记录放在一起。\n\n下一步：在右侧打开「上下文」，切到「列表」，按修改日期查看最新文件。"}}}}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"session/prompt","result":{"stopReason":"end_turn"}}}

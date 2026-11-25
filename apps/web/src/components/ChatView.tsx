@@ -69,6 +69,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -315,6 +316,7 @@ import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { ProjectTaskUpdate } from "./chat/ProjectTaskUpdate";
 import { ProjectUsageButton } from "./chat/ProjectUsageSummary";
+import { ProjectWelcome } from "./chat/ProjectWelcome";
 import { ProjectPet } from "./chat/ProjectPet";
 import { useSideChat } from "./chat/useSideChat";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -471,6 +473,7 @@ export default function ChatView(props: ChatViewProps) {
   } = props;
   const embedded = parentPanel !== undefined;
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canReadProject = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useOpenProjectMain();
@@ -612,6 +615,9 @@ export default function ChatView(props: ChatViewProps) {
   // Selects primitives: an object here is new on every router store update, which
   // re-renders ChatView on unrelated navigation state changes.
   const citationHref = useLocation({ select: (location) => location.href });
+  const overviewThreadKey = useLocation({
+    select: (location) => location.state.coreProjectOverview,
+  });
   const citationKey = useLocation({
     select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
   });
@@ -1305,12 +1311,19 @@ export default function ChatView(props: ChatViewProps) {
       : null,
   );
   const fullWidthWorker =
-    projectRole === "main" && paneThread && paneThread.projectId === activeProject?.id
+    mainConversationId &&
+    !embedded &&
+    paneThread &&
+    paneThread.projectId === activeProject?.id &&
+    !paneThread.lineage.sideChat
       ? paneThread.id
       : null;
   const openWorkerFullWidth = () => {
-    if (!activeThreadRef || !fullWidthWorker) return;
+    if (!activeThreadRef || !fullWidthWorker || !mainConversationId) return;
     const worker = scopeThreadRef(environmentId, fullWidthWorker);
+    useRightPanelStore
+      .getState()
+      .followProjectConversation(activeThreadRef, worker, mainConversationId);
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(worker),
@@ -1319,6 +1332,39 @@ export default function ChatView(props: ChatViewProps) {
   };
   const mainWorkspaceProject =
     projectRole === "main" && !embedded ? (activeProject ?? undefined) : undefined;
+  const projectWorkspaceAvailable = Boolean(
+    !embedded &&
+    isServerThread &&
+    mainConversationId &&
+    activeProject &&
+    !activeProject.archivedAt &&
+    canReadProject,
+  );
+  const projectOverviewOpen =
+    projectWorkspaceAvailable && activeThreadKey !== null && overviewThreadKey === activeThreadKey;
+  const setProjectOverviewOpen = (open: boolean) => {
+    if (!activeThreadRef || !projectWorkspaceAvailable) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(activeThreadRef),
+      search: (previous) => previous,
+      state: (previous) => ({
+        ...previous,
+        coreFullWidthThread: scopedThreadKey(activeThreadRef),
+        coreProjectOverview: open ? scopedThreadKey(activeThreadRef) : undefined,
+      }),
+      replace: true,
+      resetScroll: false,
+    });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initialize the first visit to a project after its route and coordinator binding have loaded.
+  useEffect(() => {
+    if (!activeThreadRef || !projectWorkspaceAvailable || prefersPlanSidebarSheet) return;
+    const panels = useRightPanelStore.getState();
+    if (!panels.byThreadKey[scopedThreadKey(activeThreadRef)]) {
+      panels.openProjectView(activeThreadRef, "threads");
+    }
+  }, [activeThreadRef, projectWorkspaceAvailable, prefersPlanSidebarSheet]);
   const welcomeProject = !activeThreadShell?.latestRun ? mainWorkspaceProject : undefined;
   const openAssignments =
     projectRole === "main"
@@ -2484,6 +2530,7 @@ export default function ChatView(props: ChatViewProps) {
     copyRightPanelFilePathStable,
     createBrowserSurface,
     createBrowserSurfaceStable,
+    openBrowserPanel,
     moveRightPanelSurfaceStable,
     onOpenToolDiffStable,
     onOpenTurnDiffStable,
@@ -2506,6 +2553,7 @@ export default function ChatView(props: ChatViewProps) {
     embedded,
     isGitRepo,
     browserAvailable,
+    projectWorkspaceAvailable,
     canOperatePreview,
     diffOpen,
     previewPanelOpen,
@@ -3349,6 +3397,15 @@ export default function ChatView(props: ChatViewProps) {
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
+      projectWorkspace={
+        projectWorkspaceAvailable && mainConversationId
+          ? {
+              rootId: mainConversationId,
+              onBrowseFiles: addFilesSurfaceStable,
+              onOpenBrowser: browserAvailable && canOperatePreview ? openBrowserPanel : undefined,
+            }
+          : null
+      }
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,
@@ -3491,20 +3548,7 @@ export default function ChatView(props: ChatViewProps) {
             <ChatHeader
               projectRole={projectRole}
               onProjectHome={
-                mainConversationId
-                  ? () => {
-                      const home = scopeThreadRef(activeThread.environmentId, mainConversationId);
-                      const panel = selectActiveRightPanelSurface(
-                        useRightPanelStore.getState().byThreadKey,
-                        home,
-                      );
-                      if (panel?.kind === "side-chat") useRightPanelStore.getState().close(home);
-                      void navigate({
-                        to: "/$environmentId/$threadId",
-                        params: buildThreadRouteParams(home),
-                      });
-                    }
-                  : undefined
+                projectWorkspaceAvailable ? () => setProjectOverviewOpen(true) : undefined
               }
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -3526,6 +3570,7 @@ export default function ChatView(props: ChatViewProps) {
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
+            inert={projectOverviewOpen}
             findOptions={{
               skills: timelineSkills,
               progressive: serverConfig?.threadFindProgressive === true,
@@ -3673,7 +3718,7 @@ export default function ChatView(props: ChatViewProps) {
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
-                  welcomeProject={welcomeProject}
+                  welcomeProject={projectOverviewOpen ? undefined : welcomeProject}
                   onChooseWelcomePrompt={canOperateThread ? insertWelcomePromptStable : undefined}
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
@@ -3839,7 +3884,11 @@ export default function ChatView(props: ChatViewProps) {
                                           );
                                           useRightPanelStore
                                             .getState()
-                                            .openSideChat(parent, activeThread.id);
+                                            .openSideChat(
+                                              parent,
+                                              activeThread.id,
+                                              mainConversationId,
+                                            );
                                           void navigate({
                                             to: "/$environmentId/$threadId",
                                             params: buildThreadRouteParams(parent),
@@ -4221,6 +4270,18 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
+          {projectOverviewOpen && activeProject && (
+            <div
+              role="region"
+              aria-label={t("coreWelcome.overview")}
+              className="absolute inset-0 z-30 overflow-y-auto overscroll-contain bg-background transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none"
+            >
+              <ProjectWelcome
+                project={activeProject}
+                onReturnToConversation={() => setProjectOverviewOpen(false)}
+              />
+            </div>
+          )}
         </div>
 
         {embedded && !isProjectTask ? null : (
@@ -4297,6 +4358,11 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          onOpenProjectView={
+            projectWorkspaceAvailable
+              ? (view) => useRightPanelStore.getState().openProjectView(activeThreadRef, view)
+              : undefined
+          }
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}

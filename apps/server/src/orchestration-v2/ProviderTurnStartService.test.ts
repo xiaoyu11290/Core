@@ -2148,6 +2148,7 @@ effectIt.effect(
         expect(prompts[1]).toBe(prompts[0]);
         expect(prompts[2]).not.toContain("核对导入账本");
         expect(prompts[2]).toContain("你是项目负责人");
+        expect(prompts[2]).toContain("artifacts/");
         expect(prompts[2]).toContain("核对人 (existing-worker)");
         expect(prompts[2]).toContain("继续梳理进度");
       }).pipe(Effect.provide(harness.layer));
