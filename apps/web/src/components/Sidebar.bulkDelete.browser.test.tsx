@@ -150,8 +150,10 @@ it("uses settlement locale for sidebar bulk delete failures", async () => {
   }
   const selectedKeys = refs.map(scopedThreadKey);
   const commandsBefore = dispatchedCommands().slice();
-  await userEvent.click(row, { modifiers: ["Control"] });
-  await userEvent.click(secondRow, { modifiers: ["Control"] });
+  await userEvent.click(row, { modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"] });
+  await userEvent.click(secondRow, {
+    modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+  });
   expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual(selectedKeys);
   const cases = [
     { cause: null, description: "发生错误。", interrupted: false },

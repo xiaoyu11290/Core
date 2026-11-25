@@ -177,8 +177,12 @@ it.each(["unknown", "unsupported", "raw", "empty", "interrupted"] as const)(
           });
         },
       };
-      await userEvent.click(row, { modifiers: ["Control"] });
-      await userEvent.click(secondRow, { modifiers: ["Control"] });
+      await userEvent.click(row, {
+        modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+      });
+      await userEvent.click(secondRow, {
+        modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+      });
       expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual(selectedKeys);
       await userEvent.click(row, { button: "right" });
       const snooze = page.getByRole("menuitem", { name: "Snooze (2)", exact: true });

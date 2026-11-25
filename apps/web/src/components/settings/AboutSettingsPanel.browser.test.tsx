@@ -184,6 +184,9 @@ it.each(["owned", "raw", "empty", "resolved"] as const)(
       </WebI18nContext>
     );
     await using screen = await render(surface("en"), { router: false });
+    expect(
+      screen.container.querySelector('a[href*="apps.apple.com"], a[href*="play.google.com"]'),
+    ).toBeNull();
     await using _drain = {
       async [Symbol.asyncDispose]() {
         await act(async () => {

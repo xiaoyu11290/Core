@@ -58,6 +58,10 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
+  it("omits mobile installation from Core settings search", () => {
+    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "mobile-app")).toBe(false);
+  });
+
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("network", ITEMS).map((item) => item.id)).toEqual(["network-access"]);

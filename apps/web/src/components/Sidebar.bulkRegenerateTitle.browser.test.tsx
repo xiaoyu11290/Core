@@ -180,9 +180,13 @@ it("uses settlement locale for sidebar bulk regenerate title failures", async ()
     // The batch action now clears selection when dispatched; reselect for each case.
     selectionTrace.length = 0;
     recordSelection(`case-${index}:before`);
-    await userEvent.click(row, { modifiers: ["Control"] });
+    await userEvent.click(row, {
+      modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+    });
     recordSelection(`case-${index}:first-click-returned`);
-    await userEvent.click(secondRow, { modifiers: ["Control"] });
+    await userEvent.click(secondRow, {
+      modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+    });
     recordSelection(`case-${index}:second-click-returned`);
     expect(
       [...useThreadSelectionStore.getState().selectedThreadKeys],
