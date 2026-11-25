@@ -34,6 +34,7 @@ const state = vi.hoisted(() => ({
   config: null as unknown,
   candidates: null as unknown,
   createProject: vi.fn(),
+  openMain: vi.fn(),
   importThreads: vi.fn(),
   refreshProviders: vi.fn(),
   completeOnboarding: vi.fn(),
@@ -112,6 +113,7 @@ vi.mock(import("../../state/server"), async (original) => {
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
       refreshProviders: "refreshProviders" as never,
+      coreOpenProject: "openMain" as never,
     },
   };
 });
@@ -181,6 +183,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((
     command:
+      | "openMain"
       | "createProject"
       | "importThreads"
       | "refreshProviders"
@@ -193,6 +196,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
+import { CoreWelcomePage } from "./CoreWelcomePage";
 import { WelcomePage } from "./WelcomePage";
 
 const primaryId = EnvironmentId.make("primary");
@@ -350,6 +354,7 @@ function setup() {
   state.importThreads
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ importedCount: 1, skippedCount: 0 }));
+  state.openMain.mockReset().mockResolvedValue(AsyncResult.success("root"));
   state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.completeOnboarding.mockReset().mockResolvedValue(undefined);
   state.onDone.mockReset();
@@ -813,4 +818,26 @@ it("says the phone is set up only once this computer is shared with the signed-i
   await share({ status: "reachable", checkedAt, readyConnections: 4, protocol: "quic" });
   await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
   expect(pageText()).not.toContain("Check T3 Connect");
+});
+
+it("completes Core setup in one click and imports only verified project children", async () => {
+  using _now = setup();
+  state.candidates = Atom.make([
+    { ...candidate("/saved"), verifiedProject: true },
+    candidate("/loose"),
+  ]).pipe(Atom.keepAlive);
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <CoreWelcomePage environmentId={primaryId} onDone={state.onDone} />
+    </RegistryContext.Provider>,
+  );
+  await click("Complete setup");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.createProject).toHaveBeenCalledOnce();
+  expect(state.openMain).toHaveBeenCalledOnce();
+  expect(state.importThreads).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: expect.objectContaining({ expectedWorkspaceRoot: "/saved", projectHistory: true }),
+  });
+  expect(state.completeOnboarding).toHaveBeenCalledOnce();
 });

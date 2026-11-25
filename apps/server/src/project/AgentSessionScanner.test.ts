@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -401,6 +402,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             sources: ["claudeAgent"],
             threadCount: 1,
             lastActiveAt: "2026-03-01T00:00:00.000Z",
+            verifiedProject: false,
             alreadyImported: false,
             git: null,
           },
@@ -410,6 +412,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             sources: ["claudeAgent"],
             threadCount: 2,
             lastActiveAt: "2026-01-02T00:00:00.000Z",
+            verifiedProject: false,
             alreadyImported: false,
             git: null,
           },
@@ -456,6 +459,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             sources: ["claudeAgent", "codex"],
             threadCount: 2,
             lastActiveAt: "2026-04-01T09:00:00.000Z",
+            verifiedProject: true,
             alreadyImported: true,
             git: null,
           },
@@ -536,6 +540,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             sources: ["claudeAgent", "codex"],
             threadCount: 2,
             lastActiveAt: "2026-01-02T00:00:00.000Z",
+            verifiedProject: true,
             alreadyImported: true,
             git: null,
           },
@@ -1403,6 +1408,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             sources: ["claudeAgent"],
             threadCount: 1,
             lastActiveAt: "2026-05-03T00:00:00.000Z",
+            verifiedProject: false,
             alreadyImported: false,
             git: null,
           },
@@ -1528,6 +1534,189 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           },
         ]);
       }),
+    );
+
+    it.effect(
+      "imports assigned native project histories across agents and skips unassigned and playground sessions",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const home = yield* makeTempDir("core-guest-");
+          const cwd = path.join(home, "saved project");
+          const scratch = path.join(home, "loose folder");
+          const makeDir = (dir: string) => fs.makeDirectory(dir, { recursive: true });
+          yield* makeDir(cwd);
+          yield* makeDir(scratch);
+          const date = Date.parse("2026-01-01T12:00:00Z");
+          yield* TestClock.setTime(Date.parse("2026-11-01T12:00:00Z"));
+          const write = (filePath: string, rows: unknown[]) =>
+            writeTranscript({
+              filePath,
+              contents: rows.map((row) => JSON.stringify(row)).join("\n"),
+              mtimeMs: date,
+            });
+          const text = [{ type: "text", text: "My question" }];
+          for (const session of ["member", "loose"]) {
+            const dir = path.join(home, ".dsh", "sessions", "native-workdir", session);
+            yield* makeDir(dir);
+            const file = path.join(dir, "session.v4.jsonl.zstd");
+            yield* fs.writeFile(
+              file,
+              NodeZlib.zstdCompressSync(
+                Buffer.from(
+                  [
+                    { type: "session", id: session, cwd: scratch },
+                    { type: "user/message", time: date, data: { content: text } },
+                    {
+                      type: "assistant/message",
+                      time: date,
+                      data: { message: { content: [{ type: "text", text: "Answer" }] } },
+                    },
+                  ]
+                    .map((row) => JSON.stringify(row))
+                    .join("\n"),
+                ),
+              ),
+            );
+            const mtime = DateTime.toDateUtc(DateTime.makeUnsafe(date));
+            yield* fs.utimes(file, mtime, mtime);
+          }
+          yield* makeDir(path.join(home, ".dsh", "storages"));
+          yield* fs.writeFileString(
+            path.join(home, ".dsh", "storages", "workspace.json"),
+            JSON.stringify({
+              global: { initialized: true, workspaceIds: ["p"] },
+              tables: {
+                workspaces: { p: { path: cwd, title: "My Project", sessionIds: ["member"] } },
+              },
+            }),
+          );
+          const agyId = "d17ba608-0754-43f8-80ea-a21b58fcb09f";
+          const agy = path.join(home, ".gemini", "antigravity");
+          yield* write(
+            path.join(agy, "brain", agyId, ".system_generated", "logs", "transcript_full.jsonl"),
+            [
+              {
+                type: "USER_INPUT",
+                content:
+                  "<USER_REQUEST>My question</USER_REQUEST><ADDITIONAL_METADATA>hidden</ADDITIONAL_METADATA>",
+              },
+              { type: "PLANNER_RESPONSE", thinking: "private", content: "Answer" },
+            ],
+          );
+          const db = new NodeSqlite.DatabaseSync(path.join(agy, "conversation_summaries.db"));
+          try {
+            db.exec(
+              "CREATE TABLE conversation_summaries(conversation_id,title,workspace_uris,parent_conversation_id,last_modified_time)",
+            );
+            db.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,'',1)").run(
+              agyId,
+              "Gemini history",
+              JSON.stringify([NodeURL.pathToFileURL(cwd).href]),
+            );
+          } finally {
+            db.close();
+          }
+          for (const source of ["codebuddy", "workbuddy"]) {
+            for (const [id, workdir] of [
+              ["normal", cwd],
+              ["scratch", scratch],
+            ] as const) {
+              yield* write(path.join(home, "." + source, "projects", "bucket", id + ".jsonl"), [
+                {
+                  type: "message",
+                  sessionId: id,
+                  cwd: workdir,
+                  role: "user",
+                  timestamp: date,
+                  content: [{ type: "input_text", text: "<user_query>My question</user_query>" }],
+                },
+                {
+                  type: "message",
+                  sessionId: id,
+                  cwd: workdir,
+                  role: "assistant",
+                  timestamp: date,
+                  content: [{ type: "output_text", text: "Answer" }],
+                },
+              ]);
+            }
+          }
+          const play = path.join(home, ".workbuddy", "projects", "bucket", "play.jsonl");
+          yield* write(play, [
+            {
+              type: "message",
+              sessionId: "play",
+              cwd,
+              role: "user",
+              content: "Playground question",
+            },
+          ]);
+          const workBuddyDb = new NodeSqlite.DatabaseSync(
+            path.join(home, ".workbuddy", "workbuddy.db"),
+          );
+          try {
+            workBuddyDb.exec(
+              "CREATE TABLE workspaces(path,last_opened_at); CREATE TABLE sessions(id,is_playground,deleted_at,transport,is_background_automation); INSERT INTO sessions VALUES('play',1,NULL,'local',0)",
+            );
+          } finally {
+            workBuddyDb.close();
+          }
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath: path.join(home, ".claude"),
+                codexHomePath: path.join(home, ".codex"),
+                providerInstances: {
+                  [ProviderInstanceId.make("dsh")]: {
+                    driver: ProviderDriverKind.make("acpRegistry"),
+                    enabled: true,
+                    config: {
+                      source: "local",
+                      commandPath: "dsh",
+                      commandArgs: ["--profile", "acp"],
+                    },
+                  },
+                  [ProviderInstanceId.make("buddy")]: {
+                    driver: ProviderDriverKind.make("acpRegistry"),
+                    enabled: true,
+                    config: { source: "local", commandPath: "codebuddy", commandArgs: ["--acp"] },
+                  },
+                  [ProviderInstanceId.make("workbuddy")]: {
+                    driver: ProviderDriverKind.make("acpRegistry"),
+                    enabled: true,
+                    environment: [
+                      { name: "CODEBUDDY_HOST", value: "workbuddy-desktop", sensitive: false },
+                    ],
+                  },
+                  [ProviderInstanceId.make("agy")]: {
+                    driver: ProviderDriverKind.make("antigravity"),
+                    enabled: true,
+                  },
+                },
+              }),
+            ),
+            Effect.provideService(HostProcess.HomeDirectory, home),
+          );
+          const scan = yield* scanner.scan;
+          expect(scan.candidates.filter((c) => c.verifiedProject).map((c) => c.path)).toEqual([
+            cwd,
+          ]);
+          const threads = (yield* scanner
+            .recentThreads(cwd, [], true)
+            .pipe(Stream.runCollect)).flatMap((row) =>
+            row._tag === "Importable" ? [row.thread] : [],
+          );
+          expect(threads.map((t) => t.source).toSorted()).toEqual([
+            "antigravity",
+            "codebuddy",
+            "deepseek-harness",
+            "workbuddy",
+          ]);
+          for (const thread of threads)
+            expect(thread.messages.map((m) => m.text)).toEqual(["My question", "Answer"]);
+        }),
     );
 
     it.effect("imports recent Claude, Codex, and Pi sessions for the selected project only", () =>
@@ -1907,6 +2096,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
         expect(threads.map((thread) => thread.title).toSorted()).toEqual([
           "Rewound with no project",
+          "Started in another folder",
           "Started in the project",
           "Started with no project",
         ]);
@@ -1919,8 +2109,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             .map(({ path, title, threadCount }) => ({ path, title, threadCount }))
             .toSorted((left, right) => left.path.localeCompare(right.path)),
         ).toEqual([
-          { path: projectDir, title: "Renamed workspace", threadCount: 3 },
-          { path: otherDir, title: "other-project", threadCount: 1 },
+          { path: projectDir, title: "Renamed workspace", threadCount: 4 },
           { path: savedOnlyDir, title: "Saved in Codex", threadCount: 0 },
         ]);
       }),
@@ -1942,6 +2131,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* fs.writeFileString(
           path.join(codexHomePath, ".codex-global-state.json"),
           JSON.stringify({
+            "projectless-thread-ids": [unassignedId],
             "local-projects": { paper: { rootPaths: [workspaceRoot, extraRoot] } },
             "thread-project-assignments": {
               [activeId]: { projectId: "paper", projectKind: "local" },
@@ -1953,7 +2143,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         for (const [id, archived] of [
           [activeId, false],
           [archivedId, true],
-          [unassignedId, true],
+          [unassignedId, false],
         ] as const) {
           const folder = archived ? ["archived_sessions"] : ["sessions", "2026", "10", "01"];
           yield* writeTranscript({
@@ -1969,7 +2159,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 payload: { type: "user_message", message: "Original conversation" },
               }),
             ].join("\n"),
-            mtimeMs: Date.parse("2026-10-01T08:00:00.000Z"),
+            mtimeMs: id === unassignedId ? now : Date.parse("2026-10-01T08:00:00.000Z"),
           });
         }
         const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });

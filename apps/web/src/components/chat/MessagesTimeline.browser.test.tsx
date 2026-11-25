@@ -1,3 +1,4 @@
+import { CoreProjectTimeline } from "./coreProjectTimeline";
 import { WebI18nContext } from "~/i18n/WebI18nContext";
 import { translateWebMessage } from "~/i18n/messages";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
@@ -217,6 +218,38 @@ function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelinePr
     <MessagesTimeline {...baseProps()} timelineEntries={entries as Entry[]} {...props} />,
   );
 }
+
+it("shows parallel project reports as individually linked tasks in the main conversation", async () => {
+  setup();
+  const open = vi.fn();
+  const entries: Entry[] = ["Review figures", "Check references"].map((title, i) => ({
+    id: `task-${i}`,
+    kind: "event",
+    createdAt: CREATED_AT,
+    projectedItem: v2Item("subagent", {
+      id: `task-${i}`,
+      subagentId: `node-${i}`,
+      origin: "app_owned",
+      childThreadId: `child-${i}`,
+      driver: "claudeAgent",
+      providerInstanceId: "claudeAgent",
+      title,
+      prompt: title,
+      status: i === 0 ? "completed" : "running",
+      result: i === 0 ? "Two figures verified" : null,
+      progress: i === 1 ? "Checking source titles" : undefined,
+    }),
+  }));
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <MessagesTimeline {...baseProps()} timelineEntries={entries} onOpenThread={open} />
+    </CoreProjectTimeline>,
+  );
+  await expect.element(screen.getByText("Two figures verified", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Checking source titles", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Open Check references" }).click();
+  expect(open).toHaveBeenCalledWith("child-1");
+});
 
 it("separates a progress update and interim reply from the final message", async () => {
   setup();

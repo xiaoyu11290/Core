@@ -25,10 +25,16 @@ export async function discoverCoreAgents(
   pathEnv: string,
   applications = [NodePath.join(home, "Applications"), "/Applications"],
 ) {
+  const nvmRoot = NodePath.join(home, ".nvm", "versions", "node");
+  const nvmVersions = (await NodeFSP.readdir(nvmRoot).catch((): string[] => []))
+    .filter((v) => /^v\d+\.\d+\.\d+$/.test(v))
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
   const dirs = [
     ...new Set([
       ...pathEnv.split(NodePath.delimiter).filter(NodePath.isAbsolute),
       NodePath.join(home, ".local", "bin"),
+      ...[".npm-global", ".bun", ".volta"].map((dir) => NodePath.join(home, dir, "bin")),
+      ...nvmVersions.map((v) => NodePath.join(nvmRoot, v, "bin")),
       "/opt/homebrew/bin",
       "/usr/local/bin",
     ]),
@@ -50,7 +56,7 @@ export async function discoverCoreAgents(
     }
     return undefined;
   };
-  const [codex, claude, agy, dsh, codeBuddy, workBuddyBundles] = await Promise.all([
+  const [codex, claude, pi, agy, dsh, codeBuddy, workBuddyBundles] = await Promise.all([
     firstExecutable(
       search("codex", [
         "Codex.app/Contents/Resources/codex",
@@ -58,9 +64,10 @@ export async function discoverCoreAgents(
       ]),
     ),
     firstExecutable(search("claude", [])),
+    firstExecutable(search("pi", [])),
     firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin", "agy")])),
     firstExecutable(search("dsh", ["DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"])),
-    firstExecutable(search("codebuddy", [])),
+    firstExecutable([...search("codebuddy", []), ...search("cbc", [])]),
     Promise.all(
       applications.map(async (root) => {
         const bundle = NodePath.join(root, "WorkBuddy.app", "Contents");
@@ -83,6 +90,7 @@ export async function discoverCoreAgents(
   for (const [kind, executable] of [
     ["codex", codex],
     ["claudeAgent", claude],
+    ["pi", pi],
     ["antigravity", agy],
   ] as const) {
     if (executable)

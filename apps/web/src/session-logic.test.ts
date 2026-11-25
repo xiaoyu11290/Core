@@ -9,6 +9,7 @@ import {
   CheckpointScopeId,
   NodeId,
   PlanId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
@@ -23,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
+import { projectBriefItems } from "./components/chat/coreProjectTimeline";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -68,6 +70,51 @@ function streamingPlanArtifact(
 }
 
 describe("V2 session presentation", () => {
+  it("keeps actionable outcomes in a project brief and suppresses duplicate task receipts only when their report is visible", () => {
+    const f = makeStreamingWorkTimelineFixture("reasoning");
+    const base = f.base("sample", f.runId, 10);
+    const taskId = NodeId.make("worker");
+    const task: OrchestrationV2TurnItem = {
+      ...base,
+      type: "subagent",
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: ThreadId.make("child"),
+      subagentId: taskId,
+      prompt: "Review",
+      result: "Report ready",
+    };
+    const notice: OrchestrationV2TurnItem = {
+      ...base,
+      type: "notification",
+      source: { kind: "delegated_task", taskIds: [taskId] },
+      outcome: "completed",
+      summary: "Report ready",
+    };
+    const command: OrchestrationV2TurnItem = {
+      ...base,
+      type: "command_execution",
+      input: "check",
+      exitCode: 0,
+    };
+    const failed = { ...command, exitCode: 1 };
+    const failedNotice = { ...notice, outcome: "failed" as const };
+    const rows = (items: OrchestrationV2TurnItem[]) => items.map((item) => ({ item }));
+    const brief = (items: OrchestrationV2TurnItem[]) =>
+      projectBriefItems(rows(items)).map(({ item }) => item);
+    expect(brief([command, failed, task, notice, failedNotice])).toEqual([
+      failed,
+      task,
+      failedNotice,
+    ]);
+    expect(brief([notice])).toEqual([notice]);
+    expect(brief([{ ...task, result: null }, notice])).toHaveLength(2);
+    expect(projectBriefItems(f.visibleTurnItems).map((row) => row.item.type)).not.toContain(
+      "reasoning",
+    );
+  });
+
   it("uses run status as the settlement boundary", () => {
     const runId = RunId.make("run-1");
     expect(

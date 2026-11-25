@@ -445,7 +445,7 @@ function SubagentTimelineLink(props: {
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
   const projectTimeline = useContext(CoreProjectTimeline);
-  const compact = projectTimeline && props.origin === "app_owned" && props.threadId !== null;
+  const compact = projectTimeline === "brief" && props.origin === "app_owned";
   const remote = props.remote ?? agent?.remoteChild;
   const remoteEnvironment = useEnvironment(remote?.environmentId ?? null);
   const navigate = useNavigate();
@@ -470,7 +470,7 @@ function SubagentTimelineLink(props: {
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
-  const rawDetail = settled ? result || progress : progress || result;
+  const rawDetail = settled ? result || progress : compact ? progress : progress || result;
   const detail = subagentCardDetail(rawDetail);
   const failed = status === "failed";
   const timing = {
@@ -489,7 +489,12 @@ function SubagentTimelineLink(props: {
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
-          <span className="min-w-0 truncate text-xs font-medium text-foreground">
+          <span
+            className={cn(
+              "min-w-0 truncate text-xs font-medium",
+              compact && open ? "text-info underline underline-offset-2" : "text-foreground",
+            )}
+          >
             {props.title}
           </span>
           {remote !== undefined ? (
@@ -498,6 +503,16 @@ function SubagentTimelineLink(props: {
             </span>
           ) : null}
         </span>
+        {compact && detail && (
+          <span
+            className={cn(
+              "line-clamp-2 break-words text-xs leading-relaxed",
+              failed ? "text-destructive" : "text-secondary-label",
+            )}
+          >
+            {detail}
+          </span>
+        )}
         {!compact && (
           <span
             className={cn(

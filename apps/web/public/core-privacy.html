@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Core · 数据与隐私</title>
+<style>:root{color-scheme:light dark;font:16px/1.75 system-ui,sans-serif}main{max-width:42rem;margin:8vh auto;padding:0 1.25rem}h1{font-size:1.7rem}h2{font-size:1.1rem;margin-top:2rem}</style>
+<main>
+<h1>Core 的数据与隐私</h1>
+<h2>产品遥测</h2><p>Core 不向上游或 Core 开发者发送产品使用事件、账号标识哈希、中继连接追踪或移动端崩溃报告。</p>
+<h2>本机记录</h2><p>项目、导入的对话、用量统计和本地诊断日志保存在运行 Core 服务的机器上。识别登录状态和查询额度时，Core 或对应的 Agent 可能读取本地登录信息，并访问该提供方的服务。</p>
+<h2>由你发起的联网功能</h2><p>模型请求会交给所选 Agent。远程连接、移动通知、手动分享和自行配置的 OpenTelemetry 接收端使用各自的网络服务。</p>
+</main></html>

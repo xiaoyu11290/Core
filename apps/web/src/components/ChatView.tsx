@@ -68,6 +68,7 @@ import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
+  DEFAULT_CORE_QUICK_ACTIONS,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
@@ -3578,7 +3579,13 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
-                  hideCoreDelivery={projectRole === "main"}
+                  projectMode={
+                    projectRole === "main"
+                      ? (coordination?.timelineMode ??
+                        serverConfig?.settings.coreTimelineMode ??
+                        "brief")
+                      : null
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -3791,6 +3798,7 @@ export default function ChatView(props: ChatViewProps) {
                                     key={task.id}
                                     environmentId={environmentId}
                                     task={task}
+                                    onOpenThread={onOpenRelatedThreadStable}
                                   />
                                 ))}
                               </div>
@@ -3861,6 +3869,29 @@ export default function ChatView(props: ChatViewProps) {
                                 </span>
                               </div>
                             )}
+                            {projectRole === "main" &&
+                              composerMounted &&
+                              !backgroundThread &&
+                              canOperateThread &&
+                              queuedRunEdit.editingRunId === null && (
+                                <div className="flex flex-wrap gap-1 px-2">
+                                  {(
+                                    coordination?.quickActions ??
+                                    serverConfig?.settings.coreQuickActions ??
+                                    DEFAULT_CORE_QUICK_ACTIONS
+                                  ).map((action) => (
+                                    <Button
+                                      key={action.id}
+                                      size="xs"
+                                      variant="ghost"
+                                      title={action.prompt}
+                                      onClick={() => insertWelcomePromptStable(action.prompt)}
+                                    >
+                                      {action.label}
+                                    </Button>
+                                  ))}
+                                </div>
+                              )}
                             {projectRole === "main" &&
                               !backgroundThread &&
                               canOperateThread &&

@@ -2951,7 +2951,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: "xiaoyu11290 <xiaoyu11290@users.noreply.github.com>",
       protocols: [
         {
           name: "Core",
@@ -3976,8 +3976,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description:
       "Core is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Organize local projects and coordinate agents from the Core desktop app.",
     license: "MIT",
-    homepage: "https://t3.codes",
-    author: "T3 Tools",
+    homepage: "https://github.com/xiaoyu11290/Core",
+    author: "xiaoyu11290",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,

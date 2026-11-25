@@ -255,6 +255,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect(
+    "persists an empty set of project buttons separately from inheriting the defaults",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const id = ProjectId.make("research");
+        const buttons = [{ id: "sources", label: "核对来源", prompt: "核对本次交付的来源。" }];
+        const readSaved = fs
+          .readFileString(config.settingsPath)
+          .pipe(Effect.flatMap(decodeServerSettingsJson));
+        yield* service.updateSettings({
+          coreQuickActions: buttons,
+          coreTimelineMode: "detailed",
+          projectCoordinators: { [id]: { quickActions: [], timelineMode: "brief", enabled: true } },
+        });
+        const empty = yield* readSaved;
+        assert.deepEqual(empty.coreQuickActions, buttons);
+        assert.deepEqual(empty.projectCoordinators[id]?.quickActions, []);
+        assert.equal(empty.projectCoordinators[id]?.timelineMode, "brief");
+        yield* service.updateSettings({
+          projectCoordinators: { [id]: { quickActions: null, timelineMode: null } },
+        });
+        const restored = yield* readSaved;
+        assert.deepEqual(
+          restored.projectCoordinators[id]?.quickActions ?? restored.coreQuickActions,
+          buttons,
+        );
+        assert.equal(
+          restored.projectCoordinators[id]?.timelineMode ?? restored.coreTimelineMode,
+          "detailed",
+        );
+        assert.isTrue(restored.projectCoordinators[id]?.enabled);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("keeps an override key a newer server saved when a project setting is edited", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

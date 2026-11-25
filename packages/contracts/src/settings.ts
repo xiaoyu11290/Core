@@ -1483,11 +1483,36 @@ export const CloudSpeechCredentials = Schema.Struct({
 export const CORE_CONFIRMATION_SECONDS = [10, 20, 30] as const;
 const CoreConfirmationSeconds = Schema.Literals(CORE_CONFIRMATION_SECONDS);
 const CoreWorkerPolicy = Schema.Literals(["inherit", "mixed"]);
+const CoreTimelineMode = Schema.Literals(["brief", "detailed"]);
+export type CoreTimelineMode = typeof CoreTimelineMode.Type;
+export const CORE_QUICK_ACTION_LIMIT = 6;
+const CoreQuickActions = Schema.Array(
+  Schema.Struct({
+    id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    label: TrimmedNonEmptyString.check(Schema.isMaxLength(24)),
+    prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)),
+  }),
+).check(Schema.isMaxLength(CORE_QUICK_ACTION_LIMIT));
+export type CoreQuickActions = typeof CoreQuickActions.Type;
+export const DEFAULT_CORE_QUICK_ACTIONS: CoreQuickActions = [
+  {
+    id: "progress",
+    label: "查看进展",
+    prompt: "汇总当前项目的进展，列出已完成的工作、仍在执行的任务和需要我决定的事项。",
+  },
+  {
+    id: "review",
+    label: "验收交付",
+    prompt: "对照本次任务的验收条件核对交付，请附上可复查的文件或子对话，并指出尚缺的证据。",
+  },
+];
 const CoreModelUsageNotes = Schema.Record(
   Schema.String,
   Schema.Record(Schema.String, Schema.NullOr(Schema.String.check(Schema.isMaxLength(240)))),
 );
 const ProjectCoordinator = Schema.Struct({
+  timelineMode: Schema.optionalKey(Schema.NullOr(CoreTimelineMode)),
+  quickActions: Schema.optionalKey(Schema.NullOr(CoreQuickActions)),
   modelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
   enabled: Schema.optionalKey(Schema.Boolean),
   rootThreadId: Schema.optionalKey(ThreadId),
@@ -1519,6 +1544,12 @@ const ProjectCoordinator = Schema.Struct({
 export type ProjectCoordinator = typeof ProjectCoordinator.Type;
 
 export const ServerSettings = Schema.Struct({
+  coreTimelineMode: CoreTimelineMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("brief" as const)),
+  ),
+  coreQuickActions: CoreQuickActions.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CORE_QUICK_ACTIONS)),
+  ),
   coreModelUsageNotes: CoreModelUsageNotes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   coreDefaultWorkerPolicy: CoreWorkerPolicy.pipe(
     Schema.withDecodingDefault(Effect.succeed("mixed" as const)),
@@ -1964,6 +1995,8 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  coreTimelineMode: Schema.optionalKey(CoreTimelineMode),
+  coreQuickActions: Schema.optionalKey(CoreQuickActions),
   coreModelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
   coreDefaultWorkerPolicy: Schema.optionalKey(CoreWorkerPolicy),
   coreConfirmationSeconds: Schema.optionalKey(CoreConfirmationSeconds),

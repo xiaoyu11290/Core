@@ -795,14 +795,6 @@ export const AcpRegistryDriver: ProviderDriver<
       Effect.flatMap(
         Effect.fnUntraced(function* (provider) {
           if (!provider.enabled || !provider.installed) return provider;
-          if (isHarness) {
-            const accountUsage = yield* readDeepSeekAccountUsage(
-              effectiveConfig,
-              processEnvironment,
-              probeCwd,
-            );
-            return { ...provider, accountUsage };
-          }
           if (isWorkBuddy) {
             const accountUsage = yield* readWorkBuddyAccountUsage(
               effectiveConfig,
@@ -941,7 +933,23 @@ export const AcpRegistryDriver: ProviderDriver<
             }),
           ),
         );
-        if (Option.isNone(runtimeCoordinator)) return publishEnrichment;
+        const publishBalance = isHarness
+          ? readDeepSeekAccountUsage(effectiveConfig, processEnvironment, probeCwd).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.flatMap((accountUsage) =>
+                liveSnapshotSemaphore.withPermit(
+                  getSnapshot.pipe(
+                    Effect.flatMap((current) => publishSnapshot({ ...current, accountUsage })),
+                  ),
+                ),
+              ),
+            )
+          : Effect.void;
+        if (Option.isNone(runtimeCoordinator))
+          return Effect.all([publishEnrichment, publishBalance], {
+            concurrency: "unbounded",
+            discard: true,
+          });
 
         const publishLiveCommands = runtimeCoordinator.value.watchAvailableCommands(
           instanceId,
@@ -996,7 +1004,13 @@ export const AcpRegistryDriver: ProviderDriver<
             ),
         );
         return Effect.all(
-          [publishEnrichment, publishLiveCommands, publishLiveConfiguration, publishUrlAuthAction],
+          [
+            publishEnrichment,
+            publishBalance,
+            publishLiveCommands,
+            publishLiveConfiguration,
+            publishUrlAuthAction,
+          ],
           {
             concurrency: "unbounded",
             discard: true,

@@ -39,6 +39,9 @@ export function CoreWelcomePage({
   const [isImporting, setIsImporting] = useState(false);
   const [importWarning, setImportWarning] = useState("");
   const holdPageRef = useRef(false);
+  const quickSetup = useRef(false);
+  const [agentsChecked, setAgentsChecked] = useState<boolean | null>(null);
+  const [agentCheck, setAgentCheck] = useState(0);
   const scans = useProjectScans([environmentId]);
   const scan = scans[0];
   const projectImport = useProjectImport({
@@ -52,12 +55,17 @@ export function CoreWelcomePage({
     onDone: async (_projectRef, warning) => {
       setImportWarning(warning ?? "");
       setIsImporting(false);
-      setStep(3);
+      if (warning) {
+        quickSetup.current = false;
+        setStep(2);
+      } else if (quickSetup.current) {
+        await finish();
+      } else setStep(3);
       return true;
     },
   });
   const selectedProjects = projectImport.canWrite ? projectImport.selected : [];
-  const scanning = scan?.isPending && scan.data === null;
+  const scanning = !scan || scan.isPending || scan.data === null;
   const [selected, setSelected] = useState("");
   const [edits, setEdits] = useState<Record<string, NoteEdit>>({});
   const [saving, setSaving] = useState(false);
@@ -128,12 +136,12 @@ export function CoreWelcomePage({
         {
           label: "连接 Agent",
           title: "连接本机 Agent",
-          detail: "Core 会检测这台 Mac 上的 Agent。使用已有账号，也可以稍后在设置中连接。",
+          detail: "Core 会检测本机 Agent 和账号额度，并把已有项目的历史记录导入为子对话。",
         },
         {
           label: "导入项目",
           title: "导入已有项目",
-          detail: "沿用本机 Codex、Claude Code 和 Pi 的工程目录，并把找到的会话导入对应项目。",
+          detail: "已有项目的历史记录会作为子对话导入。没有项目归属的对话会跳过。",
         },
         {
           label: "模型备注",
@@ -147,13 +155,13 @@ export function CoreWelcomePage({
           label: "Connect agents",
           title: "Connect your local agents",
           detail:
-            "Core checks this Mac for agents. Use an existing account or connect one later in Settings.",
+            "Detect local agents and their account quotas, then import project conversations as child threads.",
         },
         {
           label: "Import projects",
           title: "Import existing projects",
           detail:
-            "Use your existing folders and import conversations from Codex, Claude Code, and Pi into their projects.",
+            "Import conversations as child threads in their projects. Conversations without a project are skipped.",
         },
         {
           label: "Model notes",
@@ -211,7 +219,13 @@ export function CoreWelcomePage({
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{currentStep.detail}</p>
           <div className="mt-6">
             {step === 1 ? (
-              <AgentsSection environmentId={environmentId} label={zh ? "这台 Mac" : "this Mac"} />
+              <AgentsSection
+                environmentId={environmentId}
+                key={agentCheck}
+                onChecked={setAgentsChecked}
+                onImportSourceEnabled={() => scan?.refresh()}
+                label={zh ? "这台 Mac" : "this Mac"}
+              />
             ) : step === 2 ? (
               projectImport.candidates.length === 0 && !scanning && scan?.error === null ? (
                 <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
@@ -307,7 +321,7 @@ export function CoreWelcomePage({
                 : "Setup could not be saved. Your edits are still here. Try again."}
             </p>
           )}
-          {importWarning && step === 3 && (
+          {importWarning && step === 2 && (
             <p role="status" className="mt-4 text-sm text-muted-foreground">
               {importWarning}
             </p>
@@ -336,7 +350,68 @@ export function CoreWelcomePage({
                 </Button>
               </div>
             ) : step === 1 ? (
-              <Button onClick={() => setStep(2)}>{nextLabel}</Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="ghost-muted"
+                  disabled={saving || isImporting}
+                  onClick={() => {
+                    quickSetup.current = false;
+                    setStep(2);
+                  }}
+                >
+                  {zh ? "自定义初始化" : "Customize setup"}
+                </Button>
+                {agentsChecked === false ? (
+                  <Button
+                    onClick={() => {
+                      setAgentsChecked(null);
+                      setAgentCheck((previous) => previous + 1);
+                    }}
+                  >
+                    {zh ? "重新检测 Agent" : "Retry agent check"}
+                  </Button>
+                ) : scan?.error ? (
+                  <Button onClick={() => scan.refresh()}>
+                    {zh ? "重新扫描项目" : "Retry project scan"}
+                  </Button>
+                ) : (
+                  <Button
+                    disabled={
+                      saving ||
+                      isImporting ||
+                      scanning ||
+                      agentsChecked !== true ||
+                      !projectImport.canWrite
+                    }
+                    onClick={() => {
+                      quickSetup.current = true;
+                      if (scan?.data?.truncated) {
+                        quickSetup.current = false;
+                        setStep(2);
+                        return;
+                      }
+                      if (selectedProjects.length) void projectImport.runImport(selectedProjects);
+                      else void finish();
+                    }}
+                  >
+                    {isImporting
+                      ? zh
+                        ? "正在导入…"
+                        : "Importing…"
+                      : agentsChecked === null
+                        ? zh
+                          ? "正在检测 Agent…"
+                          : "Checking agents…"
+                        : scanning
+                          ? zh
+                            ? "正在扫描项目…"
+                            : "Scanning projects…"
+                          : zh
+                            ? "一键完成初始化"
+                            : "Complete setup"}
+                  </Button>
+                )}
+              </div>
             ) : (
               <Button disabled={saving} onClick={() => void finish()}>
                 {saving

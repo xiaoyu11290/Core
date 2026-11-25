@@ -22,22 +22,19 @@ function instructions(locale: ResolvedAppLocale, command: string) {
   );
 }
 
-it("copies byte-identical install and supplied commands before and after changing languages", async () => {
+it("links to Core releases and copies the unchanged connection command in either language", async () => {
   const command = "t3 connect link --host='My host {name}'";
   await using screen = await render(instructions("zh-CN", command));
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  const commands = [
-    "curl -fsSL https://t3.codes/install.sh | sh",
-    "irm https://t3.codes/install.ps1 | iex",
-    command,
-  ];
-  for (const [index, expected] of commands.entries()) {
-    await userEvent.click(screen.getByRole("button", { name: "复制命令" }).nth(index));
-    await vi.waitFor(() => expect(write).toHaveBeenLastCalledWith(expected));
-  }
-  expect(screen.container.textContent).toContain("如果已安装 t3，可跳过安装。");
+  await expect
+    .element(screen.getByRole("link", { name: "下载 Core" }))
+    .toHaveAttribute("href", "https://github.com/xiaoyu11290/Core/releases");
+  await userEvent.click(screen.getByRole("button", { name: "复制命令" }));
+  await vi.waitFor(() => expect(write).toHaveBeenLastCalledWith(command));
   await screen.rerender(instructions("en", command));
-  expect(screen.container.textContent).toContain("Skip the install if you already have t3.");
-  await userEvent.click(screen.getByRole("button", { name: "Copy command" }).nth(2));
+  await expect
+    .element(screen.getByRole("link", { name: "Download Core" }))
+    .toHaveAttribute("href", "https://github.com/xiaoyu11290/Core/releases");
+  await userEvent.click(screen.getByRole("button", { name: "Copy command" }));
   await vi.waitFor(() => expect(write).toHaveBeenLastCalledWith(command));
 });

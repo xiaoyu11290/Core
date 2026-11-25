@@ -23,7 +23,7 @@ import { readDesktopLocale } from "../settings/DesktopLocale.ts";
 import { resolveStartupRecoveryMessages } from "./DesktopStartupRecoveryMessages.ts";
 
 // Chinese preview builds have no update feed; manual recovery stays on this fork.
-const RELEASES_URL = "https://github.com/ZhiweiXiao98/t3code/releases";
+const RELEASES_URL = "https://github.com/xiaoyu11290/Core/releases";
 export const startupRecoveryReleaseUrl = (version?: string): string =>
   version ? `${RELEASES_URL}/tag/v${encodeURIComponent(version)}` : RELEASES_URL;
 

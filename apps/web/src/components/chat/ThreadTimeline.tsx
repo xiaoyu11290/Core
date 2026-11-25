@@ -1,6 +1,7 @@
-import { CoreProjectTimeline } from "./coreProjectTimeline";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { type ComponentProps, useLayoutEffect } from "react";
+import { CoreProjectTimeline, projectBriefItems } from "./coreProjectTimeline";
+import { ThreadFindTimelineContext } from "./ThreadFindProvider";
+import type { CoreTimelineMode, ScopedThreadRef } from "@t3tools/contracts";
+import { type ComponentProps, useContext, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -19,7 +20,7 @@ import { MessagesTimeline } from "./MessagesTimeline";
  * assistant text reaches only its own row, through useAssistantMessageText.
  */
 export function ThreadTimeline({
-  hideCoreDelivery = false,
+  projectMode = null,
   threadDetailRef,
   entriesInput,
   draftEntries,
@@ -28,8 +29,8 @@ export function ThreadTimeline({
   detailLoading,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+  projectMode?: CoreTimelineMode | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
-  hideCoreDelivery?: boolean;
   threadDetailRef: ScopedThreadRef | null;
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
   /** A local draft's optimistic rows; null for a server thread. */
@@ -39,18 +40,14 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const find = useContext(ThreadFindTimelineContext);
+  const displayItems =
+    projectMode === "brief" && !(find?.findOpen ?? timelineProps.findOpen)
+      ? projectBriefItems(visibleTurnItems)
+      : visibleTurnItems;
   const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...entriesInput,
-    visibleTurnItems: hideCoreDelivery
-      ? visibleTurnItems.filter(
-          ({ item }) =>
-            !(
-              item.type === "notification" &&
-              item.source.kind === "delegated_task" &&
-              item.outcome === "completed"
-            ),
-        )
-      : visibleTurnItems,
+    visibleTurnItems: displayItems,
   });
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
@@ -67,7 +64,7 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
   return (
-    <CoreProjectTimeline value={hideCoreDelivery}>
+    <CoreProjectTimeline value={projectMode}>
       <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
     </CoreProjectTimeline>
   );

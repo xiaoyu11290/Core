@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { toastManager } from "./ui/toast";
 
-const { add, update, openExternal, commands, starred, page } = vi.hoisted(() => ({
+const { add, update, openExternal, commands, called, starred, page } = vi.hoisted(() => ({
   add: vi.fn<typeof toastManager.add>(),
   update: vi.fn<typeof toastManager.update>(),
   openExternal: vi.fn(async (_url: string) => {}),
   commands: { checkStarred: {}, star: {} },
+  called: vi.fn(),
   starred: { value: false, failed: false, starWorks: true, duringCheck: () => {} },
   page: {
     focused: true,
@@ -21,7 +22,8 @@ vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
 vi.mock("../i18n/readWebI18n", () => ({ readWebI18n: () => ({ locale: "en" }) }));
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: commands }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  runAtomCommand: async (_registry: unknown, command: unknown) => {
+  runAtomCommand: async (_registry: unknown, command: unknown, input: unknown) => {
+    called(command, input);
     if (command === commands.star) return { _tag: "Success", value: starred.starWorks };
     starred.duringCheck();
     return starred.failed ? { _tag: "Failure" } : { _tag: "Success", value: starred.value };
@@ -32,6 +34,7 @@ const environmentId = EnvironmentId.make("environment-1");
 const IDLE_MS = 30_000;
 
 function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
+  called.mockClear();
   add.mockReset();
   update.mockReset();
   openExternal.mockClear();
@@ -170,6 +173,12 @@ describe("recordPromptSent", () => {
     await (await startSession()).send();
     click(add.mock.lastCall?.[0].actionProps);
     await vi.advanceTimersByTimeAsync(0);
+    const target = {
+      environmentId,
+      input: { provider: "github", host: "github.com", repository: "xiaoyu11290/Core" },
+    };
+    expect(called).toHaveBeenCalledWith(commands.checkStarred, target);
+    expect(called).toHaveBeenCalledWith(commands.star, target);
     expect(update.mock.lastCall?.[1]).toMatchObject({ title: "Thanks for the star!" });
     expect(store.get("t3code:github-star-prompt:dismissed")).toBe("true");
     expect(openExternal).not.toHaveBeenCalled();
@@ -179,7 +188,7 @@ describe("recordPromptSent", () => {
     await (await startSession()).send();
     click(add.mock.lastCall?.[0].actionProps);
     await vi.advanceTimersByTimeAsync(0);
-    expect(openExternal).toHaveBeenCalledWith("https://github.com/pingdotgg/t3code");
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/xiaoyu11290/Core");
     expect(update.mock.lastCall?.[1]).not.toMatchObject({
       actionProps: { children: "Open GitHub" },
     });

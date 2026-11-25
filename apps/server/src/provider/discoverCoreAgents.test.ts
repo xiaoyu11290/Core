@@ -39,7 +39,7 @@ it("discovers an executable in a user's Applications folder without a shell or T
     await NodeFSP.writeFile(executable, "#!/bin/sh\n", { mode: 0o755 });
     await NodeFSP.writeFile(launcher, "#!/bin/sh\n", { mode: 0o755 });
     await NodeFSP.writeFile(NodePath.join(workBuddyCli, "product.json"), "{}");
-    const codeBuddy = NodePath.join(home, ".local", "bin", "codebuddy");
+    const codeBuddy = NodePath.join(home, ".npm-global", "bin", "codebuddy");
     await NodeFSP.mkdir(NodePath.dirname(codeBuddy), { recursive: true });
     await NodeFSP.writeFile(codeBuddy, "#!/bin/sh\n", { mode: 0o755 });
     const withWorkBuddy = await discoverCoreAgents(home, "", [directory]);

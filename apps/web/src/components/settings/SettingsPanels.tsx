@@ -2571,7 +2571,7 @@ export function AboutSettingsPanel() {
             telemetryOff === undefined
               ? translateWebExtraSource(
                   translationLocale,
-                  "How we handle your data, including the anonymous usage data T3 Code collects.",
+                  "Core does not send product analytics or relay connection traces.",
                 )
               : `${translateWebSource(translationLocale, "How we handle your data.")} ${telemetryOff}`
           }

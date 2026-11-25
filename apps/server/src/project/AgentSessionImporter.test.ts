@@ -279,10 +279,47 @@ const makeImporter = Effect.fn(function* (
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
   return {
     run: importer.importRecentAgentThreads({ projectId }),
+    importChildren: importer.importRecentAgentThreads({ projectId, projectHistory: true }),
     importNativeHistory: importer.importNativeHistory,
     published,
   };
 });
+
+it.effect(
+  "restores ACP history as a child of the configured project main thread exactly once",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parent = ThreadId.make("existing:main");
+      const source = candidate(
+        { ...CODEX_MODEL_SELECTION, instanceId: ProviderInstanceId.make("buddy") },
+        "native-chat",
+        "codebuddy",
+      );
+      const importer = yield* makeImporter(
+        [source],
+        Effect.void,
+        undefined,
+        undefined,
+        ServerSettings.layerTest({
+          projectCoordinators: { [projectId]: { enabled: true, rootThreadId: parent } },
+        }),
+      );
+      expect(yield* importer.importChildren).toEqual({ importedCount: 1, skippedCount: 0 });
+      expect(yield* importer.importChildren).toEqual({ importedCount: 0, skippedCount: 0 });
+      const result = yield* projections.getThreadRecords(importId(source), [
+        "providerThreads",
+        "messages",
+      ]);
+      expect(result.thread.lineage).toMatchObject({
+        parentThreadId: parent,
+        rootThreadId: parent,
+        relationshipToParent: "subagent",
+      });
+      expect(result.providerThreads.map((thread) => thread.driver)).toEqual(["acpRegistry"]);
+      expect(result.messages.map((message) => message.text)).toEqual(["Fix it", "Fixed"]);
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
 
 it.effect(
   "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",

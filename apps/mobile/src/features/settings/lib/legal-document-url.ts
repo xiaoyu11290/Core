@@ -25,7 +25,7 @@ function marketingSiteDocumentUrl(path: string): string {
 const PRIVACY_POLICY_URL = marketingSiteDocumentUrl("privacy-policy");
 const SECURITY_POLICY_URL = marketingSiteDocumentUrl("security-policy");
 const TERMS_OF_SERVICE_URL = marketingSiteDocumentUrl("terms-of-service");
-export const LEGAL_URL = marketingSiteDocumentUrl("legal");
+export const LEGAL_URL = "https://github.com/xiaoyu11290/Core/blob/main/docs/user/telemetry.md";
 
 const ALLOWED_LEGAL_DOCUMENT_URLS = [
   LEGAL_URL,

@@ -2404,7 +2404,7 @@ const ZH_CN_MESSAGES = {
   "Opening file...": "正在打开文件…",
   "Checking file access...": "正在检查文件访问权限…",
   "It may be incomplete or damaged.": "文件可能不完整或已损坏。",
-  "T3 Code, Threads": "T3 Code，任务",
+  "Core, Threads": "Core，任务",
   "Hide sidebar": "隐藏侧边栏",
   "T3 Code, Pull requests": "T3 Code，拉取请求",
   "Mention a user": "提及用户",

@@ -1,17 +1,12 @@
-import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "./site";
+import { GITHUB_REPOSITORY_URL } from "./site";
 
-export const SITE_ORIGIN = "https://t3.codes";
-export const SITE_NAME = "T3 Code";
+export const SITE_ORIGIN = import.meta.env.SITE;
+export const SITE_NAME = "Core";
 export const SITE_TAGLINE = "The open-source control plane for coding agents";
 
 // The canonical set of official properties. Search engines and AI answer engines read `sameAs`
 // to tie an entity to its real homes, which is the signal a look-alike domain cannot copy.
-export const OFFICIAL_PROFILES = [
-  GITHUB_REPOSITORY_URL,
-  IOS_APP_STORE_URL,
-  ANDROID_PLAY_STORE_URL,
-  "https://discord.gg/jn4EGJjrvv",
-] as const;
+export const OFFICIAL_PROFILES = [GITHUB_REPOSITORY_URL] as const;
 
 export type JsonLd = Record<string, unknown>;
 
@@ -24,10 +19,10 @@ export const absoluteUrl = (pathname: string): string => new URL(pathname, SITE_
 export const organizationJsonLd = (): JsonLd => ({
   "@type": "Organization",
   "@id": ORGANIZATION_ID,
-  name: "T3 Tools Inc",
+  name: "Core",
   url: SITE_ORIGIN,
   logo: absoluteUrl("/apple-touch-icon.png"),
-  sameAs: ["https://github.com/pingdotgg"],
+  sameAs: [GITHUB_REPOSITORY_URL],
 });
 
 export const websiteJsonLd = (): JsonLd => ({
@@ -44,9 +39,9 @@ export const softwareJsonLd = (description: string): JsonLd => ({
   name: SITE_NAME,
   description,
   url: SITE_ORIGIN,
-  downloadUrl: absoluteUrl("/download"),
+  downloadUrl: `${GITHUB_REPOSITORY_URL}/releases`,
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "macOS, Windows, Linux, iOS, Android",
+  operatingSystem: "macOS",
   license: "https://opensource.org/license/mit",
   isAccessibleForFree: true,
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },

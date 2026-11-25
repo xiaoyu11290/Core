@@ -262,7 +262,25 @@ const make = Effect.gen(function* () {
         ),
       );
     })).flat();
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const coordinator = input.projectHistory
+      ? (yield* settingsService.getSettings.pipe(
+          Effect.mapError(
+            (cause) => new AgentSessionScanError({ operation: "read-settings", cause }),
+          ),
+        )).projectCoordinators[input.projectId]
+      : undefined;
+    if (input.projectHistory && (!coordinator?.enabled || !coordinator.rootThreadId)) {
+      return yield* new AgentSessionScanError({
+        operation: "read-projects",
+        cause: "Open the project main thread before importing child threads.",
+      });
+    }
+    const parent = coordinator?.rootThreadId ?? null;
+    const outcomes = scanner.recentThreads(
+      project.workspaceRoot,
+      completedSources,
+      input.projectHistory,
+    );
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -299,7 +317,11 @@ const make = Effect.gen(function* () {
               providerSessionId: thread.providerSessionId,
             });
           }
-          const driver = ProviderDriverKind.make(thread.source);
+          const driver = ProviderDriverKind.make(
+            ["deepseek-harness", "codebuddy", "workbuddy"].includes(thread.source)
+              ? "acpRegistry"
+              : thread.source,
+          );
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
             thread.source === "pi" ? source.filePath : thread.providerSessionId;
@@ -378,9 +400,9 @@ const make = Effect.gen(function* () {
             activeProviderThreadId: providerThreadId,
             historyOrigin: "v1_import",
             lineage: {
-              parentThreadId: null,
-              relationshipToParent: null,
-              rootThreadId: threadId,
+              parentThreadId: parent,
+              relationshipToParent: parent ? "subagent" : null,
+              rootThreadId: parent ?? threadId,
             },
             forkedFrom: null,
             createdAt,

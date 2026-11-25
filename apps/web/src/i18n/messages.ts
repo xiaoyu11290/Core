@@ -10936,7 +10936,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Loading code...": "正在加载代码…",
   "Starring…": "正在加星…",
   "Thanks for the star!": "感谢加星！",
-  "It really helps T3 Code grow.": "这对 T3 Code 的发展很有帮助。",
+  "It really helps Core grow.": "这对 Core 的发展很有帮助。",
   "Open GitHub": "打开 GitHub",
   "Current thread": "当前任务",
   "Push notifications are disabled on this device.": "此设备已关闭推送通知。",
@@ -11231,6 +11231,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "No mobile clients": "没有移动客户端",
   "Mobile clients": "移动客户端",
   "Could not load mobile clients": "无法加载移动客户端",
+  "Core does not send product analytics or relay connection traces.": "Core 不发送产品使用统计或中继连接追踪。",
   "T3 Code collects anonymous usage data to improve the app.":
     "T3 Code 会收集匿名使用数据，以改进应用。",
   "T3 Code collects anonymous usage data to help us improve it.":
@@ -11940,7 +11941,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Auto Ultrafast": "自动 · 极速",
   "Thinking Fast": "思考 · 快速",
   "Thinking Ultrafast": "思考 · 极速",
-  "Enjoying T3 Code?": "喜欢 T3 Code 吗？",
+  "Enjoying Core?": "喜欢 Core 吗？",
   "Give us a star on GitHub to let us know!": "欢迎在 GitHub 上为我们点个 Star！",
   "Star on GitHub": "在 GitHub 上点 Star",
   Dismiss: "关闭",

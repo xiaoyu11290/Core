@@ -1,6 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
+import { InlineButton } from "../ui/button";
 import { useState } from "react";
 import { useNowAfter } from "../../hooks/useDeadline";
 import { useI18n } from "../../i18n/WebI18nContext";
@@ -17,8 +18,10 @@ export function taskUpdateTime(start: number, now: number) {
 export function ProjectTaskUpdate({
   environmentId,
   task,
+  onOpenThread,
 }: {
   environmentId: EnvironmentId;
+  onOpenThread?: (threadId: ThreadId) => void;
   task: Pick<
     OrchestrationV2Subagent,
     "childThreadId" | "status" | "title" | "progress" | "startedAt" | "updatedAt"
@@ -58,11 +61,19 @@ export function ProjectTaskUpdate({
               ? "执行中"
               : "Running";
   const title = task.title?.trim() || shell?.title || (zh ? "子任务" : "Child task");
+  const childId = task.childThreadId;
   return (
     <p role="status" className="break-words px-2.5 py-0.5 text-xs text-muted-foreground">
+      {childId && onOpenThread ? (
+        <InlineButton onClick={() => onOpenThread(childId)}>
+          {title}
+        </InlineButton>
+      ) : (
+        title
+      )}
       {zh
-        ? `《${title}》已等候结果至少 ${shown} 分钟 · ${label}`
-        : `${title} · Awaiting a result for ${shown} min · ${label}`}
+        ? ` · 已等候结果至少 ${shown} 分钟 · ${label}`
+        : ` · Awaiting a result for ${shown} min · ${label}`}
       {task.progress?.trim() && ` · ${task.progress.trim().slice(0, 120)}`}
     </p>
   );

@@ -135,9 +135,9 @@ describe("startup recovery locale", () => {
 });
 
 it("keeps recovery downloads on the Chinese fork", () => {
-  expect(startupRecoveryReleaseUrl()).toBe("https://github.com/ZhiweiXiao98/t3code/releases");
+  expect(startupRecoveryReleaseUrl()).toBe("https://github.com/xiaoyu11290/Core/releases");
   expect(startupRecoveryReleaseUrl("0.1.5-zh.9")).toBe(
-    "https://github.com/ZhiweiXiao98/t3code/releases/tag/v0.1.5-zh.9",
+    "https://github.com/xiaoyu11290/Core/releases/tag/v0.1.5-zh.9",
   );
 });
 

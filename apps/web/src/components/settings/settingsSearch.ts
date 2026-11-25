@@ -231,6 +231,18 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
 
 export const SETTINGS_SEARCH_ITEMS = [
   {
+    id: "core-timeline-mode",
+    title: "过程与反馈",
+    to: "/settings/core",
+    searchTerms: ["主对话 思考 工具调用 详细过程 进展简报"],
+  },
+  {
+    id: "core-quick-actions",
+    title: "主对话快捷按钮",
+    to: "/settings/core",
+    searchTerms: ["自定义 快捷操作 按钮 草稿 项目主会话"],
+  },
+  {
     id: "core-worker-policy",
     title: "子对话模型选择",
     to: "/settings/core",

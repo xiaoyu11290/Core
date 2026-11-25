@@ -1,3 +1,6 @@
+import { formatProviderAccountUsage } from "../usage/providerAccountUsage";
+import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
+import { formatUsageWindowLabel, remainingPercent } from "@t3tools/shared/usageLimits";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
 import { welcomePrivacyClause } from "../../i18n/welcomePrivacyClause";
@@ -351,9 +354,9 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
       {telemetryOff ??
         translateWebSource(
           locale,
-          "T3 Code collects anonymous usage data to improve the app.",
+          "Core does not send product analytics or relay connection traces.",
         )}{" "}
-      {welcomePrivacyClause(locale, telemetryOff !== undefined)}{" "}
+      {welcomePrivacyClause(locale, true)}{" "}
       <a
         className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
         href={PRIVACY_POLICY_URL}
@@ -435,12 +438,14 @@ export function AgentsSection({
   label,
   showCliSetup = false,
   onImportSourceEnabled,
+  onChecked,
 }: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly showCliSetup?: boolean;
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled?: () => void;
+  readonly onChecked?: (ok: boolean) => void;
 }) {
   const { locale } = useI18n();
   const tx = (source: string) => translateWebSource(locale, source);
@@ -457,9 +462,16 @@ export function AgentsSection({
   const [codexSetupId, setCodexSetupId] = useState<ProviderInstanceId | null>(null);
   const [cliTerminalFor, setCliTerminalFor] = useState<ProviderInstanceId | null>(null);
 
+  const notifyChecked = useEffectEvent((ok: boolean) => onChecked?.(ok));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
-    void refreshProviders({ environmentId, input: {} });
+    let active = true;
+    void refreshProviders({ environmentId, input: {} }).then((result) => {
+      if (active) notifyChecked(result._tag === "Success");
+    });
+    return () => {
+      active = false;
+    };
   }, [environmentId, refreshProviders]);
 
   // Opened once the finished checks find nothing, since adding an agent is then the task. A first
@@ -564,7 +576,8 @@ export function AgentsSection({
       environmentId,
       input: { instanceId: provider.instanceId },
     });
-    if (isImportSource(provider.driver)) onImportSourceEnabled?.();
+    if (provider.driver === "acpRegistry" || isImportSource(provider.driver))
+      onImportSourceEnabled?.();
   };
 
   // One action per agent, the same in the list and in the grid.
@@ -763,7 +776,7 @@ export function AgentsSection({
           onCreated={(_instanceId, driver) => {
             void refreshProviders({ environmentId, input: {} });
             // A new Claude Code, Codex, or Pi instance can bring more history to import.
-            if (isImportSource(driver)) onImportSourceEnabled?.();
+            if (driver === "acpRegistry" || isImportSource(driver)) onImportSourceEnabled?.();
           }}
         />
       ) : null}
@@ -1280,6 +1293,35 @@ function AgentRow({
         <span className={cn("block truncate text-sm text-foreground", !compact && "font-medium")}>
           {name}
         </span>
+        {!compact && provider.accountUsage ? (
+          <div className="text-xs text-muted-foreground">
+            {provider.accountUsage.kind === "credits" && provider.accountUsage.balanceUrl ? (
+              <ProviderCreditsLink url={provider.accountUsage.balanceUrl} />
+            ) : (
+              formatProviderAccountUsage(provider.accountUsage, locale)
+            )}
+            {provider.accountUsage.kind === "credits" && provider.accountUsage.recordedAt
+              ? locale === "zh-CN"
+                ? " · 手动记录"
+                : " · Manually recorded"
+              : null}
+          </div>
+        ) : null}
+        {!compact &&
+          provider.usageLimits?.windows.map((window) => (
+            <div key={window.id} className="text-xs text-muted-foreground">
+              {formatUsageWindowLabel(window, locale)} ·{" "}
+              {t("usage.limits.remaining", { percent: remainingPercent(window) })}
+            </div>
+          ))}
+        {!compact &&
+        state === "ready" &&
+        !provider.accountUsage &&
+        !provider.usageLimits?.windows.length ? (
+          <div className="text-xs text-muted-foreground">
+            {locale === "zh-CN" ? "暂无可读取的额度" : "Quota unavailable"}
+          </div>
+        ) : null}
         {detail ? (
           <p className="line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
             {detail}
@@ -1529,6 +1571,7 @@ export function useProjectImport({
   const { locale } = useI18n();
   const tx = (source: string) => translateWebSource(locale, source);
   const writableEnvironments = useEnvironmentsWithScope(scans, AuthOrchestrationOperateScope);
+  const openMain = useAtomCommand(serverEnvironment.coreOpenProject, { reportFailure: false });
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
@@ -1556,11 +1599,13 @@ export function useProjectImport({
 
   const { available: candidates, recent: recentActive } = partitionOnboardingProjects(
     scans.flatMap((scan) =>
-      (scan.data?.candidates ?? []).map((candidate) => ({
-        ...candidate,
-        environmentId: scan.environmentId,
-        key: onboardingProjectKey(scan.environmentId, candidate.path),
-      })),
+      (scan.data?.candidates ?? [])
+        .filter((candidate) => !selectAllProjects || candidate.verifiedProject === true)
+        .map((candidate) => ({
+          ...candidate,
+          environmentId: scan.environmentId,
+          key: onboardingProjectKey(scan.environmentId, candidate.path),
+        })),
     ),
   );
   // Projects already in T3 Code stay in the list, but reopening the page does not import their
@@ -1704,10 +1749,38 @@ export function useProjectImport({
           stopForDeniedAccess();
           return false;
         }
-        const threadImportResult = await importThreads({
-          environmentId,
-          input: { projectId, expectedWorkspaceRoot: candidate.path },
-        });
+        if (selectAllProjects) {
+          const main = await openMain({ environmentId, input: { projectId } });
+          if (importGeneration !== importGenerationRef.current) return false;
+          if (main._tag !== "Success") continue;
+        }
+        const importBatch = () =>
+          importThreads({
+            environmentId,
+            input: {
+              projectId,
+              expectedWorkspaceRoot: candidate.path,
+              ...(selectAllProjects ? { projectHistory: true } : {}),
+            },
+          });
+        let threadImportResult = await importBatch();
+        while (
+          threadImportResult._tag === "Success" &&
+          threadImportResult.value.skippedCount > 0 &&
+          threadImportResult.value.importedCount > 0
+        ) {
+          if (!selectAllProjects) break;
+          if (importGeneration !== importGenerationRef.current) return false;
+          if (!hasAccess()) {
+            stopForDeniedAccess();
+            return false;
+          }
+          importedThreads.set(
+            candidate.key,
+            (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
+          );
+          threadImportResult = await importBatch();
+        }
         if (importGeneration !== importGenerationRef.current) return false;
         if (threadImportResult._tag === "Success") {
           importedThreads.set(
@@ -1988,6 +2061,10 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   claudeAgent: "Claude Code",
   codex: "Codex",
   pi: "Pi",
+  antigravity: "Antigravity",
+  "deepseek-harness": "DeepSeek Harness",
+  codebuddy: "CodeBuddy Code",
+  workbuddy: "WorkBuddy",
 };
 
 function ImportRowMeta({
@@ -2016,8 +2093,8 @@ function ImportRowMeta({
               .replace(/(\d+)d$/, "$1天")
           : relative.value;
   return (
-    <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
-      {AgentSessionSource.literals.map((source) => (
+    <span className="ml-auto flex shrink-0 items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
+      {sources?.map((source) => (
         <span key={source} className="flex size-4 items-center justify-center">
           {sources?.includes(source) ? (
             <span role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>

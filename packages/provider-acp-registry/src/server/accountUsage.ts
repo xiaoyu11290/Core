@@ -143,7 +143,7 @@ export const readDeepSeekAccountUsage = Effect.fn("AcpRegistry.readDeepSeekAccou
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.withTracerEnabled(false),
-      Effect.timeout("20 seconds"),
+      Effect.timeout(key ? "20 seconds" : "90 seconds"),
       Effect.orElseSucceed(() => []),
     );
     return {
