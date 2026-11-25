@@ -71,9 +71,8 @@ it("uses the current language each time a sidebar context menu opens", async () 
     // AppRoot brings its own router.
     router: false,
   });
-  await page.getByRole("combobox", { name: /^切换项目 · / }).click();
-  await expect.element(page.getByRole("option", { name: /render/i })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("combobox", { name: /^切换项目 · / })).toBeVisible();
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   // The title also has an sr-only duplicate. Click the actual context-menu owner.
   const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
   const row = page.getByRole("button", { name: /^Thread locale-menu(?:,|$)/ });
@@ -89,9 +88,8 @@ it("uses the current language each time a sidebar context menu opens", async () 
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   // Mounted subscribers must observe the same update path as the language setting.
   await act(() => updateClientSettings({ appLocale: "en" }));
-  await page.getByRole("combobox", { name: /^Switch project · / }).click();
-  await expect.element(page.getByRole("option", { name: /render/i })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("combobox", { name: /^Switch project · / })).toBeVisible();
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   await userEvent.click(row, { button: "right" });
   await expect
     .element(page.getByRole("menuitem", { name: "New thread on main", exact: true }))

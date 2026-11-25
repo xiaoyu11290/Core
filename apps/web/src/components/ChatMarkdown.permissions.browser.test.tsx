@@ -208,7 +208,7 @@ it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
       screen
         .anchor()
         .dispatchEvent(
-          new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: -1 }),
+          new PointerEvent("contextmenu", { bubbles: true, cancelable: true, button: -1 }),
         );
     });
     await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
