@@ -65,9 +65,7 @@ export function ProjectTaskUpdate({
   return (
     <p role="status" className="break-words px-2.5 py-0.5 text-xs text-muted-foreground">
       {childId && onOpenThread ? (
-        <InlineButton onClick={() => onOpenThread(childId)}>
-          {title}
-        </InlineButton>
+        <InlineButton onClick={() => onOpenThread(childId)}>{title}</InlineButton>
       ) : (
         title
       )}

@@ -292,7 +292,7 @@ export const ChatHeader = memo(function ChatHeader({
                       type="button"
                       aria-label={
                         onProjectHome
-                          ? "返回" + activeProjectName + "的主会话"
+                          ? residualT("coreWelcome.openOverview", { name: activeProjectName })
                           : residualT("chatResidual.newThread", { name: activeProjectName })
                       }
                       onClick={onProjectHome ?? onNewThreadInProject}
@@ -310,7 +310,7 @@ export const ChatHeader = memo(function ChatHeader({
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   {onProjectHome
-                    ? "返回项目主会话"
+                    ? residualT("coreWelcome.overview")
                     : residualT("chatResidual.newThread", { name: activeProjectName })}
                 </TooltipPopup>
               </Tooltip>

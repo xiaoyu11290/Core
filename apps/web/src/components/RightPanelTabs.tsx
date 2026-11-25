@@ -6,6 +6,8 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { projectTaskGroups, projectTaskState } from "./sidebar/projectTaskState";
 import { TaskStatusDot } from "./sidebar/TaskStatusDot";
+import { projectWorkspaceTabs } from "./sidebar/projectWorkspaceTabs";
+import { PROJECT_WORKSPACE_VIEWS, type ProjectWorkspaceView } from "../rightPanelProjectView";
 import {
   useProjects,
   useQuietThreadShell,
@@ -103,6 +105,7 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
+import { ProjectContextToolbarTarget } from "./files/projectContextToolbarTarget";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
@@ -141,6 +144,7 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onOpenProjectView?: ((view: ProjectWorkspaceView) => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -583,6 +587,8 @@ function surfaceTitle(
   locale: ResolvedAppLocale,
 ): string {
   switch (surface.kind) {
+    case "project":
+      return translateWebSource(locale, projectWorkspaceTabs[surface.view].label);
     case "diff":
       return translateWebSource(locale, "Diff");
     case "files":
@@ -668,6 +674,10 @@ function SurfaceIcon({
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
 }) {
   switch (surface.kind) {
+    case "project": {
+      const { Icon } = projectWorkspaceTabs[surface.view];
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
@@ -994,6 +1004,7 @@ function RightPanelTab(
                 }}
                 className="cursor-pointer flex min-w-0 items-center"
                 aria-label={statusLabel ? `${title} · ${statusLabel}` : undefined}
+                aria-current={props.active ? "page" : undefined}
                 onClick={() => onActivate(surface)}
               >
                 <span className="truncate">{title}</span>
@@ -1052,6 +1063,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
+  const [contextToolbarTarget, setContextToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
   const [tabScrollState, setTabScrollState] = useState({
@@ -1460,6 +1472,21 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   sideOffset={6}
                   onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                 >
+                  {props.onOpenProjectView &&
+                    PROJECT_WORKSPACE_VIEWS.filter(
+                      (view) =>
+                        !props.surfaces.some(
+                          (surface) => surface.kind === "project" && surface.view === view,
+                        ),
+                    ).map((view) => {
+                      const { Icon, label } = projectWorkspaceTabs[view];
+                      return (
+                        <MenuItem key={view} onClick={() => props.onOpenProjectView?.(view)}>
+                          <Icon />
+                          {translateWebSource(locale, label)}
+                        </MenuItem>
+                      );
+                    })}
                   {addSurfaceActions.map((action) => {
                     const Icon = action.icon;
                     if (action.label === "Browser" && action.available) {
@@ -1559,6 +1586,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             </Tooltip>
           </div>
         ) : null}
+        {focusedSurface?.kind === "project" && focusedSurface.view !== "threads" ? (
+          <div className="contents" ref={setContextToolbarTarget} />
+        ) : null}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
@@ -1594,7 +1624,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
         ) : (
-          props.children
+          <ProjectContextToolbarTarget value={props.open === false ? null : contextToolbarTarget}>
+            {props.children}
+          </ProjectContextToolbarTarget>
         )}
       </div>
     </PreviewPanelShell>

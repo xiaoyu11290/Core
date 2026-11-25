@@ -75,8 +75,7 @@ export const zh: Messages = {
   },
   download: {
     title: "下载 Core：macOS、Windows 和 Linux 版 | Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "下载",
     heading: "下载 Core",
     channelLabel: "发布通道",

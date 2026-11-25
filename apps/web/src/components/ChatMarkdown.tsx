@@ -225,6 +225,7 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { rehypeAssistantReading } from "./chat/markdownAssistantReading";
 import { rehypeChipPunctuation } from "./chat/markdownChipPunctuation";
 import { handleMarkdownFragmentClick, rehypeHeadingIds } from "./chat/markdownFragments";
 import { rehypeTextDirection } from "./chat/markdownTextDirection";
@@ -242,6 +243,7 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
+  assistantReply?: boolean;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -432,6 +434,8 @@ const CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS = [
   rehypeTextDirection,
   rehypeChipPunctuation,
 ] satisfies NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
+
+const ASSISTANT_READING_PLUGINS: PluggableList = [rehypeAssistantReading];
 
 function markdownUrlTransform(href: string) {
   if (codexPluginId(href)) return href;
@@ -1911,6 +1915,7 @@ const MarkdownSource = memo(function MarkdownSource({
 function ChatMarkdown({
   text,
   className,
+  assistantReply = false,
   inline = false,
   lineBreaks = false,
   parseRawHtml = true,
@@ -1959,6 +1964,12 @@ function ChatMarkdown({
           : sharedRemarkPlugins,
         extraRemarkPlugins,
       );
+  const baseRehypePlugins = parseRawHtml
+    ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
+    : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS;
+  const rehypePlugins = assistantReply
+    ? withExtraPlugins(baseRehypePlugins, ASSISTANT_READING_PLUGINS)
+    : baseRehypePlugins;
   const blocks = streamingBlocks ?? [text];
 
   return (
@@ -1966,6 +1977,7 @@ function ChatMarkdown({
       ref={bindMarkdownRef}
       className={cn(
         "chat-markdown w-full min-w-0 [overflow-wrap:anywhere] [word-break:break-word]",
+        assistantReply && "assistant-reply",
         !inline &&
           "text-sm leading-relaxed text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]",
         className,
@@ -1980,11 +1992,7 @@ function ChatMarkdown({
             key={index}
             text={source}
             remarkPlugins={remarkPlugins}
-            rehypePlugins={
-              parseRawHtml
-                ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
-                : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS
-            }
+            rehypePlugins={rehypePlugins}
             shared={!uncachedPlugins}
             // Every block before the last is finished, so its parse can be reused.
             cache={!props.isStreaming || index < blocks.length - 1}

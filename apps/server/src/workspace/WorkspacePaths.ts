@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - lstat keeps a replaced entry from following a new link
+import * as NodeFSP from "node:fs/promises";
+
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -7,6 +10,22 @@ import * as Schema from "effect/Schema";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
+export async function statEntryWithinRoot(path: Path.Path, realRoot: string, absolutePath: string) {
+  const realPath = await NodeFSP.realpath(absolutePath).catch(() => undefined);
+  if (realPath === undefined) return undefined;
+  const relative = path.relative(realRoot, realPath);
+  if (
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative) ||
+    relative.split(path.sep).includes(".git")
+  ) {
+    return undefined;
+  }
+  const stat = await NodeFSP.lstat(realPath).catch(() => undefined);
+  return stat ? { realPath, stat } : undefined;
+}
 
 export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRootNotExistsError>()(
   "WorkspaceRootNotExistsError",

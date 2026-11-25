@@ -80,8 +80,7 @@ export const de: Messages = {
   },
   download: {
     title: "Core für macOS, Windows und Linux herunterladen | Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "Download",
     heading: "Core herunterladen",
     channelLabel: "Release-Kanal",

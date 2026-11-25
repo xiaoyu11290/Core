@@ -137,19 +137,22 @@ export function ThreadRouteView({
           routeShell.projectId
         ]
       : null;
-  const requestedFullWidth = useLocation({
-    select: (location) => location.state.coreFullWidthThread,
+  const openInSidePane = useLocation({
+    select: (location) =>
+      serverThreadRef !== null &&
+      isThreadRoutePathname(location.pathname, serverThreadRef) &&
+      location.state.coreFullWidthThread !== scopedThreadKey(serverThreadRef),
   });
   const hasLinkedPrompt = useLocation({
     select: (location) => new URLSearchParams(location.searchStr).has("prompt"),
   });
   const splitHost =
     serverThreadRef &&
-    requestedFullWidth !== scopedThreadKey(serverThreadRef) &&
+    openInSidePane &&
     !background &&
     !hasLinkedPrompt &&
     coordinator?.enabled &&
-    routeShell &&
+    routeShell?.id === serverThreadRef.threadId &&
     routeShell.id !== coordinator.rootThreadId
       ? (coordinator.rootThreadId ?? null)
       : null;
@@ -275,10 +278,17 @@ export function ThreadRouteView({
         key={scopedThreadKey(target.threadRef)}
         child={target.threadRef}
         projectId={unboundProject.id}
+        isSideChat={routeShell?.lineage.sideChat === true}
       />
     );
   } else if (splitHost && renderState === "ready") {
-    view = <OpenProjectSplit child={target.threadRef} parentId={splitHost} />;
+    view = (
+      <OpenProjectSplit
+        child={target.threadRef}
+        parentId={splitHost}
+        isSideChat={routeShell?.lineage.sideChat === true}
+      />
+    );
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -304,17 +314,25 @@ export function ThreadRouteView({
 function OpenProjectSplit({
   child,
   parentId,
+  isSideChat,
 }: {
   child: ScopedThreadRef;
   parentId: ScopedThreadRef["threadId"];
+  isSideChat: boolean;
 }) {
-  const navigate = useNavigate();
+  const router = useRouter();
   const { environmentId, threadId } = child;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- incoming thread links activate the worker tab before switching to its host route
   useEffect(() => {
+    const location = router.latestLocation;
+    if (
+      !isThreadRoutePathname(location.pathname, { environmentId, threadId }) ||
+      location.state.coreFullWidthThread === scopedThreadKey({ environmentId, threadId })
+    )
+      return;
     const parent = { environmentId, threadId: parentId };
-    useRightPanelStore.getState().openSideChat(parent, threadId);
-    void navigate({
+    useRightPanelStore.getState().openSideChat(parent, threadId, isSideChat ? undefined : parentId);
+    void router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(parent),
       replace: true,
@@ -322,16 +340,18 @@ function OpenProjectSplit({
       hash: true,
       state: (state) => ({ ...state }),
     });
-  }, [environmentId, threadId, parentId, navigate]);
+  }, [environmentId, threadId, parentId, isSideChat, router]);
   return null;
 }
 
 function OpenHistoricalProject({
   child,
   projectId,
+  isSideChat,
 }: {
   child: ScopedThreadRef;
   projectId: ProjectId;
+  isSideChat: boolean;
 }) {
   const router = useRouter();
   const [failure, setFailure] = useState("");
@@ -339,7 +359,9 @@ function OpenHistoricalProject({
   const open = useCoreProject(async (root) => {
     if (!isThreadRoutePathname(router.state.location.pathname, child)) return;
     if (root.threadId !== child.threadId)
-      useRightPanelStore.getState().openSideChat(root, child.threadId);
+      useRightPanelStore
+        .getState()
+        .openSideChat(root, child.threadId, isSideChat ? undefined : root.threadId);
     await router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(root),

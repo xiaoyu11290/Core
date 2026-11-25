@@ -43,6 +43,7 @@ import { BackgroundThreadContext } from "./backgroundThread";
 export default function SideChatPane(props: {
   readonly parentRef: ScopedThreadRef;
   readonly threadId: ThreadId;
+  readonly projectDiscussion?: boolean;
   readonly parentPanel: SideChatParentPanel;
   readonly onClose: () => void;
 }) {
@@ -60,11 +61,13 @@ export default function SideChatPane(props: {
   const parent = useQuietThreadShell(parentRef);
   const host = useAtomValue(serverEnvironment.configValueAtom(parentRef.environmentId));
   const config = shell && host?.settings.projectCoordinators?.[shell.projectId];
-  const projectPane = !!(
-    config?.enabled &&
-    config.rootThreadId === parentRef.threadId &&
-    parent?.projectId === shell?.projectId
-  );
+  const projectPane =
+    props.projectDiscussion ||
+    !!(
+      config?.enabled &&
+      config.rootThreadId === parentRef.threadId &&
+      parent?.projectId === shell?.projectId
+    );
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });

@@ -32,8 +32,7 @@ export const ja: Messages = {
     downloadForAndroid: "Android 版をダウンロード",
     sourceLink: "コードを盗もう（合法的に）",
     alsoOnPhone: "スマホでも使えます：",
-    screenshotAlt:
-      "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす Core",
+    screenshotAlt: "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす Core",
     endorsementsTitle: "{users} 人以上の開発者が我慢して使っています",
     endorsementsSub: "ツイートまでしてくれた人もいます。",
     endorsementsLabel: "開発者の声",
@@ -82,8 +81,7 @@ export const ja: Messages = {
   },
   download: {
     title: "Core をダウンロード（macOS、Windows、Linux）| Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "ダウンロード",
     heading: "Core をダウンロード",
     channelLabel: "リリースチャンネル",

@@ -783,11 +783,10 @@ it.effect.each(clampedListLimits)(
   },
 );
 
-it("keeps cross-tool routing out of the delegate_task description", () => {
+it("describes how Core resumes an existing assignment without including polling guidance", () => {
   const description = OrchestratorToolkit.tools.delegate_task.description ?? "";
   expect(description).toContain("Start one child agent with only `task`");
-  // Review rounds, follow-ups, and polling are routed in the system text.
-  expect(description).not.toContain("t3_thread_send");
+  expect(description).toContain("use t3_thread_send for amendments to an existing assignment");
   expect(description).not.toContain("Do not poll");
   expect(description).not.toContain("Prefer native");
 });

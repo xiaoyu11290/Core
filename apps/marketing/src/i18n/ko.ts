@@ -77,8 +77,7 @@ export const ko: Messages = {
   },
   download: {
     title: "macOS, Windows, Linux용 Core 다운로드 | Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "다운로드",
     heading: "Core 다운로드",
     channelLabel: "릴리스 채널",

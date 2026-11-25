@@ -1,9 +1,20 @@
-import { RunId, RuntimeRequestId, type OrchestrationV2RunStatus } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  type OrchestrationV2RunStatus,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
-import { projectTaskState } from "./projectTaskState";
+import {
+  groupProjectDiscussions,
+  listProjectConversations,
+  projectTaskState,
+} from "./projectTaskState";
 
 const later = "2026-01-03T00:00:00.000Z";
 const earlier = "2026-01-01T00:00:00.000Z";
@@ -24,20 +35,25 @@ describe("project task status", () => {
     const task = withRun("failed");
     expect(projectTaskState(task)).toMatchObject({
       group: "user",
-      label: "失败",
+      label: "Failed",
       canChangeRest: true,
     });
     expect(
       projectTaskState({ ...task, settledOverride: "settled", settledAt: later }),
-    ).toMatchObject({ group: "sleeping", label: "失败", resting: true });
+    ).toMatchObject({ group: "sleeping", label: "Failed", resting: true });
   });
   it("preserves the result when resting and honors an explicit wake or opt-out", () => {
     const task = withRun("completed");
     expect(projectTaskState(task)).toMatchObject({
-      group: "idle",
-      label: "已完成",
+      group: "resolved",
+      label: "Completed",
       resting: false,
     });
+    expect(projectTaskState({ ...task, settledOverride: "settled" })).toMatchObject({
+      group: "sleeping",
+      label: "Completed",
+    });
+    expect(projectTaskState({ ...task, latestRun: null }).group).toBe("idle");
     for (const override of [
       { settledOverride: "active" as const },
       { unsettledAt: later },
@@ -48,11 +64,11 @@ describe("project task status", () => {
   it("distinguishes human actions from autonomous work and prevents shelving an open request", () => {
     const task = withRun("running");
     const cases = [
-      [{ hasPendingApprovals: true }, "等待批准"],
-      [{ pendingSubagentRequest: "approval" as const }, "等待批准"],
-      [{ hasPendingUserInput: true }, "等你答复"],
-      [{ pendingSubagentRequest: "user_input" as const }, "等你答复"],
-      [{ pendingGuestMessageCount: 1 }, "有待处理的访客消息"],
+      [{ hasPendingApprovals: true }, "Awaiting approval"],
+      [{ pendingSubagentRequest: "approval" as const }, "Awaiting approval"],
+      [{ hasPendingUserInput: true }, "Waiting for your reply"],
+      [{ pendingSubagentRequest: "user_input" as const }, "Waiting for your reply"],
+      [{ pendingGuestMessageCount: 1 }, "Pending guest messages"],
       [
         {
           source: {
@@ -64,26 +80,26 @@ describe("project task status", () => {
             },
           },
         },
-        "等待重新认证",
+        "Awaiting sign-in",
       ],
     ] as const;
     for (const [fields, label] of cases)
       expect(projectTaskState({ ...task, ...fields })).toMatchObject({
-        group: label === "等待批准" ? "approval" : "user",
+        group: label === "Awaiting approval" ? "approval" : "user",
         label,
         resting: false,
         canChangeRest: false,
       });
     expect(projectTaskState({ ...task, blockedOnThreadWait: true })).toMatchObject({
       group: "working",
-      label: "等待子任务",
+      label: "Waiting for child tasks",
       canChangeRest: false,
     });
     const plan = { interactionMode: "plan" as const, hasActionableProposedPlan: true };
     expect(projectTaskState({ ...task, ...plan }).group).toBe("working");
     expect(projectTaskState({ ...withRun("completed"), ...plan })).toMatchObject({
       group: "approval",
-      label: "等待确认计划",
+      label: "Waiting for plan approval",
       canChangeRest: false,
     });
   });
@@ -97,7 +113,7 @@ describe("project task status", () => {
   it("classifies new, queued, running, waiting and stopped tasks", () => {
     expect(projectTaskState(makeThreadFixture())).toMatchObject({
       group: "idle",
-      label: "待开始",
+      label: "Not started",
     });
     for (const phase of ["preparing", "starting", "queued", "running", "waiting"] as const)
       expect(projectTaskState(withRun(phase))).toMatchObject({
@@ -107,4 +123,114 @@ describe("project task status", () => {
     for (const phase of ["interrupted", "cancelled", "rolled_back"] as const)
       expect(projectTaskState(withRun(phase)).group).toBe("idle");
   });
+});
+
+it("lists forks and adopted discussions by their own status and date, scoped to the project", () => {
+  const root = makeThreadFixture();
+  const task = makeThreadFixture({
+    ...withRun("completed"),
+    id: ThreadId.make("task"),
+    title: "Investigate",
+    lineage: { rootThreadId: root.id, parentThreadId: root.id, relationshipToParent: "subagent" },
+    updatedAt: earlier,
+  });
+  const fork = makeThreadFixture({
+    id: ThreadId.make("fork"),
+    lineage: { rootThreadId: root.id, parentThreadId: task.id, relationshipToParent: "fork" },
+    hasPendingUserInput: true,
+  });
+  const adopted = makeThreadFixture({
+    ...withRun("completed"),
+    id: ThreadId.make("adopted"),
+    updatedAt: later,
+  });
+  const archived = { ...adopted, id: ThreadId.make("archived"), archivedAt: later };
+  const related = {
+    ...task,
+    id: ThreadId.make("nested"),
+    lineage: { ...task.lineage, parentThreadId: task.id },
+  };
+  const list = groupProjectDiscussions(
+    { id: root.projectId, environmentId: root.environmentId },
+    root.id,
+    [
+      root,
+      task,
+      fork,
+      adopted,
+      related,
+      { ...task, id: ThreadId.make("side"), lineage: { ...task.lineage, sideChat: true } },
+      { ...task, id: ThreadId.make("deleted"), deletedAt: later },
+      { ...task, id: ThreadId.make("other-project"), projectId: ProjectId.make("other") },
+      {
+        ...task,
+        id: ThreadId.make("other-environment"),
+        environmentId: EnvironmentId.make("other"),
+      },
+    ],
+    [archived, { ...adopted, archivedAt: later }],
+  );
+  expect(list.groups.get("resolved")?.map(({ thread }) => thread.id)).toEqual([
+    adopted.id,
+    task.id,
+  ]);
+  expect(
+    list.groups.get("user")?.map(({ thread, forkParentTitle }) => [thread.id, forkParentTitle]),
+  ).toEqual([[fork.id, task.title]]);
+  expect(list.groups.get("archived")?.map(({ thread }) => thread.id)).toEqual([archived.id]);
+  expect(list.related.map(({ thread }) => thread.id)).toEqual([related.id]);
+  expect(list.discussions).toHaveLength(3);
+});
+
+it("lists the main chat first, followed by visible project discussions and side chats", () => {
+  const root = makeThreadFixture({ id: ThreadId.make("main"), updatedAt: earlier });
+  const worker = makeThreadFixture({
+    ...withRun("running"),
+    id: ThreadId.make("worker"),
+    lineage: { rootThreadId: root.id, parentThreadId: root.id, relationshipToParent: "subagent" },
+    updatedAt: later,
+  });
+  const fork = {
+    ...worker,
+    id: ThreadId.make("fork"),
+    lineage: {
+      ...worker.lineage,
+      parentThreadId: worker.id,
+      relationshipToParent: "fork" as const,
+    },
+  };
+  const adopted = makeThreadFixture({
+    id: ThreadId.make("adopted"),
+    settledOverride: "settled",
+    updatedAt: earlier,
+  });
+  const nested = {
+    ...worker,
+    id: ThreadId.make("nested"),
+    lineage: { ...worker.lineage, parentThreadId: worker.id },
+  };
+  const conversations = listProjectConversations(
+    { id: root.projectId, environmentId: root.environmentId },
+    root.id,
+    [
+      worker,
+      fork,
+      adopted,
+      nested,
+      root,
+      { ...worker, id: ThreadId.make("side-chat"), lineage: { ...worker.lineage, sideChat: true } },
+      { ...adopted, id: ThreadId.make("archived"), archivedAt: later },
+      { ...adopted, id: ThreadId.make("deleted"), deletedAt: later },
+      { ...worker, projectId: ProjectId.make("other-project") },
+      { ...worker, environmentId: EnvironmentId.make("other-environment") },
+    ],
+  );
+  expect(conversations.map((thread) => thread.id)).toEqual([
+    root.id,
+    fork.id,
+    nested.id,
+    ThreadId.make("side-chat"),
+    worker.id,
+    adopted.id,
+  ]);
 });

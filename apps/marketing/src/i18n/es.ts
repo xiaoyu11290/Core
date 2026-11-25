@@ -3,8 +3,7 @@ import type { Messages } from "./en";
 export const es: Messages = {
   layout: {
     defaultTitle: "Core",
-    defaultDescription:
-      "Core. El panel de control de código abierto para agentes de programación.",
+    defaultDescription: "Core. El panel de control de código abierto para agentes de programación.",
     socialImageAlt:
       "Core: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, Cursor, OpenCode, Grok y Antigravity.",
     homeLabel: "Inicio de Core",
@@ -78,8 +77,7 @@ export const es: Messages = {
   },
   download: {
     title: "Descarga Core para macOS, Windows y Linux | Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "Descargar",
     heading: "Descargar Core",
     channelLabel: "Canal de versiones",

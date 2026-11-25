@@ -8,13 +8,14 @@ import {
 } from "@t3tools/shared/coreProjectMemory";
 import { collectCodexPluginMentions } from "@t3tools/shared/codexPluginMentions";
 import * as Context from "effect/Context";
-import { isAdoptedProjectConversation } from "@t3tools/contracts";
+import { CORE_PROJECT_ARTIFACTS_DIRECTORY, isAdoptedProjectConversation } from "@t3tools/contracts";
 import type {
   CommandId,
   OrchestratorMcpDelegateTaskInput,
   OrchestrationV2Subagent,
   CoreConversationRef,
   ProjectCoordinator,
+  ProviderInteractionMode,
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -68,7 +69,7 @@ export function prepareProjectIndex(
 
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
-  thread: CoreConversationRef,
+  thread: CoreConversationRef & { readonly interactionMode?: ProviderInteractionMode },
   text: string,
   previous: ReadonlyArray<OrchestrationV2Subagent> = [],
   defaultPolicy: NonNullable<ProjectCoordinator["workerPolicy"]> = "mixed",
@@ -86,6 +87,11 @@ export function projectTurnText(
   if (!root && !child && !workerBranch && !adopted) return text;
   const shared = [
     config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
+    thread.interactionMode !== "plan" &&
+      (root
+        ? "派发需要生成文件的任务时，在任务说明中请执行者"
+        : "需要生成文件且当前权限允许写入时，") +
+        `将工作中生成的报告、图表等独立产物保存在当前任务工作区根目录的 ${CORE_PROJECT_ARTIFACTS_DIRECTORY}/，需要分类时按任务或用途创建或复用子目录，交付时给出实际文件链接。用户指定的路径优先。修订和引用已有文件时沿用原路径，源码遵循项目结构。`,
     "历史决定和成果可用 t3_project_memory 搜索，按 entryId 读取。文件位置用于溯源，询问现状时核验。",
     showIndex && (preparedIndex ?? prepareProjectIndex(config, previous, text).text),
   ].filter(Boolean);

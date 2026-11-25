@@ -77,8 +77,7 @@ export const ru: Messages = {
   },
   download: {
     title: "Скачать Core для macOS, Windows и Linux | Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "Скачать",
     heading: "Скачать Core",
     channelLabel: "Канал релизов",

@@ -103,6 +103,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
+              assistantReply={stage === "reply" || stage === "partial"}
               className={showStage ? "text-muted-foreground" : "leading-chat-reply"}
               renderInsights
               cwd={ctx.markdownCwd}
@@ -170,6 +171,8 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
+          assistantReply
+          className="leading-chat-reply"
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}

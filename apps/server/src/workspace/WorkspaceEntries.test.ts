@@ -11,6 +11,7 @@ import * as PlatformError from "effect/PlatformError";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import type { ProjectSearchEntriesInput } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
@@ -72,12 +73,7 @@ const git = (cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) 
     return result.stdout.trim();
   });
 
-const searchWorkspaceEntries = (input: {
-  cwd: string;
-  query: string;
-  limit: number;
-  kind?: "file" | "directory";
-}) =>
+const searchWorkspaceEntries = (input: ProjectSearchEntriesInput) =>
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     return yield* workspaceEntries.search(input);
@@ -96,6 +92,67 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   });
 
   describe("list", () => {
+    it.effect("returns filesystem modification times for dated directory and index listings", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "older.txt");
+        yield* writeTextFile(cwd, "nested/newer.txt");
+        const times = {
+          "older.txt": 250,
+          nested: 1_700_000_020_500,
+          "nested/newer.txt": 1_700_000_030_750,
+        };
+        for (const [relativePath, modifiedAt] of Object.entries(times)) {
+          const seconds = modifiedAt / 1000;
+          yield* fileSystem.utimes(path.join(cwd, relativePath), seconds, seconds);
+        }
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const listings = [
+          [
+            { cwd, directoryPath: "" },
+            { "older.txt": times["older.txt"], nested: times.nested },
+          ],
+          [{ cwd, directoryPath: "nested" }, { "nested/newer.txt": times["nested/newer.txt"] }],
+          [
+            { cwd },
+            {
+              "older.txt": times["older.txt"],
+              nested: times.nested,
+              "nested/newer.txt": 1_700_000_030_000,
+            },
+          ],
+        ] as const;
+        for (const [input, expectedTimes] of listings) {
+          const plain = yield* workspaceEntries.list(input);
+          const dated = yield* workspaceEntries.list({ ...input, includeModifiedAt: true });
+          expect(plain.entries.every((entry) => !("modifiedAt" in entry))).toBe(true);
+          expect(dated.entries.map((entry) => entry.path)).toEqual(
+            plain.entries.map((entry) => entry.path),
+          );
+          expect(
+            Object.fromEntries(dated.entries.map((entry) => [entry.path, entry.modifiedAt])),
+          ).toEqual(expectedTimes);
+        }
+        for (const kind of ["file", undefined, "directory"] as const) {
+          const isFolder = kind === "directory";
+          const input = { cwd, query: isFolder ? "nested" : "newer", kind, limit: 200 };
+          const plain = yield* workspaceEntries.search(input);
+          const dated = yield* workspaceEntries.search({ ...input, includeModifiedAt: true });
+          const entry = isFolder
+            ? { path: "nested", kind: "directory" }
+            : { path: "nested/newer.txt", kind: "file" };
+          expect(plain.entries).toContainEqual(entry);
+          expect(dated.entries).toContainEqual({
+            ...entry,
+            modifiedAt: isFolder ? times.nested : 1_700_000_030_000,
+          });
+        }
+      }),
+    );
+
     it.effect("lists immediate children including ignored and empty directories", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
@@ -169,6 +226,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* fileSystem.symlink(outside, path.join(cwd, "outside-link"));
         yield* fileSystem.symlink(".git", path.join(cwd, "git-link"));
         yield* fileSystem.symlink("missing", path.join(cwd, "dangling"));
+        yield* fileSystem.utimes(path.join(cwd, "real.txt"), 1_700_000_100.25, 1_700_000_100.25);
+        yield* fileSystem.utimes(path.join(cwd, "realdir"), 1_700_000_200.5, 1_700_000_200.5);
 
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const root = yield* workspaceEntries.list({ cwd, directoryPath: "" });
@@ -182,6 +241,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           entries: [{ path: "linkdir/nested.txt", kind: "file" }],
           truncated: false,
         });
+        for (const input of [{ cwd, directoryPath: "" }, { cwd }]) {
+          const dated = yield* workspaceEntries.list({ ...input, includeModifiedAt: true });
+          expect(dated.entries).toEqual(
+            expect.arrayContaining([
+              { path: "link.txt", kind: "file", modifiedAt: 1_700_000_100_250 },
+              { path: "linkdir", kind: "directory", modifiedAt: 1_700_000_200_500 },
+            ]),
+          );
+          expect(
+            dated.entries.some((entry) =>
+              ["outside-link", "git-link", "dangling"].includes(entry.path),
+            ),
+          ).toBe(false);
+        }
+        expect(
+          (yield* workspaceEntries.search({
+            cwd,
+            query: "link",
+            kind: "file",
+            limit: 200,
+            includeModifiedAt: true,
+          })).entries,
+        ).toContainEqual({ path: "link.txt", kind: "file", modifiedAt: 1_700_000_100_250 });
       }),
     );
 
@@ -676,6 +758,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     it.effect("finds a path inside a gitignored nested git worktree only by its exact path", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-worktree-", git: true });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const env = {
           ...process.env,
           GIT_AUTHOR_NAME: "Test",
@@ -694,16 +778,37 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           yield* git(cwd, ["worktree", "add", "--detach", ".worktrees/line\nname"]);
           yield* writeTextFile(cwd, ".worktrees/line\nname/src/foo.py", "print(2)");
           expected.unshift(".worktrees/line\nname/src/foo.py");
+          const outside = yield* makeTempDir();
+          yield* writeTextFile(outside, "external.py");
+          yield* fileSystem.symlink(
+            path.join(outside, "external.py"),
+            path.join(cwd, ".worktrees/x/src/external.py"),
+          );
+          const external = yield* searchWorkspaceEntries({
+            cwd,
+            query: "src/external.py",
+            kind: "file",
+            limit: 200,
+            includeModifiedAt: true,
+          });
+          expect(external.entries).toEqual([]);
+        }
+        for (const relativePath of expected) {
+          yield* fileSystem.utimes(
+            path.join(cwd, relativePath),
+            1_700_000_400.75,
+            1_700_000_400.75,
+          );
         }
 
-        const exact = yield* searchWorkspaceEntries({
-          cwd,
-          query: "src/foo.py",
-          limit: 25,
-          kind: "file",
-        });
+        const input = { cwd, query: "src/foo.py", limit: 25, kind: "file" } as const;
+        const exact = yield* searchWorkspaceEntries(input);
         expect(exact.entries.toSorted((a, b) => (a.path < b.path ? -1 : 1))).toEqual(
           expected.map((path) => ({ path, kind: "file" })),
+        );
+        const dated = yield* searchWorkspaceEntries({ ...input, includeModifiedAt: true });
+        expect(dated.entries.toSorted((a, b) => (a.path < b.path ? -1 : 1))).toEqual(
+          expected.map((path) => ({ path, kind: "file", modifiedAt: 1_700_000_400_750 })),
         );
 
         const partial = yield* searchWorkspaceEntries({ cwd, query: "src/fo", limit: 25 });

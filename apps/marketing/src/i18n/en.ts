@@ -77,8 +77,7 @@ export const en = {
   },
   download: {
     title: "Download Core for macOS, Windows, and Linux | Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "Download",
     heading: "Download Core",
     channelLabel: "Release channel",

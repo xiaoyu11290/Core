@@ -316,6 +316,8 @@ export const McpToolUseCase = Schema.Struct({
     context: Schema.optional(Schema.String),
     /** Applies Core's project coordinator instructions to a top-level user turn. */
     coreProjectMain: Schema.optional(Schema.Boolean),
+    /** The delegated child works for a bound Core project coordinator. */
+    coreProjectWorker: Schema.optional(Schema.Boolean),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -1103,16 +1105,26 @@ export const buildMessages = (sample: Sample) => {
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const rootThreadId = ThreadId.make("core-main:acme-project");
-  const projectPrompt = testCase.setup.coreProjectMain
-    ? projectTurnText(
-        { enabled: true, rootThreadId },
-        {
-          id: rootThreadId,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
-        },
-        userText,
-      )
-    : userText;
+  const projectPrompt =
+    testCase.setup.coreProjectMain || testCase.setup.coreProjectWorker
+      ? projectTurnText(
+          { enabled: true, rootThreadId },
+          testCase.setup.coreProjectWorker
+            ? {
+                id: ThreadId.make("core-worker:acme-project"),
+                lineage: {
+                  parentThreadId: rootThreadId,
+                  relationshipToParent: "subagent",
+                  rootThreadId,
+                },
+              }
+            : {
+                id: rootThreadId,
+                lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
+              },
+          userText,
+        )
+      : userText;
   const prompt =
     sideChatContext === undefined
       ? projectPrompt

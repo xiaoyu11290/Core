@@ -37,6 +37,7 @@ import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
+import { statEntryWithinRoot } from "./WorkspacePaths.ts";
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
@@ -60,7 +61,7 @@ const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 100;
 const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
-const SYMLINK_SCAN_CONCURRENCY = 16;
+const INDEX_FILESYSTEM_CONCURRENCY = 16;
 // A scan no watcher can invalidate is reused this long, so typing does not rescan every folder.
 const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
 // A rescan that outlasts this leaves the read on the previous scan.
@@ -136,12 +137,15 @@ export class WorkspaceSearchIndexDestroyFailed extends Schema.TaggedError<Worksp
 export class WorkspaceSearchIndex extends Context.Service<
   WorkspaceSearchIndex,
   {
-    readonly list: () => Effect.Effect<ProjectListEntriesResult, WorkspaceSearchIndexSearchFailed>;
+    readonly list: (
+      includeModifiedAt?: boolean,
+    ) => Effect.Effect<ProjectListEntriesResult, WorkspaceSearchIndexSearchFailed>;
     readonly search: (
       query: string,
       limit: number,
       kind?: ProjectEntryKind,
       imageOnly?: boolean,
+      includeModifiedAt?: boolean,
     ) => Effect.Effect<ProjectSearchEntriesResult, WorkspaceSearchIndexSearchFailed>;
     readonly searchContents: (
       input: Omit<ProjectSearchContentsInput, "cwd">,
@@ -167,21 +171,21 @@ function parentPathOf(input: string): string | undefined {
   return separatorIndex === -1 ? undefined : input.slice(0, separatorIndex);
 }
 
-function toProjectEntry(item: MixedItem, hostIsWindows: boolean): ProjectEntry | null {
-  const normalizedPath = trimDirectorySeparator(toPosixPath(item.item.relativePath, hostIsWindows));
+function toFileEntry(
+  item: FileItem,
+  hostIsWindows: boolean,
+  includeModifiedAt?: boolean,
+): ProjectEntry | null {
+  const normalizedPath = trimDirectorySeparator(toPosixPath(item.relativePath, hostIsWindows));
   if (!normalizedPath) {
     return null;
   }
 
   return {
     path: normalizedPath,
-    kind: item.type,
+    kind: "file",
+    ...(includeModifiedAt && item.modified > 0 ? { modifiedAt: item.modified * 1000 } : {}),
   };
-}
-
-function toFileEntry(item: FileItem, hostIsWindows: boolean): ProjectEntry | null {
-  const normalizedPath = trimDirectorySeparator(toPosixPath(item.relativePath, hostIsWindows));
-  return normalizedPath ? { path: normalizedPath, kind: "file" } : null;
 }
 
 function toDirectoryEntry(item: DirItem, hostIsWindows: boolean): ProjectEntry | null {
@@ -204,9 +208,10 @@ function mapFileSearchResult(
   limit: number,
   hostIsWindows: boolean,
   imageOnly = false,
+  includeModifiedAt?: boolean,
 ): ProjectSearchEntriesResult {
   const entries = result.items.flatMap((item) => {
-    const entry = toFileEntry(item, hostIsWindows);
+    const entry = toFileEntry(item, hostIsWindows, includeModifiedAt);
     return entry && (!imageOnly || isProjectFaviconPath(entry.path)) ? [entry] : [];
   });
   return {
@@ -235,10 +240,14 @@ function mapMixedSearchResult(
   result: SearchPage<MixedItem>,
   limit: number,
   hostIsWindows: boolean,
+  includeModifiedAt?: boolean,
 ): { readonly entries: ProjectEntry[]; readonly truncated: boolean } {
   const entries: ProjectEntry[] = [];
   for (const item of result.items) {
-    const entry = toProjectEntry(item, hostIsWindows);
+    const entry =
+      item.type === "file"
+        ? toFileEntry(item.item, hostIsWindows, includeModifiedAt)
+        : toDirectoryEntry(item.item, hostIsWindows);
     if (entry) {
       entries.push(entry);
     }
@@ -414,23 +423,12 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     if (!child.isSymbolicLink()) continue;
     const entryPath = joinEntryPath(directory, child.name);
     linkPaths.push(entryPath);
-    const absolutePath = path.join(cwd, entryPath);
-    const target = yield* Effect.all([
-      fileSystem.realPath(absolutePath),
-      fileSystem.stat(absolutePath),
-    ]).pipe(Effect.orElseSucceed(() => undefined));
-    if (!target) continue;
-    const relative = path.relative(root, target[0]);
-    if (
-      relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative) ||
-      relative.split(path.sep).includes(".git") ||
-      (target[1].type !== "Directory" && target[1].type !== "File")
-    ) {
-      continue;
+    const target = yield* Effect.promise(() =>
+      statEntryWithinRoot(path, root, path.join(cwd, entryPath)),
+    );
+    if (target?.stat.isDirectory() || target?.stat.isFile()) {
+      links.push({ path: entryPath, kind: target.stat.isDirectory() ? "directory" : "file" });
     }
-    links.push({ path: entryPath, kind: target[1].type === "Directory" ? "directory" : "file" });
   }
   return { directory, links, linkPaths, isRepository, ignoreFile } satisfies ScannedDirectory;
 });
@@ -958,7 +956,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const scanned = yield* Effect.forEach(
       ["", ...directories],
       (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
-      { concurrency: SYMLINK_SCAN_CONCURRENCY },
+      { concurrency: INDEX_FILESYSTEM_CONCURRENCY },
     );
     const candidates = scanned.flatMap((directory) => directory.links);
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
@@ -1163,8 +1161,27 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     invalidateSymlinkScan();
   });
 
+  const withModifiedTimes = Effect.fn("WorkspaceSearchIndex.withModifiedTimes")(function* (
+    entries: ReadonlyArray<ProjectEntry>,
+  ) {
+    return yield* Effect.forEach(
+      entries,
+      (entry) =>
+        entry.modifiedAt !== undefined
+          ? Effect.succeed(entry)
+          : Effect.promise(async () => {
+              const target = await statEntryWithinRoot(path, root, path.join(root, entry.path));
+              if (!target) return entry;
+              const { stat } = target;
+              const matchesKind = entry.kind === "file" ? stat.isFile() : stat.isDirectory();
+              return matchesKind ? { ...entry, modifiedAt: stat.mtime.getTime() } : entry;
+            }),
+      { concurrency: INDEX_FILESYSTEM_CONCURRENCY },
+    );
+  });
+
   const list: WorkspaceSearchIndex["Service"]["list"] = Effect.fn("WorkspaceSearchIndex.list")(
-    function* () {
+    function* (includeModifiedAt) {
       const incompleteBeforeQuery = yield* hasIncompleteInitialScan();
       const result = yield* searchVisible(
         "",
@@ -1173,7 +1190,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         (pageSize) => finder.mixedSearchAsync("", { pageSize }),
         mixedItemPath,
       );
-      const mapped = mapMixedSearchResult(result, WORKSPACE_INDEX_MAX_ENTRIES, hostIsWindows);
+      const mapped = mapMixedSearchResult(
+        result,
+        WORKSPACE_INDEX_MAX_ENTRIES,
+        hostIsWindows,
+        includeModifiedAt,
+      );
       const symlinks = yield* listSymlinkEntries();
       // fff's watcher can index a link the scan rejected; only accepted links are listed.
       const indexed = mapped.entries.filter((entry) => !symlinks.linkPaths.has(entry.path));
@@ -1182,7 +1204,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       );
       const entries = sortedEntries.slice(0, WORKSPACE_INDEX_MAX_ENTRIES);
       return {
-        entries,
+        entries: includeModifiedAt ? yield* withModifiedTimes(entries) : entries,
         truncated:
           incompleteBeforeQuery || mapped.truncated || entries.length < sortedEntries.length,
       };
@@ -1194,6 +1216,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     limit: number,
     kind: ProjectEntryKind | undefined,
     imageOnly: boolean | undefined,
+    includeModifiedAt: boolean | undefined,
   ) {
     const { entries: allSymlinks, linkPaths } = yield* listSymlinkEntries();
     const symlinks = allSymlinks.filter((entry) =>
@@ -1218,7 +1241,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       // Adding a constraint changes fff's lone-path parse; offset pages can skip tied matches.
       if (imageOnly && isLoneFuzzyPath(query)) {
         const result = yield* searchFiles(query, WORKSPACE_INDEX_PAGE_SIZE);
-        return merge(mapFileSearchResult(result, indexLimit, hostIsWindows, true));
+        return merge(
+          mapFileSearchResult(result, indexLimit, hostIsWindows, true, includeModifiedAt),
+        );
       }
       let result = yield* searchFiles(
         imageOnly ? `${query} ${IMAGE_SEARCH_CONSTRAINT}` : query,
@@ -1237,7 +1262,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           result = yield* searchFiles(query, WORKSPACE_INDEX_PAGE_SIZE);
         }
       }
-      return merge(mapFileSearchResult(result, indexLimit, hostIsWindows, imageOnly));
+      return merge(
+        mapFileSearchResult(result, indexLimit, hostIsWindows, imageOnly, includeModifiedAt),
+      );
     }
     if (kind === "directory") {
       const result = yield* searchVisible(
@@ -1256,22 +1283,31 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       (size) => finder.mixedSearchAsync(query, { pageSize: size }),
       mixedItemPath,
     );
-    return merge(mapMixedSearchResult(result, indexLimit, hostIsWindows));
+    return merge(mapMixedSearchResult(result, indexLimit, hostIsWindows, includeModifiedAt));
   });
 
   const search: WorkspaceSearchIndex["Service"]["search"] = Effect.fn(
     "WorkspaceSearchIndex.search",
-  )(function* (rawQuery, limit, kind, imageOnly) {
+  )(function* (rawQuery, limit, kind, imageOnly, includeModifiedAt) {
     // fff parses any word containing "[" or "{" as a glob and has no escape for them; fuzzy
     // matching is subsequence-based, so dropping them still matches "[id]" and "a{b}" paths.
     // "{" is dropped only when the query finds nothing as a glob, so "*.{ts,tsx}" keeps working.
     const query = rawQuery.replaceAll("[", "");
     const incompleteBeforeQuery = yield* hasIncompleteInitialScan();
-    let mapped = yield* searchNames(query, limit, kind, imageOnly);
+    let mapped = yield* searchNames(query, limit, kind, imageOnly, includeModifiedAt);
     if (mapped.entries.length === 0 && query.includes("{")) {
-      mapped = yield* searchNames(query.replaceAll("{", ""), limit, kind, imageOnly);
+      mapped = yield* searchNames(
+        query.replaceAll("{", ""),
+        limit,
+        kind,
+        imageOnly,
+        includeModifiedAt,
+      );
     }
-    return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
+    return {
+      entries: includeModifiedAt ? yield* withModifiedTimes(mapped.entries) : mapped.entries,
+      truncated: incompleteBeforeQuery || mapped.truncated,
+    };
   });
 
   const searchContents: WorkspaceSearchIndex["Service"]["searchContents"] = Effect.fn(

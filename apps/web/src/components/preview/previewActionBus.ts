@@ -1,5 +1,6 @@
 export type PreviewAction =
   | "toggle-panel"
+  | "open-panel"
   | "refresh"
   | "back"
   | "forward"

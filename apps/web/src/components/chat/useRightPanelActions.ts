@@ -51,6 +51,7 @@ interface RightPanelActionsInput {
   readonly embedded: boolean;
   readonly isGitRepo: boolean;
   readonly browserAvailable: boolean;
+  readonly projectWorkspaceAvailable: boolean;
   readonly canOperatePreview: boolean;
   readonly diffOpen: boolean;
   readonly previewPanelOpen: boolean;
@@ -86,6 +87,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     embedded,
     isGitRepo,
     browserAvailable,
+    projectWorkspaceAvailable,
     canOperatePreview,
     diffOpen,
     previewPanelOpen,
@@ -188,19 +190,19 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
-  const togglePreviewPanel = () => {
-    if (!activeThreadRef || !browserAvailable) return;
-    if (previewPanelOpen) {
-      closePreviewPanel();
-      return;
-    }
-    if (!canOperatePreview) return;
+  const openBrowserPanel = useStableCallback(() => {
+    if (!activeThreadRef || !browserAvailable || !canOperatePreview) return;
     const activeTabId = activePreviewState.activeTabId;
     if (activeTabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, activeTabId);
     } else {
       createBrowserSurface();
     }
+  });
+  const togglePreviewPanel = () => {
+    if (!activeThreadRef || !browserAvailable) return;
+    if (previewPanelOpen) closePreviewPanel();
+    else openBrowserPanel();
   };
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
@@ -229,7 +231,15 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       closePreviewPanel();
       return;
     }
-    useRightPanelStore.getState().toggleVisibility(activeThreadRef);
+    const panels = useRightPanelStore.getState();
+    if (
+      projectWorkspaceAvailable &&
+      !panels.byThreadKey[scopedThreadKey(activeThreadRef)]?.surfaces.length
+    ) {
+      panels.openProjectView(activeThreadRef, "threads");
+      return;
+    }
+    panels.toggleVisibility(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
   };
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
@@ -322,8 +332,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         ? undefined
         : subscribePreviewAction((action) => {
             if (action === "toggle-panel") togglePreviewPanelStable();
+            if (action === "open-panel") openBrowserPanel();
           }),
-    [embedded, togglePreviewPanelStable],
+    [embedded, togglePreviewPanelStable, openBrowserPanel],
   );
 
   const shortcuts = {
@@ -351,6 +362,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     copyRightPanelFilePathStable,
     createBrowserSurface,
     createBrowserSurfaceStable,
+    openBrowserPanel,
     moveRightPanelSurfaceStable,
     onOpenToolDiffStable,
     onOpenTurnDiffStable,

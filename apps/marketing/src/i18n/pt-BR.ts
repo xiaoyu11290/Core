@@ -31,8 +31,7 @@ export const ptBR: Messages = {
     downloadForAndroid: "Baixar para Android",
     sourceLink: "Roube nosso código (legalmente)",
     alsoOnPhone: "Também no seu celular:",
-    screenshotAlt:
-      "Core executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
+    screenshotAlt: "Core executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
     endorsementsTitle: "Tolerado por mais de {users} devs",
     endorsementsSub: "Alguns até tuitaram sobre isso.",
     endorsementsLabel: "Depoimentos de desenvolvedores",
@@ -81,8 +80,7 @@ export const ptBR: Messages = {
   },
   download: {
     title: "Baixe o Core para macOS, Windows e Linux | Core",
-    description:
-      "Core · GitHub Releases",
+    description: "Core · GitHub Releases",
     breadcrumb: "Baixar",
     heading: "Baixar o Core",
     channelLabel: "Canal de versões",

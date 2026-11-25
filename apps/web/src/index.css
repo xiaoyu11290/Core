@@ -2193,6 +2193,107 @@ code {
   font-weight: 700;
 }
 
+.assistant-reply > :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.45em 0.45em;
+  font-weight: 700;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.assistant-reply > h1 {
+  font-size: 1.5em;
+}
+
+.assistant-reply > h2 {
+  font-size: 1.27em;
+}
+
+.assistant-reply > :is(h3, h4, h5, h6) {
+  font-size: 1.08em;
+  color: var(--contrast-foreground);
+}
+
+.assistant-reply > :first-child {
+  margin-block-start: 0;
+}
+
+.assistant-reply > :is(p, ul, ol) + :is(p, ul, ol) {
+  margin-block-start: 0.9em;
+}
+
+.assistant-reply > :is(ul, ol) > li + li {
+  margin-block-start: 0.45em;
+}
+
+.assistant-reply > :is(ul, ol) > li::marker {
+  color: var(--contrast-muted-foreground);
+  font-weight: 650;
+}
+
+.assistant-reply :is(p, li) strong,
+.assistant-reply [data-reply-label] {
+  color: var(--contrast-foreground);
+  font-weight: 700;
+}
+
+.assistant-reply
+  > :is(p:first-child, :is(h1, h2, h3, h4, h5, h6):first-child + p)
+  [data-reply-opening] {
+  color: var(--contrast-foreground);
+  font-weight: 600;
+}
+
+/* The first prose block can be a lead even when a streamed heading was parsed separately. */
+.assistant-reply
+  > p[data-reply-intro]:first-child:has(
+    ~ :is(
+      p,
+      ul,
+      ol,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6,
+      pre,
+      blockquote,
+      .chat-markdown-codeblock,
+      .chat-markdown-table-container
+    )
+  ),
+.assistant-reply > :is(h1, h2, h3, h4, h5, h6):first-child + p[data-reply-intro] {
+  border-inline-start: 2px solid color-mix(in oklab, var(--primary) 56%, var(--contrast-border));
+  padding-inline-start: 0.75em;
+  color: var(--contrast-foreground);
+  font-weight: 600;
+}
+
+.assistant-reply [data-reply-break] {
+  display: block;
+  block-size: 0.55em;
+}
+
+.assistant-reply [data-reply-section] {
+  display: block;
+}
+
+.assistant-reply [data-reply-section]:not(:first-child) {
+  margin-block-start: 0.65em;
+}
+
+.assistant-reply [data-reply-section="takeaway"] {
+  border-inline-start: 3px solid color-mix(in oklab, var(--primary) 72%, var(--contrast-foreground));
+  border-radius: 0.12rem;
+  background: color-mix(in oklab, var(--primary) 6%, transparent);
+  padding: 0.4em 0.8em;
+  color: var(--contrast-foreground);
+}
+
+.assistant-reply [data-reply-section="detail"] > [data-reply-section="takeaway"] {
+  margin-block-end: 0.6em;
+}
+
 .chat-markdown pre {
   max-width: 100%;
   overflow-x: auto;
