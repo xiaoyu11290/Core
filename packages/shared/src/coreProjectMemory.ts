@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { sha256 } from "@noble/hashes/sha2";
 import type {
   CoreMemoryFilter,
@@ -133,7 +134,7 @@ export function projectMemoryEntries(
     const entry: MemoryEntry = {
       id: entryId("r", task.id),
       title: oneLine(task.title || task.result, 65),
-      date: new Date(task.updatedAt.epochMilliseconds).toISOString(),
+      date: DateTime.formatIso(task.updatedAt),
       source: task.childThreadId,
       text: task.result,
       files: reportedFiles(task.result),
