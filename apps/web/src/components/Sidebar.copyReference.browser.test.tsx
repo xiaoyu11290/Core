@@ -95,12 +95,10 @@ it("uses settlement locale for sidebar rich thread reference copy", async () => 
     },
   };
   await expect
-    .element(page.getByRole("combobox", { name: "Filter threads by project", exact: true }), {
+    .element(page.getByRole("combobox", { name: /^Switch project · / }), {
       timeout: 5000,
     })
     .toBeVisible();
-  await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-  await page.getByRole("option", { name: "All projects", exact: true }).click();
   const row = page.getByRole("button", { name: /^Literal \$& \{sidebar\} title(?:,|$)/ });
   await expect.element(row, { timeout: 5000 }).toBeVisible();
   await expect

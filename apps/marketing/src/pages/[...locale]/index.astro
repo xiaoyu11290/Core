@@ -1,4 +1,5 @@
 ---
+import { coreMobileAppAvailable } from "@t3tools/shared/coreDistribution";
 import { getImage } from "astro:assets";
 import desktopScreenshot from "../../assets/app-desktop.webp";
 import Layout from "../../layouts/Layout.astro";
@@ -98,12 +99,12 @@ const mobileEndorsementRows = [
           <span>{t.sourceLink}</span>
           <svg class="hero-source-arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9"/></svg>
         </a>
-        <p class="hero-mobile-line">
+        {coreMobileAppAvailable && <p class="hero-mobile-line">
           {t.alsoOnPhone}
           <a href={IOS_APP_STORE_URL} target="_blank" rel="noopener noreferrer">iOS</a>
           <span aria-hidden="true">·</span>
           <a href={ANDROID_PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">Android</a>
-        </p>
+        </p>}
       </div>
 
       <!-- The rise wrapper is separate so its animated transform does not override the preview tilt. -->
@@ -414,6 +415,8 @@ const mobileEndorsementRows = [
 </Layout>
 
 <script>
+  import { coreMobileAppAvailable } from "@t3tools/shared/coreDistribution";
+
   import { fetchLatestRelease, RELEASES_URL, type ReleaseAsset } from "../../lib/releases";
   import { startHomeMotion } from "../../lib/homeMotion";
   import { detectPlatform, getMobileStoreUrl, type Platform } from "../../lib/platform";
@@ -440,7 +443,7 @@ const mobileEndorsementRows = [
     const kbd = document.getElementById("pr-button-kbd");
 
     const platform = detectPlatform(navigator.userAgent, navigator.maxTouchPoints);
-    if (!platform) return;
+    if (!platform || (!coreMobileAppAvailable && (platform.os === "ios" || platform.os === "android"))) return;
     document.documentElement.dataset.platform = platform.os;
     // Localized labels are rendered onto the hero button; the CTA reuses them.
     const platformLabel = btn?.getAttribute(`data-label-${platform.os}`);

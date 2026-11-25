@@ -103,6 +103,7 @@ export function ProjectDiscussionRow({
             className="grid size-4.5 shrink-0 place-items-center"
           >
             <ProviderInstanceIcon
+              instanceId={instanceId}
               driverKind={driverKind}
               displayName={providerName}
               accentColor={provider?.accentColor}

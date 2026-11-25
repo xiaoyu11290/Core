@@ -1,4 +1,5 @@
 ---
+import { coreMobileAppAvailable } from "@t3tools/shared/coreDistribution";
 import type { ComponentProps } from "astro/types";
 import { Image } from "astro:assets";
 import iconStable from "../../assets/icon.webp";
@@ -146,7 +147,7 @@ const imageProps = {
       </section>
 
       <!-- Mobile has no nightly build. -->
-      <section class="platform-section platform-section--mobile" data-rise style="--d:420ms">
+      {coreMobileAppAvailable && <section class="platform-section platform-section--mobile" data-rise style="--d:420ms">
         <div class="platform-header">
           <svg class="platform-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg>
           <h2 class="platform-name">{t.mobile}</h2>
@@ -165,7 +166,7 @@ const imageProps = {
             </span>
           </a>
         </div>
-      </section>
+      </section>}
 
       <section class="platform-section platform-section--cli" data-rise style="--d:420ms">
         <div class="platform-header">

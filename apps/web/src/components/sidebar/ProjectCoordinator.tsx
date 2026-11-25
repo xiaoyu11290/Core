@@ -452,24 +452,20 @@ function SaveProjectDecision({
   async function save() {
     if (!text.trim() || saving) return;
     setSaving(true);
-    try {
-      const key = new Date().toISOString() + "-" + randomUUID();
-      const result = await update({
-        environmentId,
-        input: {
-          patch: {
-            projectCoordinators: {
-              [projectId]: {
-                decisions: { [key]: { text: text.trim(), sourceThreadId: threadId } },
-              },
+    const key = new Date().toISOString() + "-" + randomUUID();
+    const result = await update({
+      environmentId,
+      input: {
+        patch: {
+          projectCoordinators: {
+            [projectId]: {
+              decisions: { [key]: { text: text.trim(), sourceThreadId: threadId } },
             },
           },
         },
-      });
-      if (result._tag === "Success") setOpen(false);
-    } finally {
-      setSaving(false);
-    }
+      },
+    }).finally(() => setSaving(false));
+    if (result._tag === "Success") setOpen(false);
   }
   return (
     <>

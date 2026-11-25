@@ -1,3 +1,4 @@
+import { coreMobileAppAvailable } from "@t3tools/shared/coreDistribution";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron, isSecretsFeatureEnabled } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -943,12 +944,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["cli terminal shell path install command line"],
     desktopOnly: true,
   },
-  {
-    id: "mobile-app",
-    title: "Mobile app",
-    to: "/settings/about",
-    searchTerms: ["phone tablet iPhone iPad iOS Android App Store Google Play QR"],
-  },
+  ...(coreMobileAppAvailable
+    ? [
+        {
+          id: "mobile-app",
+          title: "Mobile app",
+          to: "/settings/about",
+          searchTerms: ["phone tablet iPhone iPad iOS Android App Store Google Play QR"],
+        } as const,
+      ]
+    : []),
   {
     id: "welcome-page",
     title: "Welcome page",

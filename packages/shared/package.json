@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./coreDistribution": "./src/coreDistribution.ts",
     "./deepSeekHarness": "./src/deepSeekHarness.ts",
     "./coreRoutingQuota": "./src/coreRoutingQuota.ts",
     "./coreModelGuidance": "./src/coreModelGuidance.ts",

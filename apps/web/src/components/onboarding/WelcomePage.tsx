@@ -1,3 +1,4 @@
+import { coreMobileAppAvailable } from "@t3tools/shared/coreDistribution";
 import { formatProviderAccountUsage } from "../usage/providerAccountUsage";
 import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { formatUsageWindowLabel, remainingPercent } from "@t3tools/shared/usageLimits";
@@ -303,7 +304,9 @@ export function WelcomePage({
                 projectImport={projectImport}
                 isImporting={isImporting}
               />
-              {showPhone ? <PhoneSection environmentId={environmentId} /> : null}
+              {coreMobileAppAvailable && showPhone ? (
+                <PhoneSection environmentId={environmentId} />
+              ) : null}
             </div>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {agentReady ? (

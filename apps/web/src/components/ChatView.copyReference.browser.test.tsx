@@ -95,12 +95,13 @@ it("uses settlement locale for chat shortcut rich thread reference copy", async 
   };
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   const commandsBefore = dispatchedCommands().slice();
-  await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}C{/Shift}{/ControlOrMeta}");
   await expect.poll(() => write.mock.calls.length).toBe(1);
   const repeated = new KeyboardEvent("keydown", {
     key: "C",
     code: "KeyC",
-    ctrlKey: true,
+    metaKey: /Mac/i.test(navigator.platform),
+    ctrlKey: !/Mac/i.test(navigator.platform),
     shiftKey: true,
     repeat: true,
     bubbles: true,

@@ -94,12 +94,10 @@ it("uses settlement locale for sidebar new thread failures", async () => {
   using toast = vi.spyOn(toastManager, "add").mockImplementation(() => "sidebar-copy-toast");
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect
-    .element(page.getByRole("combobox", { name: "Filter threads by project", exact: true }), {
+    .element(page.getByRole("combobox", { name: /^Switch project · / }), {
       timeout: 5000,
     })
     .toBeVisible();
-  await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-  await page.getByRole("option", { name: "All projects", exact: true }).click();
   const row = page.getByRole("button", { name: /^Literal \$& \{sidebar\} title(?:,|$)/ });
   await expect.element(row, { timeout: 5000 }).toBeVisible();
   await expect

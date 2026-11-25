@@ -1,7 +1,8 @@
 import { harnessIcon } from "../../deepSeekHarness";
 import workBuddyIcon from "../../assets/workbuddy.svg";
 import codeBuddyIcon from "../../assets/codebuddy.svg";
-import { type CSSProperties, memo } from "react";
+import { BotIcon } from "lucide-react";
+import { type CSSProperties, memo, useState } from "react";
 
 import {
   normalizeProviderAccentColor,
@@ -89,8 +90,40 @@ export function resolveProviderInstanceAcpRegistryIconUrl(input: {
   );
 }
 
+const localInstanceIcons = new Map([
+  ["deepseek-harness", harnessIcon],
+  ["codebuddy", codeBuddyIcon],
+  ["workbuddy", workBuddyIcon],
+]);
+
+export function localAgentIconForInstance(instanceId: string | undefined) {
+  return instanceId ? localInstanceIcons.get(instanceId) : undefined;
+}
+
+function LocalAgentLogo({ src, className }: { src: string; className: string }) {
+  const [status, setStatus] = useState<"loading" | "loaded" | "failed">("loading");
+  return (
+    <span className={cn("relative inline-flex items-center justify-center", className)} aria-hidden>
+      {status !== "loaded" && <BotIcon className="size-full text-muted-foreground" />}
+      {status !== "failed" && (
+        <img
+          src={src}
+          alt=""
+          className={cn(
+            "absolute inset-0 size-full object-contain",
+            status !== "loaded" && "invisible",
+          )}
+          onLoad={() => setStatus("loaded")}
+          onError={() => setStatus("failed")}
+        />
+      )}
+    </span>
+  );
+}
+
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
+  instanceId?: string | undefined;
   displayName: string;
   accentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
@@ -116,13 +149,15 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
+  const configuredIcon = props.acpRegistryIconUrl;
   const localAgentIcon =
     isAcpRegistry &&
-    (props.acpRegistryIconUrl === harnessIcon ||
-      props.acpRegistryIconUrl === workBuddyIcon ||
-      props.acpRegistryIconUrl === codeBuddyIcon)
-      ? props.acpRegistryIconUrl
-      : undefined;
+    configuredIcon &&
+    [harnessIcon, workBuddyIcon, codeBuddyIcon].includes(configuredIcon)
+      ? configuredIcon
+      : isAcpRegistry || props.driverKind === props.instanceId
+        ? localAgentIconForInstance(props.instanceId)
+        : undefined;
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
   const isCustomEndpoint = props.driverKind === "openaiCompatible";
   const showBadge = props.showBadge && !localAgentIcon && !isCustomEndpoint;
@@ -142,10 +177,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       data-provider-accent-color={accentColor}
     >
       {localAgentIcon ? (
-        <img
+        <LocalAgentLogo
+          key={localAgentIcon}
           src={localAgentIcon}
-          alt=""
-          aria-hidden
           className={cn("size-5 shrink-0", iconClassName)}
         />
       ) : isAcpRegistry ? (

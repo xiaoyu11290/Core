@@ -61,13 +61,16 @@ import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
-  hasInstanceBadge,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
-import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
+import {
+  localAgentIconForInstance,
+  ProviderInstanceIcon,
+  providerTextColor,
+} from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
@@ -233,8 +236,8 @@ function SubagentAvatar({
   displayName,
   iconUrl,
   accentColor,
-  showBadge,
-  anyInstanceBadge,
+  instanceId,
+  agentId,
   status,
   className,
 }: {
@@ -242,8 +245,8 @@ function SubagentAvatar({
   displayName?: string | undefined;
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
-  showBadge: boolean;
-  anyInstanceBadge: boolean;
+  instanceId: string;
+  agentId?: string | undefined;
   status?: OrchestrationV2TurnItem["status"] | undefined;
   className?: string;
 }) {
@@ -255,13 +258,14 @@ function SubagentAvatar({
         className,
       )}
     >
-      {driver ? (
+      {driver || localAgentIconForInstance(instanceId) ? (
         <ProviderInstanceIcon
-          driverKind={driver}
-          displayName={displayName ?? driver}
+          driverKind={driver ?? ProviderDriverKind.make(instanceId)}
+          displayName={displayName ?? driver ?? instanceId}
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
-          showBadge={showBadge}
+          instanceId={instanceId}
+          acpRegistryAgentId={agentId}
           size="compact"
           className="z-auto"
           iconClassName="size-3.5"
@@ -273,7 +277,7 @@ function SubagentAvatar({
         <span
           className={cn(
             "absolute -right-px size-2 rounded-full ring-2 ring-background",
-            anyInstanceBadge ? "-top-px" : "-bottom-px",
+            "-top-px",
             subagentStatusVisual(status).dotClass,
           )}
         />
@@ -319,18 +323,17 @@ export function EnvironmentSubagentAvatar({
     (providers) =>
       entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.accentColor,
   );
-  const showBadge = useAtomValue(providersAtom, (providers) => {
-    const all = entries(providers);
-    const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
-    return entry !== undefined && shouldShowInstanceBadge(entry, all);
-  });
-  const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
-    hasInstanceBadge(entries(providers)),
-  );
   const iconUrl = useAtomValue(
     providersAtom,
     (providers) =>
-      providers?.find((provider) => provider.instanceId === providerInstanceId)?.iconUrl,
+      entries(providers).find((entry) => entry.instanceId === providerInstanceId)
+        ?.acpRegistryIconUrl,
+  );
+  const agentId = useAtomValue(
+    providersAtom,
+    (providers) =>
+      entries(providers).find((entry) => entry.instanceId === providerInstanceId)
+        ?.acpRegistryAgentId,
   );
   return (
     <SubagentAvatar
@@ -339,8 +342,8 @@ export function EnvironmentSubagentAvatar({
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}
-      showBadge={showBadge}
-      anyInstanceBadge={anyInstanceBadge}
+      instanceId={providerInstanceId}
+      agentId={agentId}
     />
   );
 }
@@ -765,6 +768,7 @@ function HandoffEndpoint(props: {
               accentColor={entry?.accentColor}
               acpRegistryAgentId={entry?.acpRegistryAgentId}
               acpRegistryIconUrl={entry?.acpRegistryIconUrl}
+              instanceId={props.instanceId}
               showBadge={showBadge}
               size="compact"
               iconClassName={cn(showBadge && "opacity-60")}

@@ -1,3 +1,4 @@
+import { coreMobileAppAvailable } from "@t3tools/shared/coreDistribution";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebExtraSource } from "~/i18n/webExtraMessages";
 import { managedUpdatesDenial, managedUpdatesMessage } from "../../i18n/managedPolicyMessages";
@@ -2546,7 +2547,7 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
-        <MobileAppSettingsRow />
+        {coreMobileAppAvailable && <MobileAppSettingsRow />}
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...searchableSetting("welcome-page")}

@@ -223,8 +223,8 @@ describe("translateWebMessage", () => {
       ["Deleting the thread also deletes this task.", "删除此会话也会删除该定时任务。"],
 
       [
-        "T3 Code collects anonymous usage data to improve the app.",
-        "T3 Code 会收集匿名使用数据，以改进应用。",
+        "Core does not send product analytics or relay connection traces.",
+        "Core 不发送产品使用统计或中继连接追踪。",
       ],
       ["Continue with ChatGPT", "使用 ChatGPT 继续"],
       ["Reconnect ChatGPT", "重新连接 ChatGPT"],
@@ -323,7 +323,7 @@ describe("translateWebMessage", () => {
         "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T3 Code can't turn these off, so check the request and approve it if it's what you expect.",
       ),
     ).toBe(
-      "完全访问会跳过审批，但 Agent 仍会停下来进行少数自身安全检查；这些检查无法通过任何设置跳过，例如删除操作的路径无法验证时。T3 Code 无法关闭这些检查，请检查请求，确认符合预期后再批准。",
+      "完全访问会跳过审批，但 Agent 仍会停下来进行少数自身安全检查；这些检查无法通过任何设置跳过，例如删除操作的路径无法验证时。Core 无法关闭这些检查，请检查请求，确认符合预期后再批准。",
     );
     expect(
       translateWebSource(
@@ -331,7 +331,7 @@ describe("translateWebMessage", () => {
         "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T3 Code can't turn these off, so check the request and approve it if it's what you expect.",
       ),
     ).toBe(
-      "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T3 Code can't turn these off, so check the request and approve it if it's what you expect.",
+      "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Core can't turn these off, so check the request and approve it if it's what you expect.",
     );
   });
 

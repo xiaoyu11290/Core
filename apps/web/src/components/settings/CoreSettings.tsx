@@ -199,16 +199,13 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   async function save(patch: ServerSettingsPatch) {
     setSaving(true);
     setError("");
-    try {
-      const result = await update({ environmentId, input: { patch } });
-      if (result._tag === "Failure") throw new Error();
-      return true;
-    } catch {
-      setError("设置未保存，请检查环境连接和设置权限后重试。");
-      return false;
-    } finally {
-      setSaving(false);
-    }
+    const saved = await update({ environmentId, input: { patch } }).then(
+      (result) => result._tag !== "Failure",
+      () => false,
+    );
+    if (!saved) setError("设置未保存，请检查环境连接和设置权限后重试。");
+    setSaving(false);
+    return saved;
   }
   function forProject(patch: ProjectCoordinator) {
     return projectId !== null && save({ projectCoordinators: { [projectId]: patch } });

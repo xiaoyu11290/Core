@@ -1450,12 +1450,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const startThreadInProjectFolder = useStableCallback(
     async (
       group: SidebarProjectSnapshot,
-      member:
-        | SidebarProjectSnapshot["memberProjects"][number]
-        | undefined = group.memberProjects.find(
-        (p) => p.id === group.id && p.environmentId === group.environmentId,
-      ) ?? group.memberProjects[0],
+      selected?: SidebarProjectSnapshot["memberProjects"][number],
     ) => {
+      const member =
+        selected ??
+        group.memberProjects.find(
+          (p) => p.id === group.id && p.environmentId === group.environmentId,
+        ) ??
+        group.memberProjects[0];
       if (!member) return;
       if (isMobile) setOpenMobile(false);
       const opened = await openCoreProject(member.environmentId, member.id, group.projectKey);
@@ -1476,9 +1478,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       group: SidebarProjectSnapshot,
       position: { x: number; y: number },
       source: ContextMenuSource,
-      member: SidebarProjectSnapshot["memberProjects"][number] | undefined = group
-        .memberProjects[0],
+      selected?: SidebarProjectSnapshot["memberProjects"][number],
     ) => {
+      const member = selected ?? group.memberProjects[0];
       const api = readLocalApi();
       if (!api) return;
       void (async () => {
