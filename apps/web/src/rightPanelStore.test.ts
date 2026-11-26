@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -56,8 +56,6 @@ describe("rightPanelStore", () => {
     expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
     expect(at(refB).surfaces.map((tab) => tab.id)).toEqual([
       "project:threads",
-      "project:context",
-      "project:views",
       `side-chat:${peer}`,
       "diff",
     ]);
@@ -75,7 +73,23 @@ describe("rightPanelStore", () => {
     expect(at(refA).surfaces.some((tab) => tab.id === "file:local-only.md")).toBe(true);
   });
 
-  it("opens the three project views only in the selected thread and keeps its existing tabs", () => {
+  it("opens remote workers with colliding local ids in their own tabs", () => {
+    const store = useRightPanelStore.getState();
+    const remote = scopeThreadRef("other" as EnvironmentId, refA.threadId);
+    store.openSideChat(refA, remote.threadId, refA.threadId, remote.environmentId);
+    store.openSideChat(refA, remote.threadId, refA.threadId, remote.environmentId);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.surfaces.filter((tab) => tab.id === panel.activeSurfaceId)).toEqual([
+      {
+        id: `side-chat:${scopedThreadKey(remote)}`,
+        kind: "side-chat",
+        ...remote,
+        projectRootId: refA.threadId,
+      },
+    ]);
+  });
+
+  it("opens only the requested project view and keeps existing tabs in order", () => {
     const store = useRightPanelStore.getState();
     store.openFile(refA, "src/app.ts", 23);
     store.openBrowser(refA, "preview-a");
@@ -88,10 +102,8 @@ describe("rightPanelStore", () => {
     const { byThreadKey } = useRightPanelStore.getState();
     const workspace = selectThreadRightPanelState(byThreadKey, refA);
     expect(workspace.surfaces).toEqual([
-      { kind: "project", id: "project:threads", view: "threads" },
-      { kind: "project", id: "project:context", view: "context" },
-      { kind: "project", id: "project:views", view: "views" },
       ...existing.surfaces,
+      { kind: "project", id: "project:context", view: "context" },
     ]);
     expect(selectActiveRightPanelSurface(byThreadKey, refA)?.id).toBe("project:context");
     expect(selectThreadRightPanelState(byThreadKey, refB)).toBe(other);
@@ -104,6 +116,8 @@ describe("rightPanelStore", () => {
     const panel = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     store.openProjectView(refA, "threads");
+    store.openProjectView(refA, "context");
+    store.openProjectView(refA, "views");
     store.moveSurface(refA, "project:views", 0);
     store.closeSurface(refA, "project:context");
     store.activateSurface(refA, "project:views");

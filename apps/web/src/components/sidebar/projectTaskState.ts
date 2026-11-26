@@ -9,6 +9,7 @@ import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 export const projectTaskGroups = {
   approval: "等待确认",
   user: "等待用户",
+  failed: "失败",
   working: "进行中",
   idle: "空闲",
   resolved: "已解决",
@@ -21,6 +22,7 @@ export const projectTaskGroupOrder = Object.keys(projectTaskGroups) as TaskGroup
 export const englishProjectTaskGroups: Record<TaskGroup, string> = {
   approval: "Awaiting approval",
   user: "Needs your input",
+  failed: "Failed",
   working: "In progress",
   idle: "Idle",
   resolved: "Resolved",
@@ -29,6 +31,7 @@ export const englishProjectTaskGroups: Record<TaskGroup, string> = {
 };
 
 export const projectTaskTones: Record<TaskGroup, { dot: string; text: string }> = {
+  failed: { dot: "bg-destructive", text: "text-destructive" },
   working: {
     dot: "bg-info",
     text: "text-info-foreground",
@@ -88,7 +91,7 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
   let group: TaskGroup = "idle";
   if (thread.archivedAt) group = "archived";
   else if (request) group = request.group;
-  else if (phase === "failed" && !resting) group = "user";
+  else if (phase === "failed" && !resting) group = "failed";
   else if (working) group = "working";
   else if (resting) group = "sleeping";
   else if (phase === "completed" && run?.status === "completed") group = "resolved";
@@ -99,13 +102,27 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
       : phase
         ? taskPhaseLabels[phase]
         : "Not started");
+  const ring = thread.archivedAt
+    ? "archived"
+    : request
+      ? "input"
+      : resting
+        ? "sleeping"
+        : phase === "preparing" || phase === "starting" || phase === "queued"
+          ? "pending"
+          : thread.blockedOnThreadWait && working
+            ? "waiting"
+            : phase === "rolled_back"
+              ? "cancelled"
+              : (phase ?? "idle");
   return {
+    ring,
     group,
     label,
     working: !thread.archivedAt && working,
     resting,
     canChangeRest: !thread.archivedAt && canChangeRest,
-  };
+  } as const;
 }
 
 const taskPhaseLabels = {

@@ -5,21 +5,22 @@ import {
   AuthPreviewOperateScope,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { ChevronRightIcon, Globe2 } from "lucide-react";
+import { ChevronRightIcon, Globe2, PanelsTopLeft } from "lucide-react";
 import { useId } from "react";
 
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { isPreviewSupportedInRuntime } from "../../previewStateStore";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 import { useEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import { useEnvironmentScope } from "../../state/session";
 import { resolveProjectExpanded, useUiStateStore } from "../../uiStateStore";
 import { dispatchPreviewAction } from "../preview/previewActionBus";
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Button } from "../ui/button";
 import { ProjectDiscussionRow } from "./ProjectDiscussionRow";
 import { projectTaskState, taskPageSize } from "./projectTaskState";
 import { projectWorkspaceTabs } from "./projectWorkspaceTabs";
@@ -155,65 +156,44 @@ function ProjectWorkspaceShortcuts({
   onOpen: () => void;
 }) {
   const { locale } = useI18n();
-  const active = useRightPanelStore((state) =>
-    selectActiveRightPanelSurface(state.byThreadKey, threadRef),
-  );
   const canBrowse = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
-  const buttonClass =
-    "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-sidebar-row-active aria-pressed:text-sidebar-foreground";
+  const label = translateWebSource(locale, "Project workspace");
   return (
-    <div
-      className="flex shrink-0 items-center gap-0.5"
-      role="group"
-      aria-label={translateWebSource(locale, "Project workspace")}
-    >
-      {(["threads", "context"] as const).map((view) => {
-        const { label, Icon } = projectWorkspaceTabs[view];
-        const name = translateWebSource(locale, label);
-        return (
-          <Tooltip key={view}>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  className={buttonClass}
-                  aria-label={name}
-                  aria-pressed={active?.kind === "project" && active.view === view}
-                  onClick={() => {
-                    useRightPanelStore.getState().openProjectView(threadRef, view);
-                    onOpen();
-                  }}
-                />
-              }
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="ghost-muted" size="icon-xs" aria-label={label} title={label} />}
+      >
+        <PanelsTopLeft aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {(["threads", "context", "views"] as const).map((view) => {
+          const { Icon, label } = projectWorkspaceTabs[view];
+          return (
+            <MenuItem
+              key={view}
+              onClick={() => {
+                useRightPanelStore.getState().openProjectView(threadRef, view);
+                onOpen();
+              }}
             >
-              <Icon className="size-3.5" aria-hidden />
-            </TooltipTrigger>
-            <TooltipPopup>{name}</TooltipPopup>
-          </Tooltip>
-        );
-      })}
-      {canBrowse && (serverBrowser || isPreviewSupportedInRuntime()) && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                className={buttonClass}
-                aria-pressed={active?.kind === "preview"}
-                aria-label={translateWebSource(locale, "Open browser")}
-                onClick={() => {
-                  dispatchPreviewAction("open-panel");
-                  onOpen();
-                }}
-              />
-            }
+              <Icon aria-hidden />
+              {translateWebSource(locale, label)}
+            </MenuItem>
+          );
+        })}
+        {canBrowse && (serverBrowser || isPreviewSupportedInRuntime()) && (
+          <MenuItem
+            onClick={() => {
+              dispatchPreviewAction("open-panel");
+              onOpen();
+            }}
           >
-            <Globe2 className="size-3.5" aria-hidden />
-          </TooltipTrigger>
-          <TooltipPopup>{translateWebSource(locale, "Open browser")}</TooltipPopup>
-        </Tooltip>
-      )}
-    </div>
+            <Globe2 aria-hidden />
+            {translateWebSource(locale, "Open browser")}
+          </MenuItem>
+        )}
+      </MenuPopup>
+    </Menu>
   );
 }

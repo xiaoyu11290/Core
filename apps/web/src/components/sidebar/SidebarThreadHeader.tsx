@@ -17,7 +17,7 @@ export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
   projectActions?: ReactNode;
-  onNewProject: () => void;
+  onNewProject?: (() => void) | undefined;
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
@@ -53,9 +53,11 @@ export function SidebarThreadHeader({
           <>
             {projectScope}
             {projectActions}
-            <SidebarHeaderIconButton label={t("sidebar.addProject")} onClick={onNewProject}>
-              <FolderPlusIcon />
-            </SidebarHeaderIconButton>
+            {onNewProject && (
+              <SidebarHeaderIconButton label={t("sidebar.addProject")} onClick={onNewProject}>
+                <FolderPlusIcon />
+              </SidebarHeaderIconButton>
+            )}
           </>
         ) : null}
       </div>

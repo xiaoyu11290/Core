@@ -12,7 +12,6 @@ import { resolveStorage } from "./lib/storage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import {
   hasValidProjectWorkspaceView,
-  PROJECT_WORKSPACE_VIEWS,
   projectWorkspaceSurface,
   type ProjectWorkspaceView,
 } from "./rightPanelProjectView";
@@ -90,7 +89,13 @@ export type RightPanelSurface =
       detailTab?: PullRequestDetailTab;
     }
   | { id: "pull-requests"; kind: "pull-requests" }
-  | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId; projectRootId?: ThreadId };
+  | {
+      id: `side-chat:${string}`;
+      kind: "side-chat";
+      threadId: ThreadId;
+      environmentId?: EnvironmentId;
+      projectRootId?: ThreadId;
+    };
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 15;
@@ -137,12 +142,13 @@ interface RightPanelStoreState {
     activateExisting?: boolean,
   ) => boolean;
   open: (ref: ScopedThreadRef, kind: SimpleRightPanelKind) => void;
-  openProjectView: (
+  openProjectView: (ref: ScopedThreadRef, view: ProjectWorkspaceView) => void;
+  openSideChat: (
     ref: ScopedThreadRef,
-    view: ProjectWorkspaceView,
-    source?: "navigation" | "history",
+    threadId: ThreadId,
+    projectRootId?: ThreadId,
+    environmentId?: EnvironmentId,
   ) => void;
-  openSideChat: (ref: ScopedThreadRef, threadId: ThreadId, projectRootId?: ThreadId) => void;
   followProjectConversation: (
     from: ScopedThreadRef,
     to: ScopedThreadRef,
@@ -522,6 +528,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     if (!surface || typeof surface !== "object") return [];
                     if (
                       surface.kind === "side-chat" &&
+                      !surface.environmentId &&
                       surface.threadId === parseScopedThreadKey(threadKey)?.threadId
                     )
                       return [];
@@ -744,18 +751,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
-      openProjectView: (ref, view, source = "navigation") =>
+      openProjectView: (ref, view) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            const surfaces =
-              current.projectTabsInitialized || source === "history"
-                ? current.surfaces
-                : [...PROJECT_WORKSPACE_VIEWS.map(projectWorkspaceSurface), ...current.surfaces];
-            return upsertSurface(
-              { ...current, projectTabsInitialized: true, surfaces },
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(
+              { ...current, projectTabsInitialized: true },
               projectWorkspaceSurface(view),
-            );
-          }),
+            ),
+          ),
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
@@ -780,14 +783,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           }),
         ),
-      openSideChat: (ref, threadId, projectRootId) => {
+      openSideChat: (ref, threadId, projectRootId, environmentId = ref.environmentId) => {
         const host = rightPanelHostRef(ref);
-        if (host.threadId === threadId) return;
+        const remote = host.environmentId !== environmentId;
+        if (!remote && host.threadId === threadId) return;
         const surface = {
-          id: `side-chat:${threadId}` as const,
+          id: `side-chat:${remote ? scopedThreadKey({ environmentId, threadId }) : threadId}` as const,
           kind: "side-chat" as const,
           threadId,
           ...(projectRootId ? { projectRootId } : {}),
+          ...(remote ? { environmentId } : {}),
         };
         set((state) =>
           userActionOnThread(
@@ -795,6 +800,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             scopedThreadKey(host),
             (current) => {
               const next = upsertSurface(current, surface);
+              if (projectRootId) delete next.maximized;
               if (!projectRootId || next.surfaces !== current.surfaces) return next;
               return {
                 ...next,
@@ -820,14 +826,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 (!tab.projectRootId && isProjectDiscussion?.(tab.threadId) === true)));
           if (!source.projectTabsInitialized && !source.surfaces.some(belongsToProject))
             return state;
-          const candidates = source.projectTabsInitialized
-            ? source.surfaces
-            : [...PROJECT_WORKSPACE_VIEWS.map(projectWorkspaceSurface), ...source.surfaces];
-          const projectTabs = candidates
+          const projectTabs = source.surfaces
             .filter(
               (tab) =>
                 belongsToProject(tab) &&
-                !(tab.kind === "side-chat" && tab.threadId === to.threadId),
+                !(tab.kind === "side-chat" && !tab.environmentId && tab.threadId === to.threadId),
             )
             .map((tab) =>
               tab.kind === "side-chat" && !tab.projectRootId ? { ...tab, projectRootId } : tab,
@@ -840,7 +843,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 (tab) =>
                   !belongsToProject(tab) &&
                   !projectTabs.some((shared) => shared.id === tab.id) &&
-                  !(tab.kind === "side-chat" && tab.threadId === to.threadId),
+                  !(tab.kind === "side-chat" && !tab.environmentId && tab.threadId === to.threadId),
               );
               const surfaces = [...projectTabs, ...privateTabs];
               const active =

@@ -43,13 +43,13 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
-import { FolderOpenIcon, MessagesSquare, SlidersHorizontalIcon } from "lucide-react";
+import { FilesIcon, FolderOpenIcon, MessagesSquare, SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
-import { Menu, MenuPopup } from "../ui/menu";
+import { Menu, MenuItem, MenuTrigger, MenuPopup } from "../ui/menu";
 
 const GitActionsControl = memo(BaseGitActionsControl);
 
@@ -286,57 +286,61 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </ThreadDetailsSection>
               ) : null}
 
-              {project && props.isServerThread && canReadFiles && (
+              {((project && props.isServerThread && canReadFiles) || showDeliverables) && (
                 <ThreadDetailsSection
-                  headingId="thread-details-project-folders"
-                  title="Project folders"
+                  headingId="thread-details-project-resources"
+                  title={translateWebSource(locale, "Project resources")}
                   showHeading={false}
                 >
-                  <ThreadDetailsControl
-                    onClick={() => useRightPanelStore.getState().open(activeThreadRef, "files")}
-                  >
-                    <FolderOpenIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                    <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
-                      {translateWebSource(locale, "Project folders")}
-                    </span>
-                  </ThreadDetailsControl>
+                  <Menu>
+                    <MenuTrigger render={<ThreadDetailsControl part="select" />}>
+                      <FolderOpenIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                      <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                        {translateWebSource(locale, "Project resources")}
+                      </span>
+                    </MenuTrigger>
+                    <MenuPopup align="start">
+                      {project && props.isServerThread && canReadFiles && (
+                        <MenuItem
+                          onClick={() =>
+                            useRightPanelStore.getState().open(activeThreadRef, "files")
+                          }
+                        >
+                          <FolderOpenIcon />
+                          {translateWebSource(locale, "Project folders")}
+                        </MenuItem>
+                      )}
+                      {showDeliverables && (
+                        <MenuItem
+                          render={
+                            <Link
+                              to="/project-deliverables/$deliverablesEnvironmentId/$deliverablesProjectId"
+                              params={{
+                                deliverablesEnvironmentId: props.environmentId,
+                                deliverablesProjectId: props.projectId,
+                              }}
+                            />
+                          }
+                        >
+                          <FilesIcon />
+                          {translateWebSource(locale, "Deliverables")}
+                        </MenuItem>
+                      )}
+                      {showChildren && (
+                        <MenuItem
+                          onClick={() =>
+                            useRightPanelStore
+                              .getState()
+                              .openProjectView(activeThreadRef, "threads")
+                          }
+                        >
+                          <MessagesSquare />
+                          {translateWebSource(locale, "Discussions")}
+                        </MenuItem>
+                      )}
+                    </MenuPopup>
+                  </Menu>
                 </ThreadDetailsSection>
-              )}
-              {showDeliverables && (
-                <ThreadDetailsSection
-                  headingId="thread-details-deliverables-heading"
-                  title="交付文件"
-                  showHeading={false}
-                  separated={density === "full"}
-                >
-                  <ThreadDetailsControl
-                    render={
-                      <Link
-                        to="/project-deliverables/$deliverablesEnvironmentId/$deliverablesProjectId"
-                        params={{
-                          deliverablesEnvironmentId: props.environmentId,
-                          deliverablesProjectId: props.projectId,
-                        }}
-                      />
-                    }
-                  >
-                    <FolderOpenIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                    <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>交付文件</span>
-                  </ThreadDetailsControl>
-                </ThreadDetailsSection>
-              )}
-
-              {showChildren && (
-                <ThreadDetailsControl
-                  onClick={() =>
-                    useRightPanelStore.getState().openProjectView(activeThreadRef, "threads")
-                  }
-                >
-                  <MessagesSquare className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                  <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
-                    {translateWebSource(locale, "Discussions")}
-                  </span>
-                </ThreadDetailsControl>
               )}
               {density === "full" && !props.draftId && visible.servers ? (
                 <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />

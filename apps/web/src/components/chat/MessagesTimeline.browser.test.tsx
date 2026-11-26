@@ -221,7 +221,6 @@ function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelinePr
 
 it("shows parallel project reports as individually linked tasks in the main conversation", async () => {
   setup();
-  const open = vi.fn();
   const entries: Entry[] = ["Review figures", "Check references"].map((title, i) => ({
     id: `task-${i}`,
     kind: "event",
@@ -234,7 +233,10 @@ it("shows parallel project reports as individually linked tasks in the main conv
       driver: "claudeAgent",
       providerInstanceId: "claudeAgent",
       title,
-      prompt: title,
+      prompt:
+        i === 1
+          ? "本次任务：核对两处图注。\nPrivate checklist for the worker"
+          : "Unmarked internal brief",
       status: i === 0 ? "completed" : "running",
       result: i === 0 ? "Two figures verified" : null,
       progress: i === 1 ? "Checking source titles" : undefined,
@@ -242,13 +244,23 @@ it("shows parallel project reports as individually linked tasks in the main conv
   }));
   await using screen = await renderElement(
     <CoreProjectTimeline value="brief">
-      <MessagesTimeline {...baseProps()} timelineEntries={entries} onOpenThread={open} />
+      <MessagesTimeline {...baseProps()} timelineEntries={entries} />
     </CoreProjectTimeline>,
   );
-  await expect.element(screen.getByText("Two figures verified", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Checking source titles", { exact: true })).toBeVisible();
-  await screen.getByRole("button", { name: "Open Check references" }).click();
-  expect(open).toHaveBeenCalledWith("child-1");
+  await expect
+    .element(screen.getByText("Two figures verified", { exact: true }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("link", { name: /Review figures.*Completed/i }).click();
+  expect(screen.router?.state.location.pathname).not.toMatch(/\/child-0$/);
+  await expect
+    .element(screen.getByText("Checking source titles", { exact: true }))
+    .not.toBeInTheDocument();
+  expect(screen.text()).not.toContain("I’ve asked");
+  expect(screen.text()).toContain("核对两处图注。");
+  expect(screen.text()).not.toContain("Private checklist");
+  expect(screen.text()).not.toContain("Unmarked internal brief");
+  await screen.getByRole("link", { name: /Check references.*In progress/i }).click();
+  expect(screen.router?.state.location.pathname).not.toMatch(/\/child-1$/);
 });
 
 it("separates a progress update and interim reply from the final message", async () => {

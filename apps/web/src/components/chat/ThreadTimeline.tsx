@@ -1,7 +1,13 @@
-import { CoreProjectTimeline, projectBriefItems } from "./coreProjectTimeline";
-import { ThreadFindTimelineContext } from "./ThreadFindProvider";
+import {
+  CoreProjectTimeline,
+  ProjectWorkerTargets,
+  projectBriefItems,
+  workerTarget,
+} from "./coreProjectTimeline";
+import { useI18n } from "~/i18n/WebI18nContext";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { CoreTimelineMode, ScopedThreadRef } from "@t3tools/contracts";
-import { type ComponentProps, useContext, useLayoutEffect } from "react";
+import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -40,32 +46,46 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
-  const find = useContext(ThreadFindTimelineContext);
+  const { locale } = useI18n();
+  const environmentId = timelineProps.activeThreadEnvironmentId;
   const displayItems =
-    projectMode === "brief" && !(find?.findOpen ?? timelineProps.findOpen)
-      ? projectBriefItems(visibleTurnItems)
+    projectMode === "brief"
+      ? projectBriefItems(visibleTurnItems, timelineProps.runningRunId, environmentId, locale)
       : visibleTurnItems;
+  const workers = new Map(
+    projectMode !== "brief"
+      ? []
+      : displayItems.flatMap(({ item }) => {
+          if (item.type !== "subagent" || item.origin !== "app_owned") return [];
+          const ref = workerTarget(item, environmentId);
+          return ref ? [[scopedThreadKey(ref), item] as const] : [];
+        }),
+  );
   const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...entriesInput,
     visibleTurnItems: displayItems,
   });
   const entries = draftEntries ?? serverEntries;
+  const cacheKey =
+    activeThreadKey && projectMode ? `${activeThreadKey}\0${projectMode}` : activeThreadKey;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
-    activeThreadKey,
+    activeThreadKey: cacheKey,
     nextEntries: entries,
-    rememberedForActive: peekRememberedThreadTimeline<typeof entries>(activeThreadKey),
+    rememberedForActive: peekRememberedThreadTimeline<typeof entries>(cacheKey),
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
       return;
     }
-    rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
-  }, [activeThreadKey, detailLoading, entries]);
+    rememberReadyThreadTimeline({ threadKey: cacheKey, entries });
+  }, [cacheKey, detailLoading, entries]);
   return (
     <CoreProjectTimeline value={projectMode}>
-      <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
+      <ProjectWorkerTargets value={workers}>
+        <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
+      </ProjectWorkerTargets>
     </CoreProjectTimeline>
   );
 }

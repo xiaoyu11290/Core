@@ -80,7 +80,7 @@ it("uses the current language each time a sidebar context menu opens", async () 
   await expect.element(row).toHaveAttribute("data-sidebar-row", threadKey);
   await userEvent.click(row, { button: "right" });
   await expect
-    .element(page.getByRole("menuitem", { name: "在 main 分支新建任务", exact: true }))
+    .element(page.getByRole("menuitem", { name: "重命名任务", exact: true }))
     .toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "置顶任务", exact: true })).toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "项目设置", exact: true })).toBeVisible();
@@ -92,7 +92,7 @@ it("uses the current language each time a sidebar context menu opens", async () 
   await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   await userEvent.click(row, { button: "right" });
   await expect
-    .element(page.getByRole("menuitem", { name: "New thread on main", exact: true }))
+    .element(page.getByRole("menuitem", { name: "Rename thread", exact: true }))
     .toBeVisible();
   await expect
     .element(page.getByRole("menuitem", { name: "Project settings", exact: true }))

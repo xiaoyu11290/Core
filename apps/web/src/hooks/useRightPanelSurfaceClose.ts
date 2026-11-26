@@ -73,6 +73,8 @@ export function useRightPanelSurfaceClose(input: {
     }
     if (
       surface.kind === "side-chat" &&
+      !surface.projectRootId &&
+      !surface.environmentId &&
       readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope) &&
       // A live shell without the side chat means it is already deleted.
       !(

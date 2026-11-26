@@ -30,33 +30,13 @@ vi.mock("./SettingsScopeContext", () => ({
   }),
 }));
 
-it("saves a custom button and a detailed timeline for the selected project", async () => {
+it("saves the worker confirmation time for the selected project", async () => {
   update.mockReset().mockResolvedValue({ _tag: "Success" });
   await using screen = await render(<CoreSettings />);
-  await screen.getByRole("button", { name: "添加按钮" }).click();
-  await expect.element(screen.getByRole("button", { name: "保存按钮" })).toBeDisabled();
-  await screen.getByLabelText("按钮 3 名称").fill("检查资料");
-  await screen.getByLabelText("按钮 3 内容").fill("核对本周提交的资料。");
-  await screen.getByRole("button", { name: "保存按钮" }).click();
+  await screen.getByLabelText("模型确认时间").click();
+  await screen.getByRole("option", { name: "20 秒", exact: true }).click();
   expect(update).toHaveBeenCalledWith({
     environmentId: "local",
-    input: {
-      patch: {
-        projectCoordinators: {
-          research: {
-            quickActions: [
-              ...DEFAULT_SERVER_SETTINGS.coreQuickActions,
-              { id: expect.any(String), label: "检查资料", prompt: "核对本周提交的资料。" },
-            ],
-          },
-        },
-      },
-    },
-  });
-  await screen.getByLabelText("过程与反馈").click();
-  await screen.getByRole("option", { name: "详细过程" }).click();
-  expect(update).toHaveBeenCalledWith({
-    environmentId: "local",
-    input: { patch: { projectCoordinators: { research: { timelineMode: "detailed" } } } },
+    input: { patch: { projectCoordinators: { research: { confirmationSeconds: 20 } } } },
   });
 });

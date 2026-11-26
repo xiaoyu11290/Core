@@ -42,6 +42,7 @@ import { BackgroundThreadContext } from "./backgroundThread";
 /** A side chat tab: its title, Bring back, Delete and Close, over the side chat's own chat. */
 export default function SideChatPane(props: {
   readonly parentRef: ScopedThreadRef;
+  readonly environmentId?: ScopedThreadRef["environmentId"];
   readonly threadId: ThreadId;
   readonly projectDiscussion?: boolean;
   readonly parentPanel: SideChatParentPanel;
@@ -49,12 +50,8 @@ export default function SideChatPane(props: {
 }) {
   const { locale: incrementalLocale, t } = useI18n();
   const { parentRef, threadId } = props;
-  const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store
-  useEffect(
-    () => hostRightPanel(scopeThreadRef(parentRef.environmentId, threadId), parentRef),
-    [parentRef, threadId],
-  );
+  const environmentId = props.environmentId ?? parentRef.environmentId;
+  const threadRef = scopeThreadRef(environmentId, threadId);
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const shell = useQuietThreadShell(threadRef) ?? projection?.thread ?? null;
   const status = useThreadStatus(threadRef);
@@ -68,6 +65,12 @@ export default function SideChatPane(props: {
       config.rootThreadId === parentRef.threadId &&
       parent?.projectId === shell?.projectId
     );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ordinary side chats borrow the host panel while project workers own their workspace
+  useEffect(
+    () =>
+      projectPane ? undefined : hostRightPanel(scopeThreadRef(environmentId, threadId), parentRef),
+    [projectPane, environmentId, threadId, parentRef],
+  );
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -207,10 +210,10 @@ export default function SideChatPane(props: {
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView
-              environmentId={parentRef.environmentId}
+              environmentId={environmentId}
               threadId={threadId}
               routeKind="server"
-              embedded={props.parentPanel}
+              embedded={projectPane ? "project" : props.parentPanel}
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>

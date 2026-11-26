@@ -11,7 +11,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { BookOpenIcon, ChevronRightIcon, EllipsisIcon, GitBranchIcon } from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon, GitBranchIcon, ListFilterIcon } from "lucide-react";
 import {
   englishProjectTaskGroups,
   groupProjectDiscussions,
@@ -21,6 +21,7 @@ import {
   type ProjectDiscussion,
   type TaskFilter,
 } from "./projectTaskState";
+import { WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { ProjectDiscussionRow } from "./ProjectDiscussionRow";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -57,6 +58,14 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 import { Button } from "../ui/button";
 import {
+  Menu,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuTrigger,
+} from "../ui/menu";
+import {
   Dialog,
   DialogFooter,
   DialogHeader,
@@ -70,15 +79,31 @@ interface ProjectProps {
   threads: ReadonlyArray<EnvironmentThreadShell>;
   navigate: (ref: ScopedThreadRef) => Promise<unknown>;
 }
+const filterRings = {
+  approval: "input",
+  user: "input",
+  failed: "failed",
+  working: "running",
+  idle: "idle",
+  resolved: "completed",
+  sleeping: "sleeping",
+  archived: "archived",
+} as const;
 const field = "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm";
 
 export function CoordinatorSettings(
   props: ProjectProps & {
     config?: ProjectCoordinator | undefined;
-    openMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
+    openMenu: (
+      position: { x: number; y: number },
+      source: ContextMenuSource,
+      openMemory: () => void,
+    ) => void;
   },
 ) {
   const enter = useCoreProject(props.navigate);
+  const { locale } = useI18n();
+  const actionsLabel = translateWebSource(locale, "Project actions");
   const [memoryOpen, setMemoryOpen] = useState(false);
   const rootId = props.config?.rootThreadId;
   const writable = useEnvironmentScope(props.project.environmentId, AuthSettingsWriteScope);
@@ -86,28 +111,20 @@ export function CoordinatorSettings(
     <>
       {props.config?.enabled ? (
         <div className="flex shrink-0 items-center">
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="项目记忆"
-            title="项目记忆"
-            onClick={() => setMemoryOpen(true)}
-          >
-            <BookOpenIcon />
-          </Button>
           <Tooltip>
             <TooltipTrigger
               render={
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label="项目操作"
+                  aria-label={actionsLabel}
                   aria-haspopup="menu"
                   onClick={(event) => {
                     const box = event.currentTarget.getBoundingClientRect();
                     props.openMenu(
                       { x: box.left, y: box.bottom },
                       event.detail === 0 ? "keyboard" : "mouse",
+                      () => setMemoryOpen(true),
                     );
                   }}
                 />
@@ -115,7 +132,7 @@ export function CoordinatorSettings(
             >
               <EllipsisIcon />
             </TooltipTrigger>
-            <TooltipPopup>项目操作</TooltipPopup>
+            <TooltipPopup>{actionsLabel}</TooltipPopup>
           </Tooltip>
         </div>
       ) : (
@@ -235,7 +252,10 @@ export function ProjectChildrenPanel({
   const activeSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, host),
   );
-  const selectedId = activeSurface?.kind === "side-chat" ? activeSurface.threadId : null;
+  const selectedId =
+    activeSurface?.kind === "side-chat" && !activeSurface.environmentId
+      ? activeSurface.threadId
+      : null;
 
   async function onRestChange(ref: ScopedThreadRef, rest: boolean) {
     const result = rest ? await settleThread(ref) : await unsettleThread(ref);
@@ -296,25 +316,66 @@ export function ProjectChildrenPanel({
       className="flex h-full min-h-0 min-w-0 flex-col"
     >
       <div className="flex shrink-0 justify-end px-4 pt-2 pb-1">
-        <select
-          aria-label={copy("Filter discussions")}
-          className="max-w-full cursor-pointer rounded-md bg-transparent px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-ring"
-          value={filter}
-          onChange={(event) => {
-            setFilter(event.target.value as TaskFilter);
-            setVisibleLimit(taskPageSize);
-          }}
-        >
-          <option value="all">{copy("All statuses")}</option>
-          {projectTaskGroupOrder.map((group) => (
-            <option key={group} value={group}>
-              {groupTitles[group]}
-              {group === "archived" && filter !== "archived"
-                ? ""
-                : ` · ${groups.get(group)?.length ?? 0}`}
-            </option>
-          ))}
-        </select>
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button variant="ghost-muted" size="xs" aria-label={copy("Filter discussions")} />
+            }
+          >
+            <ListFilterIcon aria-hidden />
+            {filter === "all" ? copy("All statuses") : groupTitles[filter]}
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuRadioGroup
+              value={filter}
+              onValueChange={(value: TaskFilter) => {
+                setFilter(value);
+                setVisibleLimit(taskPageSize);
+              }}
+            >
+              {(["all", ...projectTaskGroupOrder] as const).map((group) => {
+                const archiveNotLoaded = group === "archived" && filter !== "archived";
+                const n =
+                  group === "all"
+                    ? discussions.length + related.length
+                    : (groups.get(group)?.length ?? 0);
+                if (
+                  group !== "all" &&
+                  group !== "archived" &&
+                  group !== filter &&
+                  n === 0 &&
+                  unloaded === 0
+                )
+                  return null;
+                const title = group === "all" ? copy("All statuses") : groupTitles[group];
+                return (
+                  <MenuRadioItem
+                    key={group}
+                    value={group}
+                    label={title}
+                    aria-label={title}
+                    closeOnClick
+                  >
+                    <span className="flex w-full items-center gap-2">
+                      <span className="flex w-3.5 justify-center">
+                        <MenuRadioItemIndicator />
+                      </span>
+                      {group !== "all" && (
+                        <span aria-hidden>
+                          <WorkerStatusRing state={filterRings[group]} label={title} />
+                        </span>
+                      )}
+                      <span className="flex-1">{title}</span>
+                      {!archiveNotLoaded && (
+                        <span className="text-xs text-muted-foreground tabular-nums">{n}</span>
+                      )}
+                    </span>
+                  </MenuRadioItem>
+                );
+              })}
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
       </div>
       <div
         data-core-child-rows

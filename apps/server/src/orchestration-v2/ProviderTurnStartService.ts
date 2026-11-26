@@ -915,11 +915,14 @@ export const layer: Layer.Layer<
         !providerMessage.notification &&
         !providerMessage.delegatedCompletion &&
         !isCoreSlashCommand(requestText);
-      const memory = coreProjectMain
-        ? projection.subagents
-        : showIndex
-          ? (yield* projectionStore.getThreadRecords(rootId, ["subagents"])).subagents
-          : [];
+      const owner = forkParent && workerBranch ? forkParent.id : projection.thread.id;
+      const reports = showIndex
+        ? (yield* projectionStore.getThreadRecords(rootId, ["subagents"], {
+            completedAppOwnedReportsOnly: true,
+            ...(coreProjectMain ? {} : { subagentChildThreadIds: [owner] }),
+          })).subagents
+        : [];
+      const memory = coreProjectMain ? [...projection.subagents, ...reports] : reports;
       const reusableChildThreads =
         coreProjectMain &&
         showIndex &&

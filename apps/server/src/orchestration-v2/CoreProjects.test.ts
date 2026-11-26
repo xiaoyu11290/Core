@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { layerMemory } from "../persistence/Sqlite.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService, layerTest as settingsLayer } from "../serverSettings.ts";
@@ -414,6 +415,11 @@ it.effect(
       for (const [id, title, lineage] of [
         [threadId, "Main", {}],
         [
+          other,
+          "Unrelated assignment",
+          { parentThreadId: threadId, relationshipToParent: "subagent" },
+        ],
+        [
           owner,
           "Compare aerial detection methods",
           { parentThreadId: threadId, relationshipToParent: "subagent" },
@@ -492,6 +498,55 @@ it.effect(
       );
       assert.include(duplicate.message, owner);
       assert.lengthOf(dispatched, 1);
+
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+        VALUES ('task:other',${threadId},${current},'node:other','codex',${other},'app_owned','running',${at},${at},'{}')`;
+      const review = RunId.make("run:review-comparison");
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES (${review},${threadId},4,'codex','running',${at},'{"userMessageId":"review-result"}')`;
+      const report = {
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: { parentRunId: previous, generation: 1, taskIds: ["task:comparison"] },
+      };
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('review-result',${threadId},${review},'user',0,${at},${at},${JSON.stringify(report)})`;
+      const traced = traceSqlRouting();
+      const reviewRoute = yield* traced.trace(gate.taskRouting(threadId, review));
+      const routingQuery = traced.queries.find(({ query }) =>
+        query.includes("WITH current_request AS"),
+      );
+      assert.isDefined(routingQuery);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        "EXPLAIN QUERY PLAN " + routingQuery.query,
+      )).map((row) => row.detail);
+      assert.isTrue(
+        plan.some((step) => step.includes("subagents_assignment_idx (thread_id=? AND run_id=?)")),
+      );
+      assert.isTrue(plan.some((step) => step.includes("(subagent_id=?)")));
+      assert.isFalse(reviewRoute?.steering);
+      assert.deepEqual(
+        reviewRoute?.owners.map((candidate) => candidate.threadId),
+        [owner],
+      );
+
+      yield* addMessage("review-correction", review, "user", "2026-10-03T10:00:05.000Z");
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = '{"userMessageId":"review-correction"}' WHERE run_id = ${review}`;
+      const correction = yield* gate.taskRouting(threadId, review);
+      assert.isTrue(correction?.steering);
+      assert.deepEqual(
+        correction?.owners.map((candidate) => candidate.threadId),
+        [owner],
+      );
+      assert.isUndefined(coreTaskSendIssue(correction, owner));
+      assert.include(coreTaskSendIssue(correction, other) ?? "", owner);
+
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at} WHERE thread_id = ${owner}`;
+      assert.deepEqual((yield* gate.taskRouting(threadId, review))?.owners, []);
     }).pipe(Effect.provide(testLayer(dispatched)));
   },
 );

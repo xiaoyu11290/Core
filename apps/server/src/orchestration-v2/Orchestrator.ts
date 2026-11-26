@@ -7273,9 +7273,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
-    // Steer mailbox deliveries, delegated task questions, and command notices
-    // into an active goal under the thread lock: queued behind a long turn or a
-    // goal run, they are never seen. Never interrupt/restart a turn for one.
+    // Blocking questions and active goals may need the input before the current turn can finish.
     const noticeKind = command.notification?.source.kind;
     const commandNotice = noticeKind === "command" && command.creationSource === "server";
     if (
@@ -7304,16 +7302,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (!commandNotice || providerThread.goal?.status === "active") &&
         (activeMessage === undefined || !isNativeMaintenanceCommand(activeMessage))
       ) {
-        const session = yield* providerSessions
-          .get(providerThread.providerSessionId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (
-          Option.isSome(session) &&
-          session.value.providerSession.capabilities.turns.supportsActiveSteering &&
-          session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
-          !(yield* stopReachedRun(command, command.threadId, active.id))
-        ) {
-          dispatchMode = { type: "steer_active", targetRunId: active.id };
+        // Keep sibling reports in the durable mailbox while a project router is busy.
+        const coordinator =
+          delegatedCompletion && providerThread.goal?.status !== "active"
+            ? (yield* serverSettings.getSettings.pipe(mapDispatchError(command)))
+                .projectCoordinators[projection.thread.projectId]
+            : undefined;
+        const batchReports = coordinator?.enabled && coordinator.rootThreadId === command.threadId;
+        if (!batchReports) {
+          const session = yield* providerSessions
+            .get(providerThread.providerSessionId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (
+            Option.isSome(session) &&
+            session.value.providerSession.capabilities.turns.supportsActiveSteering &&
+            session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !==
+              true &&
+            !(yield* stopReachedRun(command, command.threadId, active.id))
+          ) {
+            dispatchMode = { type: "steer_active", targetRunId: active.id };
+          }
         }
       }
     }

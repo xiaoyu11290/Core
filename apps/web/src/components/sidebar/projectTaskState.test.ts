@@ -34,7 +34,7 @@ describe("project task status", () => {
   it("keeps an unhandled failure visible until it is put to rest", () => {
     const task = withRun("failed");
     expect(projectTaskState(task)).toMatchObject({
-      group: "user",
+      group: "failed",
       label: "Failed",
       canChangeRest: true,
     });
@@ -85,6 +85,7 @@ describe("project task status", () => {
     ] as const;
     for (const [fields, label] of cases)
       expect(projectTaskState({ ...task, ...fields })).toMatchObject({
+        ring: "input",
         group: label === "Awaiting approval" ? "approval" : "user",
         label,
         resting: false,
@@ -106,6 +107,7 @@ describe("project task status", () => {
   it("keeps archived tasks closed even if their last run was active", () => {
     expect(projectTaskState({ ...withRun("running"), archivedAt: later })).toMatchObject({
       group: "archived",
+      ring: "archived",
       working: false,
       canChangeRest: false,
     });
@@ -115,6 +117,15 @@ describe("project task status", () => {
       group: "idle",
       label: "Not started",
     });
+    for (const [phase, ring] of [
+      ["queued", "pending"],
+      ["running", "running"],
+      ["waiting", "waiting"],
+      ["failed", "failed"],
+      ["completed", "completed"],
+      ["interrupted", "interrupted"],
+    ] as const)
+      expect(projectTaskState(withRun(phase)).ring).toBe(ring);
     for (const phase of ["preparing", "starting", "queued", "running", "waiting"] as const)
       expect(projectTaskState(withRun(phase))).toMatchObject({
         group: "working",

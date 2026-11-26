@@ -2263,10 +2263,12 @@ code {
     )
   ),
 .assistant-reply > :is(h1, h2, h3, h4, h5, h6):first-child + p[data-reply-intro] {
-  border-inline-start: 2px solid color-mix(in oklab, var(--primary) 56%, var(--contrast-border));
-  padding-inline-start: 0.75em;
   color: var(--contrast-foreground);
   font-weight: 600;
+  &:not(:where([data-project-timeline="brief"] *)) {
+    border-inline-start: 2px solid color-mix(in oklab, var(--primary) 56%, var(--contrast-border));
+    padding-inline-start: 0.75em;
+  }
 }
 
 .assistant-reply [data-reply-break] {
@@ -2283,7 +2285,10 @@ code {
 }
 
 .assistant-reply [data-reply-section="takeaway"] {
-  border-inline-start: 3px solid color-mix(in oklab, var(--primary) 72%, var(--contrast-foreground));
+  &:not(:where([data-project-timeline="brief"] *)) {
+    border-inline-start: 3px solid
+      color-mix(in oklab, var(--primary) 72%, var(--contrast-foreground));
+  }
   border-radius: 0.12rem;
   background: color-mix(in oklab, var(--primary) 6%, transparent);
   padding: 0.4em 0.8em;

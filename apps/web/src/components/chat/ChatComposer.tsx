@@ -356,6 +356,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  contextUsageControl?: React.ReactNode;
   projectRole?: "main" | "task" | "branch" | "conversation" | "other" | undefined;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
@@ -3898,6 +3899,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {composerAttachButton && !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
                 ) : null}
+                {!dictationTakesFooter && props.contextUsageControl}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"

@@ -1,3 +1,7 @@
+import { useContext } from "react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { ProjectWorkerTargets } from "./coreProjectTimeline";
+import { ProjectWorkerLink } from "./ProjectWorkerLink";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -24,6 +28,7 @@ export function MarkdownThreadLink(props: {
   readonly label: string | null;
 }) {
   const { locale } = useI18n();
+  const workers = useContext(ProjectWorkerTargets);
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
   const written = useThreadShell(writtenRef);
@@ -68,6 +73,21 @@ export function MarkdownThreadLink(props: {
   const ref = resolved?.ref ?? writtenRef;
   const title =
     resolved?.metadata.title.trim() || props.label || translateChatSource(locale, "Thread");
+  const worker = workers.get(scopedThreadKey(ref));
+  if (worker) {
+    return (
+      <ProjectWorkerLink
+        host={{ environmentId: props.environmentId, threadId: worker.threadId }}
+        target={ref}
+        title={title}
+        status={worker.status}
+        driver={worker.driver}
+        providerInstanceId={worker.providerInstanceId}
+        shell={written ?? remote}
+        copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
+      />
+    );
+  }
   return (
     <ThreadContextChip
       record={{ ...ref, title }}

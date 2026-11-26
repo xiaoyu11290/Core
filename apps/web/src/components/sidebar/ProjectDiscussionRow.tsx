@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
 import { ArchiveIcon, EllipsisIcon, MoonIcon, SunIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import type { Ref } from "react";
 
 import { projectModelName } from "../../deepSeekHarness";
@@ -15,6 +16,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ProjectDiscussion } from "./projectTaskState";
 import type { SidebarProviderEntry } from "./SidebarThreadRow";
+import { openWorkerOnClick, WorkerLinkLabel, WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { TaskStatusDot } from "./TaskStatusDot";
 
 export function ProjectDiscussionRow({
@@ -55,7 +57,11 @@ export function ProjectDiscussionRow({
       provider?.models.find((m) => m.slug === selection.model)?.name,
     );
   const date = parseTimestampDate(thread.updatedAt);
-  const status = copy(state.label);
+  const phase = copy(state.label);
+  const status =
+    state.ring === "sleeping" || state.ring === "archived"
+      ? [copy(state.ring === "sleeping" ? "Sleeping" : "Archived"), phase].join(" · ")
+      : phase;
   const modelLabel = [providerName, model].filter(Boolean).join(" · ");
   const fork =
     thread.lineage.relationshipToParent === "fork"
@@ -82,7 +88,17 @@ export function ProjectDiscussionRow({
       <Tooltip>
         <TooltipTrigger
           render={
-            onOpen || inCenter ? (
+            !compact && onOpen && !inCenter ? (
+              <Link
+                to="/$environmentId/$threadId"
+                params={{ environmentId: thread.environmentId, threadId: thread.id }}
+                className={triggerClass}
+                aria-label={thread.title}
+                aria-description={details}
+                aria-current={selected ? "page" : undefined}
+                onClick={(event) => openWorkerOnClick(event, onOpen)}
+              />
+            ) : onOpen || inCenter ? (
               <button
                 type="button"
                 className={triggerClass}
@@ -114,7 +130,14 @@ export function ProjectDiscussionRow({
               iconClassName="size-4"
             />
           </span>
-          <span className="truncate text-foreground">{thread.title}</span>
+          {compact ? (
+            <span className="truncate text-foreground">{thread.title}</span>
+          ) : (
+            <>
+              <WorkerLinkLabel title={thread.title} enabled={Boolean(onOpen && !inCenter)} />
+              <WorkerStatusRing state={state.ring} label={status} />
+            </>
+          )}
         </TooltipTrigger>
         <TooltipPopup role="tooltip" align="start" side="bottom">
           <div className="font-medium">{thread.title}</div>

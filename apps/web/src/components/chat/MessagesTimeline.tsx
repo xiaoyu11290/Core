@@ -67,7 +67,6 @@ import {
   ChevronRightIcon,
 } from "lucide-react";
 import { Skeleton } from "../ui/skeleton";
-import { ProjectWelcome, type WelcomeProject } from "./ProjectWelcome";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
@@ -324,8 +323,6 @@ interface MessagesTimelineProps {
   onFooterGrow?: () => void;
   findOpen?: boolean;
   hideEmptyPlaceholder?: boolean;
-  welcomeProject?: WelcomeProject | undefined;
-  onChooseWelcomePrompt?: ((prompt: string) => void) | undefined;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
@@ -424,8 +421,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onViewportAttach,
   onFooterGrow,
   hideEmptyPlaceholder = false,
-  welcomeProject,
-  onChooseWelcomePrompt,
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
@@ -753,6 +748,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+    projectConversationOnly: projectMode === "brief",
     presentationLocale: incrementalLocale,
     timelineEntries,
     pendingApprovalRequestIds,
@@ -1429,17 +1425,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <>
         {activityAnnouncer}
         <div
-          className={cn(
-            "scrollbar-gutter-both flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)",
-            welcomeProject && "flex-col justify-start overflow-y-auto",
-          )}
+          className="scrollbar-gutter-both flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          {welcomeProject ? (
-            <ProjectWelcome project={welcomeProject} onChoosePrompt={onChooseWelcomePrompt} />
-          ) : (
-            <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
-          )}
+          <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
         </div>
       </>
     );
@@ -1454,6 +1443,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
+            data-project-timeline={projectMode ?? undefined}
           >
             {onCiteAssistantText && citationThreadRef ? (
               <AssistantSelectionToolbar

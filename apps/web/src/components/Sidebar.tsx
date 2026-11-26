@@ -1479,6 +1479,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       position: { x: number; y: number },
       source: ContextMenuSource,
       selected?: SidebarProjectSnapshot["memberProjects"][number],
+      openMemory?: () => void,
     ) => {
       const member = selected ?? group.memberProjects[0];
       const api = readLocalApi();
@@ -1487,6 +1488,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
+              ...(openMemory
+                ? [
+                    {
+                      id: "project-memory",
+                      label: translateWebSource(releaseLocale, "Project memory"),
+                    },
+                    { id: "add-project", label: t("sidebar.addProject") },
+                  ]
+                : []),
               ...(group.archived ? [] : [{ id: "new-thread", label: "打开项目主会话" }]),
               ...(member &&
               serverConfigs.get(member.environmentId)?.availableEditors.includes("file-manager")
@@ -1539,7 +1549,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(member &&
               !group.archived &&
               readEnvironmentScope(member.environmentId, AuthOrchestrationReadScope)
-                ? [{ id: "deliverables", label: "查看交付文件" }]
+                ? [{ id: "deliverables", label: translateWebSource(releaseLocale, "Deliverables") }]
                 : []),
               ...(member ? [{ id: "collaboration", label: "项目协作设置" }] : []),
               {
@@ -1578,6 +1588,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "project-memory":
+            openMemory?.();
+            return;
+          case "add-project":
+            openAddProjectCommandPalette();
+            return;
           case "open-folder":
             if (member && readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope))
               await openFolder({
@@ -3573,19 +3589,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     project={coordinatedProject}
                     threads={threads}
                     config={coordinator}
-                    openMenu={(position, source) =>
+                    openMenu={(position, source, openMemory) =>
                       handleProjectFolderContextMenu(
                         scopedProjectGroups[0]!,
                         position,
                         source,
                         coordinatedProject,
+                        openMemory,
                       )
                     }
                     navigate={navigateToThread}
                   />
                 ) : null
               }
-              onNewProject={openAddProjectCommandPalette}
+              onNewProject={
+                coordinatedProject && !coordinatedProject.isScratch && coordinator?.enabled
+                  ? undefined
+                  : openAddProjectCommandPalette
+              }
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {

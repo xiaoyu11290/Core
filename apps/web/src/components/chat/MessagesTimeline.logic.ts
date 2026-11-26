@@ -1560,10 +1560,12 @@ function deriveTimelineTurnFolds(
     | "runlessWorkActive"
     | "runningRunId"
     | "toolCallVisibility"
+    | "projectConversationOnly"
     | "revealedMessageId"
   >,
 ) {
-  if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
+  if (input.toolCallVisibility === "zen" || input.projectConversationOnly)
+    return new Map<string, TurnFold>();
   const timelineEntries = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
@@ -1602,6 +1604,7 @@ export function deriveMessagesTimelineRows(input: {
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlySet<number> | undefined;
   worktreeSetup?: WorktreeSetupSnapshot | null;
+  projectConversationOnly?: boolean;
   toolCallVisibility?: ToolCallVisibility;
   revealedMessageId?: MessageId | null;
 }): MessagesTimelineRow[] {
@@ -1659,7 +1662,7 @@ export function deriveMessagesTimelineRows(input: {
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
   const foldsByAnchorEntryId =
-    input.toolCallVisibility === "zen"
+    input.toolCallVisibility === "zen" || input.projectConversationOnly
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
           ...(input.presentationLocale ? { presentationLocale: input.presentationLocale } : {}),
@@ -2296,7 +2299,7 @@ export function deriveMessagesTimelineRows(input: {
       showAssistantCopyButton: showAssistantMeta,
       assistantCopyStreaming: timelineEntry.message.streaming || assistantResponseStillInProgress,
       assistantTurnDiffSummary:
-        timelineEntry.message.role === "assistant"
+        !input.projectConversationOnly && timelineEntry.message.role === "assistant"
           ? turnDiffSummaryByAssistantMessageId.get(timelineEntry.message.id)
           : undefined,
       revertTurnCount:
@@ -2394,13 +2397,38 @@ export function deriveMessagesTimelineRows(input: {
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
-  return result.map((row, index) => {
-    if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
+  const visible = input.projectConversationOnly
+    ? result.filter((row) => {
+        switch (row.kind) {
+          case "work":
+          case "work-live":
+            return row.groupedEntries.some(
+              ({ itemType }) =>
+                itemType === "approval_request" ||
+                itemType === "user_input_request" ||
+                itemType === "error" ||
+                itemType === "notification",
+            );
+          case "work-toggle":
+          case "working":
+          case "thinking":
+          case "turn-fold":
+          case "attempt-fold":
+          case "viewed-images":
+          case "context-compaction":
+            return false;
+          default:
+            return true;
+        }
+      })
+    : result;
+  return visible.map((row, index) => {
+    if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(visible[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
     if (!timelineRowIsOwnUserMessage(row)) return row;
-    const previous = result[index - 1];
-    const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
+    const previous = visible[index - 1];
+    const groupedWithNext = timelineRowIsOwnUserMessage(visible[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
       groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);

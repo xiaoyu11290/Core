@@ -55,7 +55,12 @@ function retainThreadFindForRouteMatch(
   const side = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, root);
   retainThreadFindForRoute({
     ...(root && side?.kind === "side-chat"
-      ? { sideRef: { ...root, threadId: side.threadId } }
+      ? {
+          sideRef: {
+            environmentId: side.environmentId ?? root.environmentId,
+            threadId: side.threadId,
+          },
+        }
       : {}),
     modalPage,
     threadRef: target?.kind === "server" ? target.threadRef : null,

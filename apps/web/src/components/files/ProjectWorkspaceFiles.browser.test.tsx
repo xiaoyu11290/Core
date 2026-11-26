@@ -97,8 +97,6 @@ it("discovers newly created output folders and updates their expanded contents w
   const sources = screen.getByRole("region", { name: "Source files" });
   const generated = screen.getByRole("region", { name: "Generated files" });
   await expect.element(generated.getByText("No generated files yet.")).toBeVisible();
-  await sources.getByRole("button", { name: "Browse files", exact: true }).click();
-  expect(props.onBrowseFiles).toHaveBeenCalledOnce();
   await sources.getByRole("button", { name: "references", exact: true }).click();
   await sources.getByRole("button", { name: "Results.pdf", exact: true }).click();
   expect(props.onOpenFile).toHaveBeenLastCalledWith("references/Results.pdf");
@@ -157,6 +155,9 @@ it("exposes a project worker's checkout outputs once and keeps linked reference 
   expect(props.onOpenFile).toHaveBeenLastCalledWith("/checkouts/worker/artifacts/Summary.pdf");
   await generated.getByRole("button", { name: /Pin to custom views.*Summary.pdf/ }).click();
   const sources = screen.getByRole("region", { name: "Source files" });
+  await sources.getByRole("button", { name: "File actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Browse files", exact: true }).click();
+  expect(props.onBrowseFiles).toHaveBeenCalledOnce();
   await sources.getByRole("button", { name: "library", exact: true }).click();
   await sources.getByRole("button", { name: "artifacts", exact: true }).click();
   await sources.getByRole("button", { name: "Reference.docx", exact: true }).click();

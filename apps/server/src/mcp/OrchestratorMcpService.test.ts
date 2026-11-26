@@ -4979,6 +4979,7 @@ describe("OrchestratorMcpService thread stop", () => {
     starts?: Map<ThreadId, boolean>,
     finish?: Map<ThreadId, FinishFixtureTurn>,
     beforeInterrupt: Effect.Effect<unknown> = Effect.void,
+    observed?: { starts: Array<{ threadId: ThreadId; text: string }>; steers: ThreadId[] },
   ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
     instanceId,
     driver,
@@ -5027,6 +5028,7 @@ describe("OrchestratorMcpService thread stop", () => {
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) => {
             starts?.set(turn.threadId, turn.coreProjectMain === true);
+            observed?.starts.push({ threadId: turn.threadId, text: turn.message.text });
             const providerTurn = {
               id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
               providerThreadId: turn.providerThread.id,
@@ -5086,7 +5088,10 @@ describe("OrchestratorMcpService thread stop", () => {
               providerTurn,
             }).pipe(Effect.asVoid);
           },
-          steerTurn: () => Effect.die("unused"),
+          steerTurn: (turn) =>
+            Effect.sync(() => {
+              observed?.steers.push(turn.threadId);
+            }),
           interruptTurn: ({ providerTurnId }) =>
             beforeInterrupt.pipe(
               Effect.andThen(() => activeTurns.get(providerTurnId)?.("interrupted") ?? Effect.void),
@@ -5099,7 +5104,7 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   });
 
-  it.live.each([false, true, "stages", "parallel"] as const)(
+  it.live.each([false, true, "stages", "parallel", "busy-router"] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -5108,12 +5113,17 @@ describe("OrchestratorMcpService thread stop", () => {
         const starts = new Map<ThreadId, boolean>();
         const finish = new Map<ThreadId, FinishFixtureTurn>();
         const releaseInterrupt = yield* Deferred.make<void>();
+        const observed = {
+          starts: new Array<{ threadId: ThreadId; text: string }>(),
+          steers: new Array<ThreadId>(),
+        };
         const adapters = ProviderAdapterRegistry.layerSingle(
           liveAdapter(
             cwd,
             starts,
             finish,
             fastResult ? Deferred.await(releaseInterrupt) : Effect.void,
+            observed,
           ),
         );
         const database = SqlitePersistence.layerMemory;
@@ -5237,12 +5247,13 @@ describe("OrchestratorMcpService thread stop", () => {
             clientRequestId: "core-task",
             mode: fastResult ? ("wait" as const) : ("async" as const),
           };
-          if (scenario === "parallel") {
+          if (scenario === "parallel" || scenario === "busy-router") {
             const assign = (id: string, more: boolean) =>
               mcp
                 .delegateTask(scope, {
                   ...args,
                   task: id,
+                  title: id,
                   clientRequestId: id,
                   continueDispatch: more,
                   independentWork: { deliverable: id, reason: "separate_deliverable" },
@@ -5281,6 +5292,103 @@ describe("OrchestratorMcpService thread stop", () => {
               assert.equal(child.runs[0]?.status, "running");
               assert.equal(child.thread.lineage.parentThreadId, threadId);
             }
+            const finishing = (id: ThreadId) =>
+              engine.streamDomainEvents.pipe(
+                Stream.filter(
+                  (event) =>
+                    event.type === "run.updated" &&
+                    event.threadId === id &&
+                    (event.payload.status === "waiting" || event.payload.status === "completed"),
+                ),
+                Stream.take(1),
+                Stream.runDrain,
+                Effect.forkScoped,
+              );
+            if (scenario === "busy-router") {
+              const discussing = yield* started(true);
+              yield* engine.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("core:other-discussion"),
+                threadId,
+                messageId: MessageId.make("core:other-input"),
+                text: "Discuss the next milestone",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+                createdBy: "user",
+                creationSource: "web",
+              });
+              yield* worker.drain();
+              yield* Fiber.join(discussing);
+              for (const ack of [lastAck, firstAck]) {
+                const delivered = yield* engine.streamDomainEvents.pipe(
+                  Stream.filter(
+                    (event) =>
+                      event.type === "message.updated" &&
+                      event.threadId === threadId &&
+                      event.payload.delegatedCompletion?.taskIds.includes(ack.taskId) === true,
+                  ),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped,
+                );
+                const checkpoint = yield* finishing(ack.childThreadId!);
+                yield* finish.get(ack.childThreadId!)!("completed");
+                yield* Fiber.join(checkpoint);
+                yield* worker.drain();
+                yield* Fiber.join(delivered);
+              }
+              const busy = yield* engine.getThreadProjection(threadId);
+              const deliveries = busy.messages.filter((message) => message.delegatedCompletion);
+              assert.notInclude(observed.steers, threadId);
+              assert.lengthOf(deliveries, 1);
+              assert.deepEqual(
+                deliveries[0]!.delegatedCompletion!.taskIds.toSorted(),
+                [firstAck.taskId, lastAck.taskId].toSorted(),
+              );
+              assert.deepEqual(
+                busy.runs.map((run) => run.status),
+                ["completed", "running", "queued"],
+              );
+              const review = yield* started(true);
+              const discussionEnded = yield* finishing(threadId);
+              yield* finish.get(threadId)!("completed");
+              yield* Fiber.join(discussionEnded);
+              yield* worker.drain();
+              yield* Fiber.join(review);
+              const after = yield* engine.getThreadProjection(threadId);
+              const routerStarts = observed.starts.filter((turn) => turn.threadId === threadId);
+              assert.lengthOf(routerStarts, 3);
+              assert.include(routerStarts[2]!.text, firstAck.taskId);
+              assert.include(routerStarts[2]!.text, lastAck.taskId);
+              assert.equal(after.runs.length, 3);
+              assert.equal(after.runs[2]!.userMessageId, deliveries[0]!.id);
+              const reviewOwners = yield* gate.taskRouting(threadId, after.runs[2]!.id);
+              assert.sameMembers(
+                reviewOwners!.owners.map((owner) => owner.threadId),
+                [firstAck.childThreadId!, lastAck.childThreadId!],
+              );
+
+              const continuing = yield* started(false);
+              yield* engine.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("core:worker-follow-up"),
+                threadId: firstAck.childThreadId!,
+                messageId: MessageId.make("core:worker-follow-up-input"),
+                text: "Recheck outline.md",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+                createdBy: "user",
+                creationSource: "web",
+              });
+              yield* worker.drain();
+              yield* Fiber.join(continuing);
+              const followUp = observed.starts.findLast(
+                (turn) => turn.threadId === firstAck.childThreadId,
+              );
+              assert.include(followUp!.text, "gather-evidence");
+              assert.notInclude(followUp!.text, "draft-outline");
+              return;
+            }
             // Complete in reverse order. The manager handles the first report while its sibling still runs.
             for (const ack of [lastAck, firstAck]) {
               const wake = yield* started(true);
@@ -5317,17 +5425,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   partial.subagents.find((t) => t.id === firstAck.taskId)?.status,
                   "running",
                 );
-                const reviewEnded = yield* engine.streamDomainEvents.pipe(
-                  Stream.filter(
-                    (e) =>
-                      e.type === "run.updated" &&
-                      e.threadId === threadId &&
-                      (e.payload.status === "waiting" || e.payload.status === "completed"),
-                  ),
-                  Stream.take(1),
-                  Stream.runDrain,
-                  Effect.forkScoped,
-                );
+                const reviewEnded = yield* finishing(threadId);
                 yield* finish.get(threadId)!("completed");
                 yield* Fiber.join(reviewEnded);
                 yield* worker.drain();

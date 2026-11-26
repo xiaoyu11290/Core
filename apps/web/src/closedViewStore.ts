@@ -87,7 +87,12 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
             (surface.target.platform === "ios" || surface.target.platform === "android")))
       );
     case "side-chat":
-      return typeof surface.threadId === "string" && surface.id === `side-chat:${surface.threadId}`;
+      return (
+        typeof surface.threadId === "string" &&
+        (surface.environmentId === undefined || typeof surface.environmentId === "string") &&
+        surface.id ===
+          `side-chat:${surface.environmentId ? scopedThreadKey({ environmentId: surface.environmentId, threadId: surface.threadId }) : surface.threadId}`
+      );
     case "pull-request":
       return (
         typeof surface.projectId === "string" &&

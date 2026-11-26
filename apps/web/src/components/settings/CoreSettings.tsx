@@ -1,16 +1,12 @@
 import { coreModelGuidance, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
 import {
   CORE_CONFIRMATION_SECONDS,
-  CORE_QUICK_ACTION_LIMIT,
-  DEFAULT_CORE_QUICK_ACTIONS,
-  type CoreQuickActions,
   AuthSettingsWriteScope,
   resolveProjectProviderInstanceEnabled,
   type ProjectCoordinator,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { harnessIcon, projectModelName, isHarnessConfig } from "../../deepSeekHarness";
-import { randomUUID } from "../../lib/utils";
 import { useState } from "react";
 import { useEnvironmentProviders } from "../../state/environments";
 import { Input } from "../ui/input";
@@ -70,114 +66,6 @@ function Choice({
   );
 }
 
-function QuickActionEditor({
-  saved,
-  disabled,
-  onSave,
-  onReset,
-}: {
-  saved: CoreQuickActions;
-  disabled: boolean;
-  onSave: (actions: CoreQuickActions) => Promise<boolean>;
-  onReset: (() => Promise<boolean>) | undefined;
-}) {
-  const [draft, setDraft] = useState<CoreQuickActions | null>(null);
-  const rows = draft ?? saved;
-  const update = (index: number, patch: Partial<CoreQuickActions[number]>) =>
-    setDraft(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
-  return (
-    <div className="space-y-3 px-4 py-3">
-      <p className="text-sm text-muted-foreground">
-        点击按钮会把对应文字加入主对话草稿，可编辑后发送。最多 {CORE_QUICK_ACTION_LIMIT} 个。
-      </p>
-      {rows.map((row, index) => (
-        <fieldset key={row.id} disabled={disabled} className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <Input
-              aria-label={`按钮 ${index + 1} 名称`}
-              placeholder="按钮名称"
-              maxLength={24}
-              value={row.label}
-              onChange={(e) => update(index, { label: e.target.value })}
-            />
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={disabled}
-              aria-label={`移除按钮 ${index + 1}`}
-              onClick={() => setDraft(rows.filter((_, i) => i !== index))}
-            >
-              移除
-            </Button>
-          </div>
-          <Textarea
-            aria-label={`按钮 ${index + 1} 内容`}
-            placeholder="加入草稿的文字"
-            rows={2}
-            maxLength={1000}
-            value={row.prompt}
-            onChange={(e) => update(index, { prompt: e.target.value })}
-          />
-        </fieldset>
-      ))}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled || rows.length >= CORE_QUICK_ACTION_LIMIT}
-          onClick={() => setDraft([...rows, { id: randomUUID(), label: "", prompt: "" }])}
-        >
-          添加按钮
-        </Button>
-        <Button
-          size="sm"
-          disabled={
-            disabled ||
-            draft === null ||
-            rows.some((row) => !row.label.trim() || !row.prompt.trim())
-          }
-          onClick={async () => {
-            if (
-              await onSave(
-                rows.map((row) => ({
-                  id: row.id,
-                  label: row.label.trim(),
-                  prompt: row.prompt.trim(),
-                })),
-              )
-            )
-              setDraft(null);
-          }}
-        >
-          保存按钮
-        </Button>
-        {draft !== null && (
-          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setDraft(null)}>
-            取消编辑
-          </Button>
-        )}
-        {onReset && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={disabled}
-            onClick={async () => {
-              if (await onReset()) setDraft(null);
-            }}
-          >
-            恢复默认按钮
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-const timelineModes = [
-  { value: "brief", label: "进展简报" },
-  { value: "detailed", label: "详细过程" },
-] as const;
-
 function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   const { settings, projectId, environmentId } = target;
   const project = projectId === null ? undefined : settings.projectCoordinators[projectId];
@@ -213,58 +101,6 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   const defaultPolicyLabel = policies.find((item) => item.value === defaultPolicy)!.label;
   return (
     <>
-      <SettingsSection title="主对话展示">
-        <SettingsRow
-          id="core-timeline-mode"
-          title="过程与反馈"
-          description="进展简报保留任务回报、待确认事项和异常。详细过程还可查看 Agent 提供的思考摘要和工具记录。"
-          control={
-            <Choice
-              label="过程与反馈"
-              disabled={disabled}
-              items={
-                projectId === null
-                  ? timelineModes
-                  : [
-                      {
-                        value: "default",
-                        label: `跟随默认（${timelineModes.find((m) => m.value === (settings.coreTimelineMode ?? "brief"))?.label}）`,
-                      },
-                      ...timelineModes,
-                    ]
-              }
-              value={
-                projectId === null
-                  ? (settings.coreTimelineMode ?? "brief")
-                  : (project?.timelineMode ?? "default")
-              }
-              onChange={(value) => {
-                const mode = timelineModes.find((m) => m.value === value)?.value;
-                if (projectId !== null) void forProject({ timelineMode: mode ?? null });
-                else if (mode) void save({ coreTimelineMode: mode });
-              }}
-            />
-          }
-        />
-      </SettingsSection>
-      <SettingsSection id="core-quick-actions" title="主对话快捷按钮">
-        <QuickActionEditor
-          saved={project?.quickActions ?? settings.coreQuickActions ?? DEFAULT_CORE_QUICK_ACTIONS}
-          disabled={disabled}
-          onSave={(actions) =>
-            projectId === null
-              ? save({ coreQuickActions: actions })
-              : save({ projectCoordinators: { [projectId]: { quickActions: actions } } })
-          }
-          onReset={
-            projectId === null
-              ? () => save({ coreQuickActions: DEFAULT_CORE_QUICK_ACTIONS })
-              : project?.quickActions != null
-                ? () => save({ projectCoordinators: { [projectId]: { quickActions: null } } })
-                : undefined
-          }
-        />
-      </SettingsSection>
       <SettingsSection title={projectId === null ? "默认派单设置" : "项目派单设置"}>
         <SettingsRow
           id="core-worker-policy"

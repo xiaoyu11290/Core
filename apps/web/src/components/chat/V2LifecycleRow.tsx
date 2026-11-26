@@ -1,4 +1,6 @@
 import { useContext } from "react";
+import { publicDispatchCopy } from "./coreProjectTimeline";
+import { ProjectWorkerLink } from "./ProjectWorkerLink";
 import { CoreProjectTimeline } from "./coreProjectTimeline";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -7,7 +9,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ReactNode } from "react";
-import { useThreadShell, useProject } from "../../state/entities";
+import { useThreadShell, useQuietThreadShell, useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useNavigate } from "@tanstack/react-router";
@@ -185,6 +187,7 @@ export function V2LifecycleRow(props: {
         status={item.status}
         driver={item.driver}
         title={formatSubagentDisplayTitle(item.title ?? translateChatSource(locale, "Subagent"))}
+        prompt={item.prompt}
         result={item.result}
         progress={item.progress}
         startedAt={item.startedAt}
@@ -401,6 +404,7 @@ export function SubagentNotificationLink(props: {
       status={agent.status}
       driver={agent.driver}
       title={formatSubagentDisplayTitle(agent.title ?? translateChatSource(locale, "Subagent"))}
+      prompt={agent.prompt}
       result={agent.result}
       progress={agent.progress}
       startedAt={agent.startedAt}
@@ -427,6 +431,7 @@ function SubagentTimelineLink(props: {
   readonly origin: OrchestrationV2Subagent["origin"];
   readonly driver: ProviderDriverKind;
   readonly title: string;
+  readonly prompt: string;
   readonly result: string | null;
   readonly progress: string | undefined;
   readonly status: OrchestrationV2TurnItem["status"];
@@ -453,6 +458,10 @@ function SubagentTimelineLink(props: {
   const remoteEnvironment = useEnvironment(remote?.environmentId ?? null);
   const navigate = useNavigate();
   const threadId = props.threadId;
+  const target = threadId
+    ? scopeThreadRef(props.parentRef.environmentId, threadId)
+    : (remote ?? null);
+  const child = useQuietThreadShell(compact ? target : null);
   // A task in a linked environment opens there, if this client is connected to it.
   const open =
     threadId !== null
@@ -473,9 +482,33 @@ function SubagentTimelineLink(props: {
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
-  const rawDetail = settled ? result || progress : compact ? progress : progress || result;
-  const detail = subagentCardDetail(rawDetail);
   const failed = status === "failed";
+  if (compact) {
+    const owner = formatSubagentDisplayTitle(
+      child?.title || (threadId === null && remote?.title) || props.title,
+    );
+    const copy = props.event ? null : publicDispatchCopy(props.prompt);
+    return (
+      <p
+        data-v2-item-type="subagent"
+        className="min-w-0 break-words px-1 py-1 text-sm leading-chat-reply"
+      >
+        {copy?.before}
+        <ProjectWorkerLink
+          host={props.parentRef}
+          target={open ? target : null}
+          title={owner}
+          shell={child}
+          status={liveStatus}
+          driver={props.driver}
+          providerInstanceId={agent?.modelSelection?.instanceId ?? props.providerInstanceId}
+          model={agent?.executedModel ?? agent?.modelSelection?.model ?? agent?.model ?? undefined}
+        />
+        {copy?.after}
+      </p>
+    );
+  }
+  const detail = subagentCardDetail(settled ? result || progress : progress || result);
   const timing = {
     status: liveStatus,
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
@@ -492,12 +525,7 @@ function SubagentTimelineLink(props: {
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
-          <span
-            className={cn(
-              "min-w-0 truncate text-xs font-medium",
-              compact && open ? "text-info underline underline-offset-2" : "text-foreground",
-            )}
-          >
+          <span className="min-w-0 truncate text-xs font-medium text-foreground">
             {props.title}
           </span>
           {remote !== undefined ? (
@@ -506,34 +534,22 @@ function SubagentTimelineLink(props: {
             </span>
           ) : null}
         </span>
-        {compact && detail && (
-          <span
-            className={cn(
-              "line-clamp-2 break-words text-xs leading-relaxed",
-              failed ? "text-destructive" : "text-secondary-label",
-            )}
-          >
-            {detail}
-          </span>
-        )}
-        {!compact && (
-          <span
-            className={cn(
-              "block text-2xs leading-relaxed",
-              failed ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {detail === null ? (
-              statusLabel
-            ) : detail.includes("/") && !detail.includes(" ") ? (
-              <MiddleTruncate value={detail} showTitle={false} className="flex" />
-            ) : (
-              <span className="block truncate">{detail}</span>
-            )}
-          </span>
-        )}
+        <span
+          className={cn(
+            "block text-2xs leading-relaxed",
+            failed ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {detail === null ? (
+            statusLabel
+          ) : detail.includes("/") && !detail.includes(" ") ? (
+            <MiddleTruncate value={detail} showTitle={false} className="flex" />
+          ) : (
+            <span className="block truncate">{detail}</span>
+          )}
+        </span>
       </span>
-      {compact || (detail !== null && (props.event !== undefined || status !== "completed")) ? (
+      {detail !== null && (props.event !== undefined || status !== "completed") ? (
         <span
           className={cn("shrink-0 text-xs", failed ? "text-destructive" : "text-muted-foreground")}
         >

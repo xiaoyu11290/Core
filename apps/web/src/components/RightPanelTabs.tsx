@@ -4,16 +4,13 @@ import { translateWebSource } from "~/i18n/messages";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useSideChatThreadShell } from "./chat/useSideChatThreadShell";
+import { WorkerStatusRing } from "./chat/ProjectWorkerLink";
 import { projectTaskGroups, projectTaskState } from "./sidebar/projectTaskState";
 import { TaskStatusDot } from "./sidebar/TaskStatusDot";
 import { projectWorkspaceTabs } from "./sidebar/projectWorkspaceTabs";
 import { PROJECT_WORKSPACE_VIEWS, type ProjectWorkspaceView } from "../rightPanelProjectView";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "~/state/entities";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -909,33 +906,43 @@ function RightPanelTab(
     id: surface.id,
     disabled: props.dragDisabled,
   });
-  const sideChatShell = useQuietThreadShell(
+  const childRef =
     surface.kind === "side-chat" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
-  );
+      ? scopeThreadRef(surface.environmentId ?? props.environmentId, surface.threadId)
+      : null;
+  const sideChatShell = useSideChatThreadShell(childRef);
   const title = sideChatShell?.title ?? props.title;
-  const sideChatState = sideChatTabState(sideChatShell);
-  const statusLabel = sideChatState
-    ? locale === "zh-CN"
-      ? projectTaskGroups[sideChatState]
-      : translateWebSource(locale, sideChatStateTitles[sideChatState])
-    : null;
+  const projectTask =
+    surface.kind === "side-chat" && surface.projectRootId && sideChatShell
+      ? projectTaskState(sideChatShell)
+      : null;
+  const sideChatState = projectTask ? null : sideChatTabState(sideChatShell);
+  const statusLabel = projectTask
+    ? translateWebSource(locale, projectTask.label)
+    : sideChatState
+      ? locale === "zh-CN"
+        ? projectTaskGroups[sideChatState]
+        : translateWebSource(locale, sideChatStateTitles[sideChatState])
+      : null;
   const content = (
     <>
       <PanelTabCloseButton
         label={t("panel.closeNamed", { title })}
         onClick={() => onClose(surface)}
       >
-        <SurfaceIcon
-          surface={surface}
-          previewUrl={props.previewUrl}
-          previewCapturedUrl={props.previewCapturedUrl}
-          theme={props.theme}
-          environmentId={props.environmentId}
-          pullRequestStatusSeed={props.pullRequestStatusSeed}
-          sideChatState={sideChatState}
-        />
+        {projectTask && statusLabel ? (
+          <WorkerStatusRing state={projectTask.ring} label={statusLabel} />
+        ) : (
+          <SurfaceIcon
+            surface={surface}
+            previewUrl={props.previewUrl}
+            previewCapturedUrl={props.previewCapturedUrl}
+            theme={props.theme}
+            environmentId={props.environmentId}
+            pullRequestStatusSeed={props.pullRequestStatusSeed}
+            sideChatState={sideChatState}
+          />
+        )}
         {props.pending ? (
           <span
             className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
@@ -1018,6 +1025,10 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
+            ) : projectTask && statusLabel ? (
+              <span>
+                {title} · {statusLabel}
+              </span>
             ) : statusLabel && sideChatState ? (
               <span className="flex items-center gap-1.5">
                 <TaskStatusDot group={sideChatState} />
@@ -1586,7 +1597,8 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             </Tooltip>
           </div>
         ) : null}
-        {focusedSurface?.kind === "project" && focusedSurface.view !== "threads" ? (
+        {(focusedSurface?.kind === "project" && focusedSurface.view !== "threads") ||
+        (focusedSurface?.kind === "side-chat" && focusedSurface.projectRootId) ? (
           <div className="contents" ref={setContextToolbarTarget} />
         ) : null}
         {props.layoutControls}

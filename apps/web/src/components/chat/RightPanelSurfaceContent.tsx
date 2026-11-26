@@ -183,6 +183,7 @@ export function RightPanelSurfaceContent(props: {
           <DiffPanel
             key={scopedThreadKey(threadRef)}
             mode="embedded"
+            threadRef={threadRef}
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceMutationId}
             visible={visible}
@@ -249,12 +250,13 @@ export function RightPanelSurfaceContent(props: {
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "side-chat":
-      if (surface.threadId === threadRef.threadId) return null;
+      if (!surface.environmentId && surface.threadId === threadRef.threadId) return null;
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
         <SideChatPane
           key={surface.id}
           parentRef={threadRef}
+          environmentId={surface.environmentId ?? threadRef.environmentId}
           threadId={surface.threadId}
           projectDiscussion={surface.projectRootId !== undefined}
           parentPanel={props.sideChatParentPanel}

@@ -15,6 +15,7 @@ import {
 import * as Schema from "effect/Schema";
 import {
   Columns2Icon,
+  EllipsisIcon,
   FileIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
@@ -32,6 +33,7 @@ import { useState, type ReactNode } from "react";
 
 import { CommandPaletteContent } from "~/components/CommandPaletteContent";
 import { Button } from "~/components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import {
   CommandDialog,
   CommandDialogPopup,
@@ -596,31 +598,36 @@ function ContextFiles(
       <section aria-label={tx("Source files")} className="space-y-2">
         <div className="flex flex-wrap items-center gap-1">
           <h3 className={cn(headingStyle, "mr-auto")}>{tx("Source files")}</h3>
-          <Tooltip>
-            <TooltipTrigger
+          <Menu>
+            <MenuTrigger
               render={
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={tx("Refresh files")}
-                  onClick={refresh}
+                  aria-label={tx("File actions")}
+                  title={tx("File actions")}
                 />
               }
             >
-              <RefreshIcon />
-            </TooltipTrigger>
-            <TooltipPopup>{tx("Refresh files")}</TooltipPopup>
-          </Tooltip>
-          <Button size="compact" variant="ghost" onClick={props.onBrowseFiles}>
-            <FolderOpenIcon aria-hidden />
-            {tx("Browse files")}
-          </Button>
-          {props.onOpenBrowser && (
-            <Button size="compact" variant="ghost" onClick={props.onOpenBrowser}>
-              <Globe2Icon aria-hidden />
-              {tx("Open browser")}
-            </Button>
-          )}
+              <EllipsisIcon aria-hidden />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={refresh}>
+                <RefreshIcon />
+                {tx("Refresh files")}
+              </MenuItem>
+              <MenuItem onClick={props.onBrowseFiles}>
+                <FolderOpenIcon />
+                {tx("Browse files")}
+              </MenuItem>
+              {props.onOpenBrowser && (
+                <MenuItem onClick={props.onOpenBrowser}>
+                  <Globe2Icon />
+                  {tx("Open browser")}
+                </MenuItem>
+              )}
+            </MenuPopup>
+          </Menu>
         </div>
         <div className={cn(frame, "max-h-[48dvh] min-w-0 overflow-y-auto")}>
           {matches && <ContextMatches files={matches.sources} tree={tree} pending={pending} />}

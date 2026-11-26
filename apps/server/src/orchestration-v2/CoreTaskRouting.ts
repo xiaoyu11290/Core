@@ -13,8 +13,8 @@ export interface CoreTaskRouting {
   readonly owners: ReadonlyArray<CoreTaskOwner>;
 }
 
-// User messages and child ownership are projections of durable events. In particular a completion
-// wake can sit between two user requests; it must not make us lose the preceding assignment.
+// A restart-style steer replaces the run's userMessageId. The first input still identifies
+// the report being reviewed even when another assignment has since run on the router.
 export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   threadId: ThreadId,
   runId: RunId,
@@ -37,6 +37,15 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
         AND json_extract(m.payload_json, '$.createdBy') = 'user'
         AND json_type(m.payload_json, '$.notification') IS NULL
         AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
+    ), first_input AS (
+      SELECT m.payload_json FROM orchestration_v2_projection_messages m
+      WHERE m.thread_id = ${threadId} AND m.run_id = ${runId} AND m.role = 'user'
+      ORDER BY m.created_at, m.rowid LIMIT 1
+    ), reported_tasks AS (
+      SELECT task.value AS task_id
+      FROM first_input, json_each(first_input.payload_json, '$.delegatedCompletion.taskIds') task
+      WHERE json_extract(first_input.payload_json, '$.createdBy') = 'agent'
+        AND json_extract(first_input.payload_json, '$.creationSource') = 'server'
     ), latest_input AS (
       SELECT COALESCE(
         (SELECT message_id FROM direct_inputs ORDER BY created_at DESC, ordinal DESC LIMIT 1),
@@ -54,33 +63,34 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
         AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
       ORDER BY r.ordinal DESC
       LIMIT 1
+    ), assignments AS NOT MATERIALIZED (
+      SELECT subagent_id, run_id, child_thread_id, updated_at
+      FROM orchestration_v2_projection_subagents
+      WHERE thread_id = ${threadId} AND origin = 'app_owned' AND status != 'cancelled'
+    ), candidates AS (
+      -- Drive the child lookups from assignments and report IDs even in a large project.
+      SELECT child_thread_id, updated_at, 2 AS priority FROM assignments WHERE run_id = ${runId}
+      UNION ALL
+      SELECT child_thread_id, updated_at, 1 FROM reported_tasks
+      CROSS JOIN assignments ON subagent_id = task_id
+      UNION ALL
+      SELECT child_thread_id, updated_at, 0 FROM assignments
+      WHERE run_id = (SELECT run_id FROM previous_user_request)
+        AND NOT EXISTS (SELECT 1 FROM reported_tasks) AND EXISTS (SELECT 1 FROM direct_inputs)
     ), owners AS (
-      SELECT child.thread_id, child.title,
-        MAX(CASE WHEN task.run_id = ${runId} THEN 1 ELSE 0 END) AS current_owner,
-        MAX(task.updated_at) AS updated_at
-      FROM orchestration_v2_projection_subagents task
-      JOIN orchestration_v2_projection_threads child ON child.thread_id = task.child_thread_id
-      JOIN orchestration_v2_projection_threads parent ON parent.thread_id = task.thread_id
-      WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
-        AND task.status != 'cancelled' AND child.project_id = parent.project_id
-        AND child.archived_at IS NULL AND child.deleted_at IS NULL
+      SELECT child.thread_id, child.title, MAX(task.priority) AS priority, MAX(task.updated_at) AS updated_at
+      FROM candidates task
+      CROSS JOIN orchestration_v2_projection_threads child ON child.thread_id = task.child_thread_id
+      JOIN orchestration_v2_projection_threads parent ON parent.thread_id = ${threadId}
+      WHERE child.project_id = parent.project_id AND child.archived_at IS NULL AND child.deleted_at IS NULL
         AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
         AND json_extract(child.payload_json, '$.lineage.parentThreadId') = ${threadId}
-        AND (
-          task.run_id = ${runId}
-          OR (
-            task.run_id = (SELECT run_id FROM previous_user_request)
-            AND EXISTS (SELECT 1 FROM direct_inputs)
-          )
-        )
       GROUP BY child.thread_id, child.title
     )
-    SELECT (SELECT COUNT(*) FROM direct_inputs) > 1 AS steering,
+    SELECT (SELECT COUNT(*) FROM direct_inputs) + EXISTS (SELECT 1 FROM reported_tasks) > 1 AS steering,
       latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title
     FROM current_request CROSS JOIN latest_input
-    LEFT JOIN owners ON (owners.current_owner = 1 OR NOT EXISTS (
-      SELECT 1 FROM owners WHERE current_owner = 1
-    ))
+    LEFT JOIN owners ON owners.priority = (SELECT MAX(priority) FROM owners)
     ORDER BY owners.updated_at DESC, owners.thread_id
   `;
   const current = rows[0];

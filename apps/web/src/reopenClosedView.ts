@@ -128,7 +128,7 @@ export async function reopenClosedView(
   switch (surface.kind) {
     case "project":
       if (!options.workspaceAvailable || !hasValidProjectWorkspaceView(surface)) return false;
-      panels.openProjectView(ref, surface.view, "history");
+      panels.openProjectView(ref, surface.view);
       break;
     case "preview":
       if (surface.resourceId !== null) return false;
@@ -164,7 +164,7 @@ export async function reopenClosedView(
       panels.openPullRequest(ref, surface);
       break;
     case "side-chat":
-      panels.openSideChat(ref, surface.threadId, surface.projectRootId);
+      panels.openSideChat(ref, surface.threadId, surface.projectRootId, surface.environmentId);
       break;
     default:
       panels.open(ref, surface.kind);
