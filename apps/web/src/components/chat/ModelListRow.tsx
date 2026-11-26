@@ -1,10 +1,13 @@
 import { useI18n } from "~/i18n/WebI18nContext";
 import {
   type ProviderAccountUsage,
+  type ServerProviderUsageWindow,
   type ProviderDriverKind,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
+import { formatUsageWindowLabel } from "@t3tools/shared/usageLimits";
 import { memo } from "react";
+import { formatChatTimestampTooltip } from "../../timestampFormat";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
@@ -19,7 +22,7 @@ import { formatCreditMultiplier, formatProviderAccountUsage } from "../usage/pro
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
-  remainingPercent?: number | undefined;
+  quotaWindows?: ReadonlyArray<ServerProviderUsageWindow> | undefined;
   accountUsage?: ProviderAccountUsage | undefined;
   creditMultiplier?: number | undefined;
   slug: string;
@@ -54,7 +57,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
     subProvider: props.subProvider,
   };
 
-  const remaining = props.remainingPercent;
+  const limitingWindow = props.quotaWindows?.[0];
+  const remaining = limitingWindow && 100 - limitingWindow.usedPercent;
   const accountUsage = props.accountUsage;
   const modelMultiplier =
     props.creditMultiplier ??
@@ -66,18 +70,44 @@ export const ModelListRow = memo(function ModelListRow(props: {
     accountUsage.balanceUrl &&
     accountUsage.amount === undefined;
   const chinese = locale === "zh-CN";
+  const periods =
+    props.quotaWindows
+      ?.toSorted((a, b) => (a.windowDurationMins ?? Infinity) - (b.windowDurationMins ?? Infinity))
+      .map((window) => {
+        const minutes = window.windowDurationMins;
+        const label =
+          minutes === 300
+            ? chinese
+              ? "5 小时"
+              : "5 h"
+            : minutes === 10080
+              ? chinese
+                ? "每周"
+                : "Weekly"
+              : formatUsageWindowLabel(window, locale);
+        const left = 100 - window.usedPercent;
+        const value = label + " " + (left > 0 && left < 1 ? "<1" : Number(left.toFixed(2))) + "%";
+        const reset =
+          window.resetsAt && formatChatTimestampTooltip(window.resetsAt, "locale", locale);
+        return {
+          id: window.id,
+          remaining: left,
+          detail: reset ? value + (chinese ? "，重置于 " : ", resets ") + reset : value,
+        };
+      }) ?? [];
+  const periodDetails = periods.map((period) => period.detail).join(" · ");
   const quotaLabel =
     remaining === undefined
-      ? "渠道额度未知"
+      ? chinese
+        ? "暂无该模型的有效额度数据"
+        : "No current quota reported for this model"
       : remaining === 0
-        ? "渠道额度已用尽"
-        : "渠道剩余额度 " + remaining + "%";
-  const amount =
-    remaining === undefined
-      ? "?"
-      : remaining > 0 && remaining < 1
-        ? "<1%"
-        : Math.floor(remaining) + "%";
+        ? chinese
+          ? "渠道额度已用尽"
+          : "Quota exhausted"
+        : (chinese ? "渠道剩余额度 " : "Remaining quota ") +
+          (remaining < 1 ? "<1" : Number(remaining.toFixed(2))) +
+          "%";
   const row = (
     <ComboboxItem
       hideIndicator
@@ -93,55 +123,13 @@ export const ModelListRow = memo(function ModelListRow(props: {
       )}
     >
       {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
-      {hasOnlineOnlyBalance ? null : accountUsage ? (
+      {accountUsage && !hasOnlineOnlyBalance ? (
         <span className="max-w-32 shrink-0 truncate text-2xs tabular-nums text-muted-foreground">
           {formatProviderAccountUsage(accountUsage, locale)}
         </span>
-      ) : (
-        <span
-          role="img"
-          aria-label={quotaLabel}
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 text-2xs tabular-nums",
-            remaining === undefined || remaining === 0
-              ? "text-muted-foreground"
-              : remaining < 20
-                ? "text-warning"
-                : "text-primary",
-          )}
-        >
-          <svg
-            viewBox="0 0 16 16"
-            className="size-3.5 text-current"
-            aria-hidden="true"
-            fill="none"
-            strokeWidth="2"
-          >
-            <circle
-              cx="8"
-              cy="8"
-              r="6"
-              stroke="currentColor"
-              opacity={remaining === undefined ? 0.6 : 0.25}
-              strokeDasharray={remaining === undefined ? "2 2" : undefined}
-            />
-            {remaining !== undefined && remaining > 0 && (
-              <circle
-                cx="8"
-                cy="8"
-                r="6"
-                pathLength="100"
-                transform="rotate(-90 8 8)"
-                stroke="currentColor"
-                strokeDasharray={`${remaining} 100`}
-                className="motion-safe:transition-[stroke-dasharray] motion-safe:duration-300"
-              />
-            )}
-          </svg>
-          <span aria-hidden="true">{amount}</span>
-        </span>
-      )}
+      ) : null}
       <ProviderInstanceIcon
+        instanceId={props.instanceId}
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
         accentColor={props.providerAccentColor}
@@ -199,6 +187,60 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
       </div>
 
+      {limitingWindow || !accountUsage ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                role="img"
+                aria-label={[quotaLabel, periodDetails].filter(Boolean).join(" · ")}
+                className="inline-flex shrink-0 items-center gap-1"
+              />
+            }
+          >
+            {(periods.length ? periods.slice(0, 2) : [undefined]).map((period, index) => (
+              <svg
+                key={period?.id ?? "unavailable"}
+                data-model-quota-ring=""
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5",
+                  !period
+                    ? "text-muted-foreground"
+                    : period.remaining < 20
+                      ? "text-warning"
+                      : index === 0
+                        ? "text-primary"
+                        : "text-info-foreground",
+                )}
+              >
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  opacity={period ? 0.25 : 0.6}
+                  strokeDasharray={period ? undefined : "2 2"}
+                />
+                {period && period.remaining > 0 && (
+                  <circle
+                    cx="8"
+                    cy="8"
+                    r="6"
+                    pathLength="100"
+                    transform="rotate(-90 8 8)"
+                    strokeDasharray={`${period.remaining} 100`}
+                  />
+                )}
+              </svg>
+            ))}
+          </TooltipTrigger>
+          <TooltipPopup>{periodDetails || quotaLabel}</TooltipPopup>
+        </Tooltip>
+      ) : null}
       <div className="flex shrink-0 items-center gap-1.5">
         <Tooltip>
           <TooltipTrigger

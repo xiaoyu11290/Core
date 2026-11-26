@@ -113,7 +113,7 @@ it("uses settlement locale for sidebar archive failures", async () => {
   await using _app = await render(<AppRoot router={router} />, { router: false });
   diagnostic("render:end"); // archive-diagnostic
   await expect
-    .element(page.getByRole("combobox", { name: /^Switch project · / }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();

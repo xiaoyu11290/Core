@@ -51,7 +51,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     source: ContextMenuSource,
   ) => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
@@ -119,14 +119,16 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
                 data-sidebar-action-for={rowId}
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={`打开 ${group.displayName} 主会话`}
+                aria-label={t("sidebar.newThreadInProject", { project: group.displayName })}
                 onClick={() => props.onNewThread(group)}
               />
             }
           >
             <SquarePenIcon aria-hidden />
           </TooltipTrigger>
-          <TooltipPopup>{`打开 ${group.displayName} 主会话`}</TooltipPopup>
+          <TooltipPopup>
+            {t("sidebar.newThreadInProject", { project: group.displayName })}
+          </TooltipPopup>
         </Tooltip>
       </span>
     </li>

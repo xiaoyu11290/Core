@@ -176,8 +176,18 @@ function PermissionsChip() {
 }
 
 it.each([
-  ["en", "Permissions: Supervised", "Full access", "Allow commands and edits without prompts."],
-  ["zh-CN", "权限: 监督模式", "完全访问", "无需提示即可执行命令和编辑。"],
+  [
+    "en",
+    "Permissions: Supervised",
+    "Full access",
+    "Automatically approve supported actions within the agent’s account and system permissions.",
+  ],
+  [
+    "zh-CN",
+    "权限: 监督模式",
+    "完全访问",
+    "自动批准此 Agent 支持的操作，权限受登录账号和操作系统限制。",
+  ],
 ] as const)(
   "returns focus to the editor when picking the default hides the chip in %s",
   async (locale, chipLabel, fullAccessLabel, description) => {

@@ -418,7 +418,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         id={`settings-nav-group-${index}`}
                         className={cn(
                           "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
+                          !compactSearchOpen && "max-md:sr-only",
                         )}
                       >
                         {m(group.heading)}

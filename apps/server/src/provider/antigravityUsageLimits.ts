@@ -1,3 +1,4 @@
+import { antigravityGeminiPool } from "@t3tools/shared/coreRoutingQuota";
 import type { AntigravitySettings, ServerProviderUsageWindow } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -174,13 +175,19 @@ function summaryWindows(summary: typeof Summary.Type, requestedAt: number) {
   return [...windows.values()];
 }
 
+const geminiPoolNames = {
+  gemini: "Gemini",
+  "gemini-argon": "Gemini Argon",
+  "gemini-carbon": "Gemini Carbon",
+} as const;
+
 /** Older accounts expose model quotas without a window length. Do not invent a reset cadence. */
 function modelWindows(models: typeof Models.Type) {
   const windows = new Map<string, ServerProviderUsageWindow>();
   for (const [modelId, model] of Object.entries(models.models)) {
     const family =
       model.modelProvider === "MODEL_PROVIDER_GOOGLE" || modelId.startsWith("gemini-")
-        ? "Gemini"
+        ? geminiPoolNames[antigravityGeminiPool(modelId) ?? "gemini"]
         : model.modelProvider === "MODEL_PROVIDER_ANTHROPIC" || modelId.startsWith("claude-")
           ? "Claude"
           : model.modelProvider === "MODEL_PROVIDER_OPENAI" || modelId.startsWith("gpt-")
@@ -193,7 +200,7 @@ function modelWindows(models: typeof Models.Type) {
     ] as const) {
       if (!quota) continue;
       const window = quotaWindow(
-        `${family.toLowerCase()}-${suffix}`,
+        `${family.toLowerCase().replace(" ", "-")}-${suffix}`,
         `${family} · ${suffix === "weekly" ? "Weekly" : "Reported quota"}`,
         quota,
         suffix === "weekly" ? "weekly" : "other",
@@ -213,7 +220,8 @@ export function antigravityCliWindows(output: string): ServerProviderUsageWindow
     const [group, period, percent, reset] = line.trim().split("\t");
     if (!group || !period || !percent || !/^\d+(?:\.\d+)?%$/.test(percent)) continue;
     const remaining = Number(percent.slice(0, -1));
-    if (remaining > 100 || !iso(reset)) continue;
+    if (remaining > 100) continue;
+    const resetsAt = iso(reset);
     const family =
       group === "Gemini Models"
         ? "gemini"
@@ -234,7 +242,8 @@ export function antigravityCliWindows(output: string): ServerProviderUsageWindow
       label: group + " · " + period,
       kind,
       usedPercent: 100 - remaining,
-      resetsAt: iso(reset)!,
+      // An untouched CLI pool reports the Unix epoch for its unknown reset time.
+      ...(resetsAt && Date.parse(resetsAt) > 0 ? { resetsAt } : {}),
       windowDurationMins: kind === "weekly" ? 10080 : 300,
     });
   }
@@ -279,8 +288,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         return makeUnavailableUsageLimits({
           checkedAt,
           reason: "probeFailed",
-          message: "Could not read the local Antigravity CLI quota.",
-          messageDescriptor: { code: "antigravityUsageQuotaUnavailable" },
+          message: "Could not read Antigravity limits. Refresh provider status to retry.",
+          messageDescriptor: { code: "antigravityUsageReadFailed" },
         });
       }
       return makeUnavailableUsageLimits({

@@ -15,7 +15,7 @@ import {
 import * as Schema from "effect/Schema";
 import {
   Columns2Icon,
-  EllipsisIcon,
+  FolderCogIcon,
   FileIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
@@ -33,7 +33,6 @@ import { useState, type ReactNode } from "react";
 
 import { CommandPaletteContent } from "~/components/CommandPaletteContent";
 import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import {
   CommandDialog,
   CommandDialogPopup,
@@ -81,7 +80,7 @@ interface ProjectWorkspaceFilesProps {
   readonly additionalFolders: readonly string[];
   readonly onOpenFile: (path: string) => void;
   readonly onOpenBrowser?: (() => void) | undefined;
-  readonly onBrowseFiles: () => void;
+  readonly onManageFolders?: (() => void) | undefined;
 }
 
 const pinSchema = Schema.Array(Schema.NonEmptyString);
@@ -246,14 +245,11 @@ function FolderDisclosure(props: {
   path: string;
   layout: ContextLayout;
   defaultOpen?: boolean;
-  onBrowse?: () => void;
   detail?: string | undefined;
   children: ReactNode;
 }) {
-  const { locale } = useI18n();
   const [open, setOpen] = useState(props.defaultOpen ?? false);
   const Icon = open ? FolderOpenIcon : FolderIcon;
-  const browseLabel = translateWebSource(locale, "Browse files");
   return (
     <ContextEntryItem
       layout={props.layout}
@@ -271,25 +267,6 @@ function FolderDisclosure(props: {
           )}
           aria-hidden
         />
-      }
-      aside={
-        props.onBrowse && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  aria-label={`${browseLabel} · ${props.path}`}
-                  onClick={props.onBrowse}
-                />
-              }
-            >
-              <FolderOpenIcon aria-hidden />
-            </TooltipTrigger>
-            <TooltipPopup>{browseLabel}</TooltipPopup>
-          </Tooltip>
-        )
       }
     >
       {props.children}
@@ -598,36 +575,21 @@ function ContextFiles(
       <section aria-label={tx("Source files")} className="space-y-2">
         <div className="flex flex-wrap items-center gap-1">
           <h3 className={cn(headingStyle, "mr-auto")}>{tx("Source files")}</h3>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={tx("File actions")}
-                  title={tx("File actions")}
-                />
-              }
-            >
-              <EllipsisIcon aria-hidden />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuItem onClick={refresh}>
-                <RefreshIcon />
-                {tx("Refresh files")}
-              </MenuItem>
-              <MenuItem onClick={props.onBrowseFiles}>
-                <FolderOpenIcon />
-                {tx("Browse files")}
-              </MenuItem>
-              {props.onOpenBrowser && (
-                <MenuItem onClick={props.onOpenBrowser}>
-                  <Globe2Icon />
-                  {tx("Open browser")}
-                </MenuItem>
-              )}
-            </MenuPopup>
-          </Menu>
+          <Button
+            variant="ghost-muted"
+            size="icon-xs"
+            aria-label={tx("Refresh files")}
+            title={tx("Refresh files")}
+            onClick={refresh}
+          >
+            <RefreshIcon />
+          </Button>
+          {props.onManageFolders && (
+            <Button variant="ghost" size="xs" onClick={props.onManageFolders}>
+              <FolderCogIcon />
+              {tx("Manage project folders")}
+            </Button>
+          )}
         </div>
         <div className={cn(frame, "max-h-[48dvh] min-w-0 overflow-y-auto")}>
           {matches && <ContextMatches files={matches.sources} tree={tree} pending={pending} />}
@@ -644,9 +606,6 @@ function ContextFiles(
                   }
                   path={folder}
                   defaultOpen={folder === props.workspaceRoot}
-                  {...(folder === props.workspaceRoot
-                    ? {}
-                    : { onBrowse: () => props.onOpenFile(folder) })}
                 >
                   <DirectoryFiles tree={tree} cwd={folder} directory="" />
                 </FolderDisclosure>

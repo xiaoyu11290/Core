@@ -60,9 +60,15 @@ export function WorkerStatusRing({ state, label }: { state: keyof typeof states;
   );
 }
 
-export function WorkerLinkLabel({ title, enabled }: { title: string; enabled: boolean }) {
+function WorkerLinkLabel({ title, enabled }: { title: string; enabled: boolean }) {
   return (
-    <ContextChipLabel className={enabled ? "text-info-foreground decoration-current" : undefined}>
+    <ContextChipLabel
+      className={
+        enabled
+          ? "text-foreground/85 decoration-muted-foreground/45 decoration-dotted hover:text-foreground"
+          : undefined
+      }
+    >
       {title}
     </ContextChipLabel>
   );

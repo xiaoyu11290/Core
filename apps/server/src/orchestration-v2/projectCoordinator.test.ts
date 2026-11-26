@@ -8,6 +8,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  RunId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -19,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  childReportParticipation,
   prepareProjectIndex,
   projectDispatchIssue,
   projectTurnText,
@@ -74,14 +76,17 @@ describe("native project coordination", () => {
       "mixed",
       true,
     );
-    for (const brief of [main, worker, adopted, branch]) {
+    for (const brief of [main, worker, branch]) {
       expect(brief).toContain("引用页码");
       expect(brief).toContain("artifacts/");
     }
     expect(
       projectTurnText(config, { ...childThread, interactionMode: "plan" }, "制定计划"),
     ).not.toContain("artifacts/");
-    expect(adopted).toContain("项目的子对话");
+    expect(adopted).toBe("接着核对");
+    expect(projectTurnText(config, { ...existing, historyOrigin: "v1_import" }, "续办")).toContain(
+      "执行者",
+    );
     expect(adopted).not.toContain("你是项目负责人");
     for (const excluded of [
       { ...existing, lineage: { ...existing.lineage, sideChat: true } },
@@ -99,7 +104,7 @@ describe("native project coordination", () => {
   it("delegates new plans even when the project's evidence is already available", () => {
     const request = "基于现有核验结果，制定接下来的计划";
     const brief = projectTurnText(config, rootThread, request);
-    expect(brief).toContain("只有极简单、无需额外判断或执行即可完成的请求");
+    expect(brief).toContain("讲解已有交付物");
     expect(brief).toContain("需要独立判断、动手执行或形成实质性成果的工作，一律先交给合适的子对话");
     expect(brief).toContain("拿不准是否在直接处理的范围内时，先派单");
     expect(brief).toContain("已有资料和结论用于向子对话交接和验收，不能扩大主会话的执行范围");
@@ -217,6 +222,7 @@ describe("native project coordination", () => {
     expect(brief).toContain("追问、反馈和修订沿用该交付物的原子对话，即使它已经完成");
     expect(brief).toContain("仅在确定需要新建子对话之后，调用 orchestrator_capabilities");
     expect(brief).toContain("算法优势对比 · child");
+    expect(brief).toContain("taskId=comparison-task");
     expect(brief).toContain("进行中的续办 · busy");
     expect(brief).not.toMatch(/旧题目|已归档题目|上次的交付|Private transcript/);
   });
@@ -384,4 +390,44 @@ describe("native project coordination", () => {
       ),
     ).toBeUndefined();
   });
+});
+
+it("always reports the original handoff and distinguishes an active child conversation from a single follow-up", () => {
+  const now = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
+  const run = { id: RunId.make("current"), ordinal: 1, startedAt: now };
+  const message = {
+    role: "user" as const,
+    runId: run.id,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    createdAt: now,
+  };
+  const three = [message, { ...message, creationSource: "mobile" as const }, message];
+  expect(childReportParticipation([message], [run], run, true)).toBe("direct");
+  expect(childReportParticipation(three, [run], run, false)).toBe("direct");
+  expect(childReportParticipation(three, [run], run, true)).toBe("active_exchange");
+  expect(
+    childReportParticipation(
+      [...three, { ...message, createdAt: DateTime.add(now, { minutes: 15 }) }],
+      [run],
+      run,
+      true,
+    ),
+  ).toBe("direct");
+  expect(
+    childReportParticipation(
+      [...three, { ...message, senderThreadId: root }, message],
+      [run],
+      run,
+      true,
+    ),
+  ).toBe("direct");
+  expect(
+    childReportParticipation(
+      [{ ...message, createdBy: "agent", creationSource: "mcp" }],
+      [run],
+      run,
+      true,
+    ),
+  ).toBeUndefined();
 });

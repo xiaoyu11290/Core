@@ -41,9 +41,11 @@ export function ProjectWelcome({
           {t("coreWelcome.introduction")}
         </p>
       )}
-      <div className="mt-5 w-full">
-        <ProjectUsageSummary key={project.id} project={project} />
-      </div>
+      {onReturnToConversation && (
+        <div className="mt-5 w-full">
+          <ProjectUsageSummary key={project.id} project={project} />
+        </div>
+      )}
       {onChoosePrompt && (
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           <Button

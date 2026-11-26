@@ -12,6 +12,7 @@ import { resolveStorage } from "./lib/storage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import {
   hasValidProjectWorkspaceView,
+  isPinnedProjectTab,
   projectWorkspaceSurface,
   type ProjectWorkspaceView,
 } from "./rightPanelProjectView";
@@ -142,6 +143,7 @@ interface RightPanelStoreState {
     activateExisting?: boolean,
   ) => boolean;
   open: (ref: ScopedThreadRef, kind: SimpleRightPanelKind) => void;
+  initializeProjectTabs: (ref: ScopedThreadRef) => void;
   openProjectView: (ref: ScopedThreadRef, view: ProjectWorkspaceView) => void;
   openSideChat: (
     ref: ScopedThreadRef,
@@ -340,6 +342,25 @@ const upsertSurface = (
     : [...current.surfaces, surface],
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
+
+const pinnedProjectTabs = (current: ThreadRightPanelState): ThreadRightPanelState => ({
+  ...current,
+  projectTabsInitialized: true,
+  surfaces: [
+    projectWorkspaceSurface("threads"),
+    projectWorkspaceSurface("context"),
+    ...current.surfaces.filter(
+      (surface) => !isPinnedProjectTab(surface) && surface.kind !== "files",
+    ),
+  ],
+  activeSurfaceId:
+    current.activeSurfaceId === "files"
+      ? "project:context"
+      : (current.activeSurfaceId ?? "project:threads"),
+});
+
+const filesSurface = (current: ThreadRightPanelState) =>
+  current.projectTabsInitialized ? projectWorkspaceSurface("context") : singletonSurface("files");
 
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
@@ -630,28 +651,28 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
                 (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+              const restored: ThreadRightPanelState = {
+                isOpen,
+                surfaces,
+                activeSurfaceId,
+                ...(projectViews.size > 0 || validThreadState?.projectTabsInitialized === true
+                  ? { projectTabsInitialized: true as const }
+                  : {}),
+                ...(typeof validThreadState?.proactiveDiffTurnId === "string"
+                  ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
+                  : {}),
+                ...(Array.isArray(validThreadState?.dismissedDeviceSurfaceIds)
+                  ? {
+                      dismissedDeviceSurfaceIds: validThreadState.dismissedDeviceSurfaceIds.filter(
+                        (id): id is string => typeof id === "string",
+                      ),
+                    }
+                  : {}),
+                ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
+              };
               return [
                 threadKey,
-                {
-                  isOpen,
-                  surfaces,
-                  activeSurfaceId,
-                  ...(projectViews.size > 0 || validThreadState?.projectTabsInitialized === true
-                    ? { projectTabsInitialized: true as const }
-                    : {}),
-                  ...(typeof validThreadState?.proactiveDiffTurnId === "string"
-                    ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
-                    : {}),
-                  ...(Array.isArray(validThreadState?.dismissedDeviceSurfaceIds)
-                    ? {
-                        dismissedDeviceSurfaceIds:
-                          validThreadState.dismissedDeviceSurfaceIds.filter(
-                            (id): id is string => typeof id === "string",
-                          ),
-                      }
-                    : {}),
-                  ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
-                },
+                restored.projectTabsInitialized ? pinnedProjectTabs(restored) : restored,
               ];
             }),
         )
@@ -748,14 +769,27 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
             }
-            return upsertSurface(current, singletonSurface(kind));
+            return upsertSurface(
+              current,
+              kind === "files" ? filesSurface(current) : singletonSurface(kind),
+            );
           }),
         ),
+      initializeProjectTabs: (ref) => {
+        const key = scopedThreadKey(ref);
+        set((state) =>
+          state.byThreadKey[key]?.projectTabsInitialized
+            ? state
+            : automaticUpdate(state, key, (current) =>
+                pinnedProjectTabs({ ...current, isOpen: true }),
+              ),
+        );
+      },
       openProjectView: (ref, view) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) =>
             upsertSurface(
-              { ...current, projectTabsInitialized: true },
+              current.projectTabsInitialized ? current : pinnedProjectTabs(current),
               projectWorkspaceSurface(view),
             ),
           ),
@@ -852,13 +886,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 projectTabs.find((tab) => tab.kind === "project" && tab.view === "threads") ??
                 surfaces[0];
               const { maximized: _maximized, ...rest } = current;
-              return {
+              return pinnedProjectTabs({
                 ...rest,
-                projectTabsInitialized: true,
                 surfaces,
                 activeSurfaceId: active?.id ?? null,
-                isOpen: active !== undefined && source.isOpen,
-              };
+                isOpen: source.isOpen,
+              });
             },
             false,
           );
@@ -938,7 +971,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
-              return upsertSurface(current, singletonSurface("files"));
+              return upsertSurface(current, filesSurface(current));
             }
             // Workspace entry paths use '/', including on Windows.
             const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
@@ -977,7 +1010,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const trail = folderTrail === relativePath ? {} : { folderTrail };
             const target: RightPanelSurface =
               relativePath === ""
-                ? { ...singletonSurface("files"), ...trail }
+                ? { ...filesSurface(current), ...trail }
                 : { ...fileSurface(relativePath, null, 1), ...trail };
             const source = current.surfaces[index]!;
             const existing = current.surfaces.some(
@@ -1098,7 +1131,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           closeAction(state, scopedThreadKey(ref), (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
-            if (index < 0) return current;
+            if (index < 0 || isPinnedProjectTab(current.surfaces[index]!)) return current;
             const surfaces = current.surfaces.filter((surface) => surface.id !== surfaceId);
             const next = {
               ...current,
@@ -1123,7 +1156,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return {
               ...current,
               isOpen: true,
-              surfaces: [surface],
+              surfaces: current.surfaces.filter(
+                (tab) => tab === surface || isPinnedProjectTab(tab),
+              ),
               activeSurfaceId: surface.id,
             };
           }),
@@ -1133,7 +1168,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           closeAction(state, scopedThreadKey(ref), (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (index < 0 || index === current.surfaces.length - 1) return current;
-            const surfaces = current.surfaces.slice(0, index + 1);
+            const surfaces = current.surfaces.filter(
+              (tab, i) => i <= index || isPinnedProjectTab(tab),
+            );
             const activeStillExists = surfaces.some(
               (surface) => surface.id === current.activeSurfaceId,
             );
@@ -1149,16 +1186,31 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           closeAction(state, scopedThreadKey(ref), (current) =>
             current.surfaces.length === 0
               ? current
-              : { ...current, isOpen: false, surfaces: [], activeSurfaceId: null },
+              : current.projectTabsInitialized
+                ? {
+                    ...current,
+                    surfaces: current.surfaces.filter(isPinnedProjectTab),
+                    activeSurfaceId:
+                      current.activeSurfaceId === "project:context"
+                        ? "project:context"
+                        : "project:threads",
+                  }
+                : { ...current, isOpen: false, surfaces: [], activeSurfaceId: null },
           ),
         ),
       moveSurface: (ref, surfaceId, toIndex) =>
         set((state) =>
           updateThread(state, scopedThreadKey(ref), (current) => {
             const fromIndex = current.surfaces.findIndex((surface) => surface.id === surfaceId);
-            if (fromIndex < 0 || fromIndex === toIndex) return current;
+            const target = current.projectTabsInitialized ? Math.max(2, toIndex) : toIndex;
+            if (
+              fromIndex < 0 ||
+              fromIndex === target ||
+              isPinnedProjectTab(current.surfaces[fromIndex]!)
+            )
+              return current;
             const surfaces = [...current.surfaces];
-            surfaces.splice(toIndex, 0, ...surfaces.splice(fromIndex, 1));
+            surfaces.splice(target, 0, ...surfaces.splice(fromIndex, 1));
             return { ...current, surfaces };
           }),
         ),

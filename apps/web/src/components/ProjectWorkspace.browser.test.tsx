@@ -1,5 +1,4 @@
 import "~/index.css";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useDiffPanelStore } from "~/diffPanelStore";
 import { createMemoryHistory } from "@tanstack/react-router";
@@ -15,20 +14,29 @@ import {
   ProviderInstanceId,
   TurnItemId,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { getRouter } from "~/router";
+import { translateWebMessage } from "~/i18n/messages";
 import {
+  answerRpc,
   assistantItem,
+  dispatchedCommands,
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
   threadWithHistory,
+  projectionOf,
+  runningRun,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
@@ -45,8 +53,18 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
 it("opens the main chat without a dashboard and keeps linked discussions and their drafts", async () => {
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("project-main", 1), title: "Research workspace" };
-  const child = { ...threadWithHistory("project-review", 1), title: "Review experiment results" };
+  const child = {
+    ...threadWithHistory("project-review", 1),
+    workerOf: main.id,
+    title: "Review experiment results",
+  };
   const second = { ...threadWithHistory("project-plan", 1), title: "Plan next experiment" };
+  const activeThread = threadWithHistory("running-analysis", 0);
+  const running = {
+    ...activeThread,
+    title: "Analyze results",
+    runs: [runningRun(activeThread.id, "analysis-run", 1, "analysis-user")],
+  };
   const notes = {
     ...threadWithHistory("project-side-notes", 1),
     title: "Working notes",
@@ -54,108 +72,252 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   };
   const otherId = ProjectId.make("field-notes");
   const other = {
-    ...threadWithHistory("notes-main", 1),
+    ...threadWithHistory("notes-main", 0),
     title: "Field notebook",
     projectId: otherId,
   };
-  using _environment = installFakeEnvironment([main, child, second, notes, other], {
-    projectRoots: { [PROJECT_ID]: main.id, [otherId]: other.id },
-    extraProjects: [{ id: otherId, title: "Field notes" }],
-  });
+  const scratch = {
+    ...threadWithHistory("quick-note", 1, {
+      instanceId: ProviderInstanceId.make("codebuddy"),
+      model: "hunyuan",
+    }),
+    projectId: ProjectId.make("scratch"),
+    title: "Standalone chat",
+  };
+  const discard = {
+    ...threadWithHistory("discard-note", 1),
+    projectId: scratch.projectId,
+    title: "Old standalone chat",
+  };
+  const newMain = {
+    ...threadWithHistory("core-main:new-project", 1),
+    projectId: ProjectId.make("new-project"),
+    title: "New workspace main",
+  };
+  using _environment = installFakeEnvironment(
+    [main, child, second, running, notes, other, scratch, discard, newMain],
+    {
+      acceptCommands: true,
+      projectRoots: { [PROJECT_ID]: main.id, [otherId]: other.id },
+      extraProjects: [
+        { id: otherId, title: "Field notes" },
+        { id: scratch.projectId, title: "scratch" },
+        { id: newMain.projectId, title: "New workspace" },
+      ],
+    },
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    confirmThreadDelete: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  using _projectFile = answerRpc(
+    "projects.readFile",
+    ({ relativePath }: { relativePath: string }) =>
+      Effect.succeed({
+        relativePath,
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+  );
+  const openProject = vi.fn(({ projectId }: { projectId: ProjectId }) => {
+    expect(projectId).toBe(newMain.projectId);
+    return Effect.succeed(newMain.id);
+  });
+  using _scratch = answerRpc("projects.ensureScratch", () =>
+    Effect.succeed({ projectId: scratch.projectId }),
+  );
+  using _open = answerRpc("core.openProject", openProject);
+  const launch = vi.fn((input: OrchestrationV2ThreadLaunchInput) => {
+    const thread = {
+      ...threadWithHistory(input.threadId!, 0),
+      projectId: input.projectId,
+      title: input.title,
+    };
+    return Effect.succeed({
+      threadId: thread.id,
+      projection: projectionOf(thread),
+      resumed: false,
+      sequence: 1,
+    });
+  });
+  using _launch = answerRpc("orchestration.launchThread", launch);
   const path = `/${ENVIRONMENT_ID}/${main.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
-  const workspaceMenu = screen.getByRole("button", { name: "Project workspace", exact: true });
-  async function openProjectTool(name: string) {
-    await workspaceMenu.click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
-  }
-  const left = screen.getByRole("navigation", { name: "Project conversations" });
   const discussions = screen.getByRole("region", { name: "Discussions" });
+  const left = screen.getByRole("navigation", { name: "render", exact: true });
+  const header = left.getByRole("button", { name: "render", exact: true });
   const mainEditor = screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true });
   await expect.element(mainEditor).toBeVisible();
-  await expect.element(discussions).not.toBeInTheDocument();
+  const busy = left
+    .getByRole("button", { name: /Analyze results/ })
+    .getByRole("img", { name: /working/i });
+  await expect.element(busy).toBeVisible();
   await expect
-    .element(screen.getByRole("region", { name: "Project overview" }))
+    .element(screen.getByRole("button", { name: "Explore project files" }))
     .not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "查看过程" })).not.toBeInTheDocument();
-  await openProjectTool("Discussions");
-  const filter = discussions.getByRole("button", { name: "Filter discussions" });
-  await filter.click();
+  await expect.element(header).toHaveAttribute("aria-current", "page");
+  await expect.element(left.getByText(main.title, { exact: true })).not.toBeInTheDocument();
+  await expect.element(discussions).toBeVisible();
   await expect
-    .element(page.getByRole("menuitemradio", { name: "Needs your input" }))
+    .element(discussions.getByRole("button", { name: "Filter discussions" }))
     .not.toBeInTheDocument();
-  await page.getByRole("menuitemradio", { name: "Archived", exact: true }).click();
-  await filter.click();
-  await page.getByRole("menuitemradio", { name: "All statuses", exact: true }).click();
+  const working = discussions.getByRole("button", { name: /In progress.*0/ });
+  await working.click();
+  await expect.element(working).toHaveAttribute("aria-expanded", "false");
+  expect(
+    left
+      .getByText(second.title, { exact: true })
+      .element()
+      .closest("[data-thread-item]")
+      ?.querySelector("[data-chat-model]")
+      ?.getAttribute("data-chat-model"),
+  ).toBe("codex");
+  await expect.element(left.getByText(child.title)).not.toBeInTheDocument();
+  await expect.element(left.getByText(notes.title)).not.toBeInTheDocument();
+  await expect.element(discussions.getByText(second.title)).not.toBeInTheDocument();
   await mainEditor.fill("Keep this draft");
-  await expect
-    .element(left.getByRole("button", { name: other.title, exact: true }))
-    .not.toBeInTheDocument();
   await discussions.getByRole("link", { name: child.title, exact: true }).click();
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${child.title}`, exact: true }))
     .toBeVisible();
   await expect.element(mainEditor).toHaveTextContent("Keep this draft");
-  await left.getByRole("button", { name: second.title, exact: true }).click();
-  await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
+  await left.getByText(second.title, { exact: true }).click();
   const planEditor = screen.getByRole("textbox", { name: `Message ${second.title}`, exact: true });
   await expect.element(planEditor).toBeVisible();
-  await expect
-    .element(screen.getByRole("textbox", { name: `Message ${child.title}`, exact: true }))
-    .toBeVisible();
   await planEditor.fill("Keep the plan");
-  await left.getByRole("button", { name: child.title, exact: true }).click();
-  await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${child.id}`);
-  await expect
-    .element(left.getByRole("button", { name: child.title, exact: true }))
-    .toHaveAttribute("aria-current", "page");
-  await expect
-    .element(discussions.getByRole("button", { name: child.title, exact: true }))
-    .toHaveAttribute("aria-disabled", "true");
-  await expect
-    .poll(
-      () =>
-        screen.getByRole("textbox", { name: `Message ${child.title}`, exact: true }).elements()
-          .length,
-    )
-    .toBe(1);
-  await left.getByRole("button", { name: second.title, exact: true }).click();
-  await expect.element(planEditor).toHaveTextContent("Keep the plan");
-  await openProjectTool("Context");
-  await expect.element(screen.getByRole("heading", { name: "Source files" })).toBeVisible();
-  await screen.getByRole("button", { name: "Add panel surface", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Custom views", exact: true }).click();
-  await expect.element(screen.getByRole("button", { name: "Pin a file" })).toBeVisible();
-  await openProjectTool("Discussions");
-  await expect
-    .element(discussions.getByRole("link", { name: child.title, exact: true }))
-    .toBeVisible();
-  await screen.getByRole("button", { name: "Return to project split" }).click();
-  await expect.poll(() => router.state.location.pathname).toBe(path);
+  await expect.element(header).not.toHaveAttribute("aria-current");
+  const collapse = left.getByRole("button", { name: "Collapse render" });
+  await collapse.click();
+  await expect.element(planEditor).toBeVisible();
+  await header.click();
+  await expect.element(left.getByText(second.title)).not.toBeInTheDocument();
   await expect.element(mainEditor).toHaveTextContent("Keep this draft");
-  await expect.element(planEditor).toHaveTextContent("Keep the plan");
-  await left.getByRole("button", { name: notes.title, exact: true }).click();
-  await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${notes.id}`);
+  const otherProject = screen.getByRole("navigation", { name: "Field notes" });
+  const otherHeader = otherProject.getByRole("button", { name: "Field notes", exact: true });
+  otherHeader.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const emptyEditor = screen.getByRole("textbox", { name: `Message ${other.title}`, exact: true });
+  await expect.element(emptyEditor).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Field notes" })).toBeVisible();
+  await emptyEditor.fill("My draft.");
+  await screen.getByRole("button", { name: "Explore project files" }).click();
   await expect
-    .element(screen.getByRole("textbox", { name: `Message ${notes.title}`, exact: true }))
-    .toBeVisible();
-  await left.getByRole("button", { name: main.title, exact: true }).click();
-  await expect.element(mainEditor).toHaveTextContent("Keep this draft");
-  expect(router.state.location.pathname).toBe(path);
-  await screen.getByRole("combobox", { name: /切换项目|Switch project/ }).click();
-  await page.getByRole("option", { name: /Field notes/ }).click();
+    .element(emptyEditor)
+    .toHaveTextContent(`My draft. ${translateWebMessage("en", "coreWelcome.readPrompt")}`);
+  await expect.element(emptyEditor).toHaveFocus();
+  const firstMessages = () =>
+    dispatchedCommands().filter(
+      (command) => command.type === "message.dispatch" && command.threadId === other.id,
+    );
+  expect(firstMessages()).toHaveLength(0);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(firstMessages).toHaveLength(1);
   await expect
-    .element(screen.getByRole("textbox", { name: `Message ${other.title}`, exact: true }))
-    .toBeVisible();
-  await expect
-    .element(left.getByRole("button", { name: child.title, exact: true }))
+    .element(screen.getByRole("heading", { name: "Field notes" }))
     .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toMatch(/draft/);
+  await expect
+    .element(page.getByText("What should we build in Field notes?", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("Add project script", { exact: true }))
+    .not.toBeInTheDocument();
+  const destination = page.getByRole("combobox", { name: "Choose a project" });
+  await expect.element(destination).toHaveTextContent("Field notes");
+  const draftEditor = page.getByRole("textbox", { name: /message/i }).last();
+  await draftEditor.fill("Keep my question");
+  await destination.click();
+  await page.getByRole("option", { name: "No project", exact: true }).click();
+  await expect.element(destination).toHaveTextContent("No project");
+  await expect.element(draftEditor).toHaveTextContent("Keep my question");
+  await destination.click();
+  await page.getByRole("option", { name: /Field notes/i }).click();
+  await expect.element(destination).toHaveTextContent("Field notes");
+  await destination.click();
+  await page.getByRole("option", { name: "No project", exact: true }).click();
+  await expect.element(destination).toHaveTextContent("No project");
+  draftEditor.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(() => launch.mock.calls.map(([input]) => [input.projectId, input.initialMessage?.text]))
+    .toContainEqual([scratch.projectId, "Keep my question"]);
+  await left.getByRole("button", { name: "Expand render" }).click();
+  await left.getByText(second.title, { exact: true }).click();
+  await expect.element(planEditor).toHaveTextContent("Keep the plan");
+  const standaloneGroup = screen.getByRole("navigation", { name: "Chats without a project" });
+  expect(
+    standaloneGroup
+      .getByText(scratch.title, { exact: true })
+      .element()
+      .closest("[data-thread-item]")
+      ?.querySelector("[data-chat-model]")
+      ?.getAttribute("data-chat-model"),
+  ).toBe("codebuddy");
+  const actions = standaloneGroup.getByRole("button", {
+    name: "Thread actions for Standalone chat",
+  });
+  actions.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByRole("menuitem", { name: "Archive thread", exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Archive thread", exact: true }).click();
+  await expect
+    .poll(() =>
+      dispatchedCommands().some(
+        (command) => command.type === "thread.archive" && command.threadId === scratch.id,
+      ),
+    )
+    .toBe(true);
+  await standaloneGroup
+    .getByRole("button", { name: "Thread actions for Old standalone chat" })
+    .click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect
+    .poll(() => dispatchedCommands().map((c) => [c.type, "threadId" in c ? c.threadId : ""]))
+    .toContainEqual(["thread.delete", discard.id]);
+  await standaloneGroup.getByRole("button", { name: "Collapse Chats without a project" }).click();
+  await expect.element(standaloneGroup.getByText(scratch.title)).not.toBeInTheDocument();
+  await expect.element(planEditor).toBeVisible();
+  expect(openProject).not.toHaveBeenCalled();
+  const unbound = screen.getByRole("navigation", { name: "New workspace" });
+  await expect.element(unbound.getByText(newMain.title, { exact: true })).not.toBeInTheDocument();
+  await expect
+    .element(unbound.getByRole("button", { name: /(?:Expand|Collapse) New workspace/ }))
+    .not.toBeInTheDocument();
+  await unbound.getByRole("button", { name: "New workspace", exact: true }).click();
+  await expect
+    .poll(() => router.state.location.pathname)
+    .toBe(`/${ENVIRONMENT_ID}/${encodeURIComponent(newMain.id)}`);
+  await expect
+    .element(unbound.getByRole("button", { name: "New workspace", exact: true }))
+    .toHaveAttribute("aria-current", "page");
+  expect(openProject).toHaveBeenCalledTimes(1);
+  openCommandPalette({});
+  await page.getByRole("option", { name: /^New chat/ }).click();
+  await expect.element(destination).toHaveTextContent("New workspace");
+  await left.getByRole("button", { name: "New thread in render", exact: true }).click();
+  await expect.element(destination).toHaveTextContent("render");
+  await draftEditor.fill("My separate project conversation");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(() => launch.mock.calls.map(([input]) => input))
+    .toContainEqual(
+      expect.objectContaining({
+        projectId: PROJECT_ID,
+        initialMessage: expect.objectContaining({ text: "My separate project conversation" }),
+      }),
+    );
+  expect(launch.mock.calls.at(-1)![0].threadId).not.toBe(main.id);
+  expect(openProject).toHaveBeenCalledTimes(1);
 });
 
 it("shows the dispatch and legacy completion as sentences linking to the worker", async () => {
@@ -219,7 +381,7 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
     subagentId: taskId,
     childThreadId: child.id,
     title: child.title,
-    prompt: "Dispatch: The model is taking shape in [[worker]].\nPrivate handoff",
+    prompt: "Dispatch: The **model** is taking shape in [[worker]].\nPrivate handoff",
     result: "Internal worker report with a list of changed files",
   };
   const notice: OrchestrationV2TurnItem = {
@@ -238,14 +400,24 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
       original.items[0]!,
       aside,
       task,
+      {
+        ...task,
+        id: TurnItemId.make("legacy-link"),
+        subagentId: NodeId.make("legacy"),
+        prompt: "",
+      },
       notice,
-      assistantItem(
-        original.id,
-        wake,
-        "done",
-        4,
-        "The interactive model is ready to rotate.\n\nImplementation and file changes from the old client",
-      ),
+      {
+        ...assistantItem(
+          original.id,
+          wake,
+          "done",
+          4,
+          "The interactive model is ready to rotate.\n\nImplementation and file changes from the old client",
+        ),
+        completedAt: DateTime.add(original.items[0]!.updatedAt, { minutes: 26, seconds: 59 }),
+        updatedAt: DateTime.add(original.items[0]!.updatedAt, { minutes: 26, seconds: 59 }),
+      },
     ],
   };
   using _environment = installFakeEnvironment([main, child], {
@@ -263,11 +435,13 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true }))
     .toBeVisible();
-  await expect.element(screen.getByText(/The model is taking shape in/)).toBeVisible();
+  await expect.element(screen.getByText("model", { exact: true })).toBeVisible();
+  expect(screen.getByText("model", { exact: true }).element().tagName).toBe("STRONG");
   await expect.element(screen.getByText(/The interactive model is ready to rotate/)).toBeVisible();
   const links = screen.getByRole("link", { name: /Thread model-studio.*Completed/i });
   await expect.element(links.nth(1)).toBeVisible();
   expect(links.elements()).toHaveLength(2);
+  await expect.element(screen.getByText("Worked for 26m 59s")).toBeVisible();
   for (const hidden of [
     "Private model selection",
     "Internal worker report",
@@ -294,14 +468,7 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
   await screen.getByRole("button", { name: "Worker tools", exact: true }).click();
   await page.getByRole("menuitemcheckbox", { name: "Thread details" }).click();
   const resources = page.getByRole("dialog").getByRole("button", { name: "Project resources" });
-  await resources.click();
-  await page.getByRole("menuitem", { name: "Project folders", exact: true }).click();
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, {
-      environmentId: ENVIRONMENT_ID,
-      threadId: child.id,
-    })?.kind,
-  ).toBe("files");
+  await expect.element(resources).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   const diff = screen.getByRole("button", { name: "Open diff", exact: true });
   await expect.element(diff).toBeVisible();

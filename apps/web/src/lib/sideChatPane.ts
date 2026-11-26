@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  isAdoptedProjectConversation,
+  isProjectWorker,
   type CoreConversationRef,
   isProjectTaskBranch,
   type OrchestrationV2ThreadShell,
@@ -38,10 +38,8 @@ export function resolveThreadOpenRoute(
 ): ScopedThreadRef {
   const lineage = thread?.lineage;
   const projectChild = lineage
-    ? (lineage.relationshipToParent === "subagent" && lineage.parentThreadId === projectRootId) ||
-      isProjectTaskBranch(projectRootId, lineage, forkParent) ||
-      (thread != null &&
-        isAdoptedProjectConversation(projectRootId, { ...thread, id: threadRef.threadId }))
+    ? isProjectTaskBranch(projectRootId, lineage, forkParent) ||
+      (thread != null && isProjectWorker(projectRootId, { ...thread, id: threadRef.threadId }))
     : knownProjectChild;
   const parentThreadId = lineage?.sideChat
     ? lineage.parentThreadId

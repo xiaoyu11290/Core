@@ -14,8 +14,6 @@ function selectWorker(p, task) {
     /修复|实现|编写代码|修改代码|调试|重构|代码审查|编程|测试用例|debug|refactor|implement|fix (?:the |a )?bug/i;
   const reading =
     /摘要|总结|梳理|对照|归纳|提取|阅读|读文件|读取|核对|整理资料|summari[sz]e|extract|compare documents|read files?/i;
-  return !code.test(task) && reading.test(task)
-    ? p.geminiSelection || GEMINI
-    : GPT;
+  return !code.test(task) && reading.test(task) ? p.geminiSelection || GEMINI : GPT;
 }
-module.exports = { GPT, GEMINI, selectWorker };
+module.exports = { GPT, selectWorker };

@@ -2345,6 +2345,10 @@ effectIt.effect.each(
       );
       if (nativeGoals)
         expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("/goal all tests pass");
+      else
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain(
+          "Conversation goal: all tests pass",
+        );
     }),
 );
 

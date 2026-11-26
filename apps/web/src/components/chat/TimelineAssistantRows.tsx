@@ -87,6 +87,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         className={cn("relative min-w-0 px-1 py-1", showStage && "border-s border-border/80 ps-3")}
       >
         <MessageAuthorHeading>Core</MessageAuthorHeading>
+        {row.projectElapsedLabel && (
+          <p className="mb-3 text-sm font-normal text-muted-foreground tabular-nums">
+            {row.projectElapsedLabel}
+          </p>
+        )}
         {showStage && messageText && (
           <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             {reviewing && <ListChecksIcon aria-hidden className="size-3.5" />}

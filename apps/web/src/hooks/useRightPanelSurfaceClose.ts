@@ -1,3 +1,4 @@
+import { isPinnedProjectTab } from "../rightPanelProjectView";
 import { readWebI18n } from "../i18n/readWebI18n";
 import {
   AuthOrchestrationOperateScope,
@@ -138,11 +139,12 @@ export function useRightPanelSurfaceClose(input: {
     terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId);
   const closeSurfaces = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
-    closeAfterAgentBrowserConfirmation(toClose, () => finishClose(toClose));
+    const closable = toClose.filter((surface) => !isPinnedProjectTab(surface));
+    if (closable.length) closeAfterAgentBrowserConfirmation(closable, () => finishClose(closable));
   };
 
   const closeSurface = useStableCallback((surface: RightPanelSurface) => {
-    if (!threadRef) return;
+    if (!threadRef || isPinnedProjectTab(surface)) return;
     if (surface.kind === "preview") {
       closeSurfaces([surface]);
       return;

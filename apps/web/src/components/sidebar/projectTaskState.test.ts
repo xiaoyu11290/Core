@@ -155,7 +155,7 @@ it("lists forks and adopted discussions by their own status and date, scoped to 
     id: ThreadId.make("adopted"),
     updatedAt: later,
   });
-  const archived = { ...adopted, id: ThreadId.make("archived"), archivedAt: later };
+  const archived = { ...task, id: ThreadId.make("archived"), archivedAt: later };
   const related = {
     ...task,
     id: ThreadId.make("nested"),
@@ -168,6 +168,7 @@ it("lists forks and adopted discussions by their own status and date, scoped to 
       root,
       task,
       fork,
+      { ...adopted, id: ThreadId.make("imported"), historyOrigin: "v1_import" },
       adopted,
       related,
       { ...task, id: ThreadId.make("side"), lineage: { ...task.lineage, sideChat: true } },
@@ -182,7 +183,7 @@ it("lists forks and adopted discussions by their own status and date, scoped to 
     [archived, { ...adopted, archivedAt: later }],
   );
   expect(list.groups.get("resolved")?.map(({ thread }) => thread.id)).toEqual([
-    adopted.id,
+    ThreadId.make("imported"),
     task.id,
   ]);
   expect(
@@ -193,7 +194,7 @@ it("lists forks and adopted discussions by their own status and date, scoped to 
   expect(list.discussions).toHaveLength(3);
 });
 
-it("lists the main chat first, followed by visible project discussions and side chats", () => {
+it("lists only ordinary chats beneath the project header", () => {
   const root = makeThreadFixture({ id: ThreadId.make("main"), updatedAt: earlier });
   const worker = makeThreadFixture({
     ...withRun("running"),
@@ -226,6 +227,7 @@ it("lists the main chat first, followed by visible project discussions and side 
     [
       worker,
       fork,
+      { ...adopted, id: ThreadId.make("imported"), historyOrigin: "v1_import" },
       adopted,
       nested,
       root,
@@ -236,12 +238,5 @@ it("lists the main chat first, followed by visible project discussions and side 
       { ...worker, environmentId: EnvironmentId.make("other-environment") },
     ],
   );
-  expect(conversations.map((thread) => thread.id)).toEqual([
-    root.id,
-    fork.id,
-    nested.id,
-    ThreadId.make("side-chat"),
-    worker.id,
-    adopted.id,
-  ]);
+  expect(conversations.map((thread) => thread.id)).toEqual([adopted.id]);
 });

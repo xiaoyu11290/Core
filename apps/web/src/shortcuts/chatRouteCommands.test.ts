@@ -2,7 +2,6 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import * as commandPalette from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import * as previewActions from "../components/preview/previewActionBus";
 import * as session from "../state/session";
@@ -10,18 +9,22 @@ import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
 describe("Core project commands", () => {
-  it("opens the folder picker or returns home without creating a draft", () => {
-    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+  it("opens drafts with a contextual or standalone destination and keeps home separate", () => {
+    const openDraft = vi.fn();
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
     const navigate = vi.fn();
-    installChatRouteCommands({ state: { matches: [] }, navigate } as unknown as AnyRouter);
+    installChatRouteCommands(
+      { state: { matches: [] }, navigate } as unknown as AnyRouter,
+      openDraft,
+    );
     const commands = register.mock.calls[0]![0];
     const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
     commands["chat.new"]!(event);
-    expect(openPicker).toHaveBeenCalledWith({ open: "add-project" });
+    expect(openDraft).toHaveBeenCalledWith();
     commands["chat.newLocal"]!(event);
     expect(navigate).toHaveBeenCalledWith({ to: "/" });
-    expect(commands["chat.newWithoutProject"]).toBeUndefined();
+    commands["chat.newWithoutProject"]!(event);
+    expect(openDraft).toHaveBeenCalledWith(true);
   });
 });
 
@@ -46,7 +49,7 @@ describe("preview commands", () => {
     const router = {
       state: { matches: [{ routeId: "/_chat/draft/$draftId", params: { draftId } }] },
     } as unknown as AnyRouter;
-    stack.defer(installChatRouteCommands(router));
+    stack.defer(installChatRouteCommands(router, () => {}));
     const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
 
     register.mock.calls[0]![0][command]!(event);

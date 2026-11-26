@@ -5,6 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 export interface CoreTaskOwner {
   readonly threadId: ThreadId;
   readonly title: string;
+  readonly waitingForQuotaChoice?: true;
 }
 
 export interface CoreTaskRouting {
@@ -23,6 +24,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   const rows = yield* sql<{
     readonly steering: number;
     readonly revision: string;
+    readonly quota_choice: number;
     readonly child_thread_id: string | null;
     readonly title: string | null;
   }>`
@@ -88,7 +90,21 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
       GROUP BY child.thread_id, child.title
     )
     SELECT (SELECT COUNT(*) FROM direct_inputs) + EXISTS (SELECT 1 FROM reported_tasks) > 1 AS steering,
-      latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title
+      latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title,
+      owners.priority > 0 AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs r
+        WHERE r.run_id = (
+          SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = owners.thread_id AND latest.status <> 'queued'
+            AND NOT (latest.status = 'cancelled' AND json_extract(latest.payload_json, '$.startedAt') IS NULL)
+          ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC, latest.ordinal DESC, latest.run_id DESC LIMIT 1
+        ) AND r.status = 'failed' AND (
+          SELECT json_extract(error.payload_json, '$.failure.class') FROM orchestration_v2_projection_turn_items error
+          WHERE error.thread_id = owners.thread_id AND error.run_id = r.run_id AND error.type = 'error' AND error.status = 'failed'
+            AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+          ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC LIMIT 1
+        ) = 'usage_limit'
+      ) AS quota_choice
     FROM current_request CROSS JOIN latest_input
     LEFT JOIN owners ON owners.priority = (SELECT MAX(priority) FROM owners)
     ORDER BY owners.updated_at DESC, owners.thread_id
@@ -100,7 +116,13 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
     steering: current.steering === 1,
     owners: rows.flatMap((row) =>
       row.child_thread_id && row.title
-        ? [{ threadId: ThreadId.make(row.child_thread_id), title: row.title }]
+        ? [
+            {
+              threadId: ThreadId.make(row.child_thread_id),
+              title: row.title,
+              ...(row.quota_choice === 1 ? { waitingForQuotaChoice: true as const } : {}),
+            },
+          ]
         : [],
     ),
   } satisfies CoreTaskRouting;
@@ -118,7 +140,7 @@ export function coreTaskRoutingBrief(context: CoreTaskRouting | null): string {
   const owners = describeOwners(context.owners);
   return context.steering
     ? `这是用户对当前工作的引导。把更新交回 ${owners}，用 t3_thread_send 保留原上下文。`
-    : `本轮或上轮的负责人：${owners}。同一交付物续办时使用 t3_thread_send；确有独立产物时用 independentWork 说明新产物和分工理由。`;
+    : `本轮或上轮的负责人：${owners}。对该成果的讲解、答疑和修订，使用 t3_thread_send 续办，由对应负责人直接向用户讲解；同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`;
 }
 
 export function newCoreTaskIssue(
@@ -128,6 +150,8 @@ export function newCoreTaskIssue(
   if (options.revision !== undefined && options.revision !== context?.revision)
     return "派单等待期间收到更新的要求。请依据最新消息重新分派。";
   if (!context?.owners.length) return;
+  if (context.owners.some((owner) => owner.waitingForQuotaChoice))
+    return "子任务已达到额度上限，正在等待用户选择恢复方式。";
   if (context.steering)
     return `这是当前工作的引导更新。请把新要求用 t3_thread_send 发给对应负责人：${describeOwners(context.owners)}。需要另起一项工作时，请让用户从主会话发送新任务。`;
   if (!options.independent)

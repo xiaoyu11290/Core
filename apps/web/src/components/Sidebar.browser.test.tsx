@@ -54,6 +54,7 @@ vi.mock(import("../state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
+    { key: "mod+3", command: "thread.jump.3" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -87,7 +88,7 @@ describe("sidebar header add project", () => {
     { mode: "boring", count: 2, shift: true },
     { mode: "boring", count: 1, shift: false },
   ] as const)(
-    "$mode sidebar, $count projects, shift=$shift opens the project picker",
+    "$mode sidebar, $count projects, shift=$shift opens a chat draft directly",
     async (scenario) => {
       using stack = new DisposableStack();
       const previousSettings = getClientSettings();
@@ -119,12 +120,12 @@ describe("sidebar header add project", () => {
         </SidebarProvider>,
       );
 
-      await userEvent.click(screen.getByRole("button", { name: "Add project", exact: true }), {
+      await userEvent.click(screen.getByRole("button", { name: "New chat", exact: true }), {
         modifiers: scenario.shift ? ["Shift"] : [],
       });
 
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "add-project" });
-      expect(startThread).not.toHaveBeenCalled();
+      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
+      expect(openCommandPalette).not.toHaveBeenCalled();
     },
   );
 });
@@ -138,7 +139,7 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
-it("discloses the selected project's conversations in a narrow sidebar and navigates workers by their visible order", async () => {
+it("keeps ordinary chats within a narrow project group and navigates them in visible order", async () => {
   using stack = new DisposableStack();
   const savedUiState = useUiStateStore.getState();
   stack.defer(() => {
@@ -188,18 +189,15 @@ it("discloses the selected project's conversations in a narrow sidebar and navig
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
     </SidebarProvider>,
   );
-  const left = screen.getByRole("navigation", { name: "Project conversations" });
-  const row = left.getByRole("button", { name: worker.title, exact: true });
-  const disclosure = left.getByRole("button", { name: "Project conversations", exact: true });
-  await expect
-    .element(left.getByRole("button", { name: main.title }))
-    .toHaveAttribute("aria-current", "page");
-  await expect.element(left.getByRole("button", { name: older.title })).toBeVisible();
+  const left = screen.getByRole("navigation", { name: active.title });
+  const row = left.getByRole("button", { name: `${older.title}, ${active.title}`, exact: true });
+  const disclosure = left.getByRole("button", {
+    name: new RegExp(`^(Collapse|Expand) ${active.title}$`),
+  });
   await expect.element(row).toBeVisible();
+  await expect.element(left.getByText(worker.title)).not.toBeInTheDocument();
   const nav = left.element() as HTMLElement;
   expect(nav.scrollWidth).toBeLessThanOrEqual(nav.clientWidth);
-  expect(nav.querySelectorAll("[data-project-model-icon]")).toHaveLength(3);
-
   await userEvent.click(disclosure);
   await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
   await expect.element(row).not.toBeInTheDocument();
@@ -207,17 +205,18 @@ it("discloses the selected project's conversations in a narrow sidebar and navig
   await expect.element(row).toBeVisible();
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-  await userEvent.keyboard(`{${modifier}>}2{/${modifier}}`);
+  const displayed = [
+    ...document.querySelectorAll(
+      '[data-project-chat-directory] [data-sidebar-row]:not([data-sidebar-row^="folder:"])',
+    ),
+  ].map((el) => el.getAttribute("data-sidebar-row"));
+  const index = displayed.indexOf(
+    scopedThreadKey({ environmentId: older.environmentId, threadId: older.id }),
+  );
+  expect(index).toBeGreaterThanOrEqual(0);
+  await userEvent.keyboard(`{${modifier}>}${index + 1}{/${modifier}}`);
   expect(navigate).toHaveBeenCalledWith(
-    expect.objectContaining({
-      params: { environmentId: worker.environmentId, threadId: worker.id },
-      state: {
-        coreFullWidthThread: scopedThreadKey({
-          environmentId: worker.environmentId,
-          threadId: worker.id,
-        }),
-      },
-    }),
+    expect.objectContaining({ params: { environmentId: older.environmentId, threadId: older.id } }),
   );
 });
 
@@ -225,6 +224,7 @@ describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
     using stack = new DisposableStack();
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const activeProject = project("active");
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
     const routeThreadRef: ScopedThreadRef = {
@@ -286,7 +286,7 @@ describe("sidebar render isolation", () => {
     const beforeHold = rowRenders();
     await userEvent.keyboard(`{${modifier}>}`);
     await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
-    expect(jumpLabelsSince(beforeHold), "holding Mod showed no jump hints").toHaveLength(2);
+    expect(jumpLabelsSince(beforeHold), "holding Mod showed no jump hints").toHaveLength(3);
     const beforeRelease = rowRenders();
     await userEvent.keyboard(`{/${modifier}}`);
     expect(rowRenders()).toBeGreaterThan(beforeRelease);
@@ -352,6 +352,7 @@ describe("sidebar thread menu", () => {
     const activeProject = project("active");
     const thread = threadShell(activeProject.id, 0);
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const show = vi.fn().mockResolvedValue(null);
     vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
     vi.mocked(useProjects).mockReturnValue([activeProject]);
@@ -387,7 +388,7 @@ describe("sidebar thread menu", () => {
 });
 
 describe("sidebar settled pagination", () => {
-  it("keeps the viewport in place when showing more settled threads", async () => {
+  it("reveals another page of conversations within its project", async () => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -404,6 +405,7 @@ describe("sidebar settled pagination", () => {
         loading = true;
       },
     }));
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const activeProject = project("active");
     const threads = Array.from({ length: 70 }, (_, index) =>
       makeThreadFixture({
@@ -441,6 +443,8 @@ describe("sidebar settled pagination", () => {
           {
             scratchWorkspaceRoot: null,
             shellThreadFamilies: false,
+            settings: {},
+            environment: { capabilities: {} },
           } as unknown as EnvironmentServerConfig,
         ],
       ]),
@@ -453,30 +457,12 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    const more = screen.getByRole("button", { name: "Show 25 more", exact: true });
-    await expect.element(more).toBeInTheDocument();
-    const moreButton = more.element() as HTMLButtonElement;
-    const viewport = moreButton.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-    viewport.style.height = "300px";
-    viewport.style.maxHeight = "300px";
-    moreButton.scrollIntoView({ block: "nearest" });
-    const before = viewport.scrollTop;
-    expect(before).toBeGreaterThan(0);
-    moreButton.focus({ preventScroll: true });
-    await act(() => moreButton.click());
-    await expect
-      .element(screen.getByRole("button", { name: "Loading", exact: true }))
-      .toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("button", { name: "Loading", exact: true }))
-      .toHaveFocus();
-    expect(viewport.scrollTop).toBe(before);
-    const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
-    await act(() => moreButton.click());
-    expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+    const group = screen.getByRole("navigation", { name: activeProject.title });
+    const more = group.getByRole("button", { name: /Show \d+ more/ });
+    await expect.element(more).toBeVisible();
+    const nav = group.element();
+    const before = nav.querySelectorAll("[data-sidebar-row]").length;
+    await more.click();
+    expect(nav.querySelectorAll("[data-sidebar-row]").length).toBeGreaterThan(before);
   });
 });

@@ -79,6 +79,10 @@
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.
       "entry": [
+        // The Python packagers load these Electron entry points and preloads by filename.
+        "project-mode-preview/main.cjs!",
+        "project-runtime/{main,native-preload,preload,t3}.cjs!",
+        "project-runtime/test/*.cjs",
         "gnome-extension/extension.js!",
         "src/electron/WindowsForegroundFocusWorker.ts!",
         "src/snapShot/GlobalShiftShortcutWorker.ts!",
@@ -101,7 +105,12 @@
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
-      "entry": ["scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      "entry": [
+        "scripts/warm-dep-cache.ts",
+        "test/fixtures/**/*.mjs",
+        // Both offline preview windows load these public assets directly from their HTML pages.
+        "public/project-mode/*.{js,css}!",
+      ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.

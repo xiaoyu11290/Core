@@ -5,37 +5,28 @@ need a separate branch and working directory.
 
 ## Start a thread
 
-On web and desktop, **New thread** opens the project picker when you have more than one
-open project in the default or project-grouped sidebar. Archived projects don't count. **Shift-click** to start in
-the current project, or use a project's own new-thread action. A new thread carries
-your model and mode selections, unless the destination project has its own model default.
-Its branch and workspace mode come from your configured defaults. To continue in
-an existing worktree, use **New thread in this worktree** from the branch toolbar.
+Choose **New chat** to open the composer. The project selector above the input starts with the
+current project. Use it to change projects, choose **No project**, or add a project before
+sending. Text you have already typed stays in the draft.
 
-On mobile, **New thread** starts in the current thread's project, or else in the
-project the thread list is filtered to, or else in the last project you opened
-or chose on that device. If none is available, the project picker opens. Turn
-off **Settings → General → Use last project** to choose a project every time.
-When you pick a project that is on more than one machine, the thread starts on
-a connected one if any is connected.
+The project row opens its main conversation. When the project has other chats or drafts, click
+its folder icon to expand them. Standalone chats appear below the projects. Open a conversation's **…** menu to
+archive or delete it. Archived chats can be restored in **Settings → Archive**.
 
-When you change a new thread's project, T3 Code stays in the current environment
-if that project exists there. Otherwise it selects an environment that has it.
+Use the project's main conversation to coordinate work. If you ask it to explain or revise an
+existing deliverable, it hands the request back to the worker that produced it. Open that
+conversation in **Discussions** to read the explanation or continue working with the agent.
+You can also ask an ordinary project chat directly.
+
+A new chat uses the destination project's model default when it has one. To continue in an
+existing worktree, use **New thread in this worktree** from the branch toolbar.
 
 ### Start without a project
 
-A thread does not need a project. To start one without a project, click **or
-start without a project** under a new thread's heading, pick **No project** from
-the project menu in that heading or from **New thread in...** in the command
-palette, or press `mod+alt+n`. On mobile, pick **No project** from the project
-list. It starts on your current machine; before sending, pick another machine
-from the machine menu to move it there. To move a draft into a project, pick the
-project in the heading.
+Choose **No project** above the new chat input, or press `mod+alt+n`.
 
-Each thread without a project works in its own folder under `~/.t3/scratch` (the
-`scratch` folder of your T3 data directory), named after its date, the first words
-of its first message, and a short id, like
-`2026-09-25-convert-these-pngs-to-webp-a1b2c3d4`. Deleting a thread keeps its
+Each standalone thread works in its own scratch folder on the selected machine. Its folder
+name combines the date, the first words of its first message, and a short ID. Deleting a thread keeps its
 folder, so the files the agent wrote stay until you delete them. Branch, worktree, and diff controls stay hidden because
 these folders are not Git repositories. This is unavailable when the data
 directory itself sits inside a Git checkout.
@@ -114,7 +105,7 @@ position, so using **Un-settle** returns it to the top. Pinning and snoozing pre
 position until you move it again. Thread activity does not change the order. The settled shelf
 continues to use settlement time.
 
-If dragging is unavailable for one environment, update the T3 Code server running in that
+If dragging is unavailable for one environment, update the Core server running in that
 environment. Pinned and active reordering require server support. Threads from older servers keep
 their default order until the server is updated.
 
@@ -126,7 +117,7 @@ To change how titles are written, add **Thread title instructions** in **Setting
 Text generation**, under Advanced, such as a length limit or an identifier to put first. They apply to new and
 regenerated titles. Select a project to give it its own instructions.
 
-Agents connected through T3 Code can use the same server-owned metadata workflow to
+Agents connected through Core can use the same server-owned metadata workflow to
 rename a thread, regenerate its title, or link and unlink a pull request. These changes
 appear on web, desktop, and mobile without requiring the originating browser to remain
 open.
@@ -147,18 +138,6 @@ choice.
 
 While this is on, the active list is ordered by when each thread last came back to you, so you
 cannot drag or move threads within it. Your saved order returns when you turn it off.
-
-### Group threads by project (beta)
-
-Turn on **Settings → Labs → Boring sidebar (group by project)** on web and desktop to put active
-threads in a folder for each project. Pinned projects come first. A project with no active
-threads has no folder unless it is pinned or you pick it in the project filter. An archived
-project's folder comes last and shows only while it has active threads. Click a folder to open or
-close it. A closed folder shows how many threads it holds, and a dot when one of them
-needs you. Use the pen button on a folder, or right-click it, to start a thread in that project.
-Pinned threads stay above the folders, and Snoozed and Settled stay below them. In this mode you
-can drag a thread onto the composer to mention it, but not within the sidebar, and the Working
-section is off. Each device keeps its own choice.
 
 ## Settle finished work
 
@@ -289,7 +268,7 @@ thread's terminals or its Claude agent started, with their ports. Not every one
 serves a web page. A server the agent started stays listed after the agent's
 turn ends.
 Select a server to open it in the browser panel. **Stop** ends the server's job
-and keeps the agent, the terminal, and T3 Code running. Stop needs terminal
+and keeps the agent, the terminal, and Core running. Stop needs terminal
 access to the environment and is not available on Windows.
 
 To choose what the thread details card shows, right-click the card or open

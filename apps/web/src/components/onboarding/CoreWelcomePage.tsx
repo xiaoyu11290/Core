@@ -39,7 +39,7 @@ export function CoreWelcomePage({
   const [isImporting, setIsImporting] = useState(false);
   const [importWarning, setImportWarning] = useState("");
   const holdPageRef = useRef(false);
-  const quickSetup = useRef(false);
+  const [mainModelKey, setMainModelKey] = useState("");
   const [agentsChecked, setAgentsChecked] = useState<boolean | null>(null);
   const [agentCheck, setAgentCheck] = useState(0);
   const scans = useProjectScans([environmentId]);
@@ -56,11 +56,8 @@ export function CoreWelcomePage({
       setImportWarning(warning ?? "");
       setIsImporting(false);
       if (warning) {
-        quickSetup.current = false;
-        setStep(2);
-      } else if (quickSetup.current) {
-        await finish();
-      } else setStep(3);
+        setStep(3);
+      } else await finish();
       return true;
     },
   });
@@ -99,14 +96,22 @@ export function CoreWelcomePage({
     .filter((group) => group.models.length > 0);
   const choices = groups.flatMap((group) => group.models);
   const current = choices.find((m) => m.key === selected) ?? choices[0];
+  const mainModel =
+    choices.find((m) => m.key === mainModelKey) ??
+    choices.find(
+      (m) =>
+        m.instanceId === settings?.defaultModelSelection?.instanceId &&
+        m.slug === settings.defaultModelSelection.model,
+    ) ??
+    choices[0];
   const count = Object.keys(edits).length;
 
-  async function finish() {
+  async function saveModelPreferences() {
     if (saving) return;
     setSaving(true);
     setError(false);
     try {
-      if (count) {
+      if (writable && (count || mainModel)) {
         const notes: Record<string, Record<string, string | null>> = {};
         for (const edit of Object.values(edits)) {
           const providerNotes = notes[edit.instanceId] ?? {};
@@ -115,7 +120,19 @@ export function CoreWelcomePage({
         }
         const result = await update({
           environmentId,
-          input: { patch: { coreModelUsageNotes: notes } },
+          input: {
+            patch: {
+              ...(count ? { coreModelUsageNotes: notes } : {}),
+              ...(mainModel
+                ? {
+                    defaultModelSelection: {
+                      instanceId: mainModel.instanceId,
+                      model: mainModel.slug,
+                    },
+                  }
+                : {}),
+            },
+          },
         });
         if (result._tag === "Failure") {
           setError(true);
@@ -123,6 +140,18 @@ export function CoreWelcomePage({
           return;
         }
       }
+      setSaving(false);
+      setStep(3);
+    } catch {
+      setError(true);
+      setSaving(false);
+    }
+  }
+
+  async function finish() {
+    setSaving(true);
+    setError(false);
+    try {
       await completeOnboarding();
       await onDone();
     } catch {
@@ -144,8 +173,8 @@ export function CoreWelcomePage({
           detail: "已有项目的历史记录会作为子对话导入。没有项目归属的对话会跳过。",
         },
         {
-          label: "模型备注",
-          title: "给常用模型加备注",
+          label: "模型",
+          title: "选择主对话模型",
           detail:
             "写下你希望什么时候调用这个模型。主会话会在所有项目中参考你的备注，每个项目仍可单独调整。",
         },
@@ -164,13 +193,14 @@ export function CoreWelcomePage({
             "Import conversations as child threads in their projects. Conversations without a project are skipped.",
         },
         {
-          label: "Model notes",
-          title: "Add notes to your go-to models",
+          label: "Models",
+          title: "Choose your main chat model",
           detail:
             "Tell Core when to use each model. Your notes guide all projects, and individual projects can override them.",
         },
       ];
-  const currentStep = steps[step - 1]!;
+  const orderedSteps = [steps[0]!, steps[2]!, steps[1]!];
+  const currentStep = orderedSteps[step - 1]!;
   const nextLabel = zh ? "下一步" : "Next";
   const continueLabel =
     selectedProjects.length === 0
@@ -181,7 +211,7 @@ export function CoreWelcomePage({
 
   function continueWithProjects() {
     if (selectedProjects.length === 0) {
-      setStep(3);
+      void finish();
     } else {
       void projectImport.runImport(selectedProjects);
     }
@@ -198,7 +228,7 @@ export function CoreWelcomePage({
             <span className="text-xl font-semibold tracking-tight">Core</span>
           </div>
           <ol aria-label={zh ? "配置进度" : "Setup progress"} className="mt-8 flex gap-3">
-            {steps.map(({ label }, i) => (
+            {orderedSteps.map(({ label }, i) => (
               <li key={label} className="flex-1" aria-current={step === i + 1 ? "step" : undefined}>
                 <div
                   className={i < step ? "h-1 rounded-full bg-primary" : "h-1 rounded-full bg-muted"}
@@ -226,7 +256,7 @@ export function CoreWelcomePage({
                 onImportSourceEnabled={() => scan?.refresh()}
                 label={zh ? "这台 Mac" : "this Mac"}
               />
-            ) : step === 2 ? (
+            ) : step === 3 ? (
               projectImport.candidates.length === 0 && !scanning && scan?.error === null ? (
                 <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
                   {zh
@@ -243,8 +273,30 @@ export function CoreWelcomePage({
             ) : current ? (
               <div className="space-y-5 rounded-xl border border-border p-5">
                 <div className="grid gap-2">
+                  <label className="text-sm font-medium" htmlFor="core-setup-main">
+                    {zh ? "主对话默认模型" : "Default main chat model"}
+                  </label>
+                  <select
+                    id="core-setup-main"
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    disabled={!writable || saving}
+                    value={mainModel?.key ?? ""}
+                    onChange={(e) => setMainModelKey(e.target.value)}
+                  >
+                    {groups.map(({ provider, models }) => (
+                      <optgroup key={provider.instanceId} label={agentName(provider)}>
+                        {models.map((m) => (
+                          <option key={m.key} value={m.key}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid gap-2">
                   <label className="text-sm font-medium" htmlFor="core-setup-model">
-                    {zh ? "常用模型" : "Model"}
+                    {zh ? "选择要备注的模型" : "Model to annotate"}
                   </label>
                   <select
                     id="core-setup-model"
@@ -321,7 +373,7 @@ export function CoreWelcomePage({
                 : "Setup could not be saved. Your edits are still here. Try again."}
             </p>
           )}
-          {importWarning && step === 2 && (
+          {importWarning && step === 3 && (
             <p role="status" className="mt-4 text-sm text-muted-foreground">
               {importWarning}
             </p>
@@ -338,14 +390,18 @@ export function CoreWelcomePage({
             ) : (
               <span />
             )}
-            {step === 2 ? (
+            {step === 3 ? (
               <div className="flex flex-wrap items-center gap-2">
                 {(scanning || selectedProjects.length > 0) && (
-                  <Button variant="ghost-muted" disabled={isImporting} onClick={() => setStep(3)}>
+                  <Button
+                    variant="ghost-muted"
+                    disabled={isImporting || saving}
+                    onClick={() => void finish()}
+                  >
                     {zh ? "稍后导入" : "Skip import"}
                   </Button>
                 )}
-                <Button disabled={isImporting || scanning} onClick={continueWithProjects}>
+                <Button disabled={isImporting || saving || scanning} onClick={continueWithProjects}>
                   {isImporting ? (zh ? "正在导入…" : "Importing…") : continueLabel}
                 </Button>
               </div>
@@ -355,7 +411,6 @@ export function CoreWelcomePage({
                   variant="ghost-muted"
                   disabled={saving || isImporting}
                   onClick={() => {
-                    quickSetup.current = false;
                     setStep(2);
                   }}
                 >
@@ -384,10 +439,8 @@ export function CoreWelcomePage({
                       !projectImport.canWrite
                     }
                     onClick={() => {
-                      quickSetup.current = true;
                       if (scan?.data?.truncated) {
-                        quickSetup.current = false;
-                        setStep(2);
+                        setStep(3);
                         return;
                       }
                       if (selectedProjects.length) void projectImport.runImport(selectedProjects);
@@ -413,14 +466,8 @@ export function CoreWelcomePage({
                 )}
               </div>
             ) : (
-              <Button disabled={saving} onClick={() => void finish()}>
-                {saving
-                  ? zh
-                    ? "正在保存…"
-                    : "Saving…"
-                  : zh
-                    ? "完成，进入 Core"
-                    : "Finish and open Core"}
+              <Button disabled={saving} onClick={() => void saveModelPreferences()}>
+                {saving ? (zh ? "正在保存…" : "Saving…") : zh ? "下一步" : "Next"}
               </Button>
             )}
           </div>

@@ -47,11 +47,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import {
-  ProviderIcon,
-  ProviderInstanceIcon,
-  providerInstanceNameLabel,
-} from "../../components/ProviderIcon";
+import { ProviderIcon, providerInstanceNameLabel } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -1440,14 +1436,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 </View>
               ) /* oxlint-enable react/no-array-index-key */,
             )}
-            <ProviderInstanceIcon
+            <ProviderIcon
+              instanceId={thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId}
               iconUrl={providerIconUrl}
               provider={providerInstance.driverKind}
               size={14}
-              displayName={providerInstance.displayName}
-              accentColor={providerInstance.accentColor}
-              showBadge={providerInstance.showBadge}
-              surfaceColor={rowAppearance.providerIconSurfaceColor}
             />
             {providerNameLabel ? (
               <Text

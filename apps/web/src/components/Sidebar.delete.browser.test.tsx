@@ -116,7 +116,7 @@ it("uses settlement locale for sidebar delete failures", async () => {
     .mockImplementation(() => {});
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect
-    .element(page.getByRole("combobox", { name: /^Switch project · / }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();

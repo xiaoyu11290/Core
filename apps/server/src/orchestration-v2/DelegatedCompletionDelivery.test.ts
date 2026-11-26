@@ -3647,7 +3647,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             commandId: CommandId.make(`command:followup-send-${outcome}`),
             threadId: child.childThreadId,
             // `t3 thread send` and unscoped MCP sessions carry no sender thread.
-            ...(outcome === "completed" ? {} : { senderThreadId: parentThreadId }),
+            ...(outcome === "completed" || outcome === "failed"
+              ? {}
+              : { senderThreadId: parentThreadId }),
             messageId,
             text: "Check the same work again.",
             attachments: [],
@@ -3814,6 +3816,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             original,
           );
           const followup = finished.subagents.find((task) => task.id === run.delegatedTaskId)!;
+          if (outcome === "failed") assert.equal(followup.childConversation, "direct");
           if (outcome === "overlapping") {
             const later = finished.subagents.find(
               (task) =>
@@ -4008,12 +4011,42 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const childShell = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
           snapshot.threads.find((thread) => thread.id === child.childThreadId),
         );
-        const arm = limitRecoveryCommand((yield* childShell)!, true, DateTime.toEpochMillis(now));
-        assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
-        yield* orchestrator.autoArmLimitRecovery({
-          commandId: arm.commandId,
-          threadId: arm.threadId,
-          limitRecovery: arm.limitRecovery,
+        const limitedChild = (yield* childShell)!;
+        assert.isNull(limitRecoveryCommand(limitedChild, true, DateTime.toEpochMillis(now)));
+        const rejected = yield* Effect.flip(
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("parent-attempts-quota-continuation"),
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: parentThreadId,
+            threadId: limitedChild.id,
+            messageId: MessageId.make("agent-quota-continuation"),
+            text: "Continue with another model",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          }),
+        );
+        assert.include(String(rejected.cause), "user to choose");
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        assert.equal(
+          parent.subagents.find((task) => task.id === child.taskId)?.completionDelivery?.state,
+          "disposed",
+        );
+        assert.isFalse(
+          parent.messages.some((message) =>
+            message.delegatedCompletion?.taskIds.includes(child.taskId),
+          ),
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("user-chooses-to-wait"),
+          threadId: limitedChild.id,
+          limitRecovery: {
+            runId: childRun.id,
+            resetAt: limitedChild.usageLimitResetAt!,
+            autoResume: true,
+          },
         });
         yield* TestClock.adjust("1 minute");
         const resume = limitRecoveryCommand(
@@ -4028,6 +4061,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           (run) => run.userMessageId === resume.messageId,
         );
         assert.isDefined(resumed?.delegatedTaskId);
+        assert.deepEqual(resumed?.modelSelection, childRun.modelSelection);
         const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
           (task) => task.id === resumed?.delegatedTaskId,
         );

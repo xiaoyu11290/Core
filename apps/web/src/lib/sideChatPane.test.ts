@@ -44,7 +44,7 @@ it("opens a project worker alongside its main even when the family shell omitted
   ).toBe("side-chat:worker");
 });
 
-it("opens worker forks, main forks and existing conversations under their project", () => {
+it("opens worker forks alongside the director and keeps ordinary chats in the center", () => {
   const worker = ThreadId.make("owner");
   const ref = scopeThreadRef(environmentId, ThreadId.make("alternative"));
   const fork = {
@@ -68,7 +68,7 @@ it("opens worker forks, main forks and existing conversations under their projec
       ...owner,
       lineage: { ...owner.lineage, relationshipToParent: "fork" },
     }),
-  ).toEqual(mainRef);
+  ).toEqual(ref);
   expect(
     resolveThreadOpenRoute(
       ref,
@@ -77,11 +77,11 @@ it("opens worker forks, main forks and existing conversations under their projec
       false,
       owner,
     ),
-  ).toEqual(mainRef);
+  ).toEqual(ref);
   const ordinary = {
     lineage: { rootThreadId: ref.threadId, parentThreadId: null, relationshipToParent: null },
   };
-  expect(resolveThreadOpenRoute(ref, ordinary, mainRef.threadId)).toEqual(mainRef);
+  expect(resolveThreadOpenRoute(ref, ordinary, mainRef.threadId)).toEqual(ref);
   expect(resolveThreadOpenRoute(ref, { ...ordinary, archivedAt: "old" }, mainRef.threadId)).toEqual(
     ref,
   );

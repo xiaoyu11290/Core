@@ -8400,6 +8400,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            lineage: sqlShell.lineage,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
@@ -8716,7 +8717,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("does not freshly arm limit recovery for a subagent of a put-away parent", () =>
+  it.effect("requires a user choice before arming usage-limit recovery for a subagent", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
@@ -8859,11 +8860,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               )?.type === "thread.metadata.update",
           )
           .map((row) => row.id);
-        assert.deepEqual(
-          armed,
-          [activeParentChild],
-          `only the child of the open parent is armed (${JSON.stringify(options)})`,
-        );
+        assert.deepEqual(armed, [], `no child is automatically armed (${JSON.stringify(options)})`);
       }
       // A recovery armed before the parent settled still resumes at its reset.
       yield* store.apply({

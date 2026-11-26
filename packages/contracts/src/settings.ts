@@ -203,7 +203,7 @@ export const PromptFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_PROMPT_FONT_SIZE, maximum: MAX_PROMPT_FONT_SIZE }),
 );
 export type PromptFontSize = typeof PromptFontSize.Type;
-export const DEFAULT_PROMPT_FONT_SIZE: PromptFontSize = 14;
+export const DEFAULT_PROMPT_FONT_SIZE: PromptFontSize = 15;
 
 export const MIN_CODE_FONT_SIZE = 10;
 export const MAX_CODE_FONT_SIZE = 18;
@@ -211,7 +211,7 @@ export const CodeFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_CODE_FONT_SIZE, maximum: MAX_CODE_FONT_SIZE }),
 );
 export type CodeFontSize = typeof CodeFontSize.Type;
-export const DEFAULT_CODE_FONT_SIZE: CodeFontSize = 13;
+export const DEFAULT_CODE_FONT_SIZE: CodeFontSize = 12;
 
 export const MIN_TERMINAL_FONT_SIZE = 8;
 export const MAX_TERMINAL_FONT_SIZE = 20;
@@ -231,7 +231,7 @@ export const EnvironmentIdentificationMode = Schema.Literals([
   "none",
 ]);
 export type EnvironmentIdentificationMode = typeof EnvironmentIdentificationMode.Type;
-export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "artwork";
+export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "none";
 
 export const SnapShotKeyChord = KeybindingShortcut.check(
   Schema.makeFilter(
@@ -436,7 +436,7 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
-  inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
@@ -1485,7 +1485,7 @@ const CoreConfirmationSeconds = Schema.Literals(CORE_CONFIRMATION_SECONDS);
 const CoreWorkerPolicy = Schema.Literals(["inherit", "mixed"]);
 const CoreTimelineMode = Schema.Literals(["brief", "detailed"]);
 export type CoreTimelineMode = typeof CoreTimelineMode.Type;
-export const CORE_QUICK_ACTION_LIMIT = 6;
+const CORE_QUICK_ACTION_LIMIT = 6;
 const CoreQuickActions = Schema.Array(
   Schema.Struct({
     id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
@@ -1494,7 +1494,7 @@ const CoreQuickActions = Schema.Array(
   }),
 ).check(Schema.isMaxLength(CORE_QUICK_ACTION_LIMIT));
 export type CoreQuickActions = typeof CoreQuickActions.Type;
-export const DEFAULT_CORE_QUICK_ACTIONS: CoreQuickActions = [
+const DEFAULT_CORE_QUICK_ACTIONS: CoreQuickActions = [
   {
     id: "progress",
     label: "查看进展",
@@ -1510,10 +1510,15 @@ const CoreModelUsageNotes = Schema.Record(
   Schema.String,
   Schema.Record(Schema.String, Schema.NullOr(Schema.String.check(Schema.isMaxLength(240)))),
 );
+const CoreModelReasoning = Schema.Record(
+  Schema.String,
+  Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+);
 const ProjectCoordinator = Schema.Struct({
   timelineMode: Schema.optionalKey(Schema.NullOr(CoreTimelineMode)),
   quickActions: Schema.optionalKey(Schema.NullOr(CoreQuickActions)),
   modelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
+  modelReasoning: Schema.optionalKey(CoreModelReasoning),
   enabled: Schema.optionalKey(Schema.Boolean),
   rootThreadId: Schema.optionalKey(ThreadId),
   instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
@@ -1550,6 +1555,7 @@ export const ServerSettings = Schema.Struct({
   coreQuickActions: CoreQuickActions.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_CORE_QUICK_ACTIONS)),
   ),
+  coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
   coreModelUsageNotes: CoreModelUsageNotes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   coreDefaultWorkerPolicy: CoreWorkerPolicy.pipe(
     Schema.withDecodingDefault(Effect.succeed("mixed" as const)),
@@ -1998,6 +2004,7 @@ export const ServerSettingsPatch = Schema.Struct({
   coreTimelineMode: Schema.optionalKey(CoreTimelineMode),
   coreQuickActions: Schema.optionalKey(CoreQuickActions),
   coreModelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
+  coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
   coreDefaultWorkerPolicy: Schema.optionalKey(CoreWorkerPolicy),
   coreConfirmationSeconds: Schema.optionalKey(CoreConfirmationSeconds),
   projectCoordinators: Schema.optionalKey(Schema.Record(ProjectId, ProjectCoordinator)),

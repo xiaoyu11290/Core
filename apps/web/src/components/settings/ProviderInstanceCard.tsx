@@ -1,7 +1,7 @@
 "use client";
 
-import { harnessIcon, isHarnessConfig } from "../../deepSeekHarness";
-import codeBuddyIcon from "../../assets/codebuddy.svg";
+import { configuredProviderIcon } from "../../providerInstances";
+import { providerConnectionMethod, readConfigString } from "./providerDriverMeta";
 
 import { clipboardErrorMessage } from "../../i18n/clipboardErrorMessages";
 import { readWebI18n } from "../../i18n/readWebI18n";
@@ -32,7 +32,7 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import {
-  isCodeBuddyCliAcpLaunch,
+  codeBuddyDisplayName,
   isProviderDriverKind,
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
@@ -174,12 +174,6 @@ function providerEnvironmentsEqual(
       );
     })
   );
-}
-
-function readConfigString(config: unknown, key: string): string | null {
-  if (config === null || typeof config !== "object") return null;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 /** Preserve explicit empty arrays/objects; clearing a custom list differs from selecting driver defaults. */
@@ -824,11 +818,9 @@ function RefreshAntigravityModels({
   async function reload() {
     if (pending || !canRefresh) return;
     setPending(true);
-    try {
-      await refresh({ environmentId, input: { instanceId, refreshModels: true } });
-    } finally {
-      setPending(false);
-    }
+    await refresh({ environmentId, input: { instanceId, refreshModels: true } }).finally(() =>
+      setPending(false),
+    );
   }
   return (
     <Button
@@ -925,7 +917,14 @@ export function ProviderInstanceCard({
       : onRunUpdate;
   const urlAuthAction = liveProvider?.auth.action;
   const displayName =
-    instance.displayName?.trim() || driverOption?.label || String(instance.driver);
+    codeBuddyDisplayName(instance) ||
+    instance.displayName?.trim() ||
+    driverOption?.label ||
+    String(instance.driver);
+  const connectionMethod = translateWebSource(
+    locale,
+    providerConnectionMethod(instance, driverOption?.label ?? String(instance.driver)),
+  );
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, t);
@@ -1076,6 +1075,7 @@ export function ProviderInstanceCard({
 
   const titleIconNode = (
     <ProviderInstanceIcon
+      instanceId={instanceId}
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
       accentColor={accentColor}
@@ -1085,13 +1085,10 @@ export function ProviderInstanceCard({
           : (readConfigString(instance.config, "agentId") ?? undefined)
       }
       acpRegistryIconUrl={
-        readConfigString(instance.config, "source") === "local"
-          ? isHarnessConfig(instance.config)
-            ? harnessIcon
-            : isCodeBuddyCliAcpLaunch(instance.config)
-              ? codeBuddyIcon
-              : undefined
-          : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
+        configuredProviderIcon(instance) ??
+        (readConfigString(instance.config, "source") === "local"
+          ? undefined
+          : (readConfigString(instance.config, "registryIconUrl") ?? undefined))
       }
       showBadge={Boolean(accentColor)}
       className="size-5"
@@ -1286,12 +1283,9 @@ export function ProviderInstanceCard({
           {titleIconNode}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-medium text-foreground">{displayName}</span>
-              {versionLabel ? (
-                <code className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
-                  {versionLabel}
-                </code>
-              ) : null}
+              <span className="min-w-0 wrap-anywhere text-sm font-medium leading-snug text-foreground">
+                {displayName}
+              </span>
               {versionAdvisoryNode}
             </span>
             <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
@@ -1452,6 +1446,10 @@ export function ProviderInstanceCard({
         headerAction={editorHeaderAction}
       >
         <SettingsRow title={translateWebSource(locale, "Status")} status={statusContent} />
+        <SettingsRow
+          title={translateWebSource(locale, "Connection method")}
+          description={connectionMethod}
+        />
       </SettingsSection>
 
       {setup || environmentFields.length > 0 ? (
@@ -1501,8 +1499,8 @@ export function ProviderInstanceCard({
           description={
             accountUsage.kind === "credits" && !accountUsage.balanceUrl
               ? locale === "zh-CN"
-                ? "记录 WorkBuddy 账号页显示的余额"
-                : "Record the balance shown in WorkBuddy"
+                ? "填写 CodeBuddy 账号中显示的余额"
+                : "Record the balance shown in your CodeBuddy account"
               : undefined
           }
           status={

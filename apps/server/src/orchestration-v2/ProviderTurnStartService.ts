@@ -19,7 +19,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
-  isAdoptedProjectConversation,
+  isProjectWorker,
   isProjectTaskBranch,
   parseGoalCommand,
   RunId,
@@ -888,8 +888,61 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const goalDriver =
+        session.driver === "codex" ||
+        session.driver === "claudeAgent" ||
+        session.providerSession.capabilities.turns.supportsNativeGoals === true;
+      const currentGoalControl = parseGoalCommand(providerMessage);
+      const portableGoalText = () => {
+        if (
+          !currentGoalControl &&
+          !projection.messages.some((row) => row.text.trimStart().startsWith("/goal"))
+        )
+          return providerMessage.text;
+        const messages = new Map(
+          projection.messages
+            .filter((row) => row.createdBy === "user" && row.role === "user")
+            .map((row) => [row.id, row]),
+        );
+        let objective: string | undefined;
+        let paused = false;
+        const apply = (control: ReturnType<typeof parseGoalCommand>) => {
+          if (control?.type === "set") {
+            objective = control.objective;
+            paused = false;
+          } else if (control?.type === "clear") {
+            objective = undefined;
+            paused = false;
+          } else if (control?.type === "pause") paused = true;
+          else if (control?.type === "resume") paused = false;
+        };
+        for (const prior of projection.runs) {
+          if (prior.ordinal >= run.ordinal || !prior.startedAt) continue;
+          const row = messages.get(prior.userMessageId);
+          if (row && row.id !== providerMessage.id) apply(parseGoalCommand(row));
+        }
+        apply(currentGoalControl);
+        if (currentGoalControl && !objective)
+          return "There is no active conversation goal. Briefly confirm this to the user.";
+        if (!objective) return providerMessage.text;
+        if (paused)
+          return currentGoalControl
+            ? "The conversation goal is paused: " +
+                objective +
+                ". Report its status without continuing it."
+            : providerMessage.text;
+        const goal = "Conversation goal: " + objective;
+        if (currentGoalControl?.type === "show") return goal + "\nReport this goal to the user.";
+        if (currentGoalControl) return goal + "\nWork toward this goal.";
+        return goal + "\n\nCurrent request:\n" + providerMessage.text;
+      };
       const requestText = projectComposerContextForProvider({
-        text: providerMessage.text,
+        text:
+          goalDriver ||
+          providerMessage.createdBy !== "user" ||
+          (isCoreSlashCommand(providerMessage.text) && !currentGoalControl)
+            ? providerMessage.text
+            : portableGoalText(),
         records: providerMessage.context?.records ?? [],
       });
       const lineage = projection.thread.lineage;
@@ -905,10 +958,7 @@ export const layer: Layer.Layer<
       const workerBranch = isProjectTaskBranch(coordinator?.rootThreadId, lineage, forkParent);
       const rootId = coordinator?.enabled ? coordinator.rootThreadId : undefined;
       const projectWorker =
-        !!rootId &&
-        (workerBranch ||
-          isAdoptedProjectConversation(rootId, projection.thread) ||
-          (lineage.relationshipToParent === "subagent" && lineage.parentThreadId === rootId));
+        !!rootId && (workerBranch || isProjectWorker(rootId, projection.thread));
       const showIndex =
         !!rootId &&
         (coreProjectMain || projectWorker) &&
@@ -992,10 +1042,6 @@ export const layer: Layer.Layer<
       let brief = prepareBrief(receiptKey);
       let userText = brief.text;
       // Native goal commands go verbatim; handoff history waits a turn.
-      const goalDriver =
-        session.driver === "codex" ||
-        session.driver === "claudeAgent" ||
-        session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(

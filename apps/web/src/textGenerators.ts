@@ -79,6 +79,7 @@ export function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "b
   if (host === "openrouter.ai" || host.endsWith(".openrouter.ai")) {
     return ProviderDriverKind.make("openrouter");
   }
+  if (host === "api.deepseek.com") return ProviderDriverKind.make("deepseek");
   if (host === "api.openai.com") return ProviderDriverKind.make("openai");
   if (url?.port === "11434" || host.includes("ollama")) return ProviderDriverKind.make("ollama");
   return ProviderDriverKind.make("openaiCompatible");

@@ -4,12 +4,11 @@ import { render } from "../../../test/render";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { harnessIcon } from "../../deepSeekHarness";
 import codeBuddyIcon from "../../assets/codebuddy.svg";
-import workBuddyIcon from "../../assets/workbuddy.svg";
 
 it.each([
   ["deepseek-harness", harnessIcon],
   ["codebuddy", codeBuddyIcon],
-  ["workbuddy", workBuddyIcon],
+  ["workbuddy", codeBuddyIcon],
 ])("uses the bundled %s logo for historical tasks and replaces a failed image", async (id, src) => {
   await using screen = await render(
     <ProviderInstanceIcon
@@ -27,3 +26,18 @@ it.each([
   await expect.poll(() => screen.container.querySelector("img")).toBeNull();
   expect(screen.container.querySelector("svg")).not.toBeNull();
 });
+
+it.each(["antigravity", "openaiCompatible", "unrecognized-driver"])(
+  "renders the %s icon without account initials",
+  async (driver) => {
+    await using screen = await render(
+      <ProviderInstanceIcon
+        driverKind={ProviderDriverKind.make(driver)}
+        displayName="AN"
+        showBadge
+      />,
+    );
+    expect(screen.container.textContent).toBe("");
+    expect(screen.container.querySelector("svg,img")).not.toBeNull();
+  },
+);

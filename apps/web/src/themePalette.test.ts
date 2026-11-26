@@ -640,7 +640,7 @@ describe("context chip colors", () => {
 
   it("reads at 5:1 on the standard surfaces as index.css paints them", () => {
     const painted = {
-      light: ["#fcfcfc", "#ffffff", "#daf0e2"],
+      light: ["#fcfcfc", "#ffffff", "#def3e5"],
       dark: ["#000000", "#0a0a0a", "#111111", "#141414", "#183126"],
     } as const;
     const properties = new Map<string, string>();

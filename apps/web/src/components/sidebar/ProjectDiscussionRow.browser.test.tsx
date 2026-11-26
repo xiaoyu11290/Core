@@ -11,16 +11,11 @@ it("exposes model and status on keyboard focus and keeps the row menu separate f
   const thread = makeThreadFixture({ title: "Review the measurements" });
   const open = vi.fn();
   const rest = vi.fn();
-  const dates = {
-    short: new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }),
-    full: new Intl.DateTimeFormat("en", { dateStyle: "long", timeStyle: "short" }),
-  };
   await using screen = await render(
     <ul>
       <ProjectDiscussionRow
         discussion={{ thread, state: projectTaskState(thread), forkParentTitle: undefined }}
         provider={undefined}
-        dates={dates}
         onOpen={open}
         onRest={rest}
       />
@@ -53,10 +48,6 @@ it("identifies the center conversation without reopening it from the right-hand 
       <ProjectDiscussionRow
         discussion={{ thread, state: projectTaskState(thread), forkParentTitle: undefined }}
         provider={undefined}
-        dates={{
-          short: new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }),
-          full: new Intl.DateTimeFormat("en", { dateStyle: "long", timeStyle: "short" }),
-        }}
         inCenter
         onOpen={open}
       />

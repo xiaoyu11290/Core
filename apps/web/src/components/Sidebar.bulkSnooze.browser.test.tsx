@@ -118,7 +118,7 @@ it.each(["unknown", "unsupported", "raw", "empty", "interrupted"] as const)(
     using toast = vi.spyOn(toastManager, "add").mockImplementation(() => "sidebar-copy-toast");
     await using _app = await render(<AppRoot router={router} />, { router: false });
     await expect
-      .element(page.getByRole("combobox", { name: /^Switch project · / }), {
+      .element(page.getByRole("button", { name: "New chat", exact: true }), {
         timeout: 5000,
       })
       .toBeVisible();

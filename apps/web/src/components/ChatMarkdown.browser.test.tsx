@@ -595,13 +595,13 @@ describe("ChatMarkdown headings", () => {
       renderReply("## Done\n\n" + opening + "\n\n- Checked the tests", true),
     );
     const paragraph = () => screen.container.querySelector("p")!;
-    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("2px");
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
     expect(paragraph().querySelector("code")?.textContent).toBe("clamp");
     expect(paragraph().querySelector("a")?.getAttribute("href")).toBe("https://example.com/sum");
     await screen.rerender(renderReply("## Done\n\n" + opening + "\n\n- Checked the tests"));
-    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("2px");
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
     await screen.rerender(renderReply("我会先按用途整理项目中的文件。\n\n然后逐份核对文件名。"));
-    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("2px");
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
     await screen.rerender(renderReply("我会先按用途整理项目中的文件。"));
     expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
     await screen.rerender(renderReply("`just-code`\n\n- Checked"));
@@ -864,6 +864,19 @@ describe("ChatMarkdown file chip tooltips", () => {
 describe("ChatMarkdown editor deep links", () => {
   const hrefs = (container: HTMLElement) =>
     [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+
+  it("lays out adjacent file references without regrouping prose or external links", async () => {
+    setup();
+    const files = ["01.png", "02.png", "03.png"].map((name) => `[${name}](/tmp/${name})`);
+    await using screen = await renderText(
+      `- ${files.join(" | ")}\n\nRead ${files.join(" and ")}.\n\n${files.join(" | ")} | [website](https://example.com)`,
+    );
+    const lists = screen.container.querySelectorAll("[data-markdown-file-collection]");
+    expect(lists).toHaveLength(1);
+    expect(
+      [...lists[0]!.querySelectorAll(".chat-markdown-file-link")].map((link) => link.textContent),
+    ).toEqual(["01.png", "02.png", "03.png"]);
+  });
 
   it("keeps local editor file links", async () => {
     setup();

@@ -1,3 +1,4 @@
+import { ProjectQuotaDecisions, WorkerQuotaRecovery } from "./chat/WorkerQuotaRecovery";
 import { PluginCatalogContext } from "./chat/PluginChip";
 import { ContextUsagePanel } from "./chat/ContextUsagePanel";
 import { useSideChatThreadShell } from "./chat/useSideChatThreadShell";
@@ -76,7 +77,6 @@ import {
   type ResponseContextRecord,
   type ChatFileAttachment,
   isProviderNativeSubagentThread,
-  isAdoptedProjectConversation,
   isProjectTaskBranch,
   type EnvironmentId,
   type MessageId,
@@ -238,7 +238,7 @@ import {
 } from "../hooks/useSettings";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
-import { useOpenProjectMain } from "../hooks/useCoreProject";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
@@ -295,6 +295,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { DraftProjectPicker } from "./chat/DraftProjectPicker";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
@@ -394,6 +395,7 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
+import { ProjectFoldersDialog } from "./settings/ProjectFoldersDialog";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
@@ -476,7 +478,7 @@ export default function ChatView(props: ChatViewProps) {
   const canReadProject = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
-  const handleNewThread = useOpenProjectMain();
+  const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
@@ -1125,14 +1127,17 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelState.isOpen &&
     !(
       projectPane &&
-      (activeRightPanelSurface?.kind === "side-chat" || activeRightPanelSurface?.kind === "project")
+      (activeRightPanelSurface?.kind === "side-chat" ||
+        (activeRightPanelSurface?.kind === "project" && activeRightPanelSurface.view !== "context"))
     );
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
     activeSurface: activeRightPanelSurface,
     surfaces: projectPane
-      ? rightPanelState.surfaces.filter((tab) => tab.kind !== "side-chat" && tab.kind !== "project")
+      ? rightPanelState.surfaces.filter(
+          (tab) => tab.kind !== "side-chat" && (tab.kind !== "project" || tab.view === "context"),
+        )
       : rightPanelState.surfaces,
   };
   const rightPanelPresence = usePanelPresence(
@@ -1309,10 +1314,8 @@ export default function ChatView(props: ChatViewProps) {
           ? "task"
           : isProjectTaskBranch(mainConversationId, activeThread.lineage, forkParent)
             ? "branch"
-            : isAdoptedProjectConversation(mainConversationId, activeThread)
-              ? "conversation"
-              : "other";
-  const isProjectTask = projectRole === "task" || projectRole === "conversation";
+            : "other";
+  const isProjectTask = projectRole === "task";
   const paneThread = useSideChatThreadShell(
     renderedRightPanelSurface?.kind === "side-chat"
       ? scopeThreadRef(
@@ -1345,20 +1348,26 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const isMainConversation = projectRole === "main";
-  const projectWorkspaceAvailable = Boolean(
-    !embedded &&
+  const projectFilesAvailable = Boolean(
     isServerThread &&
     mainConversationId &&
     activeProject &&
     !activeProject.archivedAt &&
     canReadProject,
   );
+  const projectWorkspaceAvailable = !embedded && projectFilesAvailable;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Seed persistent tabs once the server identifies the project coordinator.
+  useEffect(() => {
+    if (projectWorkspaceAvailable && activeThreadRef)
+      useRightPanelStore.getState().initializeProjectTabs(activeThreadRef);
+  }, [projectWorkspaceAvailable, activeThreadRef]);
+  const [foldersEditorOpen, setFoldersEditorOpen] = useState(false);
   const projectOverviewOpen =
     !isMainConversation &&
     projectWorkspaceAvailable &&
     activeThreadKey !== null &&
     overviewThreadKey === activeThreadKey;
-  const setProjectOverviewOpen = (open: boolean) => {
+  const setProjectOverviewOpen = useStableCallback((open: boolean) => {
     if (!activeThreadRef || !projectWorkspaceAvailable) return;
     void navigate({
       to: "/$environmentId/$threadId",
@@ -1372,7 +1381,7 @@ export default function ChatView(props: ChatViewProps) {
       replace: true,
       resetScroll: false,
     });
-  };
+  });
   const workerState =
     activeThreadShell && (isProjectTask || projectRole === "branch")
       ? projectTaskState(activeThreadShell)
@@ -2018,7 +2027,7 @@ export default function ChatView(props: ChatViewProps) {
         : subscribeSnapShotComposerFocus(focusComposerStable),
     [embedded, backgroundThread, focusComposerStable],
   );
-  const appendComposerPrompt = (prompt: string | null) => {
+  const appendComposerPrompt = useStableCallback((prompt: string | null) => {
     const composer = composerRef.current;
     if (!composer) return;
     if (prompt !== null && !composer.insertTextAtEnd(prompt, { ensureLeadingBoundary: true })) {
@@ -2030,7 +2039,7 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     scheduleComposerFocusStable();
-  };
+  });
   const insertArtifactTemplateStable = useStableCallback((template: CodexArtifactTemplate) => {
     const currentDraft = composerRef.current?.getSendContext().prompt ?? "";
     appendComposerPrompt(codexArtifactTemplatePromptToAppend(currentDraft, template));
@@ -2123,6 +2132,7 @@ export default function ChatView(props: ChatViewProps) {
         threadRef: activeThreadRef,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
+        detailsPopoverOnly: isDraftHeroState,
       }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>
@@ -2425,17 +2435,14 @@ export default function ChatView(props: ChatViewProps) {
     }
     // Reserve the expanded composer height for the terminal drawer and empty placeholder.
     // Keep it while the mobile strip collapses, but allow growth from approvals or tasks.
-    // A hero overlay fills the pane, so reserve only its stack.
     const stack = composerOverlayElement?.querySelector<HTMLElement>(
       '[data-chat-composer-stack="true"]',
     );
-    const expandedComposerHeight =
-      isDraftHeroState && stack ? Math.ceil(stack.getBoundingClientRect().height) : nextHeight;
     const mobileCollapsed = Boolean(
       stack?.querySelector('[data-chat-composer-mobile-collapsed="true"]'),
     );
-    if (!mobileCollapsed) composerExpandedHeightRef.current = expandedComposerHeight;
-    const reservedHeight = Math.max(composerExpandedHeightRef.current, expandedComposerHeight);
+    if (!mobileCollapsed) composerExpandedHeightRef.current = nextHeight;
+    const reservedHeight = Math.max(composerExpandedHeightRef.current, nextHeight);
     if (composerReservedHeightRef.current !== reservedHeight) {
       composerReservedHeightRef.current = reservedHeight;
       setComposerReservedHeight(reservedHeight);
@@ -2486,17 +2493,9 @@ export default function ChatView(props: ChatViewProps) {
     };
 
     updateHeight();
-    // The hero overlay fills the pane, so the composer's own growth only shows on its stack.
-    const stack = isDraftHeroState
-      ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
-      : null;
-    return observeResize(
-      stack ? [composerOverlayElement, stack] : composerOverlayElement,
-      updateHeight,
-    );
+    return observeResize(composerOverlayElement, updateHeight);
   }, [
     composerOverlayElement,
-    isDraftHeroState,
     publishComposerOverlayHeightStable,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The scroll-to-bottom button changes the overlay's height without resizing the observed node first.
     showScrollToBottom,
@@ -2735,6 +2734,17 @@ export default function ChatView(props: ChatViewProps) {
   const limitRecoveryBanner =
     limitRecoveryRun !== null && activeThreadShell !== null
       ? usageLimitRecoveryBannerItem({
+          ...(canOperateThread &&
+          (activeThreadShell.lineage.relationshipToParent === "subagent" ||
+            activeThreadShell.delegatedFrom) &&
+          !activeThreadShell.source.pendingRuntimeRequest &&
+          activeThreadShell.settledOverride !== "settled"
+            ? {
+                workerActions: (
+                  <WorkerQuotaRecovery key={limitRecoveryRun.runId} thread={activeThreadShell} />
+                ),
+              }
+            : {}),
           runId: limitRecoveryRun.runId,
           errorCode: serverRuntime?.lastErrorCode ?? null,
           resetAt: serverRuntime?.usageLimitResetAt ?? null,
@@ -3404,10 +3414,13 @@ export default function ChatView(props: ChatViewProps) {
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
       projectWorkspace={
-        projectWorkspaceAvailable && mainConversationId
+        projectFilesAvailable && mainConversationId
           ? {
               rootId: mainConversationId,
-              onBrowseFiles: addFilesSurfaceStable,
+              onManageFolders:
+                activeProject && !activeProject.isScratch && canOperateThread
+                  ? () => setFoldersEditorOpen(true)
+                  : undefined,
               onOpenBrowser: browserAvailable && canOperatePreview ? openBrowserPanel : undefined,
             }
           : null
@@ -3491,6 +3504,12 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
+  const showProjectStart =
+    isMainConversation &&
+    activeProject &&
+    serverProjection &&
+    activeMessageCount === 0 &&
+    serverProjection.runs.length === 0;
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -3594,7 +3613,8 @@ export default function ChatView(props: ChatViewProps) {
             threadRef={activeThreadRef}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
-            composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
+            composerOverlayElement={composerOverlayElement}
+            detailsPopoverOnly={isDraftHeroState}
             data-chat-workspace-drop-target="true"
             onDragEnter={workspaceFileDropHandlers.onDragEnter}
             onDragOver={workspaceFileDropHandlers.onDragOver}
@@ -3729,8 +3749,32 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={
-                    isMainConversation || isDraftHeroState || threadDetailLoading
+                  emptyPlaceholder={
+                    !threadDetailLoading && showProjectStart ? (
+                      <ProjectWelcome
+                        project={activeProject}
+                        onChoosePrompt={canOperateThread ? appendComposerPrompt : undefined}
+                      />
+                    ) : isDraftHeroState ? (
+                      <div
+                        style={
+                          forceExpandedMobileComposer
+                            ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
+                            : undefined
+                        }
+                      >
+                        <DraftHeroHeadline
+                          draftId={draftId}
+                          projectTitle={
+                            activeProjectIsScratch ? null : (activeProject?.title ?? null)
+                          }
+                          machineLabel={activeEnvironment?.label ?? null}
+                          serverVersion={
+                            activeEnvironment?.serverConfig?.environment.serverVersion ?? null
+                          }
+                        />
+                      </div>
+                    ) : isMainConversation || threadDetailLoading ? null : undefined
                   }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
@@ -3761,11 +3805,13 @@ export default function ChatView(props: ChatViewProps) {
               }}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
-              className={
-                isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex items-center [@media(max-height:34rem)]:items-end"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
-              }
+              className={cn(
+                "pointer-events-none absolute z-20 scrollbar-gutter-both",
+                "inset-x-0 bottom-0 pt-1.5 sm:pt-2",
+                !isDraftHeroState &&
+                  activePendingUserInput &&
+                  "max-h-full overflow-y-auto overscroll-contain",
+              )}
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
@@ -3773,22 +3819,11 @@ export default function ChatView(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div className="absolute inset-x-0 bottom-full">
-                      <div
-                        className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0"
-                        style={
-                          forceExpandedMobileComposer
-                            ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
-                            : undefined
-                        }
-                      >
-                        <DraftHeroHeadline
-                          draftId={draftId}
-                          activeProjectRef={activeProjectRef}
-                          activeProjectTitle={activeProject?.title ?? null}
-                        />
-                      </div>
-                    </div>
+                    <DraftProjectPicker
+                      draftId={draftId}
+                      activeProjectRef={activeProjectRef}
+                      activeProjectTitle={activeProject?.title ?? null}
+                    />
                   ) : null}
                   <div
                     ref={draftHeroComposerAnchorRef}
@@ -3835,10 +3870,16 @@ export default function ChatView(props: ChatViewProps) {
                               !backgroundThread &&
                               canOperateThread &&
                               activeThread && (
-                                <CoreDispatchBanner
-                                  environmentId={environmentId}
-                                  threadId={activeThread.id}
-                                />
+                                <>
+                                  <ProjectQuotaDecisions
+                                    parent={{ environmentId, threadId: activeThread.id }}
+                                    projectId={activeThread.projectId}
+                                  />
+                                  <CoreDispatchBanner
+                                    environmentId={environmentId}
+                                    threadId={activeThread.id}
+                                  />
+                                </>
                               )}
                             {!composerMounted ? null : (
                               <ChatComposer
@@ -4081,10 +4122,7 @@ export default function ChatView(props: ChatViewProps) {
                         </div>
                       </ComposerSurface.Shell>
                       {isDraftHeroState && composerBannerItems.length > 0 ? (
-                        // Out of flow, like the headline, so a notice never moves the centered composer.
-                        // Short windows pin the composer to the bottom, where an out-of-flow notice
-                        // would fall off-screen, so there it takes space and lifts the composer.
-                        <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
+                        <div className="flex flex-col gap-1 pt-1">
                           <ComposerBannerStack items={composerBannerItems} detached />
                         </div>
                       ) : null}
@@ -4122,6 +4160,14 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 <ThreadDetailsPanel
+                  key={activeThreadKey}
+                  sources={{
+                    environmentId,
+                    items: serverVisibleTurnItems,
+                    onAdd: canOperateThread ? addDroppedFilesToComposer : undefined,
+                    onFile: openFileAttachmentStable,
+                    onImage: onExpandTimelineImageStable,
+                  }}
                   anchor={threadPanelPopoverAnchorRef}
                   handle={threadPanelPopoverHandle}
                   forceNewWorktree={multipleModelSelections !== null}
@@ -4321,6 +4367,14 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
+      {foldersEditorOpen && activeProject && (
+        <ProjectFoldersDialog
+          key={activeProject.id}
+          project={activeProject}
+          canRename={false}
+          onClose={() => setFoldersEditorOpen(false)}
+        />
+      )}
       {!ownsWorkspace ? null : <LinkPullRequestDialogHost />}
       {!backgroundThread && <ThreadVisitWatermark threadRef={routeThreadRef} />}
       <ExpandedImageDialogHost threadKey={routeThreadKey} />

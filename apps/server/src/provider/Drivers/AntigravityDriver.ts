@@ -451,10 +451,7 @@ export const AntigravityDriver: ProviderDriver<
       const version = executable.version ?? (yield* run(["--version"])).trim();
       if (!parseSemver(version) || compareSemverVersions(version, "1.5.13") < 0) return "";
       return yield* run(["-p", "/usage"]);
-    }).pipe(
-      Effect.timeout("8 seconds"),
-      Effect.orElseSucceed(() => ""),
-    );
+    }).pipe(Effect.orElseSucceed(() => ""));
     const usage = yield* makeAntigravityUsageProbe({
       ...(instanceId === "antigravity" &&
       auth.authMethod === "oauth-personal" &&
@@ -469,7 +466,9 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(Digest.Digest, digest),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+    const catalogRecovery = yield* Deferred.make<Effect.Effect<void>>();
     const provider = yield* makeAntigravityProvider(settings, {
+      recoverCatalog: Deferred.await(catalogRecovery).pipe(Effect.flatten),
       environment: processEnvironment,
       stampIdentity: classifyModels,
       probe,
@@ -582,27 +581,37 @@ export const AntigravityDriver: ProviderDriver<
 
     // Share concurrent refreshes from startup and Settings. The periodic health probe stays cheap.
     const refreshCatalog = yield* Effect.cachedWithTTL(refreshModels(), "0 millis");
-    if (enabled && authConfigIssue === null) {
-      const marker = path.join(profileDirectory, "antigravity-acp", "cache", "acp-auth-state.json");
-      const rememberedMethod = fileSystem.readFileString(marker).pipe(
-        Effect.flatMap(
-          Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ methodId: Schema.String }))),
-        ),
-        Effect.map((state) => state.methodId),
-        Effect.orElseSucceed(() => null),
-      );
-      yield* rememberedMethod.pipe(
-        Effect.flatMap((method) =>
-          method === settings.authMethod || (method === null && settings.binaryPath)
-            ? refreshCatalog
-            : Effect.void,
-        ),
+    const recovery = yield* Effect.cachedWithTTL(
+      Effect.gen(function* () {
+        if (!enabled || authConfigIssue !== null) return;
+        const marker = path.join(
+          profileDirectory,
+          "antigravity-acp",
+          "cache",
+          "acp-auth-state.json",
+        );
+        const method = yield* fileSystem.readFileString(marker).pipe(
+          Effect.flatMap(
+            Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ methodId: Schema.String }))),
+          ),
+          Effect.map((state) => state.methodId),
+          Effect.orElseSucceed(() => null),
+        );
+        if (method !== null && method !== settings.authMethod) return;
+        if (method === null && !settings.binaryPath) {
+          const executable = yield* installation.resolve(undefined, processEnvironment);
+          if (executable.harnessPath !== null || settings.authMethod !== "oauth-personal") return;
+        }
+        yield* refreshCatalog;
+      }).pipe(
         Effect.catch((error) =>
-          Effect.logDebug("Antigravity startup catalog refresh failed", error.detail),
+          Effect.logDebug("Antigravity catalog refresh failed", error.detail),
         ),
-        Effect.forkScoped,
-      );
-    }
+      ),
+      "1 minute",
+    );
+    yield* Deferred.succeed(catalogRecovery, recovery);
+    yield* recovery.pipe(Effect.forkScoped);
     return {
       instanceId,
       driverKind: DRIVER,

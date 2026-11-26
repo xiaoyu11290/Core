@@ -2,8 +2,9 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { isCodeBuddyCliAcpLaunch } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import {
+  codeBuddyConnectionKind,
+  codeBuddyDisplayName,
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   type ProviderInstanceConfig,
@@ -115,16 +116,16 @@ export async function discoverCoreAgents(
   if (codeBuddy)
     instances[CODEBUDDY_ID] = {
       driver: ProviderDriverKind.make("acpRegistry"),
-      displayName: "CodeBuddy Code",
+      displayName: "CodeBuddy",
       enabled: true,
       config: { source: "local", commandPath: codeBuddy, commandArgs: ["--acp"] },
     };
   const workBuddy = workBuddyBundles.find((bundle) => bundle !== undefined);
-  if (workBuddy) {
+  if (!codeBuddy && workBuddy) {
     const configDir = NodePath.join(home, ".workbuddy");
-    instances[WORKBUDDY_ID] = {
+    instances[CODEBUDDY_ID] = {
       driver: ProviderDriverKind.make("acpRegistry"),
-      displayName: "WorkBuddy",
+      displayName: "CodeBuddy",
       enabled: true,
       config: {
         source: "local",
@@ -167,23 +168,29 @@ export function addNewlyDiscoveredAgents(
 ): ServerSettings {
   const seen = new Set(settings.coreDiscoveredAgentIds ?? []);
   const additions = Object.entries(found).filter(([id]) => !seen.has(id));
-  if (!additions.length) return settings;
-  const instances = { ...settings.providerInstances };
+  const instances: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
+  let renamed = false;
+  for (const [id, instance] of Object.entries(instances)) {
+    const displayName = codeBuddyDisplayName(instance);
+    if (instance.displayName && displayName && instance.displayName !== displayName) {
+      instances[id] = { ...instance, displayName };
+      renamed = true;
+    }
+  }
+  if (!additions.length && !renamed) return settings;
   for (const [id, instance] of additions) {
     seen.add(id);
     const alreadyConfigured = Object.values(instances).some((existing) => {
       if (existing.driver !== instance.driver) return false;
       if (id === harnessInstanceId) return isHarnessConfig(existing.config);
-      if (id === CODEBUDDY_ID) return isCodeBuddyCliAcpLaunch(existing.config);
-      if (id === WORKBUDDY_ID)
-        return (
-          existing.environment?.some(
-            (entry) => entry.name === "CODEBUDDY_HOST" && entry.value === "workbuddy-desktop",
-          ) ?? false
-        );
+      if (id === CODEBUDDY_ID) return Boolean(codeBuddyConnectionKind(existing));
       return true;
     });
-    if (!Object.hasOwn(instances, id) && !alreadyConfigured)
+    const deletedDesktopCli =
+      id === CODEBUDDY_ID &&
+      seen.has(WORKBUDDY_ID) &&
+      codeBuddyConnectionKind(instance) === "desktop-cli";
+    if (!deletedDesktopCli && !Object.hasOwn(instances, id) && !alreadyConfigured)
       Object.assign(instances, { [id]: instance });
   }
   return { ...settings, coreDiscoveredAgentIds: [...seen], providerInstances: instances };

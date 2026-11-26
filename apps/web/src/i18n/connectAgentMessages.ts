@@ -162,7 +162,8 @@ const ZH_CN_CONNECT_AGENT_SOURCE: Readonly<Record<string, string>> = {
   "Auto-approve edits, ask before other actions.": "自动批准编辑，执行其他操作前先询问。",
   "Supported providers approve routine actions; others still ask.":
     "支持此模式的提供商会批准常规操作，其他提供商仍会询问。",
-  "Allow commands and edits without prompts.": "无需提示即可执行命令和编辑文件。",
+  "Automatically approve supported actions within the agent’s account and system permissions.":
+    "自动批准此 Agent 支持的操作，权限受登录账号和操作系统限制。",
   "Add generator": "添加生成器",
   "No text generators yet": "尚无文本生成器",
   "Add a model API to write thread titles, commit messages, and other short text without starting a coding agent.":

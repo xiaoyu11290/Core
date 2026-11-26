@@ -1,9 +1,4 @@
-import { Link } from "@tanstack/react-router";
-import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { useEnvironmentScope } from "../../state/session";
 import { useI18n } from "~/i18n/WebI18nContext";
-import { translateWebSource } from "~/i18n/messages";
-import { useRightPanelStore } from "../../rightPanelStore";
 import type {
   EditorId,
   EnvironmentId,
@@ -43,13 +38,14 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
-import { FilesIcon, FolderOpenIcon, MessagesSquare, SlidersHorizontalIcon } from "lucide-react";
+import { ThreadSources, type ThreadSourcesProps } from "./ThreadSources";
+import { ArrowLeftIcon, EllipsisIcon, SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
-import { Menu, MenuItem, MenuTrigger, MenuPopup } from "../ui/menu";
+import { Menu, MenuPopup } from "../ui/menu";
 
 const GitActionsControl = memo(BaseGitActionsControl);
 
@@ -57,6 +53,7 @@ interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
   "anchor" | "handle"
 > {
+  sources: ThreadSourcesProps;
   forceNewWorktree?: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
@@ -101,32 +98,19 @@ interface ThreadDetailsPanelProps extends Pick<
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const { t: controlsT, locale } = useI18n();
+  const zh = locale === "zh-CN";
+  const [toolsOpen, setToolsOpen] = useState(false);
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const fileScripts = useT3ProjectFileScripts(
     props.environmentId,
-    props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+    toolsOpen && props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
-  const canReadProject = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
-  const canReadFiles = useEnvironmentScope(props.environmentId, AuthFilesystemReadScope);
-  const showDeliverables =
-    canReadProject &&
-    project &&
-    !project.archivedAt &&
-    serverConfig &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
-  const coordinator = serverConfig?.settings?.projectCoordinators?.[props.projectId];
-  const showChildren = Boolean(
-    showDeliverables &&
-    props.isServerThread &&
-    coordinator?.enabled &&
-    coordinator.rootThreadId === props.threadId,
-  );
   const offersGit =
     props.gitCwd !== null &&
     serverConfig !== undefined &&
@@ -201,192 +185,197 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
-            <div className="group/details-items">
-              {show.environment || show.openIn || show.scripts ? (
-                <ThreadDetailsSection
-                  headingId="thread-details-workspace-heading"
-                  title={controlsT("chatControls.copy64")}
-                  separated={false}
-                  showHeading={false}
+            <div className="px-3 pt-2.5 pb-2">
+              <div className="flex h-8 items-center justify-between px-2 text-sm text-muted-foreground">
+                <span>
+                  {toolsOpen ? controlsT("chatControls.copy64") : zh ? "更改" : "Changes"}
+                </span>
+                <button
+                  type="button"
+                  aria-label={
+                    toolsOpen
+                      ? zh
+                        ? "返回概览"
+                        : "Back to overview"
+                      : zh
+                        ? "工作区工具"
+                        : "Workspace tools"
+                  }
+                  aria-expanded={toolsOpen}
+                  className="grid size-7 place-items-center rounded-md hover:bg-muted"
+                  onClick={() => setToolsOpen(!toolsOpen)}
                 >
-                  <div className="flex flex-col">
-                    {show.environment ? (
-                      <BranchToolbar
-                        layout="panel"
-                        panelSection="workspace"
-                        availableEnvironments={props.availableEnvironments}
-                        {...(props.onEnvironmentChange
-                          ? { onEnvironmentChange: props.onEnvironmentChange }
-                          : {})}
-                        autoEnvironmentLabel={props.autoEnvironmentLabel}
-                        onAutoEnvironment={props.onAutoEnvironment}
-                        {...branchToolbarProps}
-                      />
-                    ) : null}
-
-                    {show.openIn ? (
-                      <OpenInPicker
-                        keybindings={props.keybindings}
-                        environmentId={props.environmentId}
-                        availableEditors={props.availableEditors}
-                        openInCwd={props.gitCwd}
-                        enableShortcut={props.openInShortcutEnabled}
-                        displayMode="panel"
-                      />
-                    ) : null}
-
-                    {show.scripts && props.activeProjectScripts ? (
-                      <ProjectScriptsControl
-                        environmentId={props.environmentId}
-                        displayMode="panel"
-                        scripts={props.activeProjectScripts}
-                        fileScripts={fileScripts}
-                        preferredScriptId={props.preferredScriptId}
-                        onRunScript={props.onRunProjectScript}
-                        onAddScript={props.onAddProjectScript}
-                        onUpdateScript={props.onUpdateProjectScript}
-                        onDeleteScript={props.onDeleteProjectScript}
-                      />
-                    ) : null}
-                  </div>
-                </ThreadDetailsSection>
-              ) : null}
-
-              {show.branch || show.pullRequests || show.git ? (
-                <ThreadDetailsSection
-                  headingId="thread-details-version-control-heading"
-                  title={controlsT("chatControls.copy65")}
-                  showHeading={false}
-                  separated={density === "full"}
-                >
-                  <div className="flex flex-col">
-                    {show.branch ? (
-                      <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
-                    ) : null}
-                    {show.pullRequests ? (
-                      <ThreadDetailsThreadPrRows
-                        threadRef={activeThreadRef}
-                        project={project}
-                        composerTarget={props.composerDraftTarget}
-                      />
-                    ) : null}
-                    {show.git && props.gitCwd ? (
-                      <GitActionsControl
-                        compact={density !== "full"}
-                        showActions={visible.gitActions}
-                        showChanges={visible.changes}
-                        gitCwd={props.gitCwd}
-                        workspaceMutationId={props.workspaceMutationId}
-                        activeThreadRef={activeThreadRef}
-                        {...(props.draftId ? { draftId: props.draftId } : {})}
-                        {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
-                      />
-                    ) : null}
-                  </div>
-                </ThreadDetailsSection>
-              ) : null}
-
-              {((project && props.isServerThread && canReadFiles) || showDeliverables) && (
-                <ThreadDetailsSection
-                  headingId="thread-details-project-resources"
-                  title={translateWebSource(locale, "Project resources")}
-                  showHeading={false}
-                >
-                  <Menu>
-                    <MenuTrigger render={<ThreadDetailsControl part="select" />}>
-                      <FolderOpenIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                      <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
-                        {translateWebSource(locale, "Project resources")}
-                      </span>
-                    </MenuTrigger>
-                    <MenuPopup align="start">
-                      {project && props.isServerThread && canReadFiles && (
-                        <MenuItem
-                          onClick={() =>
-                            useRightPanelStore.getState().open(activeThreadRef, "files")
-                          }
-                        >
-                          <FolderOpenIcon />
-                          {translateWebSource(locale, "Project folders")}
-                        </MenuItem>
-                      )}
-                      {showDeliverables && (
-                        <MenuItem
-                          render={
-                            <Link
-                              to="/project-deliverables/$deliverablesEnvironmentId/$deliverablesProjectId"
-                              params={{
-                                deliverablesEnvironmentId: props.environmentId,
-                                deliverablesProjectId: props.projectId,
-                              }}
-                            />
-                          }
-                        >
-                          <FilesIcon />
-                          {translateWebSource(locale, "Deliverables")}
-                        </MenuItem>
-                      )}
-                      {showChildren && (
-                        <MenuItem
-                          onClick={() =>
-                            useRightPanelStore
-                              .getState()
-                              .openProjectView(activeThreadRef, "threads")
-                          }
-                        >
-                          <MessagesSquare />
-                          {translateWebSource(locale, "Discussions")}
-                        </MenuItem>
-                      )}
-                    </MenuPopup>
-                  </Menu>
-                </ThreadDetailsSection>
-              )}
-              {density === "full" && !props.draftId && visible.servers ? (
-                <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
-              ) : null}
-
-              {density === "full" && !props.draftId && visible.automations ? (
-                <ThreadAutomationsPanel
-                  environmentId={props.environmentId}
-                  threadId={props.threadId}
-                />
-              ) : null}
-
-              {density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
-                <ThreadRelationshipsPanel
-                  environmentId={props.environmentId}
-                  threadId={props.threadId}
-                  showLineage={visible.lineage}
-                  showSideChats={visible.sideChats}
-                />
-              ) : null}
-
-              {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
-
-              {visible.context && props.usage.contextWindow ? (
-                <ThreadDetailsContext usage={props.usage.contextWindow} />
-              ) : null}
-
-              {/* Shown only when no section above has content, so an emptied card can be refilled. */}
-              <div className="p-2 group-has-[>section>:last-child:not(:empty)]/details-items:hidden">
-                <ThreadDetailsControl
-                  size="xs"
-                  variant="ghost"
-                  part="row"
-                  panel
-                  onClick={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setMenuPosition({ x: rect.left, y: rect.bottom });
-                  }}
-                >
-                  <SlidersHorizontalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                  <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    {controlsT("chatControls.copy66")}
-                  </span>
-                </ThreadDetailsControl>
+                  {toolsOpen ? (
+                    <ArrowLeftIcon className="size-4" />
+                  ) : (
+                    <EllipsisIcon className="size-4" />
+                  )}
+                </button>
               </div>
+              {!toolsOpen && (
+                <>
+                  {offersGit && props.isGitRepo && visible.changes && props.gitCwd ? (
+                    <GitActionsControl
+                      summaryProjectName={props.activeProjectName ?? project?.title ?? ""}
+                      showActions={false}
+                      showChanges
+                      gitCwd={props.gitCwd}
+                      activeThreadRef={activeThreadRef}
+                      workspaceMutationId={props.workspaceMutationId}
+                      {...(props.draftId ? { draftId: props.draftId } : {})}
+                      {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
+                    />
+                  ) : (
+                    <p className="px-2 py-2 text-xs text-muted-foreground">
+                      {zh ? "暂无可显示的更改" : "No changes to display"}
+                    </p>
+                  )}
+                  <ThreadSources key={props.threadId} {...props.sources} />
+                </>
+              )}
             </div>
+            {toolsOpen && (
+              <div className="group/details-items">
+                {show.environment || show.openIn || show.scripts ? (
+                  <ThreadDetailsSection
+                    headingId="thread-details-workspace-heading"
+                    title={controlsT("chatControls.copy64")}
+                    separated={false}
+                    showHeading={false}
+                  >
+                    <div className="flex flex-col">
+                      {show.environment ? (
+                        <BranchToolbar
+                          layout="panel"
+                          panelSection="workspace"
+                          availableEnvironments={props.availableEnvironments}
+                          {...(props.onEnvironmentChange
+                            ? { onEnvironmentChange: props.onEnvironmentChange }
+                            : {})}
+                          autoEnvironmentLabel={props.autoEnvironmentLabel}
+                          onAutoEnvironment={props.onAutoEnvironment}
+                          {...branchToolbarProps}
+                        />
+                      ) : null}
+
+                      {show.openIn ? (
+                        <OpenInPicker
+                          keybindings={props.keybindings}
+                          environmentId={props.environmentId}
+                          availableEditors={props.availableEditors}
+                          openInCwd={props.gitCwd}
+                          enableShortcut={props.openInShortcutEnabled}
+                          displayMode="panel"
+                        />
+                      ) : null}
+
+                      {show.scripts && props.activeProjectScripts ? (
+                        <ProjectScriptsControl
+                          environmentId={props.environmentId}
+                          displayMode="panel"
+                          scripts={props.activeProjectScripts}
+                          fileScripts={fileScripts}
+                          preferredScriptId={props.preferredScriptId}
+                          onRunScript={props.onRunProjectScript}
+                          onAddScript={props.onAddProjectScript}
+                          onUpdateScript={props.onUpdateProjectScript}
+                          onDeleteScript={props.onDeleteProjectScript}
+                        />
+                      ) : null}
+                    </div>
+                  </ThreadDetailsSection>
+                ) : null}
+
+                {show.branch || show.pullRequests || show.git ? (
+                  <ThreadDetailsSection
+                    headingId="thread-details-version-control-heading"
+                    title={controlsT("chatControls.copy65")}
+                    showHeading={false}
+                    separated={density === "full"}
+                  >
+                    <div className="flex flex-col">
+                      {show.branch ? (
+                        <BranchToolbar
+                          layout="panel"
+                          panelSection="branch"
+                          {...branchToolbarProps}
+                        />
+                      ) : null}
+                      {show.pullRequests ? (
+                        <ThreadDetailsThreadPrRows
+                          threadRef={activeThreadRef}
+                          project={project}
+                          composerTarget={props.composerDraftTarget}
+                        />
+                      ) : null}
+                      {show.git && props.gitCwd ? (
+                        <GitActionsControl
+                          compact={density !== "full"}
+                          showActions={visible.gitActions}
+                          showChanges={visible.changes}
+                          gitCwd={props.gitCwd}
+                          workspaceMutationId={props.workspaceMutationId}
+                          activeThreadRef={activeThreadRef}
+                          {...(props.draftId ? { draftId: props.draftId } : {})}
+                          {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
+                        />
+                      ) : null}
+                    </div>
+                  </ThreadDetailsSection>
+                ) : null}
+
+                {density === "full" && !props.draftId && visible.servers ? (
+                  <ThreadServersPanel
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                  />
+                ) : null}
+
+                {density === "full" && !props.draftId && visible.automations ? (
+                  <ThreadAutomationsPanel
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                  />
+                ) : null}
+
+                {density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
+                  <ThreadRelationshipsPanel
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                    showLineage={visible.lineage}
+                    showSideChats={visible.sideChats}
+                  />
+                ) : null}
+
+                {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
+
+                {visible.context && props.usage.contextWindow ? (
+                  <ThreadDetailsContext usage={props.usage.contextWindow} />
+                ) : null}
+
+                {/* Shown only when no section above has content, so an emptied card can be refilled. */}
+                <div className="p-2 group-has-[>section>:last-child:not(:empty)]/details-items:hidden">
+                  <ThreadDetailsControl
+                    size="xs"
+                    variant="ghost"
+                    part="row"
+                    panel
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setMenuPosition({ x: rect.left, y: rect.bottom });
+                    }}
+                  >
+                    <SlidersHorizontalIcon
+                      className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                      aria-hidden
+                    />
+                    <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                      {controlsT("chatControls.copy66")}
+                    </span>
+                  </ThreadDetailsControl>
+                </div>
+              </div>
+            )}
 
             <Menu
               open={menuPosition !== null}

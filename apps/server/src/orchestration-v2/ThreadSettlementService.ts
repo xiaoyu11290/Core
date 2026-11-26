@@ -7,7 +7,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   CommandId,
-  isAdoptedProjectConversation,
+  isProjectWorker,
   isOrchestrationV2WorkActive,
   type ThreadId,
   type OrchestrationV2DomainEvent,
@@ -365,13 +365,7 @@ export const make = Effect.gen(function* () {
       const coordinator = settings.projectCoordinators?.[thread.projectId];
       const root = coordinator?.enabled ? coordinator.rootThreadId : null;
       // A finished Core worker rests until its user or director explicitly puts it to sleep.
-      if (
-        root &&
-        (isAdoptedProjectConversation(root, thread) ||
-          (thread.lineage.relationshipToParent === "subagent" &&
-            thread.lineage.parentThreadId === root))
-      )
-        return false;
+      if (root && isProjectWorker(root, thread)) return false;
       return (
         (automaticSettlementEnabled || thread.lineage.relationshipToParent === "subagent") &&
         isAutoSettlementCandidate(thread, nowMs)

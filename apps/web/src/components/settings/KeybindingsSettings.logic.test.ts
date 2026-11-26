@@ -328,13 +328,13 @@ describe("KeybindingsSettings.logic", () => {
   });
 
   it("localizes static and dynamic command labels while preserving the English fallback", () => {
-    expect(localizedChineseCommandLabel("chat.new")).toBe("项目：添加项目");
+    expect(localizedChineseCommandLabel("chat.new")).toBe("聊天：新聊天");
     expect(localizedChineseCommandLabel("chat.newWithoutProject")).toBe("聊天：新建无项目任务");
     expect(localizedChineseCommandLabel("thread.settle")).toBe("任务：收起或恢复");
     expect(localizedChineseCommandLabel("thread.jump.3")).toBe("任务：跳转到第 3 个");
     expect(localizedChineseCommandLabel("modelPicker.jump.7")).toBe("模型选择器：选择第 7 个模型");
     expect(localizedChineseCommandLabel("script.setup-db.run")).toBe("运行脚本：Setup Db");
-    expect(commandLabel("chat.new")).toBe("Project: Add project");
+    expect(commandLabel("chat.new")).toBe("Chat: New chat");
   });
 
   it("builds known when variable options from defaults without frontend labels", () => {
@@ -421,7 +421,7 @@ describe("KeybindingsSettings.logic", () => {
         undefined,
         localizedChineseCommandLabel,
       ),
-      "添加项目",
+      "新聊天",
       localizedChineseCommandLabel,
     );
 
@@ -535,9 +535,9 @@ describe("KeybindingsSettings.logic", () => {
   });
 
   it.each([
-    { platform: "Linux x86_64", ctrl: ["Project: Add project"], meta: [] },
-    { platform: "Win32", ctrl: ["Project: Add project"], meta: [] },
-    { platform: "MacIntel", ctrl: [], meta: ["Project: Add project"] },
+    { platform: "Linux x86_64", ctrl: ["Chat: New chat"], meta: [] },
+    { platform: "Win32", ctrl: ["Chat: New chat"], meta: [] },
+    { platform: "MacIntel", ctrl: [], meta: ["Chat: New chat"] },
   ])("resolves mod to the $platform modifier when reporting conflicts", (expected) => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
@@ -561,7 +561,7 @@ describe("KeybindingsSettings.logic", () => {
         expected.platform,
         localizedChineseCommandLabel,
       ),
-    ).toEqual(["项目：返回主会话", ...(expected.ctrl.length ? ["项目：添加项目"] : [])].toSorted());
+    ).toEqual(["项目：返回主会话", ...(expected.ctrl.length ? ["聊天：新聊天"] : [])].toSorted());
   });
 
   it("keeps mod and ctrl shortcuts apart when their when contexts differ", () => {

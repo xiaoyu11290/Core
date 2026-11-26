@@ -4,6 +4,8 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  isProjectWorker,
+  isProjectTaskBranch,
   type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -146,6 +148,16 @@ export function ThreadRouteView({
   const hasLinkedPrompt = useLocation({
     select: (location) => new URLSearchParams(location.searchStr).has("prompt"),
   });
+  const forkParent = useQuietThreadShell(
+    serverThreadRef &&
+      routeShell?.lineage.relationshipToParent === "fork" &&
+      routeShell.lineage.parentThreadId
+      ? {
+          environmentId: serverThreadRef.environmentId,
+          threadId: routeShell.lineage.parentThreadId,
+        }
+      : null,
+  );
   const splitHost =
     serverThreadRef &&
     openInSidePane &&
@@ -153,7 +165,10 @@ export function ThreadRouteView({
     !hasLinkedPrompt &&
     coordinator?.enabled &&
     routeShell?.id === serverThreadRef.threadId &&
-    routeShell.id !== coordinator.rootThreadId
+    (isProjectWorker(coordinator.rootThreadId, routeShell) ||
+      isProjectTaskBranch(coordinator.rootThreadId, routeShell.lineage, forkParent) ||
+      (routeShell.lineage.sideChat &&
+        routeShell.lineage.parentThreadId === coordinator.rootThreadId))
       ? (coordinator.rootThreadId ?? null)
       : null;
   const canOpenProject = useEnvironmentScope(
@@ -168,6 +183,8 @@ export function ThreadRouteView({
     canOpenProject &&
     serverThreadRef &&
     routeShell &&
+    (routeShell.lineage.relationshipToParent === "subagent" ||
+      routeShell.historyOrigin === "v1_import") &&
     servers.has(serverThreadRef.environmentId)
       ? projects.find(
           (p) =>

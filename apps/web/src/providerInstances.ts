@@ -1,14 +1,15 @@
 import { harnessIcon, isHarnessConfig, projectModelName } from "./deepSeekHarness";
-import workBuddyIcon from "./assets/workbuddy.svg";
 import codeBuddyIcon from "./assets/codebuddy.svg";
 import { pipe } from "effect/Function";
 import {
-  isCodeBuddyCliAcpLaunch,
+  codeBuddyDisplayName,
+  codeBuddyConnectionKind,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
+  type ProviderInstanceConfig,
   type ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -134,6 +135,24 @@ export function applyProviderInstanceSettings(
   });
 }
 
+export function configuredProviderIcon(
+  instance: ProviderInstanceConfig | undefined,
+): string | undefined {
+  if (!instance) return undefined;
+  const config = instance.config;
+  if (
+    instance.driver === "claudeAgent" &&
+    config &&
+    typeof config === "object" &&
+    "gateway" in config &&
+    config.gateway === "deepseek"
+  )
+    return harnessIcon;
+  if (instance.driver !== "acpRegistry") return undefined;
+  if (isHarnessConfig(config)) return harnessIcon;
+  return codeBuddyConnectionKind(instance) ? codeBuddyIcon : undefined;
+}
+
 function applyProviderInstanceBranding(
   entry: ProviderInstanceEntry,
   settings: Pick<ServerSettings, "providerInstances">,
@@ -141,26 +160,21 @@ function applyProviderInstanceBranding(
   const explicitInstance = Object.hasOwn(settings.providerInstances, entry.instanceId)
     ? settings.providerInstances[entry.instanceId]
     : undefined;
-  if (entry.driverKind !== "acpRegistry" || explicitInstance === undefined) return entry;
+  if (!explicitInstance) return entry;
+  const brandIcon = configuredProviderIcon(explicitInstance);
+  if (entry.driverKind !== "acpRegistry")
+    return brandIcon ? { ...entry, acpRegistryIconUrl: brandIcon } : entry;
   const config =
     explicitInstance.config !== null && typeof explicitInstance.config === "object"
       ? (explicitInstance.config as Readonly<Record<string, unknown>>)
       : null;
   if (config?.source === "local") {
     const nativeHarness = isHarnessConfig(config);
-    const nativeWorkBuddy = explicitInstance.environment?.some(
-      (entry) => entry.name === "CODEBUDDY_HOST" && entry.value === "workbuddy-desktop",
-    );
     return {
       ...entry,
+      displayName: codeBuddyDisplayName(explicitInstance) ?? entry.displayName,
       acpRegistryAgentId: undefined,
-      acpRegistryIconUrl: nativeHarness
-        ? harnessIcon
-        : isCodeBuddyCliAcpLaunch(config)
-          ? codeBuddyIcon
-          : nativeWorkBuddy
-            ? workBuddyIcon
-            : undefined,
+      acpRegistryIconUrl: brandIcon,
       ...(nativeHarness && {
         models: entry.models.map((model) => {
           const name = projectModelName(model.slug, model.name);

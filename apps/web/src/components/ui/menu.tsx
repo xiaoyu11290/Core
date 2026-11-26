@@ -29,6 +29,7 @@ function MenuPopup({
   anchor,
   keepMounted = false,
   width = "default",
+  appearance = "default",
   ...props
 }: MenuPrimitive.Popup.Props & {
   align?: MenuPrimitive.Positioner.Props["align"];
@@ -39,6 +40,7 @@ function MenuPopup({
   anchor?: MenuPrimitive.Positioner.Props["anchor"];
   keepMounted?: boolean;
   width?: "default" | "content";
+  appearance?: "default" | "panel";
 }) {
   return (
     <MenuPrimitive.Portal keepMounted={keepMounted}>
@@ -61,6 +63,8 @@ function MenuPopup({
             "[-webkit-app-region:no-drag]",
             "max-w-[calc(100vw-2rem)]",
             width === "content" ? "w-max min-w-0" : "min-w-[min(10rem,calc(100vw-2rem))]",
+            appearance === "panel" &&
+              "rounded-3xl border border-border/75 bg-popover bg-none shadow-sm [&_[data-slot=menu-item]]:rounded-xl [&_[data-slot=menu-sub-trigger]]:rounded-xl",
             className,
           )}
           data-slot="menu-popup"

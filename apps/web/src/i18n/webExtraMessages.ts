@@ -4,6 +4,7 @@ import { translateWebSource } from "./messages";
 
 // Exact static UI copy only. Do not parse or substitute names, errors, paths, or credentials.
 const WEB_EXTRA_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
+  "Language & time": "语言与时间",
   "Wait for the full response": "等待完整响应",
   "Show finished paragraphs": "显示已完成的段落",
   "Text appears once the agent finishes its turn.": "Agent 完成本轮后才显示文本。",
@@ -47,6 +48,7 @@ const WEB_EXTRA_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Could not search this PDF.": "无法搜索此 PDF。",
   "Fit width": "适应宽度",
   "Unable to load folder.": "无法加载文件夹。",
+  "Task started": "任务进行中",
   "Thread completed": "任务已完成",
   "Approval needed": "需要审批",
   "Thread failed": "任务失败",

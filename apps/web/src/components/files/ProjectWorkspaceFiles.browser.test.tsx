@@ -85,7 +85,7 @@ function setup(project: string) {
     threadRef: { environmentId: EnvironmentId.make(project), threadId: ThreadId.make("first") },
     additionalFolders: ["/library"],
     onOpenFile: vi.fn(),
-    onBrowseFiles: vi.fn(),
+    onManageFolders: vi.fn(),
   };
 }
 
@@ -155,9 +155,8 @@ it("exposes a project worker's checkout outputs once and keeps linked reference 
   expect(props.onOpenFile).toHaveBeenLastCalledWith("/checkouts/worker/artifacts/Summary.pdf");
   await generated.getByRole("button", { name: /Pin to custom views.*Summary.pdf/ }).click();
   const sources = screen.getByRole("region", { name: "Source files" });
-  await sources.getByRole("button", { name: "File actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Browse files", exact: true }).click();
-  expect(props.onBrowseFiles).toHaveBeenCalledOnce();
+  await sources.getByRole("button", { name: "Manage project folders", exact: true }).click();
+  expect(props.onManageFolders).toHaveBeenCalledOnce();
   await sources.getByRole("button", { name: "library", exact: true }).click();
   await sources.getByRole("button", { name: "artifacts", exact: true }).click();
   await sources.getByRole("button", { name: "Reference.docx", exact: true }).click();

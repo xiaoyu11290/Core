@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -136,7 +136,7 @@ function button(label: string) {
 const click = (label: string) => act(async () => button(label).click());
 const radio = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
-    (element) => element.textContent?.trim() === label,
+    (element) => element.getAttribute("aria-label") === label,
   );
 const input = (selector: string) => {
   const found = document.querySelector<HTMLInputElement>(selector);
@@ -153,6 +153,7 @@ async function prepareCodexInstance() {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await render(dialog()));
   await click("Configure manually");
+  await click("Next");
   await type("#add-provider-label", "Work");
   await click("Next");
   stack.move();
@@ -172,11 +173,11 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("adds local DeepSeek Harness with its native account and API model routes", async () => {
     setup();
     await using _screen = await render(dialog());
-    expect(document.querySelector('[aria-label="添加 DeepSeek API"]')).toBeTruthy();
-    await act(async () => input('[aria-label="添加 DeepSeek Harness"]').click());
-    await type("#deepseek-harness-command", "/opt/DeepSeek Harness/bin/dsh");
+    expect(document.querySelector('[aria-label="Connect DeepSeek API"]')).toBeTruthy();
+    await act(async () => input('[aria-label="Connect DeepSeek Harness"]').click());
+
     expect(document.querySelector("#deepseek-agent-key")).toBeNull();
-    await click("添加到 Core");
+
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "deepseek-harness",
@@ -186,7 +187,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         displayName: "DeepSeek Harness",
         config: {
           source: "local",
-          commandPath: "/opt/DeepSeek Harness/bin/dsh",
+          commandPath: "dsh",
           commandArgs: ["--profile", "acp"],
           customModels: ["deepseek-account", "deepseek-official"].flatMap((route) =>
             ["deepseek-flash", "deepseek-v4-pro"].map((model) =>
@@ -198,6 +199,47 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("connects the separate DeepSeek API route after entering its key", async () => {
+    setup();
+    await using screen = await render(dialog());
+    await screen.getByRole("button", { name: "Connect DeepSeek API" }).click();
+    await expect.element(screen.getByLabelText("DeepSeek API Key")).toBeVisible();
+    expect(button("Add instance").disabled).toBe(true);
+    await type("#deepseek-agent-key", "fixture-api-key");
+    await click("Add instance");
+    expect(settingsHooks.mutate.mock.calls[0]?.[0]).toMatchObject({
+      operation: "create",
+      instanceId: "deepseek",
+      instance: {
+        driver: "claudeAgent",
+        config: { gateway: "deepseek" },
+        environment: [{ name: "ANTHROPIC_AUTH_TOKEN", value: "fixture-api-key", sensitive: true }],
+      },
+    });
+  });
+
+  it.each([
+    [
+      "CodeBuddy CLI",
+      "codebuddy",
+      "acpRegistry",
+      { source: "local", commandPath: "codebuddy", commandArgs: ["--acp"] },
+    ],
+    ["Antigravity CLI", "antigravity", "antigravity", { binaryPath: "agy" }],
+  ] as const)(
+    "connects %s in the selected environment in one click",
+    async (label, id, driver, config) => {
+      setup();
+      await using screen = await render(dialog());
+      await screen.getByRole("button", { name: label, exact: true }).click();
+      expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
+      expect(settingsHooks.mutate.mock.calls[0]![0]).toMatchObject({
+        operation: "create",
+        instanceId: id,
+        instance: { driver, enabled: true, ...(config ? { config } : {}) },
+      });
+    },
+  );
   it("opens an existing native instance even when renamed or disabled", async () => {
     setup();
     settingsHooks.read.mockReturnValue({
@@ -219,7 +261,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         onCreated={actions.onCreated}
       />,
     );
-    await act(async () => input('[aria-label="查看 DeepSeek Harness 实例"]').click());
+    await act(async () => input('[aria-label="Open DeepSeek Harness settings"]').click());
     expect(actions.onCreated).toHaveBeenCalledWith("research", "acpRegistry");
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
   });
@@ -231,6 +273,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     await using _screen = await render(dialog());
     await click("Configure manually");
+    await click("Next");
     await click("Next");
     await click("Add instance");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
@@ -248,6 +291,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("includes the explicitly added default accent color when creating a provider", async () => {
     setup();
     await using _screen = await render(dialog());
+    await click("Configure manually");
     await click("Show more");
     await click("Use Kilo Code");
     await act(async () =>
@@ -267,7 +311,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
 
   it("keeps fx and the ACP Registry under Show more", async () => {
     setup();
+    await page.viewport(820, 600);
     await using _screen = await render(dialog());
+    expect(radio("Codex")).toBeUndefined();
+    await click("Configure manually");
     expect(radio("Codex")).toBeDefined();
     expect(radio("fx")).toBeUndefined();
     expect(document.body.textContent).not.toContain("Use Kilo Code");
@@ -275,6 +322,11 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Show more");
     button("Use Kilo Code");
     await act(async () => radio("fx")!.click());
+    const next = button("Next");
+    await vi.waitFor(() => {
+      const { x, y, width, height } = next.getBoundingClientRect();
+      expect(next.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+    });
     await click("Next");
     await click("Next");
     await click("Add instance");
@@ -290,6 +342,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
+    await click("Configure manually");
     await click("Show more");
     await click("Use Kilo Code");
 
@@ -322,6 +375,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
+    await click("Configure manually");
     await click("Show more");
     await click("Use local command");
     await click("Next");
@@ -432,6 +486,7 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
       },
     };
     await click("Configure manually");
+    await click("Next");
     const draft = "  Literal $& {provider}  ";
     await type("#add-provider-label", draft);
     await click("Next");
@@ -461,7 +516,7 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
     });
     expect(actions.toast).toHaveBeenCalledExactlyOnceWith({
       type: "error",
-      title: "无法添加服务提供方实例",
+      title: "无法接入 Agent",
       description:
         kind === "owned"
           ? "更新失败。"
@@ -522,6 +577,7 @@ it("uses settlement locale for provider creation success", async () => {
     },
   };
   await click("Configure manually");
+  await click("Next");
   const draft = "  Literal $& {provider}  ";
   await type("#add-provider-label", draft);
   await click("Next");
@@ -553,7 +609,7 @@ it("uses settlement locale for provider creation success", async () => {
   expect(actions.onCreated).toHaveBeenCalledExactlyOnceWith(instanceId, "codex");
   expect(actions.toast).toHaveBeenCalledExactlyOnceWith({
     type: "success",
-    title: "已添加服务提供方实例",
+    title: "已接入 Agent",
     description: `已添加 Codex 实例“${instanceId}”。`,
   });
   expect(actions.onOpenChange).toHaveBeenCalledExactlyOnceWith(false);

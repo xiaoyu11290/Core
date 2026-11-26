@@ -8,7 +8,6 @@ import { projectModelName } from "../../deepSeekHarness";
 import { translateWebSource } from "../../i18n/messages";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { cn } from "../../lib/utils";
-import { parseTimestampDate } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
@@ -16,13 +15,12 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ProjectDiscussion } from "./projectTaskState";
 import type { SidebarProviderEntry } from "./SidebarThreadRow";
-import { openWorkerOnClick, WorkerLinkLabel, WorkerStatusRing } from "../chat/ProjectWorkerLink";
+import { openWorkerOnClick, WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { TaskStatusDot } from "./TaskStatusDot";
 
 export function ProjectDiscussionRow({
   discussion: { thread, state, forkParentTitle },
   provider,
-  dates,
   selected,
   compact,
   inCenter,
@@ -34,7 +32,6 @@ export function ProjectDiscussionRow({
 }: {
   discussion: ProjectDiscussion;
   provider: SidebarProviderEntry | undefined;
-  dates: { short: Intl.DateTimeFormat; full: Intl.DateTimeFormat };
   selected?: boolean | undefined;
   compact?: boolean;
   inCenter?: boolean;
@@ -56,7 +53,6 @@ export function ProjectDiscussionRow({
       selection.model,
       provider?.models.find((m) => m.slug === selection.model)?.name,
     );
-  const date = parseTimestampDate(thread.updatedAt);
   const phase = copy(state.label);
   const status =
     state.ring === "sleeping" || state.ring === "archived"
@@ -68,20 +64,17 @@ export function ProjectDiscussionRow({
       ? [t("chatResidual.copy72"), forkParentTitle].filter(Boolean).join(" · ")
       : undefined;
   const context = contextUsageLabel(thread.contextWindowUsage, locale, t);
-  const updated = date
-    ? t("diagnostics.state.updated", { time: dates.full.format(date) })
-    : undefined;
   const current = inCenter ? copy("Current conversation") : undefined;
-  const details = [current, status, modelLabel, fork, context, updated].filter(Boolean).join(" · ");
+  const details = [current, status, modelLabel, fork, context].filter(Boolean).join(" · ");
   const triggerClass =
-    "flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
+    "flex min-w-0 flex-1 items-center gap-2.5 text-left no-underline outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
   return (
     <li
       ref={revealRef}
       data-task-group={state.group}
       className={cn(
-        "group/discussion relative flex min-w-0 items-center gap-1 rounded-md px-2.5 text-sm hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover",
-        compact ? "min-h-7" : "min-h-9",
+        "group/discussion relative flex min-w-0 items-center gap-1 rounded-md px-2.5 text-xs hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover",
+        compact ? "min-h-7" : "min-h-8",
         (selected || inCenter) && "bg-sidebar-row-active",
       )}
     >
@@ -130,14 +123,8 @@ export function ProjectDiscussionRow({
               iconClassName="size-4"
             />
           </span>
-          {compact ? (
-            <span className="truncate text-foreground">{thread.title}</span>
-          ) : (
-            <>
-              <WorkerLinkLabel title={thread.title} enabled={Boolean(onOpen && !inCenter)} />
-              <WorkerStatusRing state={state.ring} label={status} />
-            </>
-          )}
+          <span className="truncate text-foreground">{thread.title}</span>
+          {!compact && <WorkerStatusRing state={state.ring} label={status} />}
         </TooltipTrigger>
         <TooltipPopup role="tooltip" align="start" side="bottom">
           <div className="font-medium">{thread.title}</div>
@@ -147,7 +134,6 @@ export function ProjectDiscussionRow({
           </div>
           {fork && <div>{fork}</div>}
           {context && <div>{context}</div>}
-          {updated && <div>{updated}</div>}
         </TooltipPopup>
       </Tooltip>
       {jumpLabel && (
@@ -190,14 +176,6 @@ export function ProjectDiscussionRow({
             </MenuPopup>
           </Menu>
         </div>
-      )}
-      {date && !compact && (
-        <time
-          dateTime={thread.updatedAt}
-          className="pointer-events-none shrink-0 pl-1 text-right text-xs whitespace-nowrap text-muted-foreground"
-        >
-          {dates.short.format(date)}
-        </time>
       )}
     </li>
   );

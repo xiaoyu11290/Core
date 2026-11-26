@@ -1,6 +1,10 @@
 import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
-import { coreModelGuidance, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
+import {
+  coreModelGuidance,
+  coreModelVisible,
+  coreReasoningSelection,
+} from "@t3tools/shared/coreModelGuidance";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import {
   projectMemoryEntries,
@@ -14,7 +18,7 @@ import { projectDispatchIssue } from "../orchestration-v2/projectCoordinator.ts"
 import {
   CommandId,
   type RunId,
-  isAdoptedProjectConversation,
+  isProjectWorker,
   isProjectTaskBranch,
   isProviderAvailable,
   MessageId,
@@ -1449,14 +1453,7 @@ const make = Effect.gen(function* () {
       scope.coreProjectMain &&
       (!caller.parent ||
         target.thread.projectId !== caller.parent.thread.projectId ||
-        (!(
-          target.thread.lineage.relationshipToParent === "subagent" &&
-          target.thread.lineage.parentThreadId === caller.parent.thread.id
-        ) &&
-          !isAdoptedProjectConversation(caller.parent.thread.id, {
-            ...target.thread,
-            archivedAt: null,
-          })))
+        !isProjectWorker(caller.parent.thread.id, target.thread))
     ) {
       return yield* failure("capability_denied", "项目负责人只能调度当前项目的子对话。");
     }
@@ -2736,11 +2733,7 @@ const make = Effect.gen(function* () {
       );
       if (!root) return yield* denied;
       const lineage = thread.lineage;
-      if (
-        thread.id !== root &&
-        !isAdoptedProjectConversation(root, thread) &&
-        !(lineage.relationshipToParent === "subagent" && lineage.parentThreadId === root)
-      ) {
+      if (thread.id !== root && !isProjectWorker(root, thread)) {
         if (
           lineage.relationshipToParent !== "fork" ||
           lineage.rootThreadId !== root ||
@@ -2845,7 +2838,17 @@ const make = Effect.gen(function* () {
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
-              const recommendedReasoning = guidance.get(model.slug)?.option;
+              const recommendedReasoning =
+                parent && scope.coreProjectMain
+                  ? coreReasoningSelection(
+                      model,
+                      settings.projectCoordinators[parent.thread.projectId]?.modelReasoning?.[
+                        provider.instanceId
+                      ]?.[model.slug],
+                      settings.coreModelReasoning?.[provider.instanceId]?.[model.slug],
+                      guidance.get(model.slug)?.option?.value,
+                    )
+                  : undefined;
               const quota = scope.coreProjectMain
                 ? coreRoutingQuota(provider, model.slug, now)
                 : undefined;
@@ -3634,9 +3637,7 @@ const make = Effect.gen(function* () {
             (parent &&
               t.projectId === parent.thread.projectId &&
               !t.lineage.sideChat &&
-              (isAdoptedProjectConversation(parent.thread.id, t) ||
-                (t.lineage.relationshipToParent === "subagent" &&
-                  t.lineage.parentThreadId === parent.thread.id))),
+              isProjectWorker(parent.thread.id, t)),
         )
         .filter(
           (thread) =>

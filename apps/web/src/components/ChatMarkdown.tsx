@@ -1101,6 +1101,25 @@ function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   };
 }
 
+function fileReferenceCollection(
+  children: ReactNode,
+  files: ReadonlyMap<string, MarkdownFileLinkMeta>,
+) {
+  if (files.size < 2) return null;
+  const links: ReactNode[] = [];
+  for (const child of React.Children.toArray(children)) {
+    if (typeof child === "string" && /^[\s|·•｜]*$/u.test(child)) continue;
+    if (
+      !React.isValidElement<{ href?: string }>(child) ||
+      !child.props.href ||
+      !files.has(normalizeMarkdownLinkHrefKey(child.props.href))
+    )
+      return null;
+    links.push(child);
+  }
+  return links.length >= 3 ? <span data-markdown-file-collection="">{links}</span> : null;
+}
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -1119,10 +1138,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <div {...props}>{children}</div>;
   },
   p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, markdownFileLinkMetaByHref } = use(
+      ChatMarkdownRendererContext,
+    );
     return (
       <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {fileReferenceCollection(children, markdownFileLinkMetaByHref) ??
+          renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </p>
     );
   },
@@ -1163,12 +1185,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   li: function MarkdownListItem({ node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, markdownFileLinkMetaByHref } = use(
+      ChatMarkdownRendererContext,
+    );
     // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
     const isTaskItem = String(props.className ?? "").includes("task-list-item");
     return (
       <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {fileReferenceCollection(children, markdownFileLinkMetaByHref) ??
+          renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </li>
     );
   },

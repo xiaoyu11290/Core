@@ -112,6 +112,7 @@ const makeServerConfig = (
     environment: descriptor,
     auth,
     cwd: "/workspace/render",
+    ...(Object.keys(projectRoots).length ? { scratchWorkspaceRoot: "/workspace/scratch" } : {}),
     keybindingsConfigPath: "/workspace/.t3/keybindings.json",
     keybindings: [],
     issues: [],
@@ -234,6 +235,8 @@ function run(
 }
 
 export interface FakeThread {
+  readonly workerOf?: ThreadId;
+  readonly quotaStop?: { parentThreadId: ThreadId; resetAt: string };
   readonly projectId?: ProjectId;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
@@ -335,18 +338,29 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     worktreePath: null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     lineage: {
-      rootThreadId: thread.sideChatOf ?? thread.id,
-      parentThreadId: thread.sideChatOf ?? null,
-      relationshipToParent: null,
+      rootThreadId:
+        thread.workerOf ?? thread.quotaStop?.parentThreadId ?? thread.sideChatOf ?? thread.id,
+      parentThreadId:
+        thread.workerOf ?? thread.quotaStop?.parentThreadId ?? thread.sideChatOf ?? null,
+      relationshipToParent: thread.workerOf || thread.quotaStop ? "subagent" : null,
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
     forkedFrom: null,
     createdBy: "user",
     creationSource: "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: latest?.status === "running" ? latest.id : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status: thread.quotaStop
+      ? "failed"
+      : latest?.status === "running"
+        ? "running"
+        : latest
+          ? "completed"
+          : "idle",
+    ...(thread.quotaStop
+      ? { lastErrorClass: "usage_limit" as const, usageLimitResetAt: thread.quotaStop.resetAt }
+      : {}),
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,
@@ -363,7 +377,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   };
 }
 
-function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
+export function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   const shell = shellOf(thread);
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = thread.items.map(
     (item, position) => ({
@@ -521,6 +535,10 @@ const handlers: Record<string, (input: never) => unknown> = {
         };
       },
     );
+  },
+  [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input: { readonly threadId: ThreadId }) => {
+    const thread = threads.find((candidate) => candidate.id === input.threadId);
+    return thread ? Effect.succeed(projectionOf(thread)) : Effect.never;
   },
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
     const rootOf = (thread: FakeThread) => thread.sideChatOf ?? thread.id;

@@ -4,7 +4,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
@@ -21,6 +21,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   isManagedDriverAllowed,
+  codeBuddyConnectionKind,
 } from "@t3tools/contracts";
 
 import {
@@ -34,7 +35,6 @@ import { useI18n, type WebTranslate } from "../../i18n/WebI18nContext";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
-import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -49,7 +49,7 @@ import { DeepSeekHarnessSetup } from "./DeepSeekHarnessSetup";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
-import { providerClients } from "./providerDriverMeta";
+import { isAntigravityCli, providerClients, providerConnectionMethod } from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
@@ -77,6 +77,26 @@ import { useSecretSources } from "./SecretSourceInput";
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+const QUICK_CONNECTIONS = [
+  {
+    key: "codebuddy",
+    label: "CodeBuddy CLI",
+    displayName: "CodeBuddy",
+    driver: ACP_REGISTRY_DRIVER_KIND,
+    description: "codebuddy --acp",
+    config: { source: "local", commandPath: "codebuddy", commandArgs: ["--acp"] },
+    matches: (instance: ProviderInstanceConfig) => Boolean(codeBuddyConnectionKind(instance)),
+  },
+  {
+    key: "antigravity",
+    label: "Antigravity CLI",
+    displayName: "Antigravity",
+    driver: ProviderDriverKind.make("antigravity"),
+    description: "agy CLI · Google",
+    config: { binaryPath: "agy" },
+    matches: isAntigravityCli,
+  },
+];
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
 const DRIVER_OPTIONS = providerClients.definitions.filter(
   (option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
@@ -124,6 +144,7 @@ function ProviderOptionGrid({
       {options.map((option) => (
         <RadioPrimitive.Root
           key={option.driverKind}
+          aria-label={option.label}
           value={option.driverKind}
           className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
@@ -134,6 +155,15 @@ function ProviderOptionGrid({
           />
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {option.label}
+            <span className="block truncate text-xs font-normal text-muted-foreground">
+              {translateWebSource(
+                translationLocale,
+                providerConnectionMethod(
+                  { driver: option.driverKind, enabled: true },
+                  option.label,
+                ),
+              )}
+            </span>
           </span>
           <RadioPrimitive.Indicator
             className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
@@ -177,6 +207,8 @@ export function AddProviderInstanceDialog({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
   const [wizardStep, setWizardStep] = useState(0);
+  const [manual, setManual] = useState(initialShowMoreProviders);
+  const quick = !manual && wizardStep === 0;
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -210,6 +242,7 @@ export function AddProviderInstanceDialog({
   const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
   const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
+  const savingRef = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
 
@@ -224,6 +257,8 @@ export function AddProviderInstanceDialog({
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
   const showRegistrySearch =
+    manual &&
+    acpRegistryAllowed &&
     !createdInstanceId &&
     !addingChatGptAccount &&
     wizardStep === 0 &&
@@ -334,7 +369,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
-    setDriver(ACP_REGISTRY_DRIVER_KIND);
+    selectDriver(ACP_REGISTRY_DRIVER_KIND);
     const nextLabel = agent.name;
     const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     const nextInstanceId = deriveAvailableInstanceId(
@@ -363,7 +398,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleManualAcpConfiguration = () => {
-    setDriver(ACP_REGISTRY_DRIVER_KIND);
+    selectDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => {
@@ -381,7 +416,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleLocalAcpConfiguration = () => {
-    setDriver(ACP_REGISTRY_DRIVER_KIND);
+    selectDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => ({
@@ -421,25 +456,26 @@ export function AddProviderInstanceDialog({
     brandedId: ProviderInstanceId,
     nextInstance: ProviderInstanceConfig,
   ) {
-    if (isSaving || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return false;
+    if (savingRef.current || !readEnvironmentScope(environmentId, AuthProvidersManageScope))
+      return false;
+    savingRef.current = true;
     setIsSaving(true);
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: brandedId,
       instance: nextInstance,
     });
-    if (result._tag === "Failure") {
-      const { t } = readWebI18n();
-      const error = squashAtomCommandFailure(result);
-      setIsSaving(false);
-      toastManager.add({
-        type: "error",
-        title: t("providers.add.toast.failed"),
-        description: error instanceof Error ? error.message : t("providers.add.toast.updateFailed"),
-      });
-      return false;
-    }
-    return true;
+    if (result._tag === "Success") return true;
+    const error = squashAtomCommandFailure(result);
+    const { t } = readWebI18n();
+    savingRef.current = false;
+    setIsSaving(false);
+    toastManager.add({
+      type: "error",
+      title: t("providers.add.toast.failed"),
+      description: error instanceof Error ? error.message : t("providers.add.toast.updateFailed"),
+    });
+    return false;
   }
 
   async function addHarness(command: string) {
@@ -541,12 +577,12 @@ export function AddProviderInstanceDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <WizardPopup size="wide">
+      <WizardPopup size="wide" fixedActions>
         <WizardHeader
           title={t("providers.add.title")}
           description={t("providers.add.accountDescription", { environment: environmentLabel })}
         >
-          {isAcpRegistry ? (
+          {quick || (deepSeek && !manual) ? null : isAcpRegistry ? (
             <AddProviderInstanceWizardSteps
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
@@ -578,86 +614,195 @@ export function AddProviderInstanceDialog({
         ) : (
           <>
             <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
-              <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
-                <div id="add-instance-driver-label" className="text-sm font-medium text-foreground">
-                  {translateWebSource(translationLocale, "Provider")}
-                </div>
-                <ProviderOptionGrid
-                  options={featuredDriverOptions}
-                  value={driver}
-                  disabled={isPreparingRegistryAgent}
-                  onValueChange={selectDriver}
-                  aria-labelledby="add-instance-driver-label"
-                />
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {(canAddHarness || (existingHarness && acpRegistryAllowed)) && (
-                    <Button
-                      type="button"
-                      aria-label={
-                        existingHarness ? "查看 DeepSeek Harness 实例" : "添加 DeepSeek Harness"
-                      }
-                      variant="outline"
-                      size="multiline"
-                      className="justify-start text-left"
-                      disabled={
-                        isSaving ||
-                        isPreparingRegistryAgent ||
-                        (!existingHarness && !canManageProviders)
-                      }
-                      onClick={() => {
-                        if (existingHarness) {
-                          onCreated?.(
-                            ProviderInstanceId.make(existingHarness[0]),
-                            ACP_REGISTRY_DRIVER_KIND,
-                          );
-                          onOpenChange(false);
-                        } else setAddingHarness(true);
-                      }}
-                    >
-                      <img src={harnessIcon} alt="" className="size-6 shrink-0" />
-                      <span>
-                        <span className="block">DeepSeek Harness</span>
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          {existingHarness
-                            ? existingHarness[1].enabled === false
-                              ? "已添加 · 已停用"
-                              : "已添加 · 查看实例"
-                            : "本机智能体 · 可使用 DeepSeek 账号"}
+              {quick && (
+                <div className="grid gap-2">
+                  <div className="text-sm font-medium">
+                    {translateWebSource(translationLocale, "Quick connections")}
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {isManagedDriverAllowed(managedPolicy, DEFAULT_DRIVER_KIND) &&
+                      !managedInstanceLocks(managedPolicy, DEFAULT_DRIVER_KIND, t)?.configKeys.has(
+                        "setupMode",
+                      ) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="multiline"
+                          className="justify-start text-left"
+                          disabled={!canManageProviders || isSaving}
+                          onClick={() => setAddingChatGptAccount(true)}
+                        >
+                          <ProviderInstanceIcon
+                            driverKind={DEFAULT_DRIVER_KIND}
+                            displayName="Codex"
+                            iconClassName="size-5"
+                          />
+                          <span>
+                            <span className="block">Codex</span>
+                            <span className="block text-xs font-normal text-muted-foreground">
+                              {translateWebSource(translationLocale, "Continue with ChatGPT")}
+                            </span>
+                          </span>
+                        </Button>
+                      )}
+                    {QUICK_CONNECTIONS.map((connection) => {
+                      if (!isManagedDriverAllowed(managedPolicy, connection.driver)) return null;
+                      const existing = Object.entries(settings.providerInstances ?? {}).find(
+                        ([, instance]) => connection.matches(instance),
+                      );
+                      const locks = managedInstanceLocks(managedPolicy, connection.driver, t);
+                      if (
+                        !existing &&
+                        Object.keys(connection.config ?? {}).some((key) =>
+                          locks?.configKeys.has(key),
+                        )
+                      )
+                        return null;
+                      const open = async () => {
+                        const id = ProviderInstanceId.make(
+                          existing?.[0] ??
+                            deriveAvailableInstanceId(() => connection.key, "", existingIds),
+                        );
+                        if (
+                          !existing &&
+                          !(await createInstance(id, {
+                            driver: connection.driver,
+                            enabled: true,
+                            displayName: connection.displayName,
+                            ...(connection.config ? { config: connection.config } : {}),
+                          }))
+                        )
+                          return;
+                        onCreated?.(id, connection.driver);
+                        onOpenChange(false);
+                      };
+                      return (
+                        <Button
+                          key={connection.key}
+                          type="button"
+                          variant="outline"
+                          size="multiline"
+                          className="justify-start text-left"
+                          aria-label={connection.label}
+                          disabled={
+                            isSaving ||
+                            isPreparingRegistryAgent ||
+                            (!existing && !canManageProviders)
+                          }
+                          onClick={() => void open()}
+                        >
+                          <ProviderInstanceIcon
+                            driverKind={connection.driver}
+                            instanceId={connection.key}
+                            displayName={connection.displayName}
+                            iconClassName="size-5"
+                          />
+                          <span>
+                            <span className="block">{connection.label}</span>
+                            <span className="block text-xs font-normal text-muted-foreground">
+                              {connection.description}
+                              {existing
+                                ? " · " +
+                                  translateWebSource(
+                                    translationLocale,
+                                    existing[1].enabled === false ? "Disabled" : "Open settings",
+                                  )
+                                : ""}
+                            </span>
+                          </span>
+                        </Button>
+                      );
+                    })}
+                    {(canAddHarness || (existingHarness && acpRegistryAllowed)) && (
+                      <Button
+                        type="button"
+                        aria-label={
+                          existingHarness
+                            ? translateWebSource(
+                                translationLocale,
+                                "Open DeepSeek Harness settings",
+                              )
+                            : translateWebSource(translationLocale, "Connect DeepSeek Harness")
+                        }
+                        variant="outline"
+                        size="multiline"
+                        className="justify-start text-left"
+                        disabled={
+                          isSaving ||
+                          isPreparingRegistryAgent ||
+                          (!existingHarness && !canManageProviders)
+                        }
+                        onClick={() => {
+                          if (existingHarness) {
+                            onCreated?.(
+                              ProviderInstanceId.make(existingHarness[0]),
+                              ACP_REGISTRY_DRIVER_KIND,
+                            );
+                            onOpenChange(false);
+                          } else void addHarness("dsh");
+                        }}
+                      >
+                        <img src={harnessIcon} alt="" className="size-6 shrink-0" />
+                        <span>
+                          <span className="block">DeepSeek Harness</span>
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {existingHarness
+                              ? existingHarness[1].enabled === false
+                                ? translateWebSource(translationLocale, "Disabled")
+                                : translateWebSource(translationLocale, "Open settings")
+                              : "dsh CLI · ACP"}
+                          </span>
                         </span>
-                      </span>
-                    </Button>
-                  )}
-                  {allowDeepSeek && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="multiline"
-                      className="justify-start text-left"
-                      aria-label="添加 DeepSeek API"
-                      onClick={() => {
-                        selectDriver("claudeAgent");
-                        setDeepSeek(true);
-                        setWizardStep(1);
-                      }}
-                    >
-                      <ProviderInstanceIcon
-                        driverKind={claudeDriver}
-                        displayName="Claude Code"
-                        iconClassName="size-5"
-                      />
-                      <span>
-                        <span className="block">DeepSeek API</span>
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          通过 Claude Code · 使用 API Key
+                      </Button>
+                    )}
+                    {allowDeepSeek && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="multiline"
+                        className="justify-start text-left"
+                        aria-label={translateWebSource(translationLocale, "Connect DeepSeek API")}
+                        disabled={!canManageProviders || isSaving}
+                        onClick={() => {
+                          selectDriver("claudeAgent");
+                          setDeepSeek(true);
+                          setWizardStep(2);
+                        }}
+                      >
+                        <img src={harnessIcon} alt="" className="size-5 shrink-0" />
+                        <span>
+                          <span className="block">DeepSeek API</span>
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {translateWebSource(translationLocale, "API key via Claude Code")}
+                          </span>
                         </span>
-                      </span>
-                    </Button>
-                  )}
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-              </div>
+              )}
+              {manual && wizardStep === 0 && (
+                <div className="grid gap-2">
+                  <div
+                    id="add-instance-driver-label"
+                    className="text-sm font-medium text-foreground"
+                  >
+                    {translateWebSource(translationLocale, "Configure a provider")}
+                  </div>
+                  <ProviderOptionGrid
+                    options={featuredDriverOptions}
+                    value={driver}
+                    disabled={isPreparingRegistryAgent}
+                    onValueChange={selectDriver}
+                    aria-labelledby="add-instance-driver-label"
+                  />
+                  <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                </div>
+              )}
 
-              {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
+              {manual &&
+              wizardStep === 0 &&
+              (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
                 <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
                   <div className="flex pt-2">
                     <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
@@ -673,6 +818,15 @@ export function AddProviderInstanceDialog({
                   {/* WizardPanel already animates its height, so the fold opens without its own. */}
                   <CollapsiblePanel animate={false}>
                     <div className="space-y-4 pt-4">
+                      {canAddHarness && !existingHarness && canManageProviders && (
+                        <Button
+                          variant="ghost-muted"
+                          size="xs"
+                          onClick={() => setAddingHarness(true)}
+                        >
+                          {translateWebSource(translationLocale, "Custom DeepSeek CLI path")}
+                        </Button>
+                      )}
                       <ProviderOptionGrid
                         options={moreDriverOptions}
                         value={driver}
@@ -901,9 +1055,6 @@ export function AddProviderInstanceDialog({
                       value={deepSeekKey}
                       onChange={(event) => setDeepSeekKey(event.target.value)}
                     />
-                    <p className="text-sm text-muted-foreground">
-                      通过 Claude Code 连接 DeepSeek 官方接口。此实例提供 DeepSeek Flash 和 V4 Pro。
-                    </p>
                   </div>
                 )
               ) : !isAcpRegistry && driverSettingsFields.length > 0 ? (
@@ -938,29 +1089,30 @@ export function AddProviderInstanceDialog({
                 size="sm"
                 disabled={isSaving || isPreparingRegistryAgent}
                 onClick={() => {
-                  if (wizardStep === 0) {
+                  if (quick) {
                     onOpenChange(false);
+                    return;
+                  }
+                  if (wizardStep === 0) {
+                    setManual(false);
+                    return;
+                  }
+                  if (deepSeek && !manual) {
+                    selectDriver(DEFAULT_DRIVER_KIND);
+                    setWizardStep(0);
                     return;
                   }
                   setWizardStep((step) => Math.max(0, step - 1));
                 }}
               >
-                {wizardStep === 0
+                {quick
                   ? translateWebSource(translationLocale, "Cancel")
                   : translateWebSource(translationLocale, "Back")}
               </Button>
-              {wizardStep === 0 && driver === "codex" ? (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
-                    {translateWebSource(translationLocale, "Configure manually")}
-                  </Button>
-                  {driverLocks?.configKeys.has("setupMode") ? null : (
-                    <ChatGptConnectionButton
-                      size="sm"
-                      onClick={() => setAddingChatGptAccount(true)}
-                    />
-                  )}
-                </>
+              {quick ? (
+                <Button size="sm" variant="outline" onClick={() => setManual(true)}>
+                  {translateWebSource(translationLocale, "Configure manually")}
+                </Button>
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button
                   size="sm"

@@ -272,6 +272,21 @@ describe("CodexAdapterV2 runtime policy", () => {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
       const appContext = [{ key: "mcp_app_todos_list_todos_item-1", text: "Filtered to overdue" }];
+      const threadParams = { threadId: null, mcpSession: undefined };
+      assert.equal(
+        CodexAdapterV2.codexThreadRuntimeParams({
+          ...threadParams,
+          runtimePolicy: { ...policy, coreProjectMain: true },
+        }).config["features.image_generation"],
+        false,
+      );
+      assert.notProperty(
+        CodexAdapterV2.codexThreadRuntimeParams({
+          ...threadParams,
+          runtimePolicy: policy,
+        }).config,
+        "features.image_generation",
+      );
       const director = yield* CodexAdapterV2.buildCodexTurnStartParams({
         nativeThreadId: "resumed-project-root",
         codexInput: [{ type: "text", text: "Continue after compaction" }],

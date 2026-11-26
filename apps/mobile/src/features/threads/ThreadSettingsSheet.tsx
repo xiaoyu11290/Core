@@ -150,6 +150,7 @@ const FAVORITES_PROVIDER_FILTER = "@favorites";
 // Servers that predate `migrateModelPreferences` drop it and keep reporting null favorites.
 const attemptedMigrationGenerations = new Map<EnvironmentId, number>();
 function ProviderHeader(props: {
+  readonly instanceId: string;
   readonly driver: string | undefined;
   readonly iconUrl: string | undefined;
   readonly label: string;
@@ -160,7 +161,12 @@ function ProviderHeader(props: {
 }) {
   const content = (
     <>
-      <ProviderIcon iconUrl={props.iconUrl} provider={props.driver} size={15} />
+      <ProviderIcon
+        instanceId={props.instanceId}
+        iconUrl={props.iconUrl}
+        provider={props.driver}
+        size={15}
+      />
       <Text localize={false} className="text-sm font-t3-medium text-foreground-muted">
         {props.label}
       </Text>
@@ -762,6 +768,7 @@ function ThreadSettingsProviderListHeader(props: {
 
   return (
     <ProviderHeader
+      instanceId={props.provider.key}
       collapsible={props.provider.collapsible}
       collapsed={props.provider.collapsed}
       driver={props.provider.driver}

@@ -1,3 +1,4 @@
+import { childReportParticipation } from "./projectCoordinator.ts";
 import { newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import type {
@@ -931,7 +932,10 @@ function delegatedCompletionWakeDetail(
   return taskIds
     .map((taskId) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
-      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}`;
+      const contact = task?.childConversation
+        ? ` [user participation in child: ${task.childConversation}]`
+        : "";
+      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}${contact}`;
       if (task?.result != null) {
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
@@ -6834,6 +6838,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
+    if (
+      command.createdBy === "agent" &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      (projection.thread.lineage.relationshipToParent === "subagent" ||
+        projection.thread.delegatedFrom) &&
+      usageLimitBlockedRun(projection.runs, projection.turnItems, null)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This worker reached its usage limit. Wait for the user to choose how to continue.",
+      });
+    }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
@@ -6896,6 +6913,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
+      command = { ...command, modelSelection: run.modelSelection };
     }
 
     if (command.restartContinuationOfRunId !== undefined) {
@@ -14541,17 +14559,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parentTurnItem = parentTask.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
       );
+      const childConversation = childReportParticipation(
+        childControls.messages,
+        childControls.runs,
+        childRun,
+        task.createdBy === "user" && task.id !== forkedFrom.nodeId,
+      );
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
+        childConversation,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
         completedAt: now,
         updatedAt: now,
-        // The cancelling parent gets no wake, and the task records the run it settled from.
-        ...(cancelled
+        // A quota stop needs a user decision. Publishing the result must not trigger a replacement assignment.
+        ...(cancelled ||
+        (terminalStatus === "failed" &&
+          latestRootProviderFailure(childRun, childResult.turnItems)?.class === "usage_limit")
           ? {
-              cancelledRunId: childRun.id,
+              ...(cancelled ? { cancelledRunId: childRun.id } : {}),
               completionDelivery: { state: "disposed" as const, observedByRunId: null },
             }
           : {}),
@@ -14637,6 +14664,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 occurredAt: now,
                 payload: {
                   ...parentTurnItem,
+                  childConversation,
                   status: terminalStatus,
                   result: result.text,
                   completedAt: now,
@@ -16351,6 +16379,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
+          if (thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom) return;
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
             thread.limitRecovery?.runId === input.limitRecovery.runId &&

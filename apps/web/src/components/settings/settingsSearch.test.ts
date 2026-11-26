@@ -59,7 +59,9 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 
 describe("searchSettings", () => {
   it("omits mobile installation from Core settings search", () => {
-    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "mobile-app")).toBe(false);
+    expect(SETTINGS_SEARCH_ITEMS.map((item) => item.id as string).includes("mobile-app")).toBe(
+      false,
+    );
   });
 
   it("matches titles, sections, and remembered setting details", () => {
@@ -414,6 +416,8 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/appearance", "diff-color-scheme")).toBe("/settings/diffs");
     expect(movedSettingsPath("/settings/connections", "network-access")).toBe("/settings/access");
     expect(movedSettingsPath("/settings/storage", "storage-worktrees")).toBe("/settings/worktrees");
+    expect(movedSettingsPath("/settings/threads", "ghq-clone-layout")).toBe("/settings/projects");
+    expect(movedSettingsPath("/settings/threads", "new-projects")).toBe("/settings/projects");
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");

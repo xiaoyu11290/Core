@@ -328,7 +328,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
       ) : null}
       <div
         className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
+          "min-w-0 max-w-[80%] rounded-3xl bg-message text-message-foreground",
           BUBBLE_CHIP_CLASS_NAME,
           expanded && "w-full",
         )}
@@ -415,10 +415,8 @@ export function FoldedMessageHeader(props: {
 }) {
   const Icon = props.icon;
   const spans = collectCodexPluginMentions(props.summary);
-  let offset = 0;
-  const preview = spans.map((ref) => {
-    const left = props.summary.slice(offset, ref.start);
-    offset = ref.end;
+  const preview = spans.map((ref, index) => {
+    const left = props.summary.slice(spans[index - 1]?.end ?? 0, ref.start);
     return (
       <span key={ref.start}>
         {left}
@@ -438,7 +436,7 @@ export function FoldedMessageHeader(props: {
       <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{props.label}</span>
       <span className="min-w-0 flex-1 truncate">
         {preview}
-        {props.summary.slice(offset)}
+        {props.summary.slice(spans.at(-1)?.end ?? 0)}
       </span>
       <ChevronDownIcon
         className={cn(
@@ -933,14 +931,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
+          "relative min-w-0 max-w-[80%] rounded-3xl text-message-foreground",
           (mediaAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
             : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-4 py-2.5",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""

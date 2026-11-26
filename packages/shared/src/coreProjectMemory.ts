@@ -38,7 +38,7 @@ export function reportRevision(entry: MemoryEntry) {
   return digest(JSON.stringify([entry.id, entry.source, entry.text]));
 }
 
-export function memoryStatus(entry: MemoryEntry): CoreMemorySummary["status"] {
+function memoryStatus(entry: MemoryEntry): CoreMemorySummary["status"] {
   return entry.decisionKey !== undefined ? "decision" : (entry.review?.outcome ?? "pending");
 }
 
@@ -70,7 +70,7 @@ export function searchProjectMemoryPage(
   };
 }
 
-export function memoryLabel(entry: MemoryEntry) {
+function memoryLabel(entry: MemoryEntry) {
   if (entry.id.startsWith("d/")) return "决定";
   if (entry.review?.outcome === "accepted") return "成果 · 已验收";
   if (entry.review?.outcome === "needs_work") return "成果 · 待补充";

@@ -4,6 +4,8 @@ import {
 } from "@t3tools/shared/codexPluginMentions";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
+import { downloadThreadLog } from "~/lib/downloadThreadLog";
+import { ComposerPermissionsSection } from "./ComposerFooterControls";
 import { managedRuntimeModeDenial } from "../../i18n/managedPolicyMessages";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -202,7 +204,7 @@ import type {
   OrchestrationV2Run,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { threadContextAttachment } from "~/lib/threadContextAttachment";
+import { compactTranscriptExcerpt, threadContextAttachment } from "~/lib/threadContextAttachment";
 import {
   type ComposerCommandItem,
   ComposerCommandMenu,
@@ -263,6 +265,7 @@ import {
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
+  getProviderSkillsForSlashMenu,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -943,10 +946,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry?.snapshot,
     selectedModel,
   );
-  const codexPluginPicker = selectedProvider === "codex" && multipleModelSelections === null;
+  const codexPluginPicker =
+    selectedProviderEntry?.driverKind === "codex" && multipleModelSelections === null;
   const sendDisabledReason =
     externalSendDisabledReason ??
-    (composerDraft.goalMode && !codexPluginPicker ? "请选择 Codex 模型以发送线程目标。" : null) ??
+    (composerDraft.goalMode && multipleModelSelections !== null ? t("coreMenu.selectOne") : null) ??
     (!codexPluginPicker && collectCodexPluginMentions(prompt).length > 0
       ? t("corePlugins.codexRequired")
       : null) ??
@@ -1003,7 +1007,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
   })();
 
-  const [composerCursor, setComposerCursor] = useState(() => {
+  const [requestedCursor, setComposerCursor] = useState(() => {
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
   });
@@ -1130,6 +1134,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
+  const canCompactWithExcerpt =
+    !!props.onFreshSession &&
+    !!activeThreadId &&
+    routeKind !== "draft" &&
+    !isSendBusy &&
+    phase !== "running" &&
+    phase !== "connecting" &&
+    canOperateThread &&
+    !pendingApprovals.length &&
+    !pendingUserInputs.length &&
+    !noProviderAvailable &&
+    !environmentUnavailable &&
+    !selectedProviderSlashCommands.some((c) => c.name === "compact");
   const compactSlashCommandAvailable =
     composerTrigger?.kind === "slash-command" &&
     prompt.slice(0, composerTrigger.rangeStart).trim() === "" &&
@@ -1158,6 +1175,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
+    excerptAvailable: canCompactWithExcerpt,
+    exportAvailable: routeKind !== "draft" && !!activeThreadId,
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
@@ -1411,19 +1430,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (isLiteralPendingAnswer) return;
     promptRef.current = prompt;
   }, [isLiteralPendingAnswer, prompt, promptRef]);
-  const [cursorClampedFor, setCursorClampedFor] = useState({
-    prompt,
-    isLiteralPendingAnswer,
-  });
-  if (
-    cursorClampedFor.prompt !== prompt ||
-    cursorClampedFor.isLiteralPendingAnswer !== isLiteralPendingAnswer
-  ) {
-    setCursorClampedFor({ prompt, isLiteralPendingAnswer });
-    if (!isLiteralPendingAnswer) {
-      setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
-    }
-  }
+  const composerCursor = isLiteralPendingAnswer
+    ? requestedCursor
+    : clampCollapsedComposerCursor(prompt, requestedCursor);
 
   if (composerSubmissionError !== null) {
     const nextError = getComposerPromptLengthValidationMessage(prompt, releaseLocale);
@@ -1924,6 +1933,86 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const { onUsageLimitsCommand } = props;
+  const exportConversation = async () => {
+    if (!activeThreadId) return;
+    try {
+      const result = await loadThreadTranscript({
+        environmentId,
+        input: { threadId: activeThreadId },
+      });
+      if (result._tag !== "Success") {
+        toastManager.add({ type: "error", title: t("coreMenu.exportError") });
+        return;
+      }
+      await downloadThreadLog(threadContextAttachment(environmentId, result.value));
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: t("coreMenu.exportError"),
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
+  const compactWithExcerpt = async () => {
+    if (!canCompactWithExcerpt || !activeThreadId) return;
+    const key = composerDraftTargetKey;
+    try {
+      const result = await loadThreadTranscript({
+        environmentId,
+        input: { threadId: activeThreadId },
+      });
+      if (result._tag !== "Success") {
+        toastManager.add({ type: "error", title: t("coreMenu.compactError") });
+        return;
+      }
+      if (!composerMountedRef.current || composerDraftTargetKeyRef.current !== key) return;
+      const excerpt = compactTranscriptExcerpt(result.value);
+      if (!excerpt) return;
+      editPromptFromTraitsStable((text) =>
+        [t("coreMenu.excerpt"), excerpt, text].filter(Boolean).join("\n\n"),
+      );
+      props.onFreshSession?.();
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: t("coreMenu.compactError"),
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
+  const togglePlanMode = () =>
+    useComposerDraftStore
+      .getState()
+      .setInteractionMode(
+        composerDraftTarget,
+        composerDraft.interactionMode === "plan" ? "default" : "plan",
+      );
+  const feedbackPrefix =
+    codexPluginPicker || selectedProviderSlashCommands.some((c) => c.name === "feedback")
+      ? "/feedback "
+      : t("coreMenu.feedbackText");
+  const handleLocalCommand = (name: string) => {
+    if (name === "export") {
+      void exportConversation();
+      return;
+    }
+    if (name === "permission") {
+      props.composerRef.current?.openControl("composer.mode");
+      return;
+    }
+    if (name === "model") {
+      setIsComposerModelPickerOpen(true);
+      return;
+    }
+    if (name === "plan") {
+      togglePlanMode();
+      return;
+    }
+    if (name === "compact") {
+      if (!compactThreadUnavailable) props.composerRef.current?.compactContext();
+      else void compactWithExcerpt();
+    }
+  };
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
@@ -1949,14 +2038,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
-      if (item.command === "model") {
-        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
-          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
-          focusEditorAfterReplace: false,
-        });
-        if (applied) {
+      if (
+        ["model", "export", "permission", "plan", "goal", "feedback", "compact"].includes(
+          item.command,
+        )
+      ) {
+        const prefix =
+          item.command === "goal" ? "/goal " : item.command === "feedback" ? feedbackPrefix : "";
+        if (
+          applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, prefix, {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+            focusEditorAfterReplace: !!prefix,
+          })
+        ) {
           setComposerHighlightedItemId(null);
-          setIsComposerModelPickerOpen(true);
+          if (!prefix) handleLocalCommand(item.command);
         }
         return;
       }
@@ -2197,6 +2293,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         description: translateWebSource(releaseLocale, "Send again once its chip resolves."),
       });
       return false;
+    }
+    const localCommand = /^\/(export|permission|model|plan|compact)$/u.exec(
+      promptRef.current.trim(),
+    )?.[1];
+    if (
+      localCommand &&
+      !activePendingProgress &&
+      !isLiteralPendingAnswer &&
+      !composerDraft.replyTo &&
+      !composerDraft.goalMode &&
+      !composerImages.length &&
+      !composerFiles.length &&
+      !composerTerminalContexts.length &&
+      !composerPreviewAnnotations.length &&
+      !composerReviewComments.length &&
+      !composerThreadContexts.length &&
+      !composerEnvironmentContexts.length &&
+      !composerDraft.persistedAttachments.length
+    ) {
+      event?.preventDefault();
+      if (
+        (localCommand === "compact" && compactThreadUnavailable && !canCompactWithExcerpt) ||
+        (localCommand === "export" && (routeKind === "draft" || !activeThreadId))
+      )
+        return false;
+      editPromptFromTraitsStable(() => "");
+      handleLocalCommand(localCommand);
+      return true;
     }
     // An empty draft has nothing to send; Enter does what the Resume thread button does.
     if (showResumeAction && !activePendingProgress) {
@@ -2546,7 +2670,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       replyTo === null,
     sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
     usageLimits: props.onUsageLimitsCommand !== undefined,
-    codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
+    codexFeedback: codexPluginPicker,
     freshSession: props.onFreshSession !== undefined,
   });
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
@@ -3397,72 +3521,125 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const pluginPickerAvailable =
-    codexPluginPicker && canOperateThread && !activePendingProgress && !pendingUserInputs.length;
+  const addMenuAvailable = canOperateThread && !activePendingProgress && !pendingUserInputs.length;
+  const pluginPickerAvailable = codexPluginPicker && addMenuAvailable;
   const composerAttachButton =
-    showComposerAttachAction || pluginPickerAvailable ? (
+    showComposerAttachAction || addMenuAvailable ? (
       <ComposerAttachButton
         key={composerDraftTargetKey}
-        actions={{
-          composingGoal: !!composerDraft.goalMode,
-          goal: () => {
-            const start = !composerDraft.goalMode;
-            const text = start
-              ? promptRef.current.replace(/^\/goal(?:\s+|$)/u, "")
-              : promptRef.current;
-            if (text !== promptRef.current) editPromptFromTraitsStable(() => text);
-            setComposerDraftPrompt(composerDraftTarget, text, { goalMode: start });
-            focusComposer();
-          },
-          plan: () =>
-            useComposerDraftStore
-              .getState()
-              .setInteractionMode(
-                composerDraftTarget,
-                composerDraft.interactionMode === "plan" ? "default" : "plan",
-              ),
-          planning: composerDraft.interactionMode === "plan",
-          pickItems:
-            window.desktopBridge?.corePickFilesAndFolders && resolveFolderDropTarget() === "local"
-              ? async () => {
-                  const bridge = window.desktopBridge!;
-                  const key = composerDraftTargetKey;
-                  const isCurrent = () =>
-                    composerMountedRef.current && composerDraftTargetKeyRef.current === key;
-                  try {
-                    const selected = await bridge.corePickFilesAndFolders!();
-                    if (!isCurrent() || !selected.length) return;
-                    pendingDraftWork.begin(key);
-                    try {
-                      const references: string[] = [];
-                      for (const item of selected) {
-                        if (!isCurrent()) return;
-                        if (item.kind === "folder" || item.size > 50 * 1024 * 1024) {
-                          references.push(serializeComposerFileLink(item.path));
-                        } else {
-                          const { bytes, mimeType } = await bridge.coreReadPickedFile!(item.key);
-                          if (!isCurrent()) return;
-                          const file = new File([new Uint8Array(bytes)], item.name, {
-                            type: mimeType,
-                          });
-                          await addComposerAttachments([file]);
+        actions={
+          addMenuAvailable
+            ? {
+                skills:
+                  multipleModelSelections === null
+                    ? getProviderSkillsForSlashMenu(
+                        selectedProviderSkills,
+                        settings.showSkillsInSlashMenu,
+                      )
+                    : [],
+                skill: (name) =>
+                  insertComposerText("$" + name + " ", "cursor", { ensureLeadingBoundary: true }),
+                commands:
+                  multipleModelSelections === null
+                    ? selectedProviderSlashCommands.filter(
+                        (c) =>
+                          ![
+                            "model",
+                            "plan",
+                            "goal",
+                            "compact",
+                            "permission",
+                            "feedback",
+                            "export",
+                            "clear",
+                          ].includes(c.name),
+                      )
+                    : [],
+                command: (name) => {
+                  if (name === USAGE_LIMITS_COMMAND.name && onUsageLimitsCommand)
+                    onUsageLimitsCommand();
+                  else
+                    editPromptFromTraitsStable((text) => (text.trim() ? text : "/" + name + " "));
+                },
+                canEnterCommand: !prompt.trim(),
+                model: () => setIsComposerModelPickerOpen(true),
+                permissions: (
+                  <ComposerPermissionsSection
+                    runtimeMode={compatibleRuntimeMode}
+                    runtimeModeOptions={compatibleRuntimeModeOptions}
+                    onRuntimeModeChange={handleRuntimeModeChange}
+                  />
+                ),
+                compact: !compactThreadUnavailable
+                  ? compactThreadContextStable
+                  : canCompactWithExcerpt
+                    ? compactWithExcerpt
+                    : undefined,
+                compactWithExcerpt: compactThreadUnavailable && canCompactWithExcerpt,
+                exportLog: routeKind !== "draft" && activeThreadId ? exportConversation : undefined,
+                feedback: () =>
+                  editPromptFromTraitsStable((text) => (text.trim() ? text : feedbackPrefix)),
+                composingGoal: !!composerDraft.goalMode,
+                goal: () => {
+                  const start = !composerDraft.goalMode;
+                  const text = start
+                    ? promptRef.current.replace(/^\/goal(?:\s+|$)/u, "")
+                    : promptRef.current;
+                  if (text !== promptRef.current) editPromptFromTraitsStable(() => text);
+                  setComposerDraftPrompt(composerDraftTarget, text, { goalMode: start });
+                  focusComposer();
+                },
+                plan: togglePlanMode,
+                planning: composerDraft.interactionMode === "plan",
+                pickItems:
+                  window.desktopBridge?.corePickFilesAndFolders &&
+                  resolveFolderDropTarget() === "local"
+                    ? async () => {
+                        const bridge = window.desktopBridge!;
+                        const key = composerDraftTargetKey;
+                        const isCurrent = () =>
+                          composerMountedRef.current && composerDraftTargetKeyRef.current === key;
+                        try {
+                          const selected = await bridge.corePickFilesAndFolders!();
+                          if (!isCurrent() || !selected.length) return;
+                          pendingDraftWork.begin(key);
+                          const attachSelection = async () => {
+                            const references: string[] = [];
+                            for (const item of selected) {
+                              if (!isCurrent()) return;
+                              if (item.kind === "folder" || item.size > 50 * 1024 * 1024) {
+                                references.push(serializeComposerFileLink(item.path));
+                              } else {
+                                const { bytes, mimeType } = await bridge.coreReadPickedFile!(
+                                  item.key,
+                                );
+                                if (!isCurrent()) return;
+                                const file = new File([new Uint8Array(bytes)], item.name, {
+                                  type: mimeType,
+                                });
+                                await addComposerAttachments([file]);
+                              }
+                            }
+                            if (isCurrent() && references.length)
+                              insertComposerTextAtEndStable(references.join(" ") + " ", {
+                                ensureLeadingBoundary: true,
+                              });
+                          };
+                          await attachSelection().finally(() => pendingDraftWork.end(key));
+                        } catch {
+                          if (isCurrent())
+                            toastManager.add({
+                              type: "error",
+                              title: "无法添加所选项目，请重新选择。",
+                            });
                         }
                       }
-                      if (isCurrent() && references.length)
-                        insertComposerTextAtEndStable(references.join(" ") + " ", {
-                          ensureLeadingBoundary: true,
-                        });
-                    } finally {
-                      pendingDraftWork.end(key);
-                    }
-                  } catch {
-                    if (isCurrent())
-                      toastManager.add({ type: "error", title: "无法添加所选项目，请重新选择。" });
-                  }
-                }
-              : undefined,
-          insert: (value) => insertComposerTextAtEndStable(value, { ensureLeadingBoundary: true }),
-        }}
+                    : undefined,
+                insert: (value) =>
+                  insertComposerTextAtEndStable(value, { ensureLeadingBoundary: true }),
+              }
+            : undefined
+        }
         addComposerAttachments={addComposerAttachments}
         focusComposer={focusComposer}
         allowFiles={showComposerAttachAction}
@@ -3616,11 +3793,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   ) : showProviderUnavailable ? (
                     t("composer.placeholder.collapsedEnableProvider")
                   ) : props.projectRole === "main" ? (
-                    "发给项目主会话…"
+                    t("composer.placeholder.projectMain")
                   ) : props.projectRole === "task" ? (
-                    "补充这个子任务的要求…"
+                    t("composer.placeholder.projectTask")
                   ) : props.projectRole === "conversation" ? (
-                    "继续这个项目子对话…"
+                    t("composer.placeholder.projectConversation")
                   ) : (
                     t("composer.placeholder.collapsedDefault")
                   )}
@@ -3814,14 +3991,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             : showProviderUnavailable
                               ? t("composer.placeholder.enableProvider")
                               : composerDraft.goalMode
-                                ? "你希望这个对话达成什么目标？"
+                                ? t("composer.placeholder.goal")
                                 : (offeredPromptSuggestion ??
                                   (props.projectRole === "main"
-                                    ? "发给项目主会话…"
+                                    ? t("composer.placeholder.projectMain")
                                     : props.projectRole === "task"
-                                      ? "补充这个子任务的要求…"
+                                      ? t("composer.placeholder.projectTask")
                                       : props.projectRole === "conversation"
-                                        ? "继续这个项目子对话…"
+                                        ? t("composer.placeholder.projectConversation")
                                         : t("composer.placeholder.default")))
                     }
                     placeholderSuffix={

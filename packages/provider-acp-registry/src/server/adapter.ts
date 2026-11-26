@@ -152,7 +152,7 @@ export function workBuddyPromptFailure(result: EffectAcpSchema.PromptResponse) {
   }
   return makeProviderFailure({
     message:
-      "WorkBuddy's desktop sign-in was not accepted for this ACP request. For a separate Tencent agent sign-in in Core, use the CodeBuddy Code provider.",
+      "CodeBuddy's desktop CLI sign-in was not accepted. Sign in again in the desktop app or connect the standalone CodeBuddy CLI.",
     code: "workbuddy_auth_required",
     class: "permission_error",
     retryable: false,

@@ -56,6 +56,7 @@ describe("rightPanelStore", () => {
     expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
     expect(at(refB).surfaces.map((tab) => tab.id)).toEqual([
       "project:threads",
+      "project:context",
       `side-chat:${peer}`,
       "diff",
     ]);
@@ -89,7 +90,7 @@ describe("rightPanelStore", () => {
     ]);
   });
 
-  it("opens only the requested project view and keeps existing tabs in order", () => {
+  it("pins the project views before optional tabs without disturbing other threads", () => {
     const store = useRightPanelStore.getState();
     store.openFile(refA, "src/app.ts", 23);
     store.openBrowser(refA, "preview-a");
@@ -102,8 +103,9 @@ describe("rightPanelStore", () => {
     const { byThreadKey } = useRightPanelStore.getState();
     const workspace = selectThreadRightPanelState(byThreadKey, refA);
     expect(workspace.surfaces).toEqual([
-      ...existing.surfaces,
+      { kind: "project", id: "project:threads", view: "threads" },
       { kind: "project", id: "project:context", view: "context" },
+      ...existing.surfaces,
     ]);
     expect(selectActiveRightPanelSurface(byThreadKey, refA)?.id).toBe("project:context");
     expect(selectThreadRightPanelState(byThreadKey, refB)).toBe(other);
@@ -127,26 +129,33 @@ describe("rightPanelStore", () => {
     store.openProjectView(refA, "threads");
     expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:threads" });
     expect(panel().surfaces.map((surface) => surface.id)).toEqual([
-      "project:views",
       "project:threads",
+      "project:context",
+      "project:views",
     ]);
 
     store.closeAllSurfaces(refA);
     await reloadRightPanelStore();
-    expect(panel()).toMatchObject({ isOpen: false, activeSurfaceId: null, surfaces: [] });
-    store.openProjectView(refA, "context");
-    expect(panel().surfaces.map((surface) => surface.id)).toEqual(["project:context"]);
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:threads" });
+    store.open(refA, "files");
+    expect(panel().activeSurfaceId).toBe("project:context");
+    store.closeOtherSurfaces(refA, "project:context");
+    store.closeSurfacesToRight(refA, "project:threads");
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual([
+      "project:threads",
+      "project:context",
+    ]);
   });
 
   it("recovers one closed project view even when only the closed history survives", async () => {
     const store = useRightPanelStore.getState();
-    store.openProjectView(refA, "context");
+    store.openProjectView(refA, "views");
     store.closeAllSurfaces(refA);
     const entry = useClosedViewStore.getState().entries[0]!;
     expect(entry).toMatchObject({
       kind: "panel-tab",
       threadRef: refA,
-      surface: { id: "project:context" },
+      surface: { id: "project:views" },
     });
     useRightPanelStore.setState({ byThreadKey: {} });
     const openPreview = () => {
@@ -163,8 +172,12 @@ describe("rightPanelStore", () => {
     expect(await reopenClosedView(entry, { workspaceAvailable: false, openPreview })).toBe(false);
     expect(await reopenClosedView(entry, { workspaceAvailable: true, openPreview })).toBe(true);
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(panel).toMatchObject({ isOpen: true, activeSurfaceId: "project:context" });
-    expect(panel.surfaces.map((surface) => surface.id)).toEqual(["project:context"]);
+    expect(panel).toMatchObject({ isOpen: true, activeSurfaceId: "project:views" });
+    expect(panel.surfaces.map((surface) => surface.id)).toEqual([
+      "project:threads",
+      "project:context",
+      "project:views",
+    ]);
   });
 
   it.each(["previous", "current"])(
@@ -178,12 +191,13 @@ describe("rightPanelStore", () => {
           byThreadKey: {
             "env-1:thread-A": {
               isOpen: true,
-              activeSurfaceId: "project:obsolete",
+              activeSurfaceId: "files",
               surfaces: [
                 { kind: "project", id: "project:obsolete", view: "obsolete" },
                 { kind: "project", id: "project:threads", view: "context" },
                 valid,
                 valid,
+                { id: "files", kind: "files" },
               ] as RightPanelSurface[],
             },
           },
@@ -195,14 +209,19 @@ describe("rightPanelStore", () => {
         selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
       ).toMatchObject({
         isOpen: true,
-        activeSurfaceId: "project:views",
-        surfaces: [valid],
+        activeSurfaceId: "project:context",
+        surfaces: [
+          { kind: "project", id: "project:threads", view: "threads" },
+          { kind: "project", id: "project:context", view: "context" },
+          valid,
+        ],
       });
       useRightPanelStore.getState().openProjectView(refA, "threads");
       const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
       expect(panel.surfaces.map((surface) => surface.id)).toEqual([
-        "project:views",
         "project:threads",
+        "project:context",
+        "project:views",
       ]);
     },
   );

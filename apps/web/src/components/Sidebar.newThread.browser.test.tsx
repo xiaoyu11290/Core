@@ -8,7 +8,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -34,6 +34,7 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
   const actual = await original<typeof import("../hooks/useHandleNewThread")>();
   return {
     ...actual,
+    useNewThreadHandler: () => commands.create,
     useHandleNewThread: () => ({
       ...actual.useHandleNewThread(),
       handleNewThread: commands.create,
@@ -94,7 +95,7 @@ it("uses settlement locale for sidebar new thread failures", async () => {
   using toast = vi.spyOn(toastManager, "add").mockImplementation(() => "sidebar-copy-toast");
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect
-    .element(page.getByRole("combobox", { name: /^Switch project · / }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();
@@ -108,7 +109,7 @@ it("uses settlement locale for sidebar new thread failures", async () => {
     );
   const commandsBefore = dispatchedCommands().slice();
   const cases = [
-    { cause: null, description: "发生错误。" },
+    { cause: null, description: "发生意外错误。" },
     { cause: new Error("Could not create thread"), description: "Could not create thread" },
     { cause: new Error(""), description: "" },
   ];
@@ -128,13 +129,11 @@ it("uses settlement locale for sidebar new thread failures", async () => {
         });
       },
     };
-    await userEvent.click(row, { button: "right" });
-    await page.getByRole("menuitem", { name: "New thread on main", exact: true }).click();
+    await page.getByRole("button", { name: "New chat", exact: true }).click();
     await expect.poll(() => commands.create.mock.calls.length, { timeout: 5000 }).toBe(index + 1);
     expect(commands.create).toHaveBeenNthCalledWith(
       index + 1,
       scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID),
-      { branch: "main", worktreePath: null, envMode: "local", startFromOrigin: false },
     );
     expect(toast).toHaveBeenCalledTimes(index);
     await act(() => updateClientSettings({ appLocale: "zh-CN" }));
@@ -143,7 +142,7 @@ it("uses settlement locale for sidebar new thread failures", async () => {
     });
     expect(toast.mock.calls[index]?.[0]).toMatchObject({
       type: "error",
-      title: "无法创建任务",
+      title: "无法运行命令",
       description: entry.description,
     });
     await act(() => updateClientSettings({ appLocale: "en" }));

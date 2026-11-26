@@ -394,7 +394,10 @@ function EffortRows(props: {
       <div className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.75rem] items-start gap-1">
         <div>{props.speed}</div>
         <div className="min-w-0 text-center">
-          <strong className="block truncate text-base font-semibold text-foreground">
+          <strong
+            key={currentLabel}
+            className="core-effort-value block truncate text-base font-semibold text-foreground"
+          >
             {currentLabel}
           </strong>
           <span className="block truncate text-xs text-muted-foreground">{props.modelLabel}</span>
@@ -411,7 +414,11 @@ function EffortRows(props: {
           <RotateCcwIcon aria-hidden className="size-3.5" />
         </button>
       </div>
-      <div className="core-effort-track" style={{ "--effort-position": fraction } as CSSProperties}>
+      <div
+        className="core-effort-track"
+        data-dragging={drag ? "" : undefined}
+        style={{ "--effort-position": fraction } as CSSProperties}
+      >
         <div className="core-effort-rail" aria-hidden>
           <div className="core-effort-fill" />
           <datalist id={stopsId} className="core-effort-stops">
@@ -917,6 +924,7 @@ function PermissionsMenu(props: {
   onChange: (mode: RuntimeMode) => void;
 }) {
   const { locale: incrementalLocale } = useI18n();
+  const { modelLabel } = use(DockedPickerContext);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const current = props.options.find((option) => option.mode === props.runtimeMode);
   if (!current) return null;
@@ -944,6 +952,7 @@ function PermissionsMenu(props: {
       </MenuTrigger>
       <MenuPopup side="top" align="end" {...composerFloatingLayerProps}>
         <ComposerPermissionsSection
+          modelLabel={modelLabel}
           runtimeMode={props.runtimeMode}
           runtimeModeOptions={props.options}
           onRuntimeModeChange={props.onChange}

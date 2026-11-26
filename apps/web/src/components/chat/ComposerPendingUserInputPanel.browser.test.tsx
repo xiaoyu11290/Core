@@ -1,3 +1,4 @@
+import "~/index.css";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -101,3 +102,36 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   },
 );
+
+it("wraps the question and scrolls to the last choice in a narrow pane", async () => {
+  const question = {
+    ...prompt.questions[0]!,
+    header: "A long question header ".repeat(6),
+    options: Array.from({ length: 10 }, (_, index) => ({
+      label: `Choice ${index + 1}`,
+      description: "long-description".repeat(7),
+    })),
+  };
+  const choose = vi.fn();
+  await using screen = await render(
+    <div style={{ width: 280 }}>
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[{ ...prompt, questions: [question] }]}
+        cwd={undefined}
+        threadRef={threadRef}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={choose}
+        onAdvance={vi.fn()}
+        onDismiss={vi.fn()}
+      />
+    </div>,
+  );
+  const region = screen.container.querySelector<HTMLElement>("[data-question-scroll]")!;
+  expect(region.scrollWidth).toBeLessThanOrEqual(region.clientWidth + 1);
+  expect(region.scrollHeight).toBeGreaterThan(region.clientHeight);
+  await screen.getByRole("button", { name: /Choice 10/ }).click();
+  expect(choose).toHaveBeenCalledWith("question", "Choice 10");
+  expect(region.scrollTop).toBeGreaterThan(0);
+});

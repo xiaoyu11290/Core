@@ -573,6 +573,17 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
+    if (
+      (goalMode && multipleModelSelections !== null) ||
+      ((sendCtx.selectedProvider !== "codex" || multipleModelSelections !== null) &&
+        collectCodexPluginMentions(promptAtSend).length > 0)
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: goalMode ? t("coreMenu.selectOne") : t("corePlugins.codexRequired"),
+      });
+      return;
+    }
     const approvalFeedbackTarget = pendingApprovalsRef.current.find(
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],

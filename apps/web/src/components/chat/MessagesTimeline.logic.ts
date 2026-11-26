@@ -613,6 +613,7 @@ type MessagesTimelineRowContent =
       suppressEmptyResponse?: boolean;
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
+      projectElapsedLabel?: string;
       assistantTurnDiffSummary?: TurnDiffSummary | undefined;
       revertTurnCount?: number | undefined;
       /** Another of your messages follows directly, so the two sit closer together. */
@@ -2422,7 +2423,21 @@ export function deriveMessagesTimelineRows(input: {
         }
       })
     : result;
+  let projectRequestAt: string | null = null;
   return visible.map((row, index) => {
+    if (input.projectConversationOnly && row.kind === "message") {
+      if (
+        row.message.role === "user" &&
+        resolveUserMessagePresentation(row.message).attribution === null
+      )
+        projectRequestAt = row.createdAt;
+      else if (row.message.role === "assistant" && !row.message.streaming && projectRequestAt) {
+        const elapsed = computeElapsedMs(projectRequestAt, row.message.updatedAt ?? row.createdAt);
+        if (elapsed !== null && elapsed >= 1000) {
+          return { ...row, projectElapsedLabel: text("Worked for {0}", [formatDuration(elapsed)]) };
+        }
+      }
+    }
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(visible[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
@@ -2911,6 +2926,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
+        a.projectElapsedLabel === bm.projectElapsedLabel &&
         a.assistantTurnDiffSummary === bm.assistantTurnDiffSummary &&
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&

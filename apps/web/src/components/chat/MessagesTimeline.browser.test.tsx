@@ -263,6 +263,35 @@ it("shows parallel project reports as individually linked tasks in the main conv
   expect(screen.router?.state.location.pathname).not.toMatch(/\/child-1$/);
 });
 
+it("shows a private working indicator until the project main thread answers or asks for input", async () => {
+  setup();
+  const entries = [message("Draw a house")];
+  const ui = (overrides: Partial<TimelineProps>) => (
+    <CoreProjectTimeline value="brief">
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={entries}
+        isWorking
+        providerStartingLabel="Private work plan"
+        {...overrides}
+      />
+    </CoreProjectTimeline>
+  );
+  await using screen = await renderElement(ui({}));
+  await expect.element(screen.getByRole("status").filter({ hasText: "Thinking" })).toBeVisible();
+  expect(screen.text()).not.toContain("Private work plan");
+  await screen.rerender(ui({ awaitingUser: "input" }));
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  await screen.rerender(
+    ui({
+      timelineEntries: [...entries, message("A public result", { role: "assistant" }, "answer")],
+    }),
+  );
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  await screen.rerender(ui({ isWorking: false }));
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+});
+
 it("separates a progress update and interim reply from the final message", async () => {
   setup();
   const entries = (

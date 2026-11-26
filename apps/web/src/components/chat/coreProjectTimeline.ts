@@ -1,3 +1,4 @@
+import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   CoreTimelineMode,
@@ -15,6 +16,8 @@ import {
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { createContext } from "react";
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
 
 export const CoreProjectTimeline = createContext<CoreTimelineMode | null>(null);
 type Item = OrchestrationV2ProjectedTurnItem["item"];
@@ -124,6 +127,32 @@ function legacyReportBody(text: string) {
   return summary.join("\n\n").trim() || deliverable || paragraphs[0];
 }
 
+function withoutWorkerPreviews(text: string) {
+  if (!text.includes("![")) return text;
+  const pieces: string[] = [];
+  let cursor = 0;
+  const visit = (node: Nodes) => {
+    const preview =
+      node.type === "image" ||
+      node.type === "imageReference" ||
+      ((node.type === "link" || node.type === "linkReference") &&
+        node.children.length === 1 &&
+        (node.children[0]?.type === "image" || node.children[0]?.type === "imageReference"));
+    if (
+      preview &&
+      node.position?.start.offset !== undefined &&
+      node.position.end.offset !== undefined
+    ) {
+      pieces.push(text.slice(cursor, node.position.start.offset));
+      cursor = node.position.end.offset;
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  };
+  visit(fromMarkdown(text));
+  return cursor ? pieces.join("") + text.slice(cursor) : text;
+}
+
 function completionReply(
   text: string,
   targets: ReadonlyArray<{ ref: ScopedThreadRef; title?: string | undefined }>,
@@ -131,6 +160,7 @@ function completionReply(
   locale: string,
 ) {
   if (!targets.length) return text;
+  targets = [...new Map(targets.map((target) => [scopedThreadKey(target.ref), target])).values()];
   const linked = new Set(threadLinkRefs(text, environmentId).map(scopedThreadKey));
   let body = text;
   if (
@@ -162,6 +192,9 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   locale = "zh-CN",
 ) {
   const tasks = new Map<NodeId, Task>();
+  const dispatches = new Map<string, Task>();
+  const superseded = new Set<TurnItemId>();
+  let requestId: TurnItemId | undefined;
   const requests = new Map<RunId, string>();
   const echoed = new Set<TurnItemId>();
   const completions = new Map<RunId, Extract<Item, { type: "notification" }>["source"]>();
@@ -176,6 +209,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         !item.linkedSender &&
         !item.idleCompaction
       ) {
+        requestId = item.id;
         requests.set(item.runId, normalizedCopy(item.text.slice(0, 500)));
       }
       const prior = candidates.get(item.runId);
@@ -187,6 +221,23 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         candidates.set(item.runId, item.id);
     } else if (item.type === "subagent" && item.origin === "app_owned") {
       tasks.set(item.subagentId, item);
+      const target = environmentId && workerTarget(item, environmentId);
+      if (
+        target &&
+        item.runId &&
+        item.status !== "failed" &&
+        item.status !== "cancelled" &&
+        item.status !== "interrupted"
+      ) {
+        const key = JSON.stringify([requestId ?? item.runId, scopedThreadKey(target)]);
+        const previous = dispatches.get(key);
+        if (previous && !publicDispatchCopy(item.prompt)) {
+          superseded.add(item.id);
+        } else {
+          if (previous) superseded.add(previous.id);
+          dispatches.set(key, item);
+        }
+      }
       const request = item.runId && requests.get(item.runId);
       const copy = request && publicDispatchCopy(item.prompt);
       if (request && copy) {
@@ -219,13 +270,17 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
       case "assistant_message": {
         if (item.streaming || !replies.has(item.id)) return [];
         const receipt = item.runId && completions.get(item.runId);
+        if (!environmentId || !receipt || receipt.kind !== "delegated_task") return [row];
         if (
-          !environmentId ||
-          !receipt ||
-          receipt.kind !== "delegated_task" ||
-          item.attachments?.length
+          item.text.trim() === quietChildReceipt &&
+          !item.attachments?.length &&
+          receipt.taskIds.length &&
+          receipt.taskIds.every((id) => {
+            const task = tasks.get(id);
+            return task?.status === "completed" && task.childConversation === "active_exchange";
+          })
         )
-          return [row];
+          return [];
         const targets = receipt.taskIds.flatMap((id) => {
           const task = tasks.get(id);
           const ref = task && workerTarget(task, environmentId);
@@ -236,11 +291,38 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
             ref: { environmentId, threadId: receipt.childThreadId },
             title: undefined,
           });
-        const text = completionReply(item.text, targets, environmentId, locale);
-        return text === item.text ? [row] : [{ ...row, item: { ...item, text } }];
+        if (!targets.length) return [row];
+        const body =
+          item.text.trim() === quietChildReceipt
+            ? locale === "zh-CN"
+              ? "执行者已更新任务结果。"
+              : "The worker has updated its result."
+            : withoutWorkerPreviews(item.text);
+        const attachedPreview = item.attachments?.some((file) => file.type === "image");
+        const onlyPreview = !body.trim() && (body !== item.text || attachedPreview);
+        const text = completionReply(
+          onlyPreview ? (locale === "zh-CN" ? "预览图已生成。" : "The preview is ready.") : body,
+          targets,
+          environmentId,
+          locale,
+        );
+        return text === item.text && !attachedPreview
+          ? [row]
+          : [
+              {
+                ...row,
+                item: {
+                  ...item,
+                  text,
+                  ...(attachedPreview
+                    ? { attachments: item.attachments?.filter((file) => file.type !== "image") }
+                    : {}),
+                },
+              },
+            ];
       }
       case "subagent":
-        if (item.origin !== "app_owned") return [];
+        if (item.origin !== "app_owned" || superseded.has(item.id)) return [];
         return echoed.has(item.id) ? [{ ...row, item: { ...item, prompt: "" } }] : [row];
       case "dynamic_tool":
         return hasVisibleToolResult(item) ? [row] : [];

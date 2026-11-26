@@ -44,7 +44,23 @@ it("keeps model quotas scoped to each channel and disables only a confirmed empt
         checkedAt,
         windows: [
           { id: "pool-a", kind: "weekly", label: "A", modelIds: ["empty"], usedPercent: 100 },
-          { id: "pool-b", kind: "weekly", label: "B", modelIds: ["available"], usedPercent: 64 },
+          {
+            id: "pool-b",
+            kind: "weekly",
+            label: "Weekly",
+            labelDescriptor: { code: "weekly" },
+            modelIds: ["available"],
+            usedPercent: 64,
+          },
+          {
+            id: "session",
+            kind: "session",
+            label: "Session",
+            labelDescriptor: { code: "session" },
+            windowDurationMins: 300,
+            modelIds: ["available"],
+            usedPercent: 20,
+          },
         ],
       },
     },
@@ -65,11 +81,16 @@ it("keeps model quotas scoped to each channel and disables only a confirmed empt
   await screen.getByRole("button", { name: "Choose model" }).click();
   const empty = page.getByRole("option", { name: /Empty/ });
   await expect.element(empty).toHaveAttribute("aria-disabled", "true");
-  await expect.element(empty.getByRole("img", { name: "渠道额度已用尽" })).toBeVisible();
-  await expect.element(page.getByRole("img", { name: "渠道剩余额度 36%" })).toBeVisible();
+  await expect
+    .element(empty.getByRole("img", { name: /Quota exhausted|渠道额度已用尽/ }))
+    .toBeVisible();
+  const quota = page.getByRole("option", { name: /Available/ }).getByRole("img", { name: /36%/ });
+  await expect.element(quota).toHaveAccessibleName(/5 h 80% · Weekly 36%/);
+  expect(quota.element().querySelectorAll("[data-model-quota-ring]")).toHaveLength(2);
+  expect(quota.element().textContent).toBe("");
   await page
     .getByRole("option", { name: /Unknown/ })
-    .getByRole("img", { name: "渠道额度未知" })
+    .getByRole("img", { name: /No current quota reported|暂无该模型的有效额度数据/ })
     .click();
   expect(pick).toHaveBeenCalledWith(instanceId, "unknown");
 });

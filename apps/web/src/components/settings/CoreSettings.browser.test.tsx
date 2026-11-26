@@ -14,7 +14,41 @@ vi.mock("../../state/session", async (original) => ({
 }));
 vi.mock("../../state/environments", async (original) => ({
   ...(await original<typeof import("../../state/environments")>()),
-  useEnvironmentProviders: () => new Map(),
+  useEnvironmentProviders: () =>
+    new Map([
+      [
+        "local",
+        [
+          {
+            instanceId: "codex",
+            driver: "codex",
+            displayName: "Codex",
+            installed: true,
+            enabled: true,
+            models: [
+              {
+                slug: "gpt-6.2-sol",
+                name: "Sol",
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "effort",
+                      role: "reasoning",
+                      type: "select",
+                      options: [
+                        { id: "low", label: "Low" },
+                        { id: "high", label: "High" },
+                      ],
+                    },
+                  ],
+                },
+              },
+              { slug: "simple", name: "Simple" },
+            ],
+          },
+        ],
+      ],
+    ]),
 }));
 vi.mock("./SettingsScopeContext", () => ({
   useOptionalSettingsScope: () => null,
@@ -38,5 +72,33 @@ it("saves the worker confirmation time for the selected project", async () => {
   expect(update).toHaveBeenCalledWith({
     environmentId: "local",
     input: { patch: { projectCoordinators: { research: { confirmationSeconds: 20 } } } },
+  });
+});
+
+it("saves advertised reasoning levels at the selected scope", async () => {
+  update.mockReset().mockResolvedValue({ _tag: "Success" });
+  await using screen = await render(<CoreSettings />);
+  await screen.getByText("Codex · 2").click();
+  const effort = screen.getByRole("combobox", { name: /Sol 建议强度/i });
+  await expect
+    .element(screen.getByRole("combobox", { name: /Simple 建议强度/ }))
+    .not.toBeInTheDocument();
+  await effort.click();
+  await screen.getByRole("option", { name: "Low", exact: true }).click();
+  expect(update).toHaveBeenLastCalledWith({
+    environmentId: "local",
+    input: { patch: { coreModelReasoning: { codex: { "gpt-6.2-sol": "low" } } } },
+  });
+  await screen.getByLabelText("设置范围").click();
+  await screen.getByRole("option", { name: "仅当前项目", exact: true }).click();
+  await effort.click();
+  await screen.getByRole("option", { name: "High", exact: true }).click();
+  expect(update).toHaveBeenLastCalledWith({
+    environmentId: "local",
+    input: {
+      patch: {
+        projectCoordinators: { research: { modelReasoning: { codex: { "gpt-6.2-sol": "high" } } } },
+      },
+    },
   });
 });

@@ -2,9 +2,8 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
   AuthTerminalOperateScope,
+  AuthSettingsWriteScope,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -34,6 +33,7 @@ const state = vi.hoisted(() => ({
   config: null as unknown,
   candidates: null as unknown,
   createProject: vi.fn(),
+  updateSettings: vi.fn(),
   openMain: vi.fn(),
   importThreads: vi.fn(),
   refreshProviders: vi.fn(),
@@ -113,6 +113,7 @@ vi.mock(import("../../state/server"), async (original) => {
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
       refreshProviders: "refreshProviders" as never,
+      updateSettings: "updateSettings" as never,
       coreOpenProject: "openMain" as never,
     },
   };
@@ -183,6 +184,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((
     command:
+      | "updateSettings"
       | "openMain"
       | "createProject"
       | "importThreads"
@@ -354,6 +356,7 @@ function setup() {
   state.importThreads
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ importedCount: 1, skippedCount: 0 }));
+  state.updateSettings.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.openMain.mockReset().mockResolvedValue(AsyncResult.success("root"));
   state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.completeOnboarding.mockReset().mockResolvedValue(undefined);
@@ -758,68 +761,6 @@ it("starts without importing when this connection cannot import projects", async
   expect(state.createProject).not.toHaveBeenCalled();
 });
 
-it("says the phone is set up only once this computer is shared with the signed-in account", async () => {
-  using _now = setup();
-  state.cloud = true;
-  state.auth = { isLoaded: true, isSignedIn: true, userId: "user_1" };
-  appAtomRegistry.set(
-    sessionAtom(primaryId),
-    AsyncResult.success(
-      session([AuthOrchestrationOperateScope, AuthRelayReadScope, AuthRelayWriteScope]),
-    ),
-  );
-  state.linkError = "Could not read T3 Connect link state.";
-  await using _screen = await mountWelcome();
-  await click("Set up");
-  // A failed read says so instead of asking to share the computer again.
-  await vi.waitFor(() => expect(pageText()).toContain("Could not check T3 Connect."));
-  expect(pageText()).not.toContain("Set up T3 Connect");
-
-  state.linkError = null;
-  await act(async () =>
-    appAtomRegistry.set(state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>, {
-      linked: false,
-      cloudUserId: null,
-      relayUrl: null,
-      relayIssuer: null,
-      publishAgentActivity: false,
-    }),
-  );
-  // Signed in, but "Not now" on the share step left this computer unreachable.
-  await vi.waitFor(() => expect(pageText()).toContain("Set up T3 Connect"));
-
-  const share = (reachability: EnvironmentCloudLinkStateResult["reachability"]) =>
-    act(async () =>
-      appAtomRegistry.set(
-        state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>,
-        {
-          linked: true,
-          cloudUserId: "user_1",
-          relayUrl: null,
-          relayIssuer: null,
-          managedTunnelActive: true,
-          publishAgentActivity: true,
-          reachability,
-        },
-      ),
-    );
-  const checkedAt = "2026-01-01T00:00:00.000Z";
-  await share({
-    status: "unreachable",
-    checkedAt,
-    cause: "connector_not_running",
-    reason: "The tunnel is not running.",
-    hint: null,
-    fix: "Turn T3 Connect off and on.",
-  });
-  await vi.waitFor(() => expect(pageText()).toContain("Check T3 Connect"));
-  expect(pageText()).not.toContain("Your phone can reach this computer.");
-
-  await share({ status: "reachable", checkedAt, readyConnections: 4, protocol: "quic" });
-  await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
-  expect(pageText()).not.toContain("Check T3 Connect");
-});
-
 it("completes Core setup in one click and imports only verified project children", async () => {
   using _now = setup();
   state.candidates = Atom.make([
@@ -840,4 +781,52 @@ it("completes Core setup in one click and imports only verified project children
     input: expect.objectContaining({ expectedWorkspaceRoot: "/saved", projectHistory: true }),
   });
   expect(state.completeOnboarding).toHaveBeenCalledOnce();
+});
+
+it("saves the chosen main model before importing history in custom Core setup", async () => {
+  using _now = setup();
+  state.sessions.set(
+    primaryId,
+    Atom.make(
+      AsyncResult.success(session([AuthOrchestrationOperateScope, AuthSettingsWriteScope])),
+    ).pipe(Atom.keepAlive),
+  );
+  state.providers = Atom.make([
+    {
+      ...readyClaude,
+      models: ["visual", "logic"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+    },
+  ]).pipe(Atom.keepAlive);
+  state.candidates = Atom.make([{ ...candidate("/saved"), verifiedProject: true }]).pipe(
+    Atom.keepAlive,
+  );
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <CoreWelcomePage environmentId={primaryId} onDone={state.onDone} />
+    </RegistryContext.Provider>,
+  );
+  await click("Customize setup");
+  await screen
+    .getByLabelText("Default main chat model")
+    .selectOptions(JSON.stringify([readyClaude.instanceId, "logic"]));
+  await screen.getByLabelText("My note").fill("Visual assets");
+  await click("Next");
+  expect(state.updateSettings).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: {
+      patch: {
+        defaultModelSelection: { instanceId: readyClaude.instanceId, model: "logic" },
+        coreModelUsageNotes: { claudeAgent: { visual: "Visual assets" } },
+      },
+    },
+  });
+  expect(state.createProject).not.toHaveBeenCalled();
+  await click("Import 1 projects and their conversations");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.importThreads).toHaveBeenCalledOnce();
 });

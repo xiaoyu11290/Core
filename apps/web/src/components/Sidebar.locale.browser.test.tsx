@@ -49,6 +49,14 @@ vi.mock(import("~/state/server"), async (original) => {
 });
 
 it("uses the current language each time a sidebar context menu opens", async () => {
+  const savedOpen = window.localStorage.getItem("chat_thread_sidebar_open");
+  using _sidebar = {
+    [Symbol.dispose]() {
+      if (savedOpen === null) window.localStorage.removeItem("chat_thread_sidebar_open");
+      else window.localStorage.setItem("chat_thread_sidebar_open", savedOpen);
+    },
+  };
+  window.localStorage.setItem("chat_thread_sidebar_open", "true");
   const thread = threadWithHistory("locale-menu", 1);
   using _environment = installFakeEnvironment([thread]);
   const previousSettings = getClientSettings();
@@ -71,7 +79,7 @@ it("uses the current language each time a sidebar context menu opens", async () 
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(page.getByRole("combobox", { name: /^切换项目 · / })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "新聊天", exact: true })).toBeVisible();
   await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   // The title also has an sr-only duplicate. Click the actual context-menu owner.
   const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
@@ -88,7 +96,7 @@ it("uses the current language each time a sidebar context menu opens", async () 
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   // Mounted subscribers must observe the same update path as the language setting.
   await act(() => updateClientSettings({ appLocale: "en" }));
-  await expect.element(page.getByRole("combobox", { name: /^Switch project · / })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "New chat", exact: true })).toBeVisible();
   await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   await userEvent.click(row, { button: "right" });
   await expect

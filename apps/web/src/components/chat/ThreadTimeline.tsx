@@ -55,7 +55,7 @@ export function ThreadTimeline({
   const workers = new Map(
     projectMode !== "brief"
       ? []
-      : displayItems.flatMap(({ item }) => {
+      : visibleTurnItems.flatMap(({ item }) => {
           if (item.type !== "subagent" || item.origin !== "app_owned") return [];
           const ref = workerTarget(item, environmentId);
           return ref ? [[scopedThreadKey(ref), item] as const] : [];

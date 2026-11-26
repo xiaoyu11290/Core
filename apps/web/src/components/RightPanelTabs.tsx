@@ -9,7 +9,11 @@ import { WorkerStatusRing } from "./chat/ProjectWorkerLink";
 import { projectTaskGroups, projectTaskState } from "./sidebar/projectTaskState";
 import { TaskStatusDot } from "./sidebar/TaskStatusDot";
 import { projectWorkspaceTabs } from "./sidebar/projectWorkspaceTabs";
-import { PROJECT_WORKSPACE_VIEWS, type ProjectWorkspaceView } from "../rightPanelProjectView";
+import {
+  isPinnedProjectTab,
+  PROJECT_WORKSPACE_VIEWS,
+  type ProjectWorkspaceView,
+} from "../rightPanelProjectView";
 import { useProjects, useServerConfigs, useThreadShells } from "~/state/entities";
 import {
   threadPullRequestKeysEqual,
@@ -924,32 +928,41 @@ function RightPanelTab(
         ? projectTaskGroups[sideChatState]
         : translateWebSource(locale, sideChatStateTitles[sideChatState])
       : null;
+  const tabIcon = (
+    <>
+      {projectTask && statusLabel ? (
+        <WorkerStatusRing state={projectTask.ring} label={statusLabel} />
+      ) : (
+        <SurfaceIcon
+          surface={surface}
+          previewUrl={props.previewUrl}
+          previewCapturedUrl={props.previewCapturedUrl}
+          theme={props.theme}
+          environmentId={props.environmentId}
+          pullRequestStatusSeed={props.pullRequestStatusSeed}
+          sideChatState={sideChatState}
+        />
+      )}
+      {props.pending ? (
+        <span
+          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
+          aria-hidden
+        />
+      ) : null}
+    </>
+  );
   const content = (
     <>
-      <PanelTabCloseButton
-        label={t("panel.closeNamed", { title })}
-        onClick={() => onClose(surface)}
-      >
-        {projectTask && statusLabel ? (
-          <WorkerStatusRing state={projectTask.ring} label={statusLabel} />
-        ) : (
-          <SurfaceIcon
-            surface={surface}
-            previewUrl={props.previewUrl}
-            previewCapturedUrl={props.previewCapturedUrl}
-            theme={props.theme}
-            environmentId={props.environmentId}
-            pullRequestStatusSeed={props.pullRequestStatusSeed}
-            sideChatState={sideChatState}
-          />
-        )}
-        {props.pending ? (
-          <span
-            className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
-            aria-hidden
-          />
-        ) : null}
-      </PanelTabCloseButton>
+      {isPinnedProjectTab(surface) ? (
+        <span className="grid size-4 shrink-0 place-items-center">{tabIcon}</span>
+      ) : (
+        <PanelTabCloseButton
+          label={t("panel.closeNamed", { title })}
+          onClick={() => onClose(surface)}
+        >
+          {tabIcon}
+        </PanelTabCloseButton>
+      )}
       {audio === "none" || !audioRuntimeTabId ? null : (
         <Tooltip>
           <TooltipTrigger
@@ -1153,14 +1166,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       disabledReason: SURFACE_DISABLED_REASONS.terminal,
       onClick: props.onAddTerminal,
     },
-    {
-      label: "Files",
-      icon: Files,
-      shortcut: "F",
-      available: props.filesAvailable,
-      disabledReason: SURFACE_DISABLED_REASONS.files,
-      onClick: props.onAddFiles,
-    },
+    ...(props.onOpenProjectView
+      ? []
+      : [
+          {
+            label: "Files",
+            icon: Files,
+            shortcut: "F",
+            available: props.filesAvailable,
+            disabledReason: SURFACE_DISABLED_REASONS.files,
+            onClick: props.onAddFiles,
+          },
+        ]),
     {
       label: "Diff",
       icon: FileDiff,
@@ -1245,21 +1262,21 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       });
     }
     items.push(
-      { id: "close", label: "Close" },
+      ...(isPinnedProjectTab(surface) ? [] : [{ id: "close" as const, label: "Close" }]),
       {
         id: "close-others",
         label: "Close others",
-        disabled: props.surfaces.length <= 1,
+        disabled: !props.surfaces.some((tab) => tab.id !== surface.id && !isPinnedProjectTab(tab)),
       },
       {
         id: "close-to-right",
         label: "Close to the right",
-        disabled: surfaceIndex >= props.surfaces.length - 1,
+        disabled: !props.surfaces.slice(surfaceIndex + 1).some((tab) => !isPinnedProjectTab(tab)),
       },
       {
         id: "close-all",
         label: "Close all",
-        disabled: props.surfaces.length === 0,
+        disabled: props.surfaces.every(isPinnedProjectTab),
       },
     );
 
@@ -1306,7 +1323,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     if (event.button !== 1) return;
     event.preventDefault();
     event.stopPropagation();
-    props.onCloseSurface(surface);
+    if (!isPinnedProjectTab(surface)) props.onCloseSurface(surface);
   };
   const onActivateTab = useStableCallback(props.onActivate);
   const onCloseTab = useStableCallback(props.onCloseSurface);
@@ -1429,7 +1446,11 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   <RightPanelTab
                     key={surface.id}
                     surface={surface}
-                    dragDisabled={!props.onMoveSurface || renamingDevice === surface.id}
+                    dragDisabled={
+                      isPinnedProjectTab(surface) ||
+                      !props.onMoveSurface ||
+                      renamingDevice === surface.id
+                    }
                     active={surface.id === props.activeSurfaceId}
                     pending={props.pendingSurfaceIds.has(surface.id)}
                     title={surfaceTitle(

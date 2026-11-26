@@ -47,6 +47,20 @@ export function coreReasoningDescriptor(model: Pick<ServerProviderModel, "capabi
   );
 }
 
+export function coreReasoningSelection(
+  model: Pick<ServerProviderModel, "capabilities">,
+  ...preferences: ReadonlyArray<string | null | undefined>
+) {
+  const descriptor = coreReasoningDescriptor(model);
+  if (descriptor?.type !== "select") return undefined;
+  for (const value of preferences) {
+    if (value && descriptor.options.some((option) => option.id === value)) {
+      return { id: descriptor.id, value };
+    }
+  }
+  return undefined;
+}
+
 export function coreModelGuidance(
   driver: string,
   model: Pick<ServerProviderModel, "slug" | "capabilities">,
@@ -64,12 +78,7 @@ export function coreModelGuidance(
             : undefined;
   if (!preset) return undefined;
   const [task, effort] = preset;
-  const descriptor = coreReasoningDescriptor(model);
-  const option =
-    descriptor?.type === "select" && descriptor.options.some((o) => o.id === effort)
-      ? { id: descriptor.id, value: effort }
-      : undefined;
-  return { task, option };
+  return { task, option: coreReasoningSelection(model, effort) };
 }
 
 export function coreModelVisible(

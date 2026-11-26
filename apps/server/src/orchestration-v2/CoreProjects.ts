@@ -5,7 +5,8 @@ import {
   CommandId,
   CoreProjectError,
   NodeId,
-  ThreadId,
+  coreProjectMainThreadId,
+  type ThreadId,
   isProviderAvailable,
   resolveProjectProviderInstanceEnabled,
   ModelSelection,
@@ -365,7 +366,7 @@ const make = Effect.gen(function* () {
             return existing.rootThreadId;
           }
           const pref = resolveProjectSettings(s, id, project).settings;
-          const rootId = ThreadId.make("core-main:" + id);
+          const rootId = coreProjectMainThreadId(id);
           const commandId = CommandId.make("core:create-main:" + id);
           if (!(yield* threads.hasReceipt(commandId))) {
             const availableModels = (snapshot: ReadonlyArray<ServerProvider>) =>

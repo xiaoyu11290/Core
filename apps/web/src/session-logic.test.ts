@@ -151,6 +151,18 @@ describe("V2 session presentation", () => {
         reply("final", "final_answer"),
       ]),
     ).toEqual([reply("final", "final_answer")]);
+    const quietReply = { ...reply("ack", "final_answer"), text: "[[core:acknowledged]]" };
+    const engaged = { ...task, childConversation: "active_exchange" as const };
+    expect(
+      projectBriefItems(rows([engaged, notice, quietReply]), null, EnvironmentId.make("local")).map(
+        (r) => r.item.id,
+      ),
+    ).not.toContain(quietReply.id);
+    expect(
+      projectBriefItems(rows([task, notice, quietReply]), null, EnvironmentId.make("local")).map(
+        (r) => r.item.id,
+      ),
+    ).toContain(quietReply.id);
     const longReport = (suffix: string) => ({
       ...reply("delivered", "final_answer"),
       text:
@@ -184,6 +196,20 @@ describe("V2 session presentation", () => {
     const echo = { ...task, prompt: "Dispatch: [[worker]] " + request.text };
     const clean = brief([request, echo]).at(-1);
     expect(clean?.type === "subagent" && clean.prompt).not.toContain(request.text);
+    const image = "![](<generated/lighthouse (1).png>)";
+    const preview = { ...reply("preview", "final_answer"), text: image };
+    const imageReport = projectBriefItems(
+      rows([task, notice, preview]),
+      null,
+      EnvironmentId.make("local"),
+    ).at(-1)?.item;
+    expect(imageReport?.type === "assistant_message" && imageReport.text).toContain("预览图已生成");
+    expect(imageReport?.type === "assistant_message" && imageReport.text).toContain(
+      "t3-thread://v2/local/child",
+    );
+    expect(imageReport?.type === "assistant_message" && imageReport.text).not.toContain(
+      "lighthouse",
+    );
     const recommendation = [
       "Keep the current readout for the next comparison. Switching readouts changed where the strongest response appeared in both runs.",
       "The two measurements differed by less than the spread across seeds. The visual change alone does not justify replacing the baseline.",

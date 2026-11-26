@@ -46,6 +46,20 @@ function harness() {
 }
 
 describe("createThreadNotificationGate", () => {
+  it("announces one start per user run and one completion, including after an input pause", () => {
+    const { observe, notify } = harness();
+    observe(working);
+    observe({ ...working, workingRun: "a" });
+    observe({ ...working, workingRun: "a" });
+    observe(working);
+    observe({ ...working, workingRun: "a" });
+    observe(completed(20));
+    expect(notify.mock.calls).toEqual([
+      ["thread", "started"],
+      ["thread", "completion"],
+    ]);
+  });
+
   it("skips a completion seen while snoozed, but still notifies attention", () => {
     const { notify, observe } = harness();
     observe(working);

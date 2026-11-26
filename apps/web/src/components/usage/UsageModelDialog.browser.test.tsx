@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { harnessIcon } from "../../deepSeekHarness";
 import { UsageModelDialog } from "./UsageModelDialog";
 
 describe("UsageModelDialog", () => {
@@ -9,8 +10,8 @@ describe("UsageModelDialog", () => {
     await using _screen = await render(
       <UsageModelDialog
         model={{
-          model: "claude-sonnet-4-5",
-          provider: "claude",
+          model: "deepseek-flash",
+          provider: "deepseek",
           costUsd: 2,
           totalTokens: 1_000_000,
           tokens: {
@@ -42,6 +43,7 @@ describe("UsageModelDialog", () => {
     );
 
     const dialog = page.getByRole("dialog");
+    expect(dialog.element().querySelector("img")?.getAttribute("src")).toBe(harnessIcon);
     for (const [label, value] of [
       ["Cost", "$2.00"],
       ["Tokens", "1M"],

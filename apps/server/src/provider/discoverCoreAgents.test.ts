@@ -42,8 +42,11 @@ it("discovers an executable in a user's Applications folder without a shell or T
     const codeBuddy = NodePath.join(home, ".npm-global", "bin", "codebuddy");
     await NodeFSP.mkdir(NodePath.dirname(codeBuddy), { recursive: true });
     await NodeFSP.writeFile(codeBuddy, "#!/bin/sh\n", { mode: 0o755 });
+    const withStandalone = await discoverCoreAgents(home, "", [directory]);
+    expect(withStandalone.workbuddy).toBeUndefined();
+    await NodeFSP.rm(codeBuddy);
     const withWorkBuddy = await discoverCoreAgents(home, "", [directory]);
-    expect(withWorkBuddy.workbuddy?.config).toMatchObject({
+    expect(withWorkBuddy.codebuddy?.config).toMatchObject({
       source: "local",
       commandPath: executable,
       commandArgs: [
@@ -58,15 +61,28 @@ it("discovers an executable in a user's Applications folder without a shell or T
         "password",
       ],
     });
-    const both = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, withWorkBuddy);
-    expect(both.providerInstances).toHaveProperty("workbuddy.displayName", "WorkBuddy");
+    const both = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, withStandalone);
     expect(both.providerInstances).toMatchObject({
       codebuddy: {
-        displayName: "CodeBuddy Code",
+        displayName: "CodeBuddy",
         config: { commandPath: codeBuddy, commandArgs: ["--acp"] },
       },
     });
     expect(both.providerInstances).toHaveProperty(key);
+    const legacy = {
+      ...DEFAULT_SERVER_SETTINGS,
+      coreDiscoveredAgentIds: ["workbuddy"],
+      providerInstances: {
+        workbuddy: { ...withWorkBuddy.codebuddy!, displayName: "WorkBuddy", enabled: false },
+      },
+    };
+    const upgraded = addNewlyDiscoveredAgents(legacy, withWorkBuddy);
+    expect(upgraded.providerInstances).toMatchObject({
+      workbuddy: { displayName: "CodeBuddy", enabled: false },
+    });
+    expect(upgraded.providerInstances).not.toHaveProperty("codebuddy");
+    expect(addNewlyDiscoveredAgents(upgraded, withWorkBuddy)).toBe(upgraded);
+
     const registered = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, found);
     const removed = { ...registered, providerInstances: {} };
     expect(addNewlyDiscoveredAgents(removed, found)).toBe(removed);

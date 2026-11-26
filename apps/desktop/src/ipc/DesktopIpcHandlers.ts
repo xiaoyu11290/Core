@@ -63,6 +63,7 @@ import {
   setSnapShotAnimationDestination,
   setSnapShotShortcutSuppressed,
 } from "./methods/snapShot.ts";
+import * as SshIpc from "./methods/sshEnvironment.ts";
 import * as PreviewIpc from "./methods/preview.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
@@ -78,6 +79,15 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
   yield* PreviewIpc.installPreviewEventForwarding();
+
+  yield* ipc.handle(SshIpc.discoverSshHosts);
+  yield* ipc.handle(SshIpc.resolveSshHost);
+  yield* ipc.handle(SshIpc.ensureSshEnvironment);
+  yield* ipc.handle(SshIpc.disconnectSshEnvironment);
+  yield* ipc.handle(SshIpc.fetchSshEnvironmentDescriptor);
+  yield* ipc.handle(SshIpc.bootstrapSshBearerSession);
+  yield* ipc.handle(SshIpc.fetchSshSessionState);
+  yield* ipc.handle(SshIpc.resolveSshPasswordPrompt);
 
   yield* ipc.handle(AppActivationIpc.setReady);
   yield* ipc.handle(AppActivationIpc.complete);

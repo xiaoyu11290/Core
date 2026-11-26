@@ -1,3 +1,4 @@
+import { projectWorkspaceSurface } from "../../rightPanelProjectView";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 
@@ -99,12 +100,16 @@ export function RightPanelSurfaceContent(props: {
   readonly projectWorkspace: {
     readonly rootId: ThreadId;
     readonly onOpenBrowser: (() => void) | undefined;
-    readonly onBrowseFiles: () => void;
+    readonly onManageFolders: (() => void) | undefined;
   } | null;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { locale } = useI18n();
-  const { surface, threadRef, visible, onCloseSurface } = props;
+  const { threadRef, visible, onCloseSurface } = props;
+  const surface =
+    props.surface?.kind === "files" && props.projectWorkspace
+      ? projectWorkspaceSurface("context")
+      : props.surface;
   if (surface === null) return null;
   switch (surface.kind) {
     case "project": {
@@ -150,7 +155,7 @@ export function RightPanelSurfaceContent(props: {
             ]}
             onOpenFile={files.onOpenFile}
             onOpenBrowser={projectWorkspace.onOpenBrowser}
-            onBrowseFiles={projectWorkspace.onBrowseFiles}
+            onManageFolders={projectWorkspace.onManageFolders}
           />
         </Suspense>
       );

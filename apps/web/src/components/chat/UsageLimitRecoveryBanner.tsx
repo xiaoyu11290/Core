@@ -14,7 +14,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
@@ -25,6 +25,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { copyAdminRequest } from "./ThreadErrorBanner";
 
 type RecoveryProps = {
+  workerActions?: ReactNode;
   runId: RunId;
   errorCode: string | null;
   resetAt: string | null;
@@ -58,9 +59,10 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
     canSchedule && recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
-  const recoveryActions = canSchedule ? (
-    <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
-  ) : null;
+  const recoveryActions =
+    !props.workerActions && canSchedule ? (
+      <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
+    ) : null;
   const displayAt =
     resumes && resetAt && snoozedUntil && Date.parse(snoozedUntil) > Date.parse(resetAt)
       ? snoozedUntil
@@ -77,6 +79,7 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
       title: tx("Usage limit reached"),
       description: resetDescription,
       actions: recoveryActions,
+      children: props.workerActions,
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
@@ -89,6 +92,7 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
     description: workspaceLimit
       ? tx("You've reached your workspace's limit for using your ChatGPT plan in other apps.")
       : resetDescription,
+    children: props.workerActions,
     actions: (
       <>
         {recoveryActions}

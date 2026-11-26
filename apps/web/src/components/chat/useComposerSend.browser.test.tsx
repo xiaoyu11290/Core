@@ -206,7 +206,9 @@ function Probe({
   routeKey,
   draftId,
   blocked,
+  driver = "codex",
 }: {
+  driver?: string;
   guard: Guard;
   routeKey: string;
   draftId: DraftId;
@@ -266,7 +268,7 @@ function Probe({
         selectedModelSelection: selection,
         multipleModelSelections: guard === "server" ? [selection] : null,
         providerAvailable: true,
-        selectedProvider: ProviderDriverKind.make("codex"),
+        selectedProvider: ProviderDriverKind.make(driver),
         selectedModel: "gpt-5",
         selectedProviderModels: [],
         shownPendingApprovalIds:
@@ -981,3 +983,35 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
       expect(mock).not.toHaveBeenCalled();
   },
 );
+
+it("sends a conversation goal after switching to an ACP agent", async () => {
+  fixture.allowed = true;
+  fixture.pendingChange.mockReturnValue(null);
+  const routeKey = "codex-goal-on-acp";
+  const draftId = DraftId.make(routeKey);
+  const original = useComposerDraftStore.getState();
+  using _restore = { [Symbol.dispose]: () => useComposerDraftStore.setState(original, true) };
+  original.setPrompt(draftId, prompt, { goalMode: true });
+  fixture.prepare.mockResolvedValue([]);
+  fixture.start.mockResolvedValue(AsyncResult.success(undefined));
+  fixture.start.mockClear();
+  fixture.dispatch.mockClear();
+  await using screen = await render(
+    surface("en", {
+      guard: "permission",
+      driver: "acpRegistry",
+      routeKey,
+      draftId,
+      blocked: false,
+    }),
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.element(screen.getByText("settled")).toBeVisible();
+  expect(fixture.start).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        message: expect.objectContaining({ text: "/goal " + prompt }),
+      }),
+    }),
+  );
+});

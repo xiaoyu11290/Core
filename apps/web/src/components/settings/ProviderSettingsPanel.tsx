@@ -1046,23 +1046,10 @@ export function EnvironmentProviderSettings({
         variant="plain"
         titleAction={
           canAddProvider ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                    aria-label={translateWebSource(translationLocale, "Add provider")}
-                  >
-                    <PlusIcon />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">
-                {translateWebSource(translationLocale, "Add provider")}
-              </TooltipPopup>
-            </Tooltip>
+            <Button size="xs" variant="outline" onClick={() => setIsAddInstanceDialogOpen(true)}>
+              <PlusIcon />
+              {translateWebSource(translationLocale, "Add provider")}
+            </Button>
           ) : null
         }
         headerAction={
@@ -1124,16 +1111,6 @@ export function EnvironmentProviderSettings({
             >
               <div className="divide-y divide-border/50">
                 {rows.map((row) => renderProviderInstance(row, "list"))}
-                {canAddProvider ? (
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                  >
-                    <PlusIcon className="size-4 shrink-0" />
-                    {translateWebSource(translationLocale, "Add provider")}
-                  </button>
-                ) : null}
               </div>
             </ScrollArea>
           </div>

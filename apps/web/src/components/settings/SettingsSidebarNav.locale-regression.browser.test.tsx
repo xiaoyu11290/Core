@@ -63,16 +63,14 @@ it("updates section and group labels with the locale while retaining navigation 
   await using screen = await render(nav("en"), { router: "/settings/general" });
   await expect.element(screen.getByRole("group", { name: "Agents", exact: true })).toBeVisible();
   await screen.rerender(nav("zh-CN"));
-  for (const name of ["智能体", "代码", "连接"]) {
+  for (const name of ["偏好设置", "智能体", "项目与开发", "系统"]) {
     await expect.element(screen.getByRole("group", { name, exact: true })).toBeVisible();
   }
   await userEvent.click(screen.getByRole("button", { name: "语音", exact: true }));
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/voice"));
   await screen.rerender(nav("en"));
   await expect.element(screen.getByRole("button", { name: "Voice", exact: true })).toBeVisible();
-  await expect
-    .element(screen.getByRole("group", { name: "Connections", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("group", { name: "System", exact: true })).toBeVisible();
 });
 
 it("opens search from the physical Slash and F keys on non-US layouts", async () => {

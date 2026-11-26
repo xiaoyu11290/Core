@@ -17,6 +17,14 @@ export function windowLimitsModel(
 
 export const quotaMaxAgeMs = 15 * 60_000;
 
+export function antigravityGeminiPool(model: string) {
+  if (!model.startsWith("gemini-")) return undefined;
+  if (model.split("-").includes("argon")) return "gemini-argon";
+  if (model === "gemini-pro-orchestrator" || model.split("-").includes("carbon"))
+    return "gemini-carbon";
+  return "gemini";
+}
+
 function applies(driver: string, model: string, window: ServerProviderUsageWindow) {
   if (window.providerIds?.length) return false;
   if (window.modelIds?.length) return window.modelIds.includes(model);
@@ -25,13 +33,30 @@ function applies(driver: string, model: string, window: ServerProviderUsageWindo
   if (driver === "claudeAgent") return windowLimitsModel(window, model);
   if (driver !== "antigravity") return false;
   if (window.id.startsWith("3p-")) return /^(?:claude|gpt)-/.test(model);
-  if (/^gemini-(?:argon|carbon)-/.test(window.id)) return model.includes(window.id.split("-")[1]!);
-  if (window.id.startsWith("gemini-"))
-    return model.startsWith("gemini-") && !/argon|carbon/.test(model);
+  const pool = antigravityGeminiPool(model);
+  if (window.id.startsWith("gemini-argon-")) return pool === "gemini-argon";
+  if (window.id.startsWith("gemini-carbon-")) return pool === "gemini-carbon";
+  if (window.id.startsWith("gemini-")) return pool === "gemini";
   return (
     (window.id.startsWith("claude-") && model.startsWith("claude-")) ||
     (window.id.startsWith("gpt-") && model.startsWith("gpt-"))
   );
+}
+
+export function coreRoutingQuotaWindows(
+  provider: Pick<ServerProvider, "driver" | "usageLimits">,
+  model: string,
+  now: number,
+) {
+  const limits = provider.usageLimits;
+  if (!limits || limits.unavailable) return [];
+  const age = now - Date.parse(limits.checkedAt);
+  if (!Number.isFinite(age) || age < 0 || age > quotaMaxAgeMs) return [];
+  const current = limits.windows.filter(
+    (w) => applies(provider.driver, model, w) && (!w.resetsAt || Date.parse(w.resetsAt) > now),
+  );
+  const plan = current.filter((w) => w.id !== "individual");
+  return (plan.length ? plan : current).sort((a, b) => b.usedPercent - a.usedPercent);
 }
 
 export function coreRoutingQuota(
@@ -39,19 +64,11 @@ export function coreRoutingQuota(
   model: string,
   now: number,
 ) {
-  const limits = provider.usageLimits;
-  if (!limits || limits.unavailable) return undefined;
-  const age = now - Date.parse(limits.checkedAt);
-  if (!Number.isFinite(age) || age < 0 || age > quotaMaxAgeMs) return undefined;
-  const current = limits.windows.filter(
-    (w) => applies(provider.driver, model, w) && (!w.resetsAt || Date.parse(w.resetsAt) > now),
-  );
-  const plan = current.filter((w) => w.id !== "individual");
-  const window = (plan.length ? plan : current).sort((a, b) => b.usedPercent - a.usedPercent)[0];
-  if (!window) return undefined;
+  const window = coreRoutingQuotaWindows(provider, model, now)[0];
+  if (!window || !provider.usageLimits) return undefined;
   return {
     remainingPercent: Number((100 - window.usedPercent).toFixed(2)),
-    checkedAt: limits.checkedAt,
+    checkedAt: provider.usageLimits.checkedAt,
     ...(window.resetsAt ? { resetsAt: window.resetsAt } : {}),
   };
 }

@@ -2120,11 +2120,17 @@ describe("OrchestratorMcpService provider resolution", () => {
                     ),
                 }),
                 ServerSettings.layerTest({
+                  coreModelReasoning: {
+                    [codexInstanceId]: { "gpt-6.2-sol": "high", "sol-fast": "low" },
+                  },
                   coreModelUsageNotes: {
                     [opencodeInstanceId]: { "oc/m11": "被覆盖的通用备注", "oc/m07": "通用核验" },
                   },
                   projectCoordinators: {
                     [projectId]: {
+                      modelReasoning: {
+                        [codexInstanceId]: { "gpt-6.2-sol": "low", "sol-fast": "retired" },
+                      },
                       modelUsageNotes: {
                         [opencodeInstanceId]: { "oc/m11": "复核论文", "oc/m07": null },
                       },
@@ -2193,7 +2199,13 @@ describe("OrchestratorMcpService provider resolution", () => {
           const lead = yield* capabilitiesWith("补测试", true, providers);
           const item = lead.providers[0]?.models[0];
           assert.equal(item?.usageNote, "实现功能并补测试");
-          assert.deepEqual(item?.recommendedReasoning, { id: "effort", value: "high" });
+          assert.deepEqual(item?.recommendedReasoning, { id: "effort", value: "low" });
+          const custom = [{ ...p, models: [{ ...p.models[0]!, slug: "sol-fast" }] }];
+          const fallback = yield* capabilitiesWith("sol-fast", true, custom);
+          assert.deepEqual(fallback.providers[0]?.models[0]?.recommendedReasoning, {
+            id: "effort",
+            value: "low",
+          });
           const worker = yield* capabilitiesWith("补测试", false, providers);
           assert.deepEqual(worker.providers[0]?.models, []);
         }),
@@ -4568,7 +4580,16 @@ describe("OrchestratorMcpService thread lookup", () => {
     () =>
       Effect.gen(function* () {
         const lead = liveThreadShell(ThreadId.make("lead"));
-        const archived = { ...launched, archivedAt: DateTime.makeUnsafe("2026-11-20T00:00:00Z") };
+        const archived = {
+          ...launched,
+          lineage: {
+            ...launched.lineage,
+            rootThreadId: lead.id,
+            parentThreadId: lead.id,
+            relationshipToParent: "subagent" as const,
+          },
+          archivedAt: DateTime.makeUnsafe("2026-11-20T00:00:00Z"),
+        };
         const sent = yield* Ref.make(0);
         const scope: McpInvocationScope = {
           ...client,
@@ -5104,7 +5125,7 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   });
 
-  it.live.each([false, true, "stages", "parallel", "busy-router"] as const)(
+  it.live.each([false, true, "stages", "parallel", "components", "busy-router"] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -5247,16 +5268,25 @@ describe("OrchestratorMcpService thread stop", () => {
             clientRequestId: "core-task",
             mode: fastResult ? ("wait" as const) : ("async" as const),
           };
-          if (scenario === "parallel" || scenario === "busy-router") {
+          if (scenario === "parallel" || scenario === "components" || scenario === "busy-router") {
+            const firstOutput = scenario === "components" ? "visual-assets.svg" : "gather-evidence";
+            const secondOutput = scenario === "components" ? "interactions.js" : "draft-outline";
             const assign = (id: string, more: boolean) =>
               mcp
                 .delegateTask(scope, {
                   ...args,
                   task: id,
                   title: id,
+                  target: { ...args.target, model: more ? modelSelection.model : "editor" },
                   clientRequestId: id,
                   continueDispatch: more,
-                  independentWork: { deliverable: id, reason: "separate_deliverable" },
+                  independentWork: {
+                    deliverable: id,
+                    reason:
+                      more || scenario === "components"
+                        ? "separate_deliverable"
+                        : "independent_review",
+                  },
                 })
                 .pipe(Effect.forkScoped);
             const accept = () =>
@@ -5267,7 +5297,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   gate.decide({ threadId, id: Option.getOrThrow(rows)[0]!.id, action: "accept" }),
                 ),
               );
-            const first = yield* assign("gather-evidence", true);
+            const first = yield* assign(firstOutput, true);
             yield* accept();
             const firstAck = yield* Fiber.join(first);
             yield* worker.drain();
@@ -5276,9 +5306,9 @@ describe("OrchestratorMcpService thread stop", () => {
               (yield* engine.getThreadProjection(firstAck.childThreadId!)).runs[0]?.status,
               "running",
             );
-            const retry = yield* assign("gather-evidence", true);
+            const retry = yield* assign(firstOutput, true);
             assert.equal((yield* Fiber.join(retry)).taskId, firstAck.taskId);
-            const second = yield* assign("draft-outline", false);
+            const second = yield* assign(secondOutput, false);
             yield* accept();
             yield* worker.drain();
             const lastAck = yield* Fiber.join(second);
@@ -5286,6 +5316,10 @@ describe("OrchestratorMcpService thread stop", () => {
             const team = yield* engine.getThreadProjection(threadId);
             assert.equal(team.runs[0]?.status, "completed");
             assert.equal(team.subagents.length, 2);
+            assert.sameMembers(
+              team.subagents.map((task) => task.modelSelection?.model),
+              [modelSelection.model, "editor"],
+            );
             assert.notEqual(firstAck.childThreadId, lastAck.childThreadId);
             for (const task of team.subagents) {
               const child = yield* engine.getThreadProjection(task.childThreadId!);

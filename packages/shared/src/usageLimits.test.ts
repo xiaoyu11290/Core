@@ -229,6 +229,18 @@ describe("pace", () => {
 
 describe("owned usage window labels", () => {
   it("localizes only matching owned descriptors and preserves opaque suffixes across locale changes", () => {
+    expect(
+      formatUsageWindowLabel(
+        { label: "Session", labelDescriptor: { code: "session" }, windowDurationMins: 300 },
+        "zh-CN",
+      ),
+    ).toBe("5 小时");
+    expect(
+      formatUsageWindowLabel(
+        { label: "Session", labelDescriptor: { code: "session" }, windowDurationMins: 90 },
+        "en",
+      ),
+    ).toBe("90 min");
     const suffix = "  Settings/$&/{0}\n中文  ";
     const cases = [
       ["Session", { code: "session" }, "会话"],

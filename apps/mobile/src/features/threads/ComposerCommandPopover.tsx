@@ -192,6 +192,7 @@ const CommandRow = memo(function CommandRow(props: {
         <PierreEntryIcon path={props.item.path} kind={props.item.kind} size={16} />
       ) : props.item.type === "model" ? (
         <ProviderIcon
+          instanceId={props.item.option.providerKey}
           iconUrl={props.item.option.providerIconUrl}
           provider={props.item.option.providerDriver}
           size={16}

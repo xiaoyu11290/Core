@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { ProjectId, ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import { ProviderOptionDescriptor } from "./model.ts";
-import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderInstanceId, type ProviderInstanceConfig } from "./providerInstance.ts";
 
 const AcpRegistryAgentId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(128),
@@ -364,4 +364,38 @@ export function isCodeBuddyCliAcpLaunch(settings: unknown): boolean {
     Array.isArray(settings.commandArgs) &&
     settings.commandArgs.includes("--acp")
   );
+}
+
+export function codeBuddyConnectionKind(
+  instance: ProviderInstanceConfig,
+): "cli" | "desktop-cli" | undefined {
+  if (instance.driver !== "acpRegistry") return undefined;
+  if (isCodeBuddyCliAcpLaunch(instance.config)) return "cli";
+  const config = instance.config;
+  if (
+    config &&
+    typeof config === "object" &&
+    "source" in config &&
+    config.source === "local" &&
+    "commandArgs" in config &&
+    Array.isArray(config.commandArgs) &&
+    typeof config.commandArgs[0] === "string" &&
+    config.commandArgs[0].endsWith(
+      "/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+    ) &&
+    instance.environment?.some(
+      ({ name, value }) => name === "CODEBUDDY_HOST" && value === "workbuddy-desktop",
+    )
+  )
+    return "desktop-cli";
+  return undefined;
+}
+
+export function codeBuddyDisplayName(instance: ProviderInstanceConfig): string | undefined {
+  const kind = codeBuddyConnectionKind(instance);
+  if (!kind) return undefined;
+  const label = instance.displayName?.trim();
+  return !label || label === "CodeBuddy Code" || (kind === "desktop-cli" && label === "WorkBuddy")
+    ? "CodeBuddy"
+    : label;
 }

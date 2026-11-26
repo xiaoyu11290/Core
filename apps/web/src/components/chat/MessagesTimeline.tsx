@@ -322,7 +322,7 @@ interface MessagesTimelineProps {
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
   findOpen?: boolean;
-  hideEmptyPlaceholder?: boolean;
+  emptyPlaceholder?: ReactNode;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
@@ -420,7 +420,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
-  hideEmptyPlaceholder = false,
+  emptyPlaceholder,
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
@@ -768,7 +768,28 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
-  const rows = useStableRows(rawRows, listIdentityKey);
+  const lastPublicRow = rawRows.at(-1);
+  const showPrivateActivity =
+    projectMode === "brief" &&
+    isWorking &&
+    !awaitingUser &&
+    !pendingApprovalRequestIds.size &&
+    !latestRun?.turnEnded &&
+    !isCompacting &&
+    (!lastPublicRow || (lastPublicRow.kind === "message" && lastPublicRow.message.role === "user"));
+  const rows = useStableRows(
+    showPrivateActivity
+      ? [
+          ...rawRows,
+          {
+            kind: "thinking",
+            id: "project-main-thinking",
+            createdAt: activeTurnStartedAt ?? null,
+          },
+        ]
+      : rawRows,
+    listIdentityKey,
+  );
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1413,7 +1434,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   if (showsEmptyState) {
-    if (hideEmptyPlaceholder) {
+    if (emptyPlaceholder === null) {
       return (
         <>
           {activityAnnouncer}
@@ -1425,10 +1446,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <>
         {activityAnnouncer}
         <div
-          className="scrollbar-gutter-both flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          className="scrollbar-gutter-both flex h-full flex-col items-center overflow-y-auto overscroll-contain ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
+          <div className="my-auto w-full shrink-0 text-center">
+            {emptyPlaceholder ?? (
+              <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
+            )}
+          </div>
         </div>
       </>
     );
@@ -1873,7 +1898,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
+    <div className="group/timeline-row pb-2 pe-0.5 pt-1">
       <div className="relative flex items-center gap-1">
         <button
           type="button"

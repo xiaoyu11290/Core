@@ -14,8 +14,7 @@ const busy = (s) =>
     "waiting_for_input",
   ].includes(s);
 const clean = (v, max) => {
-  if (typeof v !== "string" || !v.trim() || v.length > max)
-    throw Error("内容为空或超过长度限制");
+  if (typeof v !== "string" || !v.trim() || v.length > max) throw Error("内容为空或超过长度限制");
   return v.trim();
 };
 const readArgs = (threadId, view = "messages") => ({
@@ -130,17 +129,11 @@ class Controller {
     if (p.paused || p.quotaHold) throw Error("项目已暂停，需先由你恢复");
     const thread = await this.owned(pid, id);
     text = clean(text, 24000);
-    if (
-      options.permit &&
-      (p.policy !== "suggest" || id !== p.root || busy(thread.status))
-    )
+    if (options.permit && (p.policy !== "suggest" || id !== p.root || busy(thread.status)))
       throw Error("请等待主对话提出建议后再允许派单");
     if (!p.outbox.some((e) => e.status === "sent") && this.t3.requireModel)
       await this.t3.requireModel(p.model, p.provider || "codex");
-    if (
-      !options.system &&
-      p.outbox.some((e) => e.threadId === id && e.status === "uncertain")
-    )
+    if (!options.system && p.outbox.some((e) => e.threadId === id && e.status === "uncertain"))
       throw Error("上一条消息的回执尚未核对，请先刷新");
     const key = crypto.randomUUID(),
       rule = p.revision;
@@ -180,7 +173,7 @@ class Controller {
         if (options.permit) x.dispatchPermit = r.runId;
       });
     } catch (e) {
-      throw Error("T3 尚未确认这条消息。已保留原文，请刷新核对。 " + e.message);
+      throw Error("T3 尚未确认这条消息。已保留原文，请刷新核对。 " + e.message, { cause: e });
     }
   }
   async retry(pid, key) {
@@ -213,11 +206,7 @@ class Controller {
     if (target && target !== root)
       requests.push({ tool: "t3_thread_read", args: readArgs(target) });
     const failed = tree
-      .filter(
-        (t) =>
-          t.status === "failed" &&
-          p.children[t.threadId]?.errorRun !== t.latestRunId,
-      )
+      .filter((t) => t.status === "failed" && p.children[t.threadId]?.errorRun !== t.latestRunId)
       .slice(0, 8);
     for (const t of failed)
       requests.push({
@@ -240,9 +229,7 @@ class Controller {
     let newQuota = false;
     for (let i = 0; i < failed.length; i++) {
       const history = rest[i];
-      const run = history.recentRuns.find(
-        (r) => r.runId === failed[i].latestRunId,
-      );
+      const run = history.recentRuns.find((r) => r.runId === failed[i].latestRunId);
       const errors = history.items.filter(
         (v) =>
           v.runId === failed[i].latestRunId &&
@@ -269,9 +256,7 @@ class Controller {
         rr = rest[failed.length + i],
         base = rr.thread.worktreePath || p.folder;
       const last = rr.items
-        .filter(
-          (v) => v.type === "assistant_message" && v.runId === t.latestRunId,
-        )
+        .filter((v) => v.type === "assistant_message" && v.runId === t.latestRunId)
         .at(-1);
       if (last && fs.existsSync(base))
         for (const rel of findFiles(last.text, base))
@@ -282,9 +267,7 @@ class Controller {
           });
       patches.push({ id: t.threadId, value: { indexedRun: t.latestRunId } });
     }
-    const newRows = tree.filter(
-      (t) => t.threadId !== root && !p.children[t.threadId],
-    );
+    const newRows = tree.filter((t) => t.threadId !== root && !p.children[t.threadId]);
     const uncertain = p.outbox.filter(
       (e) =>
         e.status === "uncertain" &&
@@ -292,18 +275,14 @@ class Controller {
           (s) =>
             s?.thread.threadId === e.threadId &&
             s.items.some(
-              (i) =>
-                i.type === "user_message" &&
-                i.text?.includes("[用户消息 " + e.key + "]"),
+              (i) => i.type === "user_message" && i.text?.includes("[用户消息 " + e.key + "]"),
             ),
         ),
     );
     if (newRows.length || patches.length || newQuota || uncertain.length)
       this.store.change(pid, (x) => {
-        for (const t of newRows)
-          x.children[t.threadId] = { firstSeen: clock() };
-        for (const z of patches)
-          x.children[z.id] = { ...x.children[z.id], ...z.value };
+        for (const t of newRows) x.children[t.threadId] = { firstSeen: clock() };
+        for (const z of patches) x.children[z.id] = { ...x.children[z.id], ...z.value };
         x.files ??= [];
         x.artifacts ??= {};
         for (const f of artifacts) {
@@ -315,9 +294,7 @@ class Controller {
           const item = [master, detail]
             .find((s) => s?.thread.threadId === e.threadId)
             ?.items.find(
-              (i) =>
-                i.type === "user_message" &&
-                i.text?.includes("[用户消息 " + e.key + "]"),
+              (i) => i.type === "user_message" && i.text?.includes("[用户消息 " + e.key + "]"),
             );
           const entry = x.outbox.find((o) => o.key === e.key);
           entry.status = "sent";
@@ -352,9 +329,7 @@ class Controller {
           p.accepted[t.threadId]?.run === t.latestRunId &&
           p.accepted[t.threadId]?.revision === p.revision,
         error:
-          p.children[t.threadId]?.errorRun === t.latestRunId
-            ? p.children[t.threadId]?.error
-            : "",
+          p.children[t.threadId]?.errorRun === t.latestRunId ? p.children[t.threadId]?.error : "",
       }));
     const view = (rr) =>
       rr && {
@@ -375,18 +350,13 @@ class Controller {
       main: {
         ...view(master),
         error:
-          p.children[root]?.errorRun === master.thread.latestRunId
-            ? p.children[root]?.error
-            : "",
+          p.children[root]?.errorRun === master.thread.latestRunId ? p.children[root]?.error : "",
       },
       tasks: rows,
       detail: view(detail),
       uncertain: p.outbox.filter((e) => e.status === "uncertain"),
       active: tree.some(
-        (t) =>
-          busy(t.status) ||
-          t.blockedOnThreadWait ||
-          t.pendingBackgroundTasks?.length,
+        (t) => busy(t.status) || t.blockedOnThreadWait || t.pendingBackgroundTasks?.length,
       ),
       files: p.files || [],
     };
@@ -399,11 +369,7 @@ class Controller {
     )
       throw Error("项目指令和记忆合计最多 16000 个字符");
     const p = this.store.get(pid);
-    if (
-      p.rules === rules &&
-      p.memory === memory &&
-      (!newFile || p.files?.includes(newFile))
-    )
+    if (p.rules === rules && p.memory === memory && (!newFile || p.files?.includes(newFile)))
       return;
     this.store.change(pid, (x) => {
       x.memoryHistory.push({
@@ -424,20 +390,16 @@ class Controller {
       const failures = [];
       for (const child of rows) {
         try {
-          await this.send(
-            pid,
-            child.threadId,
-            "项目指令已更新，请按新版要求继续。",
-            { system: true, steer: true },
-          );
+          await this.send(pid, child.threadId, "项目指令已更新，请按新版要求继续。", {
+            system: true,
+            steer: true,
+          });
         } catch {
           failures.push(child.title);
         }
       }
       if (failures.length)
-        throw Error(
-          "要求已保存，以下对话仍需核对送达状态：" + failures.join("、"),
-        );
+        throw Error("要求已保存，以下对话仍需核对送达状态：" + failures.join("、"));
     }
   }
   async accept(pid, id, expectedRun, expectedRevision) {
@@ -467,12 +429,7 @@ class Controller {
         throw Error("这份结果尚未按当前要求复核。请在子任务中发送复核要求。");
     }
     const report = r.items
-      .filter(
-        (v) =>
-          v.type === "assistant_message" &&
-          v.runId === expectedRun &&
-          v.text?.trim(),
-      )
+      .filter((v) => v.type === "assistant_message" && v.runId === expectedRun && v.text?.trim())
       .at(-1);
     if (!report) throw Error("没有可验收的本轮回报");
     this.store.change(pid, (x) => {
@@ -516,18 +473,15 @@ class Controller {
     });
     if (!r.requestIds?.length) return [];
     return this.t3.batch(
-      r.requestIds
-        .slice(0, 12)
-        .map((requestId) => ({
-          tool: "t3_pending_request",
-          args: { action: "read", threadId: id, requestId },
-        })),
+      r.requestIds.slice(0, 12).map((requestId) => ({
+        tool: "t3_pending_request",
+        args: { action: "read", threadId: id, requestId },
+      })),
     );
   }
   async answer(pid, id, requestId, answers) {
     const pending = await this.pending(pid, id);
-    if (!pending.some((r) => r.requestId === requestId))
-      throw Error("此提问已失效");
+    if (!pending.some((r) => r.requestId === requestId)) throw Error("此提问已失效");
     await this.t3.call("t3_pending_request", {
       action: "respond",
       threadId: id,
@@ -552,4 +506,4 @@ class Controller {
     return rel;
   }
 }
-module.exports = { Controller, busy, readArgs, findFiles };
+module.exports = { Controller, findFiles };

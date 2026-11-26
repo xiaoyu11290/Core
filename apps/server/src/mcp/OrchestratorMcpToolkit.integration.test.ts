@@ -815,13 +815,13 @@ describe("orchestrator MCP toolkit", () => {
         yield* settings.updateSettings({
           projectCoordinators: { [projectId]: { enabled: true, rootThreadId: parentThreadId } },
         });
-        const adoptedId = ThreadId.make("thread:preexisting-experiment");
+        const ordinaryId = ThreadId.make("thread:preexisting-experiment");
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "web",
           commandId: CommandId.make("command:create-preexisting"),
-          threadId: adoptedId,
+          threadId: ordinaryId,
           projectId,
           title: "Earlier experiment",
           modelSelection: codexSelection,
@@ -831,26 +831,26 @@ describe("orchestrator MCP toolkit", () => {
           worktreePath: cwd,
         });
         const director = { ...invocation, coreProjectMain: true };
-        const adoptedList = yield* invoke(
+        const ordinaryList = yield* invoke(
           "t3_thread_list",
           { titleContains: "Earlier experiment" },
           director,
         );
-        expect(adoptedList.isError).not.toBe(true);
-        expect(JSON.stringify(adoptedList.structuredContent)).toContain(adoptedId);
+        expect(ordinaryList.isError).not.toBe(true);
+        expect(JSON.stringify(ordinaryList.structuredContent)).not.toContain(ordinaryId);
         expect((yield* invoke("t3_thread_list", { allProjects: true }, director)).isError).toBe(
           true,
         );
         expect(
           (yield* invoke("t3_thread_list", { projectId: "another-project" }, director)).isError,
         ).toBe(true);
-        const adoptedScope = {
+        const ordinaryScope = {
           ...workerScope,
-          thread: { ...workerScope.thread, threadId: adoptedId },
+          thread: { ...workerScope.thread, threadId: ordinaryId },
         };
         expect(
-          (yield* invoke("t3_project_memory", { query: "API boundary" }, adoptedScope)).isError,
-        ).not.toBe(true);
+          (yield* invoke("t3_project_memory", { query: "API boundary" }, ordinaryScope)).isError,
+        ).toBe(true);
         const selfDispatch = yield* invoke(
           "t3_thread_send",
           { threadId: parentThreadId, message: "Please execute this yourself" },
@@ -892,24 +892,41 @@ describe("orchestrator MCP toolkit", () => {
         const continued = yield* invoke(
           "t3_thread_send",
           {
-            threadId: adoptedId,
+            threadId: ordinaryId,
             message: "Continue this experiment",
             clientRequestId: "resume-adopted",
           },
           director,
         );
-        expect(continued.isError, JSON.stringify(continued.content)).not.toBe(true);
-        const adoptedRecord = yield* orchestrator.getThreadProjection(adoptedId);
+        expect(continued.isError, JSON.stringify(continued.content)).toBe(true);
+        const ordinaryRecord = yield* orchestrator.getThreadProjection(ordinaryId);
         expect(
-          adoptedRecord.messages.filter((m) => m.text === "Continue this experiment"),
-        ).toHaveLength(1);
-        expect(adoptedRecord.thread.lineage.parentThreadId).toBeNull();
+          ordinaryRecord.messages.filter((m) => m.text === "Continue this experiment"),
+        ).toHaveLength(0);
+        expect(ordinaryRecord.thread.lineage.parentThreadId).toBeNull();
         const missing = yield* invoke("t3_project_memory", { entryId: "r/absent" }, workerScope);
         expect(missing.isError).toBe(true);
         const external = yield* Effect.result(
           invoke("t3_project_memory", {}, { ...invocation, thread: undefined }),
         );
         expect(external._tag).toBe("Failure");
+        const explanation = "请在这个子对话中给初学者讲解刚完成的汇报。";
+        const followup = yield* invoke(
+          "t3_thread_send",
+          {
+            threadId: localChild(delegated.childThreadId),
+            message: explanation,
+            clientRequestId: "explain-accepted-report",
+          },
+          director,
+        );
+        expect(followup.isError, JSON.stringify(followup.content)).not.toBe(true);
+        const resumed = yield* orchestrator.getThreadProjection(
+          localChild(delegated.childThreadId),
+        );
+        expect(
+          resumed.messages.filter((message) => message.text.includes(explanation)),
+        ).toHaveLength(1);
       }).pipe(Effect.provide(layerTest));
     }),
   );

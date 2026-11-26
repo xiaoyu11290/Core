@@ -154,6 +154,7 @@ export function useCommandPaletteThreadItems(input: {
           isCurrent={
             thread.id === activeThread?.id && thread.environmentId === activeThread.environmentId
           }
+          instanceId={modelInstanceId}
           driverKind={providerEntry?.driverKind ?? null}
           providerDisplayName={
             thread.runtime?.providerName ?? providerEntry?.displayName ?? modelInstanceId

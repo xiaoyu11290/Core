@@ -1,16 +1,12 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  isAdoptedProjectConversation,
-  isProjectTaskBranch,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { isProjectWorker, isProjectTaskBranch, type ThreadId } from "@t3tools/contracts";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 
 export const projectTaskGroups = {
+  working: "进行中",
   approval: "等待确认",
   user: "等待用户",
   failed: "失败",
-  working: "进行中",
   idle: "空闲",
   resolved: "已解决",
   sleeping: "休眠中",
@@ -61,7 +57,6 @@ export const projectTaskTones: Record<TaskGroup, { dot: string; text: string }> 
     text: "text-muted-foreground",
   },
 };
-export type TaskFilter = TaskGroup | "all";
 export const taskPageSize = 12;
 
 export function projectTaskState(thread: EnvironmentThreadShell) {
@@ -146,23 +141,31 @@ export interface ProjectDiscussion {
 
 export function listProjectConversations(
   project: Pick<SidebarProjectGroupMember, "environmentId" | "id">,
-  rootId: ThreadId,
+  rootId: ThreadId | undefined,
   threads: ReadonlyArray<EnvironmentThreadShell>,
 ) {
-  return threads
+  const byId = new Map(
+    threads
+      .filter((t) => t.environmentId === project.environmentId && t.projectId === project.id)
+      .map((t) => [t.id, t]),
+  );
+  return [...byId.values()]
     .filter(
       (thread) =>
-        thread.environmentId === project.environmentId &&
-        thread.projectId === project.id &&
+        thread.id !== rootId &&
         !thread.deletedAt &&
-        !thread.archivedAt,
+        !thread.archivedAt &&
+        !isProjectWorker(rootId, thread) &&
+        !thread.lineage.sideChat &&
+        !thread.delegatedFrom &&
+        thread.lineage.relationshipToParent !== "subagent" &&
+        !isProjectTaskBranch(
+          rootId,
+          thread.lineage,
+          thread.lineage.parentThreadId ? byId.get(thread.lineage.parentThreadId) : null,
+        ),
     )
-    .sort(
-      (a, b) =>
-        Number(b.id === rootId) - Number(a.id === rootId) ||
-        b.updatedAt.localeCompare(a.updatedAt) ||
-        a.id.localeCompare(b.id),
-    );
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
 export function groupProjectDiscussions(
@@ -195,14 +198,10 @@ export function groupProjectDiscussions(
       forkParentTitle: relationshipToParent === "fork" ? parent?.title : undefined,
     };
     const belongs =
-      (relationshipToParent === "subagent" && parentThreadId === rootId) ||
-      isProjectTaskBranch(rootId, thread.lineage, parent) ||
-      isAdoptedProjectConversation(
-        rootId,
-        thread.archivedAt ? { ...thread, archivedAt: null } : thread,
-      );
+      isProjectWorker(rootId, thread) || isProjectTaskBranch(rootId, thread.lineage, parent);
     if (!belongs) {
-      if (!thread.archivedAt) related.push(entry);
+      if (!thread.archivedAt && (relationshipToParent === "subagent" || thread.delegatedFrom))
+        related.push(entry);
       continue;
     }
     if (!thread.archivedAt) discussions.push(thread);

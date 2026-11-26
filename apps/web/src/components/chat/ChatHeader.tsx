@@ -1,4 +1,4 @@
-import { projectMainTitle, isDefaultProjectMainTitle } from "../../projectMainTitle";
+import { projectMainTitle } from "../../projectMainTitle";
 import { translateWebSource } from "~/i18n/messages";
 import { Button } from "../ui/button";
 import { readWebI18n } from "~/i18n/readWebI18n";
@@ -101,7 +101,7 @@ export const ChatHeader = memo(function ChatHeader({
   const activeProjectName = activeProject?.isScratch
     ? residualT("chatCorrection.noProject")
     : (activeProject?.title ?? "");
-  const useMainRoleAsTitle = projectRole === "main" && isDefaultProjectMainTitle(activeThreadTitle);
+  const useMainRoleAsTitle = projectRole === "main";
   const displayedTitle = useMainRoleAsTitle
     ? projectMainTitle(activeProjectName)
     : activeThreadTitle;
@@ -288,7 +288,9 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={residualT("chatResidual.copy1")}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {activeProject &&
+        projectRole !== "main" &&
+        !(projectRole === "task" && parentThreadLink) ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <Tooltip>
@@ -309,7 +311,11 @@ export const ChatHeader = memo(function ChatHeader({
                   <ProjectFavicon project={activeProject} className="size-3.5" />
                   <MiddleTruncate
                     data-slot="workspace-breadcrumb-text"
-                    value={activeProjectName ?? ""}
+                    value={
+                      projectRole === "task"
+                        ? projectMainTitle(activeProjectName)
+                        : activeProjectName
+                    }
                     showTitle={false}
                     variant="cap-aligned"
                   />

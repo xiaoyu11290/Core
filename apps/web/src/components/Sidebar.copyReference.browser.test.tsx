@@ -95,7 +95,7 @@ it("uses settlement locale for sidebar rich thread reference copy", async () => 
     },
   };
   await expect
-    .element(page.getByRole("combobox", { name: /^Switch project · / }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();
