@@ -43,7 +43,7 @@ jobs:
           node .github/scripts/check-clean-desktop-first-start.mjs --executable "$dir/Core.exe" --platform Windows --playwright-module "$driver" --artifacts-dir proof
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -Algorithm SHA256 $installers[0].FullName).Hash.ToLowerInvariant()
-          "$hash  $($installers[0].Name)" | Set-Content -Encoding ascii "$($installers[0].FullName).sha256"
+          [IO.File]::WriteAllText("$($installers[0].FullName).sha256", "$hash  $($installers[0].Name)`n", [Text.Encoding]::ASCII)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: core-windows-x64
