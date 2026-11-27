@@ -39,7 +39,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "core-installed"
           $process = Start-Process $installers[0].FullName -ArgumentList "/S /D=$dir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "NSIS exited $($process.ExitCode)" }
-          $driver = node -p "require.resolve('playwright-core', {paths: [require.resolve('playwright', {paths: ['./apps/web']})]})"
+          $driver = node -p "require('path').join(require('path').dirname(require.resolve('playwright-core', {paths: [require.resolve('playwright', {paths: ['./apps/web']})]})), 'index.mjs')"
           node .github/scripts/check-clean-desktop-first-start.mjs --executable "$dir/Core.exe" --platform Windows --playwright-module "$driver" --artifacts-dir proof
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -Algorithm SHA256 $installers[0].FullName).Hash.ToLowerInvariant()

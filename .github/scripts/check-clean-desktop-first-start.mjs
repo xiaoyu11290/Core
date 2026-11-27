@@ -159,9 +159,12 @@ try {
   page = await app.firstWindow({ timeout: 60_000 });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.waitForURL(/^(?:t3code:\/\/app\/|https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/)/, {
-    timeout: 60_000,
-  });
+  await page.waitForURL(
+    /^(?:coreworkbench:\/\/app\/|https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/)/,
+    {
+      timeout: 60_000,
+    },
+  );
   await waitForWelcome(page);
   report.firstRender = {
     bodyText: await page.locator("body").innerText(),
