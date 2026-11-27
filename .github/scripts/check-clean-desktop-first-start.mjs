@@ -92,6 +92,27 @@ async function waitForWelcome(page) {
     .getByRole("button", { name: /^(Customize setup|自定义初始化)$/ })
     .waitFor({ state: "visible", timeout: 60_000 });
 }
+const windowsHistory =
+  values.platform === "Windows" && process.env.CORE_TEST_WINDOWS_HISTORY === "1";
+const fixtureWorkspace = NodePath.join(home, "Windows history project");
+const fixtureCodex = NodePath.join(home, ".codex");
+if (windowsHistory) {
+  NodeFS.mkdirSync(NodePath.join(fixtureWorkspace, ".git"), { recursive: true });
+  const sessions = NodePath.join(fixtureCodex, "sessions", "2026", "01", "02");
+  NodeFS.mkdirSync(sessions, { recursive: true });
+  const id = NodeCrypto.randomUUID();
+  const timestamp = "2026-01-02T12:00:00.000Z";
+  const rows = [
+    { type: "session_meta", payload: { id, cwd: NodePath.toNamespacedPath(fixtureWorkspace) } },
+    { type: "event_msg", payload: { type: "user_message", message: "Windows history acceptance" } },
+    { type: "event_msg", payload: { type: "agent_message", message: "Imported answer" } },
+  ];
+  NodeFS.writeFileSync(
+    NodePath.join(sessions, `rollout-2026-01-02T12-00-00-${id}.jsonl`),
+    rows.map((row) => JSON.stringify({ timestamp, ...row })).join("\n") + "\n",
+  );
+  report.fixtureData = true;
+}
 let app;
 let page;
 try {
@@ -102,6 +123,7 @@ try {
     env: {
       ...process.env,
       CORE_HOME: t3Home,
+      ...(windowsHistory ? { CODEX_HOME: fixtureCodex, USERPROFILE: home, HOME: home } : {}),
       T3CODE_HOME: t3Home,
       XDG_CONFIG_HOME: NodePath.join(home, "config"),
       XDG_DATA_HOME: NodePath.join(home, "data"),
@@ -304,6 +326,72 @@ try {
     path: NodePath.join(artifacts, "clean-first-start.png"),
     animations: "disabled",
   });
+  if (windowsHistory) {
+    const browse = page.getByRole("button", { name: /^(Browse|浏览)$/ });
+    if (!(await browse.isVisible())) {
+      await page
+        .getByRole("button", {
+          name: /^(Set up an agent|Add more agents|设置 Agent|添加更多 Agent)$/,
+        })
+        .click();
+    }
+    await browse.click();
+    const wizard = page.getByRole("dialog");
+    await wizard.getByRole("radio", { name: /Codex/i }).waitFor();
+    await wizard.getByRole("button", { name: /^(Configure manually|手动配置)$/ }).click();
+    await wizard.locator("#add-provider-label").fill("Windows acceptance Codex");
+    await wizard.getByRole("button", { name: /^(Next|下一步)$/ }).click();
+    await wizard.getByRole("button", { name: /^(Add instance|添加实例)$/ }).click();
+    await wizard.waitFor({ state: "hidden" });
+    NodeAssert.ok(
+      Object.values(
+        JSON.parse(NodeFS.readFileSync(NodePath.join(t3Home, "userdata", "settings.json"), "utf8"))
+          .providerInstances,
+      ).some(
+        (instance) =>
+          instance.driver === "codex" &&
+          instance.displayName === "Windows acceptance Codex" &&
+          instance.config?.setupMode === "existing",
+      ),
+    );
+    report.windowsAgentSetup = "Saved a manual Codex instance using the provider wizard";
+    await page
+      .getByRole("button", { name: /^(Complete setup|一键完成初始化)$/ })
+      .click({ timeout: 90000 });
+    await page
+      .getByRole("heading", { name: /^(Connect your local agents|连接本机 Agent)$/ })
+      .waitFor({ state: "hidden", timeout: 90000 });
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(NodePath.join(t3Home, "userdata", "statev2.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      const rows = db
+        .prepare(
+          "SELECT thread_id, project_id, title FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL",
+        )
+        .all();
+      const child = rows.find((row) => row.title.includes("Windows history acceptance"));
+      NodeAssert.ok(
+        child,
+        "Imported transcript missing from installed Windows app: " + JSON.stringify(rows),
+      );
+      const roots = rows.filter(
+        (row) => row.project_id === child.project_id && row.title === "项目主会话",
+      );
+      NodeAssert.equal(roots.length, 1, "Expected exactly one project main conversation");
+      report.windowsProjectHistory = {
+        mainConversations: roots.length,
+        importedTitle: child.title,
+      };
+    } finally {
+      db.close();
+    }
+    await page.screenshot({
+      path: NodePath.join(artifacts, "windows-history.png"),
+      animations: "disabled",
+    });
+  }
   // Inspect before our own graceful close: a recovered crash is still a failure.
   report.backendSignalExits = readBackendSignalExits();
   NodeAssert.deepEqual(

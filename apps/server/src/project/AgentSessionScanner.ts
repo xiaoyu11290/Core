@@ -35,7 +35,7 @@ import * as Stream from "effect/Stream";
 
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { localWindowsDrivePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
@@ -830,7 +830,8 @@ function createClaudeHistoryWindow() {
 }
 
 function normalizeForWorktreeMatch(value: string, caseFold: boolean): string {
-  const normalized = `${value.replaceAll("\\", "/")}/`;
+  const path = caseFold ? normalizeProjectPathForComparison(value) : value;
+  const normalized = `${path.replaceAll("\\", "/")}/`;
   return caseFold ? normalized.toLowerCase() : normalized;
 }
 
@@ -2410,6 +2411,12 @@ export const make = Effect.gen(function* () {
 
     const native = yield* discoverNativeProjects(settings.providerInstances);
     raw.push(...native.candidates);
+    if (isWindows) {
+      for (const [index, candidate] of raw.entries()) {
+        const cwd = localWindowsDrivePath(candidate.cwd);
+        if (cwd !== candidate.cwd) raw[index] = { ...candidate, cwd };
+      }
+    }
     yield* assignProjectDirectories(raw);
     return {
       candidates: raw,

@@ -1,4 +1,8 @@
-import { codeBuddyConnectionKind, type ProviderInstanceConfig } from "@t3tools/contracts";
+import {
+  codeBuddyConnectionKind,
+  isMiMoCodeCli,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts";
 export { providerClients } from "@t3tools/client-runtime/provider-clients";
 
 export function localizeProviderBadgeLabel(
@@ -55,21 +59,7 @@ export function providerConnectionMethod(instance: ProviderInstanceConfig, label
   }
 }
 
-export function isMiMoCodeCli(instance: ProviderInstanceConfig) {
-  const config = instance.config;
-  return (
-    instance.driver === "acpRegistry" &&
-    readConfigString(config, "source") === "local" &&
-    /^mimo(?:\.exe)?$/i.test(
-      readConfigString(config, "commandPath")?.split(/[\\/]/).at(-1) ?? "",
-    ) &&
-    typeof config === "object" &&
-    config !== null &&
-    "commandArgs" in config &&
-    Array.isArray(config.commandArgs) &&
-    config.commandArgs[0] === "acp"
-  );
-}
+export { isMiMoCodeCli } from "@t3tools/contracts";
 
 export function isAntigravityCli(instance: ProviderInstanceConfig) {
   return (

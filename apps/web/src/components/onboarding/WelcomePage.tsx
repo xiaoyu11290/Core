@@ -1515,6 +1515,10 @@ export function useProjectImport({
       stopForDeniedAccess();
       return;
     }
+    let firstFailure = "";
+    const rememberFailure = (title: string, cause: unknown) => {
+      if (!firstFailure && cause instanceof Error) firstFailure = title + " · " + cause.message;
+    };
     setIsImporting(true);
     importWarningRef.current = "";
     lastImportSelectionRef.current = selection.map((candidate) => candidate.key);
@@ -1564,6 +1568,7 @@ export function useProjectImport({
           if (importGeneration !== importGenerationRef.current) return false;
           if (result._tag !== "Success") {
             if (!isAtomCommandInterrupted(result)) {
+              rememberFailure(candidate.title, squashAtomCommandFailure(result));
               projectAttempts.delete(candidate.key);
               refreshEnvironments.add(environmentId);
             }
@@ -1578,7 +1583,11 @@ export function useProjectImport({
         if (selectAllProjects) {
           const main = await openMain({ environmentId, input: { projectId } });
           if (importGeneration !== importGenerationRef.current) return false;
-          if (main._tag !== "Success") continue;
+          if (main._tag !== "Success") {
+            if (!isAtomCommandInterrupted(main))
+              rememberFailure(candidate.title, squashAtomCommandFailure(main));
+            continue;
+          }
         }
         const importBatch = () =>
           importThreads({
@@ -1625,6 +1634,7 @@ export function useProjectImport({
             importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
           }
         } else if (!isAtomCommandInterrupted(threadImportResult)) {
+          rememberFailure(candidate.title, squashAtomCommandFailure(threadImportResult));
           projectAttempts.delete(candidate.key);
           refreshEnvironments.add(environmentId);
         }
@@ -1660,6 +1670,7 @@ export function useProjectImport({
       } else {
         importWarningRef.current = tx("Could not import thread history.");
       }
+      if (firstFailure) importWarningRef.current += " " + firstFailure;
     }
     finishAfterImport();
   };

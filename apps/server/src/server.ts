@@ -854,7 +854,13 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.effectDiscard(
     CoreProjects.CoreProjects.pipe(
-      Effect.flatMap((core) => core.restore),
+      Effect.flatMap((core) =>
+        core.restore.pipe(
+          Effect.andThen(
+            core.initializeMissing.pipe(Effect.catchCause(Effect.logError), Effect.forkScoped),
+          ),
+        ),
+      ),
       Effect.orDie,
     ),
   ),

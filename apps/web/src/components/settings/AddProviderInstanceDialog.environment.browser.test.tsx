@@ -153,7 +153,6 @@ async function prepareCodexInstance() {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await render(dialog()));
   await click("Configure manually");
-  await click("Next");
   await type("#add-provider-label", "Work");
   await click("Next");
   stack.move();
@@ -274,7 +273,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await using _screen = await render(dialog());
     await click("Configure manually");
     await click("Next");
-    await click("Next");
     await click("Add instance");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -291,7 +289,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("includes the explicitly added default accent color when creating a provider", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Configure manually");
     await click("Show more");
     await click("Use Kilo Code");
     await act(async () =>
@@ -313,8 +310,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     setup();
     await page.viewport(820, 600);
     await using _screen = await render(dialog());
-    expect(radio("Codex")).toBeUndefined();
-    await click("Configure manually");
     expect(radio("Codex")).toBeDefined();
     expect(radio("fx")).toBeUndefined();
     expect(document.body.textContent).not.toContain("Use Kilo Code");
@@ -342,7 +337,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
-    await click("Configure manually");
     await click("Show more");
     await click("Use Kilo Code");
 
@@ -375,7 +369,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
-    await click("Configure manually");
     await click("Show more");
     await click("Use local command");
     await click("Next");
@@ -486,7 +479,6 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
       },
     };
     await click("Configure manually");
-    await click("Next");
     const draft = "  Literal $& {provider}  ";
     await type("#add-provider-label", draft);
     await click("Next");
@@ -577,7 +569,6 @@ it("uses settlement locale for provider creation success", async () => {
     },
   };
   await click("Configure manually");
-  await click("Next");
   const draft = "  Literal $& {provider}  ";
   await type("#add-provider-label", draft);
   await click("Next");

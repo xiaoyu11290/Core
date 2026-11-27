@@ -366,6 +366,23 @@ export function isCodeBuddyCliAcpLaunch(settings: unknown): boolean {
   );
 }
 
+export function isMiMoCodeCli(instance: ProviderInstanceConfig): boolean {
+  const config = instance.config;
+  return (
+    instance.driver === "acpRegistry" &&
+    typeof config === "object" &&
+    config !== null &&
+    "source" in config &&
+    config.source === "local" &&
+    "commandPath" in config &&
+    typeof config.commandPath === "string" &&
+    /(?:^|[\\/])mimo(?:\.(?:exe|cmd))?$/i.test(config.commandPath.trim()) &&
+    "commandArgs" in config &&
+    Array.isArray(config.commandArgs) &&
+    config.commandArgs[0] === "acp"
+  );
+}
+
 export function codeBuddyConnectionKind(
   instance: ProviderInstanceConfig,
 ): "cli" | "desktop-cli" | undefined {

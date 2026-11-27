@@ -52,8 +52,13 @@ export function normalizeProjectPathForDispatch(value: string): string {
   return trimTrailingPathSeparators(value.trim());
 }
 
+/** Windows CLI transcripts can use a verbatim drive path for the same local workspace. */
+export function localWindowsDrivePath(value: string): string {
+  return value.replace(/^\\\\\?\\(?=[a-z]:\\)/i, "");
+}
+
 export function normalizeProjectPathForComparison(value: string): string {
-  const normalized = normalizeProjectPathForDispatch(value);
+  const normalized = localWindowsDrivePath(normalizeProjectPathForDispatch(value));
   if (isWindowsDrivePath(normalized) || isUncPath(normalized)) {
     return normalized.replaceAll("/", "\\").toLowerCase();
   }

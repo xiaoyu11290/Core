@@ -16,14 +16,14 @@ it("discovers an executable in a user's Applications folder without a shell or T
     );
     await NodeFSP.mkdir(NodePath.dirname(binary), { recursive: true });
     await NodeFSP.writeFile(binary, "#!/bin/sh\n", { mode: 0o644 });
-    const unavailable = await discoverCoreAgents(home, "", [directory]);
+    const unavailable = await discoverCoreAgents(home, "", "darwin", [directory]);
     expect(unavailable["deepseek-harness"]?.config).not.toEqual(
       expect.objectContaining({ commandPath: binary }),
     );
     await NodeFSP.chmod(binary, 0o755);
-    const found = await discoverCoreAgents(home, "", [directory]);
+    const found = await discoverCoreAgents(home, "", "darwin", [directory]);
     expect(
-      (await discoverCoreAgents(home, NodePath.dirname(binary), []))["deepseek-harness"],
+      (await discoverCoreAgents(home, NodePath.dirname(binary), "darwin", []))["deepseek-harness"],
     ).toBeDefined();
     const key = "deepseek-harness";
     expect(found[key]?.config).toMatchObject({
@@ -42,10 +42,10 @@ it("discovers an executable in a user's Applications folder without a shell or T
     const codeBuddy = NodePath.join(home, ".npm-global", "bin", "codebuddy");
     await NodeFSP.mkdir(NodePath.dirname(codeBuddy), { recursive: true });
     await NodeFSP.writeFile(codeBuddy, "#!/bin/sh\n", { mode: 0o755 });
-    const withStandalone = await discoverCoreAgents(home, "", [directory]);
+    const withStandalone = await discoverCoreAgents(home, "", "darwin", [directory]);
     expect(withStandalone.workbuddy).toBeUndefined();
     await NodeFSP.rm(codeBuddy);
-    const withWorkBuddy = await discoverCoreAgents(home, "", [directory]);
+    const withWorkBuddy = await discoverCoreAgents(home, "", "darwin", [directory]);
     expect(withWorkBuddy.codebuddy?.config).toMatchObject({
       source: "local",
       commandPath: executable,
@@ -104,8 +104,34 @@ it("finds the Claude CLI in the guest user's local bin on a Finder-style launch"
     const binary = NodePath.join(home, ".local", "bin", "claude");
     await NodeFSP.mkdir(NodePath.dirname(binary), { recursive: true });
     await NodeFSP.writeFile(binary, "#!/bin/sh\n", { mode: 0o755 });
-    const found = await discoverCoreAgents(home, "/usr/bin:/bin", []);
+    const found = await discoverCoreAgents(home, "/usr/bin:/bin", "darwin", []);
     expect(found.claudeAgent?.config).toMatchObject({ binaryPath: binary });
+  } finally {
+    await NodeFSP.rm(home, { recursive: true, force: true });
+  }
+});
+
+it("discovers Windows agents across PATH and user installs without selecting Unix launchers", async () => {
+  const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "Core Windows "));
+  try {
+    const bin = NodePath.join(home, "Tools with spaces");
+    const npm = NodePath.join(home, "AppData", "Roaming", "npm");
+    const mimo = NodePath.join(home, ".mimocode", "bin", "mimo.exe");
+    for (const dir of [bin, npm, NodePath.dirname(mimo)])
+      await NodeFSP.mkdir(dir, { recursive: true });
+    const claude = NodePath.join(bin, "claude.exe");
+    const dsh = NodePath.join(bin, "dsh.exe");
+    const codex = NodePath.join(npm, "codex.cmd");
+    for (const file of [claude, dsh, mimo, codex, NodePath.join(npm, "codex")])
+      await NodeFSP.writeFile(file, "", { mode: 0o755 });
+    const agents = await discoverCoreAgents(home, `"${bin}";${npm}`, "win32", []);
+    const settings = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, agents);
+    expect(settings.providerInstances).toMatchObject({
+      claudeAgent: { config: { binaryPath: claude } },
+      codex: { config: { binaryPath: codex } },
+      "deepseek-harness": { config: { commandPath: dsh } },
+      "mimo-code": { config: { commandPath: mimo, commandArgs: ["acp"] } },
+    });
   } finally {
     await NodeFSP.rm(home, { recursive: true, force: true });
   }

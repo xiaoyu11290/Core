@@ -17,6 +17,8 @@ import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   mergePathEntries,
+  npmShimExecutable,
+  npmShimNodeScript,
   resolveSpawnCommand,
   SpawnExecutableResolution,
 } from "@t3tools/shared/shell";
@@ -1738,16 +1740,27 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
-  const validateLocalExecutable = (command: string) =>
-    platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)
-      ? Effect.fail(
-          new AcpRegistryError({
-            reason: "runner_unavailable",
-            detail:
-              "Local ACP commands launch without a shell. For a Windows batch wrapper, configure the underlying executable (for example node.exe) and pass the script path as an argument.",
-          }),
-        )
-      : Effect.void;
+  const localLaunch = Effect.fn("AcpRegistryCatalog.localLaunch")(function* (
+    command: string,
+    env: NodeJS.ProcessEnv,
+  ) {
+    if (platform !== "win32" || !/\.(?:cmd|bat)$/iu.test(command))
+      return { command, args: [] as string[] };
+    const native = npmShimExecutable(command);
+    if (native) return { command: native, args: [] };
+    const script = npmShimNodeScript(command);
+    if (script) {
+      const node =
+        resolveExecutable(path.join(path.dirname(command), "node.exe"), platform, env) ??
+        resolveExecutable("node.exe", platform, env);
+      if (node) return { command: node, args: [script] };
+    }
+    return yield* new AcpRegistryError({
+      reason: "runner_unavailable",
+      detail:
+        "Local ACP requires a Windows executable or a standard npm launcher. Configure node.exe and the script path for a custom batch wrapper.",
+    });
+  });
 
   const resolveLocalExecutable = (command: string, env: NodeJS.ProcessEnv) => {
     if (command !== "mimo" && !(platform === "win32" && command.toLowerCase() === "mimo.exe"))
@@ -1768,7 +1781,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         const command = settings.commandPath.trim();
         if (!command) return { status: "unconfigured" } as const;
         const executable = resolveLocalExecutable(command, environment ?? hostEnvironment);
-        if (executable !== undefined) yield* validateLocalExecutable(executable);
+        if (executable !== undefined)
+          yield* localLaunch(executable, environment ?? hostEnvironment);
         return executable === undefined
           ? ({
               status: "missing_runner",
@@ -1897,13 +1911,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             detail: "Local ACP executable is not available on this environment's PATH.",
           });
         }
-        yield* validateLocalExecutable(command);
+        const launch = yield* localLaunch(command, env);
         const workBuddy = isWorkBuddyAcpLaunch(settings, env);
         return {
           distribution: "local",
           spawn: {
-            command,
-            args: settings.commandArgs,
+            command: launch.command,
+            args: [...launch.args, ...settings.commandArgs],
             cwd,
             env,
             shell: false,

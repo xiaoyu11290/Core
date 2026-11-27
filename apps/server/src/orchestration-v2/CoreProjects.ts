@@ -3,6 +3,8 @@ import { newCoreTaskIssue, readCoreTaskRouting } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import {
   CommandId,
+  DEFAULT_MODEL,
+  ProviderInstanceId,
   CoreProjectError,
   NodeId,
   coreProjectMainThreadId,
@@ -31,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
@@ -337,7 +340,11 @@ const make = Effect.gen(function* () {
         );
       }),
     );
-  const open = Effect.fn("core.open")(function* (id: ProjectId, fallback?: ModelSelection) {
+  const open = Effect.fn("core.open")(function* (
+    id: ProjectId,
+    fallback?: ModelSelection,
+    initializing = false,
+  ) {
     return yield* lock
       .withLock(
         "project:" + id,
@@ -347,6 +354,9 @@ const make = Effect.gen(function* () {
           if (!project) return yield* err("找不到项目。");
           if (project.archivedAt != null) return yield* err("请先从已归档项目中恢复此项目。");
           const existing = s.projectCoordinators[id];
+          if (initializing && (existing?.rootThreadId || existing?.enabled === false)) {
+            return existing.rootThreadId ?? coreProjectMainThreadId(id);
+          }
           if (existing?.rootThreadId) {
             const root = yield* threads.getThreadShell(existing.rootThreadId);
             if (!root || root.projectId !== id || root.deletedAt != null)
@@ -383,9 +393,10 @@ const make = Effect.gen(function* () {
                 .filter((p) => p.models.length > 0);
             const cached = availableModels(yield* providers.getProviders);
             // First launch can open a project before the local agent finishes its discovery.
-            const available = cached.some((p) => p.auth.status === "authenticated")
-              ? cached
-              : availableModels(yield* providers.refresh());
+            const available =
+              initializing || cached.some((p) => p.auth.status === "authenticated")
+                ? cached
+                : availableModels(yield* providers.refresh());
             const ready = available.filter((p) => p.auth.status === "authenticated");
             const preferred = ready.length ? ready : available;
             const supports = (list: typeof available, choice?: ModelSelection | null) =>
@@ -404,9 +415,11 @@ const make = Effect.gen(function* () {
               supports(preferred, fallback?.model === "default" ? undefined : fallback) ??
               (first && firstModel
                 ? { instanceId: first.instanceId, model: firstModel.slug }
-                : undefined);
-            if (!selection)
-              return yield* err("请先在服务提供方设置中配置可用模型，然后重新打开项目。");
+                : (pref.defaultModelSelection ??
+                  fallback ?? {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: DEFAULT_MODEL,
+                  }));
             yield* threads.dispatch({
               type: "thread.create",
               createdBy: "user",
@@ -434,6 +447,23 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(Effect.mapError(errorOf));
+  });
+  const initializeMissing = Effect.gen(function* () {
+    const folders = yield* ManagedProjectFolders;
+    const configs = (yield* settings.getSettings).projectCoordinators;
+    for (const project of yield* projects.listShells()) {
+      const config = configs[project.id];
+      if (project.archivedAt || config?.rootThreadId || config?.enabled === false) continue;
+      if (yield* folders.isScratchProject(project.id)) continue;
+      yield* open(project.id, undefined, true).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not initialize project main conversation", {
+            projectId: project.id,
+            cause,
+          }),
+        ),
+      );
+    }
   });
   const remember = Effect.fn("core.remember")(function* (
     projectId: ProjectId,
@@ -531,6 +561,7 @@ const make = Effect.gen(function* () {
     decide,
     request,
     restore,
+    initializeMissing,
     searchMemory,
     lookupMemory,
     remember,

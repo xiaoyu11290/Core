@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  coreProjectMainThreadId,
   NodeId,
   ProjectId,
   ProviderDriverKind,
@@ -24,6 +25,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService, layerTest as settingsLayer } from "../serverSettings.ts";
@@ -81,6 +83,7 @@ function testLayer(
     project: Pick<Project, "id" | "archivedAt">;
     root: Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "archivedAt" | "deletedAt"> | null;
     restores: ThreadId[];
+    offline?: boolean;
   },
 ) {
   const event = {
@@ -104,11 +107,19 @@ function testLayer(
           },
         }),
         Layer.mock(ProjectService)({
+          listShells: () => Effect.succeed(saved ? [saved.project as Project] : []),
           getById: () =>
             Effect.succeed(saved ? Option.some(saved.project as Project) : Option.none()),
         }),
+        Layer.mock(ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
         Layer.mock(ThreadLaunchService)({}),
-        Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
+        Layer.mock(ProviderRegistry)({
+          getProviders: Effect.succeed(saved?.offline ? [] : [provider]),
+          refresh: () => Effect.succeed(saved?.offline ? [] : [provider]),
+        }),
         Layer.mock(ThreadManagementService)({
           getThreadShell: () =>
             Effect.succeed((saved?.root ?? null) as OrchestrationV2ThreadShell | null),
@@ -306,6 +317,32 @@ it.effect("opens a new project with a visible available model when its default i
     ),
   );
 });
+it.effect(
+  "initializes the main conversation for historical projects before any agent signs in",
+  () => {
+    const dispatched: ModelSelection[] = [];
+    const fresh = ProjectId.make("project:offline");
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects;
+      const settings = yield* ServerSettingsService;
+      yield* settings.updateSettings({ defaultModelSelection: alternate });
+      yield* gate.initializeMissing;
+      yield* gate.initializeMissing;
+      const id = (yield* settings.getSettings).projectCoordinators[fresh]?.rootThreadId;
+      assert.deepStrictEqual(dispatched, [alternate]);
+      assert.equal(id, coreProjectMainThreadId(fresh));
+    }).pipe(
+      Effect.provide(
+        testLayer(dispatched, 10, undefined, {
+          project: { id: fresh, archivedAt: null },
+          root: null,
+          restores: [],
+          offline: true,
+        }),
+      ),
+    );
+  },
+);
 it.effect.each(["active", "archived-root", "archived-project", "missing", "moved"] as const)(
   "opens only the saved project's own live conversation (%s)",
   (scenario) => {

@@ -62,7 +62,7 @@ export function CoreWelcomePage({
     },
   });
   const selectedProjects = projectImport.canWrite ? projectImport.selected : [];
-  const scanning = !scan || scan.isPending || scan.data === null;
+  const scanning = !scan || scan.isPending || (scan.data === null && scan.error === null);
   const [selected, setSelected] = useState("");
   const [edits, setEdits] = useState<Record<string, NoteEdit>>({});
   const [saving, setSaving] = useState(false);
@@ -254,7 +254,7 @@ export function CoreWelcomePage({
                 key={agentCheck}
                 onChecked={setAgentsChecked}
                 onImportSourceEnabled={() => scan?.refresh()}
-                label={zh ? "这台 Mac" : "this Mac"}
+                label={zh ? "本机" : "this computer"}
               />
             ) : step === 3 ? (
               projectImport.candidates.length === 0 && !scanning && scan?.error === null ? (
@@ -392,7 +392,7 @@ export function CoreWelcomePage({
             )}
             {step === 3 ? (
               <div className="flex flex-wrap items-center gap-2">
-                {(scanning || selectedProjects.length > 0) && (
+                {(scanning || scan?.error || selectedProjects.length > 0) && (
                   <Button
                     variant="ghost-muted"
                     disabled={isImporting || saving}
@@ -401,7 +401,10 @@ export function CoreWelcomePage({
                     {zh ? "稍后导入" : "Skip import"}
                   </Button>
                 )}
-                <Button disabled={isImporting || saving || scanning} onClick={continueWithProjects}>
+                <Button
+                  disabled={isImporting || saving || scanning || Boolean(scan?.error && !scan.data)}
+                  onClick={continueWithProjects}
+                >
                   {isImporting ? (zh ? "正在导入…" : "Importing…") : continueLabel}
                 </Button>
               </div>

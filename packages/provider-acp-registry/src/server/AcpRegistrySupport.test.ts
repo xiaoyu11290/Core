@@ -57,6 +57,7 @@ function settings(input: Partial<AcpRegistrySettings> = {}): AcpRegistrySettings
 function layerResolver(
   execute: Parameters<typeof HttpClient.make>[0],
   environment: NodeJS.ProcessEnv = process.env,
+  nativePlatform = false,
 ) {
   return Layer.mergeAll(
     NodeServices.layer,
@@ -64,7 +65,7 @@ function layerResolver(
     TestProviderHost.layer().pipe(
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
-    Layer.succeed(HostProcess.Platform, "linux"),
+    nativePlatform ? Layer.empty : Layer.succeed(HostProcess.Platform, "linux"),
     Layer.succeed(HostProcess.Architecture, "x64"),
     Layer.succeed(HostProcess.Environment, environment),
     Layer.succeed(HttpClient.HttpClient, HttpClient.make(execute)),
@@ -294,6 +295,65 @@ describe("AcpRegistrySupport", () => {
       ),
     );
   });
+
+  it.effect("launches a Windows npm agent through Node and passes ACP arguments unchanged", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "Core Agent " });
+      const script = path.join(bin, "node_modules", "fixture", "cli.js");
+      yield* fs.makeDirectory(path.dirname(script), { recursive: true });
+      yield* fs.writeFileString(script, "console.log(JSON.stringify(process.argv.slice(2)))");
+      const windows = (yield* HostProcess.Platform) === "win32";
+      const wrapper = path.join(bin, "codebuddy.cmd");
+      yield* fs.writeFileString(
+        wrapper,
+        [
+          "@ECHO off",
+          "GOTO start",
+          ":find_dp0",
+          "SET dp0=%~dp0",
+          "EXIT /b",
+          ":start",
+          "SETLOCAL",
+          "CALL :find_dp0",
+          "",
+          'IF EXIST "%dp0%\\node.exe" (',
+          '  SET "_prog=%dp0%\\node.exe"',
+          ") ELSE (",
+          '  SET "_prog=node"',
+          "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+          ")",
+          "",
+          'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\fixture\\cli.js" %*',
+        ].join("\r\n"),
+      );
+      const env = { PATH: [bin, path.dirname(process.execPath)].join(windows ? ";" : ":") };
+      const local = settings({
+        source: "local",
+        commandPath: windows ? "codebuddy" : process.execPath,
+        commandArgs: [...(windows ? [] : [script]), "--acp", "project with spaces"],
+      });
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir: bin,
+        toolsDir: bin,
+        registryUrl,
+      });
+      expect(yield* catalog.inspect(local, env)).toMatchObject({ status: "ready" });
+      const { spawn } = yield* catalog.resolve(local, bin, env);
+      expect(spawn.shell).toBe(false);
+      expect(spawn.args).toEqual([script, "--acp", "project with spaces"]);
+      const stdout = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).string(
+        ChildProcess.make(spawn.command, spawn.args, { cwd: bin, env, shell: false }),
+      );
+      expect(JSON.parse(stdout)).toEqual(["--acp", "project with spaces"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver(() => Effect.die("unexpected registry request"), process.env, true),
+      ),
+    ),
+  );
 
   it.effect("resolves a local executable path and inherits the host environment", () =>
     Effect.gen(function* () {

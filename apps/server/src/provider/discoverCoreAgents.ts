@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import {
   codeBuddyConnectionKind,
   codeBuddyDisplayName,
+  isMiMoCodeCli,
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   type ProviderInstanceConfig,
@@ -24,26 +25,36 @@ const CODEBUDDY_ID = "codebuddy";
 export async function discoverCoreAgents(
   home: string,
   pathEnv: string,
-  applications = [NodePath.join(home, "Applications"), "/Applications"],
+  platform: NodeJS.Platform,
+  applications?: string[],
+  roamingAppData = NodePath.join(home, "AppData", "Roaming"),
 ) {
+  const windows = platform === "win32";
+  const bundleRoots =
+    applications ?? (windows ? [] : [NodePath.join(home, "Applications"), "/Applications"]);
   const nvmRoot = NodePath.join(home, ".nvm", "versions", "node");
-  const nvmVersions = (await NodeFSP.readdir(nvmRoot).catch((): string[] => []))
+  const nvmVersions = (windows ? [] : await NodeFSP.readdir(nvmRoot).catch((): string[] => []))
     .filter((v) => /^v\d+\.\d+\.\d+$/.test(v))
     .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
   const dirs = [
     ...new Set([
-      ...pathEnv.split(NodePath.delimiter).filter(NodePath.isAbsolute),
+      ...pathEnv
+        .split(windows ? ";" : NodePath.delimiter)
+        .map((dir) => dir.replace(/^"(.*)"$/, "$1"))
+        .filter(NodePath.isAbsolute),
       NodePath.join(home, ".local", "bin"),
       ...[".npm-global", ".bun", ".volta"].map((dir) => NodePath.join(home, dir, "bin")),
       ...nvmVersions.map((v) => NodePath.join(nvmRoot, v, "bin")),
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
+      ...(windows
+        ? [NodePath.join(roamingAppData, "npm")]
+        : ["/opt/homebrew/bin", "/usr/local/bin"]),
     ]),
   ];
-  const search = (name: string, bundles: string[], extra: string[] = []) => [
-    ...dirs.map((dir) => NodePath.join(dir, name)),
-    ...extra,
-    ...applications.flatMap((root) => bundles.map((bundle) => NodePath.join(root, bundle))),
+  const search = (name: string, bundles: string[], extraDirs: string[] = []) => [
+    ...[...dirs, ...extraDirs].flatMap((dir) =>
+      (windows ? [name + ".exe", name + ".cmd"] : [name]).map((file) => NodePath.join(dir, file)),
+    ),
+    ...bundleRoots.flatMap((root) => bundles.map((bundle) => NodePath.join(root, bundle))),
   ];
   const firstExecutable = async (paths: string[]) => {
     for (const path of paths) {
@@ -57,7 +68,7 @@ export async function discoverCoreAgents(
     }
     return undefined;
   };
-  const [codex, claude, pi, agy, dsh, codeBuddy, workBuddyBundles] = await Promise.all([
+  const [codex, claude, pi, agy, dsh, codeBuddy, mimo, workBuddyBundles] = await Promise.all([
     firstExecutable(
       search("codex", [
         "Codex.app/Contents/Resources/codex",
@@ -66,11 +77,12 @@ export async function discoverCoreAgents(
     ),
     firstExecutable(search("claude", [])),
     firstExecutable(search("pi", [])),
-    firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin", "agy")])),
+    firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin")])),
     firstExecutable(search("dsh", ["DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"])),
     firstExecutable([...search("codebuddy", []), ...search("cbc", [])]),
+    firstExecutable(search("mimo", [], [NodePath.join(home, ".mimocode", "bin")])),
     Promise.all(
-      applications.map(async (root) => {
+      bundleRoots.map(async (root) => {
         const bundle = NodePath.join(root, "WorkBuddy.app", "Contents");
         const executable = NodePath.join(bundle, "MacOS", "Electron");
         const launcher = NodePath.join(bundle, WORKBUDDY_CLI, "bin", "codebuddy");
@@ -101,6 +113,13 @@ export async function discoverCoreAgents(
         config: { binaryPath: executable, ...(kind === "codex" ? { setupMode: "existing" } : {}) },
       };
   }
+  if (mimo)
+    instances["mimo-code"] = {
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "MiMo Code",
+      enabled: true,
+      config: { source: "local", commandPath: mimo, commandArgs: ["acp"] },
+    };
   if (dsh)
     instances[harnessInstanceId] = {
       driver: ProviderDriverKind.make("acpRegistry"),
@@ -183,6 +202,7 @@ export function addNewlyDiscoveredAgents(
     const alreadyConfigured = Object.values(instances).some((existing) => {
       if (existing.driver !== instance.driver) return false;
       if (id === harnessInstanceId) return isHarnessConfig(existing.config);
+      if (id === "mimo-code") return isMiMoCodeCli(existing);
       if (id === CODEBUDDY_ID) return Boolean(codeBuddyConnectionKind(existing));
       return true;
     });

@@ -855,6 +855,34 @@ export function npmShimExecutable(
   return isFile(executable) ? executable : undefined;
 }
 
+/** Resolve the standard npm Node launcher without executing its batch file. */
+export function npmShimNodeScript(
+  shimPath: string,
+  readFile = readFileSyncOrUndefined,
+  isFile = isFileSync,
+): string | undefined {
+  if (NodePath.win32.extname(shimPath).toLowerCase() !== ".cmd") return undefined;
+  const prefix = [
+    ...NPM_EXECUTABLE_SHIM_PREFIX,
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (",
+    '  SET "_prog=node"',
+    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+    ")",
+  ];
+  const lines = readFile(shimPath)?.split(/\r?\n/).filter(Boolean);
+  if (lines?.length !== prefix.length + 1 || prefix.some((line, i) => lines[i] !== line))
+    return undefined;
+  const run = 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"';
+  const last = lines.at(-1)!;
+  if (!last.startsWith(run)) return undefined;
+  const target = /^ +"%dp0%\\(node_modules\\[^"%\r\n]+)" %\*$/.exec(last.slice(run.length))?.[1];
+  if (!target || target.split(/[\\/]/).some((part) => part === "..")) return undefined;
+  const script = NodePath.win32.join(NodePath.win32.dirname(shimPath), target);
+  return isFile(script) ? script : undefined;
+}
+
 export type XcodeGitLocator = (env: NodeJS.ProcessEnv) => string | undefined;
 
 // xcrun honors DEVELOPER_DIR and the `xcode-select` choice, as the shim does.

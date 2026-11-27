@@ -74,6 +74,7 @@ import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
+import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
@@ -221,8 +222,6 @@ export function AddProviderInstanceDialog({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
   const [wizardStep, setWizardStep] = useState(0);
-  const [manual, setManual] = useState(initialShowMoreProviders);
-  const quick = !manual && wizardStep === 0;
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -271,7 +270,6 @@ export function AddProviderInstanceDialog({
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
   const showRegistrySearch =
-    manual &&
     acpRegistryAllowed &&
     !createdInstanceId &&
     !addingChatGptAccount &&
@@ -596,7 +594,7 @@ export function AddProviderInstanceDialog({
           title={t("providers.add.title")}
           description={t("providers.add.accountDescription", { environment: environmentLabel })}
         >
-          {quick || (deepSeek && !manual) ? null : isAcpRegistry ? (
+          {isAcpRegistry ? (
             <AddProviderInstanceWizardSteps
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
@@ -628,174 +626,7 @@ export function AddProviderInstanceDialog({
         ) : (
           <>
             <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
-              {quick && (
-                <div className="grid gap-2">
-                  <div className="text-sm font-medium">
-                    {translateWebSource(translationLocale, "Quick connections")}
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {isManagedDriverAllowed(managedPolicy, DEFAULT_DRIVER_KIND) &&
-                      !managedInstanceLocks(managedPolicy, DEFAULT_DRIVER_KIND, t)?.configKeys.has(
-                        "setupMode",
-                      ) && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="multiline"
-                          className="justify-start text-left"
-                          disabled={!canManageProviders || isSaving}
-                          onClick={() => setAddingChatGptAccount(true)}
-                        >
-                          <ProviderInstanceIcon
-                            driverKind={DEFAULT_DRIVER_KIND}
-                            displayName="Codex"
-                            iconClassName="size-5"
-                          />
-                          <span>
-                            <span className="block">Codex</span>
-                            <span className="block text-xs font-normal text-muted-foreground">
-                              {translateWebSource(translationLocale, "Continue with ChatGPT")}
-                            </span>
-                          </span>
-                        </Button>
-                      )}
-                    {QUICK_CONNECTIONS.map((connection) => {
-                      if (!isManagedDriverAllowed(managedPolicy, connection.driver)) return null;
-                      const existing = Object.entries(settings.providerInstances ?? {}).find(
-                        ([, instance]) => connection.matches(instance),
-                      );
-                      const locks = managedInstanceLocks(managedPolicy, connection.driver, t);
-                      if (
-                        !existing &&
-                        Object.keys(connection.config ?? {}).some((key) =>
-                          locks?.configKeys.has(key),
-                        )
-                      )
-                        return null;
-                      const open = async () => {
-                        const id = ProviderInstanceId.make(
-                          existing?.[0] ??
-                            deriveAvailableInstanceId(() => connection.key, "", existingIds),
-                        );
-                        if (
-                          !existing &&
-                          !(await createInstance(id, {
-                            driver: connection.driver,
-                            enabled: true,
-                            displayName: connection.displayName,
-                            ...(connection.config ? { config: connection.config } : {}),
-                          }))
-                        )
-                          return;
-                        onCreated?.(id, connection.driver);
-                        onOpenChange(false);
-                      };
-                      return (
-                        <Button
-                          key={connection.key}
-                          type="button"
-                          variant="outline"
-                          size="multiline"
-                          className="justify-start text-left"
-                          aria-label={connection.label}
-                          disabled={
-                            isSaving ||
-                            isPreparingRegistryAgent ||
-                            (!existing && !canManageProviders)
-                          }
-                          onClick={() => void open()}
-                        >
-                          <ProviderInstanceIcon
-                            driverKind={connection.driver}
-                            instanceId={connection.key}
-                            displayName={connection.displayName}
-                            iconClassName="size-5"
-                          />
-                          <span>
-                            <span className="block">{connection.label}</span>
-                            <span className="block text-xs font-normal text-muted-foreground">
-                              {connection.description}
-                              {existing
-                                ? " · " +
-                                  translateWebSource(
-                                    translationLocale,
-                                    existing[1].enabled === false ? "Disabled" : "Open settings",
-                                  )
-                                : ""}
-                            </span>
-                          </span>
-                        </Button>
-                      );
-                    })}
-                    {(canAddHarness || (existingHarness && acpRegistryAllowed)) && (
-                      <Button
-                        type="button"
-                        aria-label={
-                          existingHarness
-                            ? translateWebSource(
-                                translationLocale,
-                                "Open DeepSeek Harness settings",
-                              )
-                            : translateWebSource(translationLocale, "Connect DeepSeek Harness")
-                        }
-                        variant="outline"
-                        size="multiline"
-                        className="justify-start text-left"
-                        disabled={
-                          isSaving ||
-                          isPreparingRegistryAgent ||
-                          (!existingHarness && !canManageProviders)
-                        }
-                        onClick={() => {
-                          if (existingHarness) {
-                            onCreated?.(
-                              ProviderInstanceId.make(existingHarness[0]),
-                              ACP_REGISTRY_DRIVER_KIND,
-                            );
-                            onOpenChange(false);
-                          } else void addHarness("dsh");
-                        }}
-                      >
-                        <img src={harnessIcon} alt="" className="size-6 shrink-0" />
-                        <span>
-                          <span className="block">DeepSeek Harness</span>
-                          <span className="block text-xs font-normal text-muted-foreground">
-                            {existingHarness
-                              ? existingHarness[1].enabled === false
-                                ? translateWebSource(translationLocale, "Disabled")
-                                : translateWebSource(translationLocale, "Open settings")
-                              : "dsh CLI · ACP"}
-                          </span>
-                        </span>
-                      </Button>
-                    )}
-                    {allowDeepSeek && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="multiline"
-                        className="justify-start text-left"
-                        aria-label={translateWebSource(translationLocale, "Connect DeepSeek API")}
-                        disabled={!canManageProviders || isSaving}
-                        onClick={() => {
-                          selectDriver("claudeAgent");
-                          setDeepSeek(true);
-                          setWizardStep(2);
-                        }}
-                      >
-                        <img src={harnessIcon} alt="" className="size-5 shrink-0" />
-                        <span>
-                          <span className="block">DeepSeek API</span>
-                          <span className="block text-xs font-normal text-muted-foreground">
-                            {translateWebSource(translationLocale, "API key via Claude Code")}
-                          </span>
-                        </span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )}
-              {manual && wizardStep === 0 && (
+              {wizardStep === 0 && (
                 <div className="grid gap-2">
                   <div
                     id="add-instance-driver-label"
@@ -814,9 +645,7 @@ export function AddProviderInstanceDialog({
                 </div>
               )}
 
-              {manual &&
-              wizardStep === 0 &&
-              (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
+              {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
                 <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
                   <div className="flex pt-2">
                     <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
@@ -1095,6 +924,148 @@ export function AddProviderInstanceDialog({
                   </p>
                 </div>
               ) : null}
+              {wizardStep === 0 && (
+                <div className="grid gap-2">
+                  <div className="text-sm font-medium">
+                    {translateWebSource(translationLocale, "Quick connections")}
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {QUICK_CONNECTIONS.map((connection) => {
+                      if (!isManagedDriverAllowed(managedPolicy, connection.driver)) return null;
+                      const existing = Object.entries(settings.providerInstances ?? {}).find(
+                        ([, instance]) => connection.matches(instance),
+                      );
+                      const locks = managedInstanceLocks(managedPolicy, connection.driver, t);
+                      if (
+                        !existing &&
+                        Object.keys(connection.config ?? {}).some((key) =>
+                          locks?.configKeys.has(key),
+                        )
+                      )
+                        return null;
+                      const open = async () => {
+                        const id = ProviderInstanceId.make(
+                          existing?.[0] ??
+                            deriveAvailableInstanceId(() => connection.key, "", existingIds),
+                        );
+                        if (
+                          !existing &&
+                          !(await createInstance(id, {
+                            driver: connection.driver,
+                            enabled: true,
+                            displayName: connection.displayName,
+                            ...(connection.config ? { config: connection.config } : {}),
+                          }))
+                        )
+                          return;
+                        onCreated?.(id, connection.driver);
+                        onOpenChange(false);
+                      };
+                      return (
+                        <Button
+                          key={connection.key}
+                          type="button"
+                          variant="outline"
+                          size="multiline"
+                          className="justify-start text-left"
+                          aria-label={connection.label}
+                          disabled={
+                            isSaving ||
+                            isPreparingRegistryAgent ||
+                            (!existing && !canManageProviders)
+                          }
+                          onClick={() => void open()}
+                        >
+                          <ProviderInstanceIcon
+                            driverKind={connection.driver}
+                            instanceId={connection.key}
+                            displayName={connection.displayName}
+                            iconClassName="size-5"
+                          />
+                          <span>
+                            <span className="block">{connection.label}</span>
+                            <span className="block text-xs font-normal text-muted-foreground">
+                              {connection.description}
+                              {existing
+                                ? " · " +
+                                  translateWebSource(
+                                    translationLocale,
+                                    existing[1].enabled === false ? "Disabled" : "Open settings",
+                                  )
+                                : ""}
+                            </span>
+                          </span>
+                        </Button>
+                      );
+                    })}
+                    {(canAddHarness || (existingHarness && acpRegistryAllowed)) && (
+                      <Button
+                        type="button"
+                        aria-label={
+                          existingHarness
+                            ? translateWebSource(
+                                translationLocale,
+                                "Open DeepSeek Harness settings",
+                              )
+                            : translateWebSource(translationLocale, "Connect DeepSeek Harness")
+                        }
+                        variant="outline"
+                        size="multiline"
+                        className="justify-start text-left"
+                        disabled={
+                          isSaving ||
+                          isPreparingRegistryAgent ||
+                          (!existingHarness && !canManageProviders)
+                        }
+                        onClick={() => {
+                          if (existingHarness) {
+                            onCreated?.(
+                              ProviderInstanceId.make(existingHarness[0]),
+                              ACP_REGISTRY_DRIVER_KIND,
+                            );
+                            onOpenChange(false);
+                          } else void addHarness("dsh");
+                        }}
+                      >
+                        <img src={harnessIcon} alt="" className="size-6 shrink-0" />
+                        <span>
+                          <span className="block">DeepSeek Harness</span>
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {existingHarness
+                              ? existingHarness[1].enabled === false
+                                ? translateWebSource(translationLocale, "Disabled")
+                                : translateWebSource(translationLocale, "Open settings")
+                              : "dsh CLI · ACP"}
+                          </span>
+                        </span>
+                      </Button>
+                    )}
+                    {allowDeepSeek && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="multiline"
+                        className="justify-start text-left"
+                        aria-label={translateWebSource(translationLocale, "Connect DeepSeek API")}
+                        disabled={!canManageProviders || isSaving}
+                        onClick={() => {
+                          selectDriver("claudeAgent");
+                          setDeepSeek(true);
+                          setWizardStep(2);
+                        }}
+                      >
+                        <img src={harnessIcon} alt="" className="size-5 shrink-0" />
+                        <span>
+                          <span className="block">DeepSeek API</span>
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {translateWebSource(translationLocale, "API key via Claude Code")}
+                          </span>
+                        </span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
             </WizardPanel>
 
             <WizardFooter>
@@ -1103,30 +1074,29 @@ export function AddProviderInstanceDialog({
                 size="sm"
                 disabled={isSaving || isPreparingRegistryAgent}
                 onClick={() => {
-                  if (quick) {
-                    onOpenChange(false);
-                    return;
-                  }
                   if (wizardStep === 0) {
-                    setManual(false);
-                    return;
-                  }
-                  if (deepSeek && !manual) {
-                    selectDriver(DEFAULT_DRIVER_KIND);
-                    setWizardStep(0);
+                    onOpenChange(false);
                     return;
                   }
                   setWizardStep((step) => Math.max(0, step - 1));
                 }}
               >
-                {quick
+                {wizardStep === 0
                   ? translateWebSource(translationLocale, "Cancel")
                   : translateWebSource(translationLocale, "Back")}
               </Button>
-              {quick ? (
-                <Button size="sm" variant="outline" onClick={() => setManual(true)}>
-                  {translateWebSource(translationLocale, "Configure manually")}
-                </Button>
+              {wizardStep === 0 && driver === "codex" ? (
+                <>
+                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
+                    {translateWebSource(translationLocale, "Configure manually")}
+                  </Button>
+                  {driverLocks?.configKeys.has("setupMode") ? null : (
+                    <ChatGptConnectionButton
+                      size="sm"
+                      onClick={() => setAddingChatGptAccount(true)}
+                    />
+                  )}
+                </>
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button
                   size="sm"
