@@ -1,62 +1,58 @@
-# Core · 多 Agent 项目协作框架
+# ![Core · 桌面多 Agent 协作框架](assets/core/agent-cover.svg)
 
-把目标和验收条件交给一个项目主对话，Core 会把可以独立完成的工作分给多个编程 Agent。Codex、Claude Code、DeepSeek Harness 等可以在同一工作区并行执行，各自保留对话和产物，再由主 Agent 汇总验收。
+Core 让你在一个项目主对话里调度已经接入的编程 Agent。比如让 Codex 写导出器、Claude Code 同时做保存窗口。点开任务可以单独和负责人讨论，回到主对话后一起验收两份改动。
 
-[下载测试版](https://github.com/xiaoyu11290/Core/releases/tag/v0.2.1-beta.3) · [快速开始](#快速开始) · [实现入口](#实现入口)
+**下载私有测试版**　[macOS · Apple Silicon](https://github.com/xiaoyu11290/Core/releases/download/v0.2.1-beta.3/Core-0.2.1-beta.3-arm64.dmg)　·　[Windows · x64](https://github.com/xiaoyu11290/Core/releases/download/v0.2.1-beta.3/Core-0.2.1-beta.3-x64.exe)　·　[发行说明](https://github.com/xiaoyu11290/Core/releases/tag/v0.2.1-beta.3)
 
-## 一个任务怎样交给多个 Agent
+## 看一次派单与返工
 
-> **示例需求**　做一个打开就能运行的 3D 体素小镇。输入相同的种子，街道和建筑要能复现，最后交付一个 HTML 文件。
+```text
+给会话加 Markdown 导出。代码块要保留原格式，取消保存时不要留下空文件。
+```
 
-![主对话派单给两个并行的子对话。一位执行者集成双方的产物并实测，主对话根据回报验收。](assets/core/agent-workflow.svg)
+![Core 工作流演示：主对话并行派发序列化和保存窗口两项任务，点开子对话检查实现，再从项目记忆查看已验收与待补充的回报。](assets/core/agent-walkthrough.gif)
 
-| 示例分工               | 怎样协作                                                                                         | 用什么验收                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| 主对话                 | 把小镇生成和种子交互拆开，约定两部分都通过 `generateTown(seed)` 连接，指定场景负责人做最终集成。 | 一个能直接打开的 HTML 文件，同一种子得到同一布局。                        |
-| 子对话 A · Codex       | 实现从种子到街道、建筑的生成逻辑，先用固定种子跑通场景。                                         | 相同种子的布局可复现，更换种子后布局会变化。                              |
-| 子对话 B · Claude Code | 同时制作种子输入、重建按钮和输入校验，在独立文件中按约定接口调用生成器。                         | 输入种子后可以重建小镇，非法输入有提示。                                  |
-| 子对话 A → 主对话      | A 收到 B 的组件后合并成单文件，打开成品实测，把文件和验证结果交回主对话。                        | 主对话按最新回报验收。若种子输入仍有问题，可以把反馈送回 B 的原对话续办。 |
+_演示使用 Core 的实际界面及示例任务数据。_ [查看静态分镜](assets/core/agent-walkthrough.png)
 
-### 分工、模型与验收
+在这个例子里，保存窗口通过了取消写入的检查，导出器却漏掉了代码里嵌套反引号的情况。主对话可以分别记下「已验收」和「待补充」。从回报点「打开来源对话」，就能把失败用例交回写导出器的 Agent，继续用它已有的上下文修复。
 
-- **按交付物并行。** 即使最终只交一个文件，能独立制作的模块也可以先分头完成。依赖前序产物的任务可以等文件就绪再开始，需要独立核查时可以另派复核者。
-- **每个子任务单独选模型和思考强度。** 混合派单会参考本项目可用的模型、能力备注和可读取的额度。规格清楚的实现优先使用中档，机械整理可以用低档。你可以按项目指定偏好，也可以在派单倒计时内换模型。
-- **完成与验收分开记录。** 执行者提交文件、验证结果和未完成项，主对话对当前版本的回报标记「已验收」或「待补充」。后续追问和修订可以沿用原负责人的上下文，项目记忆里的条目也能打开来源对话。
+## 主对话怎样带队
 
-## 快速开始
+- **能分别验收的工作，分别派单。** 主对话约定各自的文件、接口和验收条件。两项独立工作可以同时开始。需要联调时，后续任务可以引用前序任务，把已有文件和回报交给集成人。
+- **每份任务单独选模型。** 主对话参考项目启用的模型、能力备注及可读取的渠道额度。明确的实现任务优先用模型支持的中档思考强度，机械整理可以用低档。你可以给项目设偏好，也可以在派单倒计时内更换模型。
+- **验收跟着回报版本走。** 执行者提交结果、文件位置和未满足的条件。只有本项目的主对话可以登记验收结论。如果负责人已经提交新版，服务端会要求重新读取回报，防止把旧结论记到新成果上。
 
-1. 下载适合电脑的安装包。当前私有测试版为 **0.2.1-beta.3**，支持 Apple Silicon Mac 和 Windows x64，下载需要仓库访问权限。[GitHub Releases](https://github.com/xiaoyu11290/Core/releases/tag/v0.2.1-beta.3)
-2. 在本机安装并登录要使用的 Agent，首次启动 Core 时选择「一键完成初始化」识别已有工具。在「设置 → 提供方」可以继续添加 Agent。
-3. 点击侧栏项目名进入主对话，写下目标和验收条件。派单后，点击负责人的子对话查看过程，在项目的「交付文件」里查看产物。
+## 在本机跑出第一单
+
+1. 下载 Core，安装并登录你打算使用的 Agent。首次启动选择「一键完成初始化」，Core 会识别本机已有的工具。当前 **0.2.1-beta.3** 安装包需要 GitHub 仓库访问权限。
+2. 打开一个有代码的项目，点击侧栏项目名进入主对话。在「设置 → 提供方」可以补充接入 Codex、Claude Code、DeepSeek Harness、CodeBuddy、MiMo Code 等 Agent。
+3. 给主对话一项有明确验收条件的需求。派单后，点击回复里的负责人名称即可打开子对话。最终文件集中在项目的「交付文件」里。
 
 <details>
-<summary>历史会话、项目设置与 MiMo 接入</summary>
+<summary>导入历史会话、配置派单偏好、接入 MiMo</summary>
 
-初始化可将已确认项目的历史会话导入为子对话，支持 Codex、Claude Code、Pi、DeepSeek Harness、Antigravity、CodeBuddy Code 和 WorkBuddy 的本地记录。未归属项目的会话会跳过。「自定义初始化」可以选择项目、主对话默认模型和模型备注。
-
-在「设置 → 项目协作」可以调整快捷按钮、模型备注和建议思考强度，也可以只对某个项目生效。点击侧栏项目图标可以展开项目聊天。「新聊天」允许在发送前切换项目或选择「无项目」。
-
-使用 MiMo 时，先安装 MiMo Code 并运行 `mimo auth login`，然后在「设置 → 提供方 → 添加」中选择 MiMo Code。Core 通过 ACP 读取该环境可用的模型。[小米 MiMo Code](https://github.com/XiaomiMiMo/MiMo-Code)
+- **导入记录。** 初始化可将已确认项目的历史会话导入为子对话，支持 Codex、Claude Code、Pi、DeepSeek Harness、Antigravity、CodeBuddy Code 和 WorkBuddy 的本地记录。未归属项目的会话会跳过。「自定义初始化」可选择项目和主对话默认模型。
+- **调整派单。** 在「设置 → 项目协作」编辑快捷按钮、模型备注和建议思考强度，或为单个项目覆盖默认配置。
+- **使用 MiMo。** 安装 MiMo Code，运行 `mimo auth login` 登录后在「设置 → 提供方 → 添加」选择 MiMo Code。Core 通过 ACP 读取可用模型。[小米 MiMo Code](https://github.com/XiaomiMiMo/MiMo-Code)
 
 </details>
 
-## 实现入口
+<details>
+<summary>开发者入口 · 分工规则、服务端校验与本地启动</summary>
 
-| 关心的问题                                  | 对应实现                                                                                                                     |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 主 Agent 怎样分工、传递约束和选择思考强度？ | [主对话与执行者的协作规则](apps/server/src/orchestration-v2/projectCoordinator.ts)                                           |
-| 什么时候新建子对话，什么时候找原负责人？    | [任务归属与续办判断](apps/server/src/orchestration-v2/CoreTaskRouting.ts)                                                    |
-| 用户确认派单后，服务端如何启动任务？        | [派单记录、模型校验与执行](apps/server/src/orchestration-v2/CoreProjects.ts)                                                 |
-| 如何判断一份回报仍是当前版本？              | [回报版本与项目记忆](packages/shared/src/coreProjectMemory.ts) · [主对话验收](apps/server/src/mcp/OrchestratorMcpService.ts) |
+- 主 Agent 怎样拆任务、交接前序产物、决定思考强度？[协作规则](apps/server/src/orchestration-v2/projectCoordinator.ts)
+- 已有负责人时，什么情况会续办或另派？[任务归属与续办](apps/server/src/orchestration-v2/CoreTaskRouting.ts)
+- 派单倒计时结束后，服务端怎样校验模型并启动任务？[派单执行](apps/server/src/orchestration-v2/CoreProjects.ts)
+- 回报更新后，哪里校验验收版本？[回报版本](packages/shared/src/coreProjectMemory.ts) · [验收处理](apps/server/src/mcp/OrchestratorMcpService.ts)
 
-### 从源码运行
-
-使用 Node.js 26.13.1 和 pnpm 12.14.0，在仓库根目录启动桌面开发环境。
+使用 Node.js 26.13.1 和 pnpm 12.14.0，在仓库根目录运行以下命令启动桌面开发环境。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev:desktop
 ```
+
+</details>
 
 Core 关闭产品遥测和中继追踪。模型服务、远程连接和自行配置的诊断接收端按各自设置工作。[数据与隐私](docs/user/telemetry.md)
 
