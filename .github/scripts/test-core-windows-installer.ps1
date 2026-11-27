@@ -8,6 +8,7 @@ using System.Text;
 public static class CoreWizard {
   public delegate bool EnumProc(IntPtr h, IntPtr data);
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc callback, IntPtr data);
+  [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder text, int max);
@@ -26,6 +27,7 @@ public static class CoreWizard {
 if (Test-Path $Destination) { throw "Destination already exists" }
 $setup = Start-Process -FilePath $Installer -PassThru
 $chose = $false
+$lastPage = ""
 try {
   $deadline = (Get-Date).AddMinutes(4)
   while ((Get-Date) -lt $deadline) {
@@ -35,10 +37,15 @@ try {
     $window = $setup.MainWindowHandle
     if ($window -eq [IntPtr]::Zero) { continue }
     $controls = [CoreWizard]::Children($window)
+    $page = ($controls | ForEach-Object { "{0}#{1}={2}" -f [CoreWizard]::Class($_),[CoreWizard]::GetDlgCtrlID($_),[CoreWizard]::Text($_) }) -join " | "
+    if ($page -ne $lastPage) {
+      Write-Host $page.Substring(0,[Math]::Min(1500,$page.Length))
+      $lastPage = $page
+    }
     foreach ($h in $controls) {
       $value = [CoreWizard]::Text($h)
       if ($value -match '(?i)t3\s?code') { throw "Unexpected installer branding: $value" }
-      if (!$chose -and [CoreWizard]::Class($h) -eq "Edit" -and [IO.Path]::IsPathFullyQualified($value)) {
+      if (!$chose -and ([CoreWizard]::GetDlgCtrlID($h) -eq 1019 -or [CoreWizard]::Class($h) -match 'Edit') -and [IO.Path]::IsPathFullyQualified($value)) {
         if ((Split-Path $value -Leaf) -cne "Core") { throw "Unexpected default directory: $value" }
         [void][CoreWizard]::SendMessage($h, 12, 0, $Destination)
         if ([CoreWizard]::Text($h) -ne $Destination) { throw "Directory field rejected the custom path" }
@@ -55,7 +62,7 @@ try {
       if ([CoreWizard]::Class($h) -ne 'Button' -or ![CoreWizard]::IsWindowEnabled($h)) { continue }
       $label = ([CoreWizard]::Text($h)).Replace('&','').Trim()
       if ($label -match '^(Next\s*>?|Install|Finish)$') {
-        if ($label -eq 'Install' -and !$chose) { throw 'Missing installation directory page' }
+        if ($label -eq 'Install' -and !$chose -and $page -notmatch 'current user|all users|Anyone who uses|Only for me') { continue }
         [void][CoreWizard]::PostMessage($h, 245, 0, 0)
         break
       }

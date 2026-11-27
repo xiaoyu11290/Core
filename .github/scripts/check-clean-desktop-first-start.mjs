@@ -101,6 +101,17 @@ if (windowsHistory) {
   const sessions = NodePath.join(fixtureCodex, "sessions", "2026", "01", "02");
   NodeFS.mkdirSync(sessions, { recursive: true });
   const id = NodeCrypto.randomUUID();
+  NodeFS.writeFileSync(
+    NodePath.join(fixtureCodex, ".codex-global-state.json"),
+    JSON.stringify({
+      "local-projects": {
+        "core-acceptance": { name: "Windows history project", rootPaths: [fixtureWorkspace] },
+      },
+      "thread-project-assignments": {
+        [id]: { projectId: "core-acceptance", projectKind: "local" },
+      },
+    }),
+  );
   const timestamp = "2026-01-02T12:00:00.000Z";
   const rows = [
     { type: "session_meta", payload: { id, cwd: NodePath.toNamespacedPath(fixtureWorkspace) } },
@@ -368,7 +379,7 @@ try {
     try {
       const rows = db
         .prepare(
-          "SELECT thread_id, project_id, title FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL",
+          "SELECT thread_id, project_id, title, payload_json FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL",
         )
         .all();
       const child = rows.find((row) => row.title.includes("Windows history acceptance"));
@@ -380,6 +391,10 @@ try {
         (row) => row.project_id === child.project_id && row.title === "项目主会话",
       );
       NodeAssert.equal(roots.length, 1, "Expected exactly one project main conversation");
+      const lineage = JSON.parse(child.payload_json).lineage;
+      NodeAssert.equal(lineage.parentThreadId, roots[0].thread_id);
+      NodeAssert.equal(lineage.rootThreadId, roots[0].thread_id);
+      NodeAssert.equal(lineage.relationshipToParent, "subagent");
       report.windowsProjectHistory = {
         mainConversations: roots.length,
         importedTitle: child.title,
