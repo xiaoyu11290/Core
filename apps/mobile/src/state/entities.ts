@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
+import type { CompanionRun } from "@t3tools/client-runtime/composer-companions";
 
 import { appAtomRegistry } from "./atom-registry";
 import type {
@@ -13,6 +14,7 @@ import {
   type ComposerContextRecord,
   type ScopedProjectRef,
   type ScopedThreadRef,
+  type RunId,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -49,6 +51,7 @@ const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
 const EMPTY_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("mobile-thread:empty"),
 );
+const EMPTY_VISIBLE_THREAD_SHELLS = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const EMPTY_THREAD_LINK_TITLES_ATOM = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
   Atom.withLabel("mobile-thread-link-titles:empty"),
 );
@@ -196,8 +199,10 @@ export function useThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
 }
 
 /** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
-export function useVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
+export function useVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(
+    enabled ? environmentThreadShells.visibleThreadShellsAtom : EMPTY_VISIBLE_THREAD_SHELLS,
+  );
 }
 
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
@@ -299,5 +304,15 @@ export function useThreadReportedModelSelection(ref: ScopedThreadRef | null) {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_ATOM : environmentThreadDetails.threadAtom(ref),
     selectReportedModelSelection,
+  );
+}
+
+export function useThreadCompanionRun(
+  ref: ScopedThreadRef,
+  runId: RunId | null | undefined,
+): CompanionRun | null {
+  return useAtomValue(
+    runId == null ? EMPTY_THREAD_ATOM : environmentThreadDetails.threadAtom(ref),
+    (thread) => thread?.projection.runs.find((run) => run.id === runId) ?? null,
   );
 }

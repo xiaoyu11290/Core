@@ -1,4 +1,6 @@
 import { localizeMobileString } from "../../i18n/mobileStrings";
+import { NativeComposerCompanions } from "./NativeComposerCompanions";
+import type { CompanionRun } from "@t3tools/client-runtime/composer-companions";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -261,6 +263,8 @@ export interface ThreadComposerProps {
   readonly environmentLabel: string | null;
   readonly selectedThread: EnvironmentThreadShell;
   readonly reportedModelSelection?: ModelSelection | null;
+  readonly companionRun?: CompanionRun | null;
+  readonly companionWaiting?: boolean;
   readonly hasCompactableConversation: boolean;
   /** Set while the next send compacts the thread first. */
   readonly compactBeforeSend?: {
@@ -984,6 +988,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        <NativeComposerCompanions
+          key={composerOwnerKey}
+          thread={props.selectedThread}
+          isRoot={
+            !props.isDraft &&
+            props.serverConfig?.settings.projectCoordinators?.[props.selectedThread.projectId]
+              ?.enabled === true &&
+            props.serverConfig.settings.projectCoordinators[props.selectedThread.projectId]
+              ?.rootThreadId === props.selectedThread.id
+          }
+          run={props.companionRun ?? null}
+          working={props.activeThreadBusy}
+          waiting={props.companionWaiting ?? false}
+          providers={props.serverConfig?.providers}
+          reported={props.reportedModelSelection}
+        />
         <ComposerSurface
           animateLayout={false}
           style={{

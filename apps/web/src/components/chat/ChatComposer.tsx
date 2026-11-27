@@ -126,6 +126,9 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerSurface } from "./ComposerSurface";
+import { ComposerCompanions } from "./ComposerCompanions";
+import type { CompanionRun } from "@t3tools/client-runtime/composer-companions";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
@@ -380,6 +383,9 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
+  companionRoot?: EnvironmentThreadShell | null;
+  companionRun?: CompanionRun | null;
+  companionWorking?: boolean;
   promptHistoryEntries: ReadonlyArray<TimelineEntry>;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
@@ -3717,6 +3723,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      <ComposerCompanions
+        key={composerDraftTargetKey}
+        selection={
+          multipleModelSelections === null
+            ? noProviderAvailable
+              ? (activeThreadModelSelection ?? null)
+              : selectedModelSelection
+            : multipleModelSelections.length === 1
+              ? (multipleModelSelections[0] ?? null)
+              : null
+        }
+        reported={reportedModelSelection}
+        providers={providerStatuses}
+        run={props.companionRun ?? null}
+        working={props.companionWorking ?? false}
+        waiting={incomingPendingApproval !== null || incomingPendingUserInputs.length > 0}
+        root={props.companionRoot ?? null}
+        maxPromptEffort={composerProviderState.composerFrameClassName === "ultrathink-frame"}
+      />
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />

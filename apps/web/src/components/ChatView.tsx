@@ -3835,7 +3835,7 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    <div className="relative">
+                    <div className="relative has-[[data-companion-family]]:pt-12">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}
@@ -3883,6 +3883,15 @@ export default function ChatView(props: ChatViewProps) {
                               )}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                companionRoot={isMainConversation ? activeThreadShell : null}
+                                companionRun={
+                                  serverProjection?.runs.find(
+                                    (run) =>
+                                      run.id ===
+                                      (activeRuntime?.activeRunId ?? activeActivityRun?.runId),
+                                  ) ?? null
+                                }
+                                companionWorking={isWorking}
                                 projectRole={projectRole}
                                 contextUsageControl={
                                   !isMainConversation && isServerThread && activeThread ? (

@@ -1,0 +1,259 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { createModelCapabilities } from "@t3tools/shared/model";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import "~/index.css";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  dispatchedCommands,
+  installFakeEnvironment,
+  runningRun,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    original<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+it("shows active workers beside the selected model and follows effort, clicks and navigation", async () => {
+  await page.viewport(1200, 800);
+  const codex = ProviderInstanceId.make("codex");
+  const rootModel = {
+    instanceId: codex,
+    model: "gpt-6.2-sol",
+    options: [{ id: "reasoningEffort", value: "low" }],
+  };
+  const root = threadWithHistory("companion-root", 1, rootModel);
+  const worker = (title: string, selection: ModelSelection) => {
+    const thread = threadWithHistory(title, 0, selection);
+    return {
+      ...thread,
+      title,
+      workerOf: root.id,
+      runs: [
+        {
+          ...runningRun(thread.id, `${title}-run`, 1, `${title}-message`),
+          modelSelection: selection,
+          providerInstanceId: selection.instanceId,
+        },
+      ],
+    };
+  };
+  const claude = worker("Literature review", {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model: "claude-opus-4-6",
+    options: [{ id: "reasoningEffort", value: "xhigh" }],
+  });
+  const luna = worker("Build figures", { instanceId: codex, model: "gpt-6-luna" });
+  const neonModel = "gemini-pro-orchestrator-neon";
+  const neon = worker("Check integration", {
+    instanceId: codex,
+    model: neonModel,
+    options: [{ id: "reasoningEffort", value: "high" }],
+  });
+  const harness = ProviderInstanceId.make("deepseek-harness");
+  const buddy = ProviderInstanceId.make("codebuddy");
+  const accountModel = '["deepseek-account","deepseek-flash"]';
+  const idleAccount = threadWithHistory("account-at-rest", 1, {
+    instanceId: harness,
+    model: accountModel,
+  });
+  const account = worker("Account channel", { instanceId: harness, model: accountModel });
+  const codeBuddyModels = [
+    { slug: "hy4flash-free", name: "Hy4 flash", atlas: "hunyuan-hy" },
+    { slug: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", atlas: "deepseek-flash" },
+    { slug: "glm-5.4", name: "GLM-5.4", atlas: "glm" },
+  ];
+  const buddyWorkers = codeBuddyModels.map(({ slug, name }) =>
+    worker(name, { instanceId: buddy, model: slug }),
+  );
+  const unknown = worker("Unmapped worker", { instanceId: codex, model: "unknown-preview" });
+  const finished = { ...threadWithHistory("completed-worker", 1), workerOf: root.id };
+  const capabilities = createModelCapabilities({
+    optionDescriptors: [
+      {
+        id: "reasoningEffort",
+        label: "Reasoning effort",
+        type: "select",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+          { id: "max", label: "Max" },
+        ],
+      },
+    ],
+  });
+  const providers = [
+    {
+      ...CODEX_PROVIDER,
+      models: [
+        ...CODEX_PROVIDER.models,
+        { slug: rootModel.model, name: "GPT Sol", isCustom: false, capabilities },
+        { slug: "gpt-6-luna", name: "GPT Luna", isCustom: false, capabilities: null },
+        { slug: neonModel, name: "Gemini Neon", isCustom: false, capabilities: null },
+        { slug: "unknown-preview", name: "Unknown Preview", isCustom: false, capabilities: null },
+      ],
+    },
+    CLAUDE_PROVIDER,
+    {
+      ...CODEX_PROVIDER,
+      instanceId: harness,
+      driver: "acpRegistry",
+      displayName: "DeepSeek Harness",
+      models: [
+        {
+          slug: accountModel,
+          name: "DeepSeek V4.1 Flash · 账号",
+          isCustom: true,
+          capabilities: null,
+        },
+      ],
+    },
+    {
+      ...CODEX_PROVIDER,
+      instanceId: buddy,
+      driver: "acpRegistry",
+      displayName: "CodeBuddy",
+      models: codeBuddyModels.map(({ slug, name }) => ({
+        slug,
+        name,
+        isCustom: false,
+        capabilities: null,
+      })),
+    },
+  ];
+  using _environment = installFakeEnvironment(
+    [root, claude, luna, neon, idleAccount, account, ...buddyWorkers, unknown, finished],
+    {
+      acceptCommands: true,
+      providers,
+      projectRoots: { [PROJECT_ID]: root.id },
+    },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${root.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const own = screen.getByRole("button", { name: "Transform GPT Sol companion" });
+  const row = page.getByTestId("composer-companions");
+  const workerLink = row.getByRole("link", { name: claude.title, exact: true });
+  await expect.element(own).toBeVisible();
+  await expect.element(workerLink).toBeVisible();
+  expect(row.getByRole("link").elements()).toHaveLength(7);
+  for (const { name, atlas } of [
+    ...codeBuddyModels,
+    { name: account.title, atlas: "deepseek-flash" },
+  ]) {
+    const art = row.getByRole("link", { name, exact: true }).getByTestId("composer-companion-art");
+    await expect.element(art).toHaveAttribute("data-companion-atlas", atlas);
+  }
+  const neonArt = row.getByRole("link", { name: neon.title }).getByTestId("composer-companion-art");
+  await expect.element(neonArt).toHaveAttribute("data-companion-atlas", "gemini-neon");
+  await expect.element(neonArt).toHaveAttribute("data-companion-effort", "deep");
+  const ownBounds = own.element().getBoundingClientRect();
+  const composerBounds = own
+    .element()
+    .closest("form")
+    ?.querySelector("[data-chat-composer-main-surface]")
+    ?.getBoundingClientRect();
+  expect(ownBounds.width).toBe(48);
+  expect(ownBounds.top).toBeLessThan(composerBounds!.top);
+  expect(workerLink.element().getBoundingClientRect().width).toBe(32);
+  const originalPose = (element: Element) =>
+    getComputedStyle(element.querySelector("[data-companion-layer='character']")!);
+  const lunaLink = row.getByRole("link", { name: luna.title });
+  const solPose = originalPose(own.element());
+  const lunaPose = originalPose(lunaLink.element());
+  expect(solPose.backgroundImage).toBe(lunaPose.backgroundImage);
+  expect(lunaPose.backgroundPositionY).not.toBe(
+    originalPose(workerLink.element()).backgroundPositionY,
+  );
+  expect(parseFloat(solPose.backgroundPositionY) / 48).toBe(
+    parseFloat(lunaPose.backgroundPositionY) / 32,
+  );
+  const originalRow = solPose.backgroundPositionY;
+  const sprite = own.element().querySelector("[data-companion-layer='current']");
+  expect(sprite!.getBoundingClientRect().width).toBe(64);
+  const transparentAtlasSize = async (background: string) => {
+    const png = new Image();
+    png.src = background.match(/^url\("(.*)"\)$/)?.[1] ?? "";
+    await png.decode();
+    const corner = document.createElement("canvas").getContext("2d")!;
+    corner.drawImage(png, 0, 0, 1, 1, 0, 0, 1, 1);
+    expect(corner.getImageData(0, 0, 1, 1).data[3]).toBe(0);
+    return [png.naturalWidth, png.naturalHeight];
+  };
+  expect(await transparentAtlasSize(getComputedStyle(sprite!).backgroundImage)).toEqual([768, 96]);
+  expect(await transparentAtlasSize(solPose.backgroundImage)).toEqual([576, 1248]);
+  await userEvent.hover(own);
+  await expect.element(own).toHaveAttribute("data-companion-frame", "hover");
+  await own.click();
+  await expect.element(own).toHaveAttribute("data-companion-frame", "tap");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+
+  await page.getByRole("button", { name: "Reasoning effort", exact: true }).click();
+  await expect.element(page.getByRole("slider", { name: "Reasoning effort" })).toHaveFocus();
+  await userEvent.keyboard("{End}");
+  const evolved = own.getByTestId("composer-companion-art");
+  await expect.element(evolved).toHaveAttribute("data-companion-effort", "max");
+  await expect.element(evolved).toHaveAttribute("data-companion-evolution", "rise");
+  expect(evolved.element().querySelector("[data-companion-layer=motif]")).not.toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(evolved).not.toHaveAttribute("data-companion-evolution");
+  expect(originalPose(own.element()).backgroundPositionY).toBe(originalRow);
+
+  await workerLink.click();
+  const child = screen.getByRole("button", { name: "Transform Claude Opus companion" });
+  await expect.element(child).toHaveAttribute("data-companion-frame", "working");
+  await expect
+    .element(child.getByTestId("composer-companion-art"))
+    .toHaveAttribute("data-companion-effort", "expert");
+  await expect
+    .element(child.getByTestId("composer-companion-art"))
+    .toHaveAttribute("data-companion-atlas", "claude-opus");
+  expect(
+    child.element().closest("[data-composer-companions]")?.querySelector("[data-companion-worker]"),
+  ).toBeNull();
+
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${account.id}` });
+  await expect
+    .element(screen.getByRole("button", { name: "Transform DeepSeek Flash companion" }))
+    .toHaveAttribute("data-companion-frame", "working");
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${buddyWorkers[0]!.id}` });
+  await expect
+    .element(screen.getByRole("button", { name: "Transform Hunyuan HY4 Flash companion" }))
+    .toHaveAttribute("data-companion-frame", "working");
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${idleAccount.id}` });
+  await expect
+    .element(screen.getByRole("button", { name: "Transform DeepSeek Flash companion" }))
+    .toHaveAttribute("data-companion-frame", "idle");
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${unknown.id}` });
+  const unknownEditor = screen.getByRole("textbox", { name: `Message ${unknown.title}` });
+  await expect.element(unknownEditor).toBeVisible();
+  expect(
+    unknownEditor.element().closest("form")?.querySelector("[data-companion-family]"),
+  ).toBeNull();
+});
