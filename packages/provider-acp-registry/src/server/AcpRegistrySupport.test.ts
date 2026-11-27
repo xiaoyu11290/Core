@@ -271,6 +271,17 @@ describe("AcpRegistrySupport", () => {
           shell: false,
         },
       });
+      const mimoBin = `${cacheDir}/.mimocode/bin`;
+      yield* fileSystem.makeDirectory(mimoBin, { recursive: true });
+      yield* fileSystem.copyFile(commandPath, `${mimoBin}/mimo`);
+      yield* fileSystem.chmod(`${mimoBin}/mimo`, 0o755);
+      const mimo = settings({ source: "local", commandPath: "mimo", commandArgs: ["acp"] });
+      const guiEnvironment = { ...hostEnvironment, HOME: cacheDir };
+      expect(yield* resolver.inspect(mimo, guiEnvironment)).toMatchObject({ status: "ready" });
+      expect((yield* resolver.resolve(mimo, "/workspace", guiEnvironment)).spawn).toMatchObject({
+        command: `${mimoBin}/mimo`,
+        args: ["acp"],
+      });
       expect(requests).toEqual([]);
       expect(yield* fileSystem.exists(`${cacheDir}/tools`)).toBe(false);
     }).pipe(

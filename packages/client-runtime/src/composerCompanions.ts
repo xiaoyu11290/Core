@@ -30,12 +30,16 @@ export const companionCharacters = {
   github: { name: "GitHub", row: 9, anchor: 40, accent: "#a4dc70" },
   hunyuan: { name: "Hunyuan", row: 10, anchor: 43, accent: "#ff816a" },
   opencode: { name: "OpenCode", row: 11, anchor: 36, accent: "#a9adbe" },
+  mimo: { name: "MiMo", row: 13, anchor: 44, accent: "#ef9241" },
   gpt: { name: "GPT", row: 12, anchor: 32, accent: "#c9a9ff" },
 } as const;
 
 export const companionCharacterRows = Object.keys(companionCharacters).length;
 export type CompanionFamily = keyof typeof companionCharacters;
 const modelAccessories = {
+  "mimo-pro": "#4fbea1",
+  "mimo-flash": "#ffac52",
+  "mimo-ultraspeed": "#62d9e1",
   "gpt-sol": "#e68a28",
   "gpt-luna": "#93b7f6",
   "gpt-astra": "#b285e9",
@@ -70,7 +74,12 @@ const modelAccessories = {
 } as const;
 type ModelAccessory = keyof typeof modelAccessories;
 export type CompanionAtlas = CompanionFamily | ModelAccessory;
-export const companionFrameSize = 48;
+const companionFrameSize = 48;
+export const companionDisplaySize = { primary: 72, worker: 48 } as const;
+
+export function companionPerchOffset(anchor: number) {
+  return Math.round((1 - anchor / companionFrameSize) * companionDisplaySize.primary);
+}
 export const companionFrames = { idle: 0, hover: 1, tap: 2, working: 3, waiting: 4, done: 5 };
 export const companionPoseCount = Object.keys(companionFrames).length;
 export type CompanionFrame = keyof typeof companionFrames;
@@ -137,6 +146,7 @@ const modelFamilies: ReadonlyArray<readonly [CompanionFamily, RegExp]> = [
     "claude",
     /^(?:(?:[a-z]{2}\.)?anthropic\.)?claude(?:[-.:_]|$)|^(?:haiku|sonnet|opus|fable|mythos)(?:[-.:_]\d|$)/,
   ],
+  ["mimo", /^(?:xiaomi[-.])?mimo(?:[-.:_]|$)/],
   ["deepseek", /^deepseek(?:[-.:_]|$)/],
   ["kimi", /^(?:kimi|moonshot)(?:[-.:_]|$)/],
   ["qwen", /^(?:qwen\d*|qwq|qvq)(?:[-.:_]|$)/],
@@ -173,6 +183,11 @@ const variants: Record<
     [/\bopus\b/, "Opus", "claude-opus"],
     [/\bfable\b/, "Fable", "claude-fable"],
     [/\bmythos\b/, "Mythos", "claude-mythos"],
+  ],
+  mimo: [
+    [/\bultraspeed\b/, "Pro Ultraspeed", "mimo-ultraspeed"],
+    [/\bflash\b/, "Flash", "mimo-flash"],
+    [/\bpro\b/, "Pro", "mimo-pro"],
   ],
   deepseek: [
     [/\bflash\b|\blite\b/, "Flash", "deepseek-flash"],

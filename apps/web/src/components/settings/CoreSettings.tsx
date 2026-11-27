@@ -5,6 +5,7 @@ import {
   coreModelVisible,
   coreReasoningDescriptor,
   coreReasoningSelection,
+  coreWorkerReasoning,
 } from "@t3tools/shared/coreModelGuidance";
 import {
   CORE_CONFIRMATION_SECONDS,
@@ -299,7 +300,8 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                         project?.modelReasoning?.[provider.instanceId]?.[model.slug],
                       );
                       const effort = editingProjectNotes ? ownEffort : sharedEffort;
-                      const inherited = (editingProjectNotes && sharedEffort) || guidance?.option;
+                      const inherited =
+                        (editingProjectNotes && sharedEffort) || coreWorkerReasoning(model);
                       const levels =
                         descriptor?.type === "select"
                           ? descriptor.options.map((option) => ({
@@ -314,7 +316,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                       const configured =
                         settings.coreModelUsageNotes?.[provider.instanceId]?.[model.slug];
                       const shared =
-                        configured === undefined ? (guidance?.task ?? "") : (configured ?? "");
+                        configured === undefined ? (guidance ?? "") : (configured ?? "");
                       const own =
                         project?.modelUsageNotes?.[provider.instanceId]?.[model.slug] ?? "";
                       const saved = editingProjectNotes && own ? own : shared;

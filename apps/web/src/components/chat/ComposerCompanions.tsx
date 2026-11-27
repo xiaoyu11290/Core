@@ -3,10 +3,11 @@ import {
   companionAccessoryLayout,
   companionCharacters,
   companionCharacterRows,
+  companionDisplaySize,
   companionEfforts,
   companionEmblems,
   companionFrames,
-  companionFrameSize,
+  companionPerchOffset,
   companionPoseCount,
   companionRunIsActive,
   companionRunJustCompleted,
@@ -70,7 +71,7 @@ function CompanionArt({
     return () => clearTimeout(timer);
   }, [change]);
 
-  const size = small ? 32 : companionFrameSize;
+  const size = small ? companionDisplaySize.worker : companionDisplaySize.primary;
   const layout = companionAccessoryLayout(size, effort, identity.emblem);
   const emblem = identity.emblem ? companionEmblems[identity.emblem] : null;
   const style = {
@@ -172,7 +173,7 @@ function MainCompanion({
       aria-label={locale === "zh-CN" ? `${name} 伙伴 · 变形` : `Transform ${name} companion`}
       aria-disabled={state === "waiting" || undefined}
       className="pointer-events-auto relative shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
-      style={{ top: companionFrameSize - identity.anchor }}
+      style={{ top: companionPerchOffset(identity.anchor) }}
       onPointerEnter={(event) => event.pointerType !== "touch" && setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}

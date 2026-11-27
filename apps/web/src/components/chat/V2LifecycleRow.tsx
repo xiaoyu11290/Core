@@ -511,7 +511,10 @@ function SubagentTimelineLink(props: {
       const contextId = toComposerContextId(props.subagentId);
       const slot = formatComposerContextReference({ kind: "thread", contextId, label: owner });
       return (
-        <div data-v2-item-type="subagent" className="core-project-dispatch min-w-0 px-1 py-1">
+        <blockquote
+          data-v2-item-type="subagent"
+          className="core-project-dispatch ms-1 min-w-0 py-1 pe-1"
+        >
           <ChatMarkdown
             text={copy.before + slot + copy.after}
             threadRef={props.parentRef}
@@ -522,7 +525,7 @@ function SubagentTimelineLink(props: {
               ref.kind === "thread" && ref.contextId === contextId ? workerLink : ref.label
             }
           />
-        </div>
+        </blockquote>
       );
     }
     return (

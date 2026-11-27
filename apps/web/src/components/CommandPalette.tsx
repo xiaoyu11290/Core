@@ -287,6 +287,7 @@ function openIntentView(
   uiLocale: ResolvedAppLocale,
 ): CommandPaletteView | null {
   switch (intent?.kind) {
+    case "new-project":
     case "add-project":
       return {
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
@@ -531,15 +532,8 @@ function OpenCommandPaletteDialog(props: {
   const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
-  const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
-    null,
-  );
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
-  const [newProjectFlow, setNewProjectFlow] = useState<{
-    readonly environmentId: EnvironmentId;
-    readonly sourcesEnvironmentId: EnvironmentId | null;
-  } | null>(null);
   const [newProjectPublishes, setNewProjectPublishes] = useState(false);
   const [newProjectPublishKind, setNewProjectPublishKind] =
     useState<SourceControlProviderKind | null>(null);
@@ -617,6 +611,27 @@ function OpenCommandPaletteDialog(props: {
 
     return options;
   })();
+  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
+    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
+      ?.newProjectsRoot ?? null;
+
+  const newProjectEnvironmentOptions = addProjectEnvironmentOptions.filter(
+    (option) => option.isConnected && newProjectsRootFor(option.environmentId) !== null,
+  );
+
+  const initialNewProjectHost =
+    props.openIntent?.kind === "new-project"
+      ? (newProjectEnvironmentOptions[0]?.environmentId ?? null)
+      : null;
+  const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState(initialNewProjectHost);
+  const [newProjectFlow, setNewProjectFlow] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly sourcesEnvironmentId: EnvironmentId | null;
+  } | null>(
+    initialNewProjectHost
+      ? { environmentId: initialNewProjectHost, sourcesEnvironmentId: null }
+      : null,
+  );
   const defaultAddProjectEnvironmentId =
     addProjectEnvironmentOptions.find((option) => option.isConnected)?.environmentId ?? null;
   const wslAddProjectEnvironmentOption =
@@ -942,10 +957,6 @@ function OpenCommandPaletteDialog(props: {
     });
   };
 
-  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.newProjectsRoot ?? null;
-
   const offeredProvidersFor = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.settings.offeredSourceControlProviders;
@@ -1146,10 +1157,6 @@ function OpenCommandPaletteDialog(props: {
       startAddProjectSourceSelection,
     ),
   );
-  const newProjectEnvironmentOptions = addProjectEnvironmentOptions.filter(
-    (option) => option.isConnected && newProjectsRootFor(option.environmentId) !== null,
-  );
-
   const addProjectEnvironmentGroups = [
     {
       value: "environments",

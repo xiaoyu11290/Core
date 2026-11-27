@@ -33,6 +33,7 @@ export function providerConnectionMethod(instance: ProviderInstanceConfig, label
         return ["ACP Registry", readConfigString(instance.config, "agentId")]
           .filter(Boolean)
           .join(" · ");
+      if (isMiMoCodeCli(instance)) return "MiMo Code · ACP";
       const kind = codeBuddyConnectionKind(instance);
       if (kind === "desktop-cli") return "CodeBuddy CLI · ACP (desktop)";
       if (kind === "cli") return "CodeBuddy CLI · ACP";
@@ -52,6 +53,22 @@ export function providerConnectionMethod(instance: ProviderInstanceConfig, label
     default:
       return String(instance.driver);
   }
+}
+
+export function isMiMoCodeCli(instance: ProviderInstanceConfig) {
+  const config = instance.config;
+  return (
+    instance.driver === "acpRegistry" &&
+    readConfigString(config, "source") === "local" &&
+    /^mimo(?:\.exe)?$/i.test(
+      readConfigString(config, "commandPath")?.split(/[\\/]/).at(-1) ?? "",
+    ) &&
+    typeof config === "object" &&
+    config !== null &&
+    "commandArgs" in config &&
+    Array.isArray(config.commandArgs) &&
+    config.commandArgs[0] === "acp"
+  );
 }
 
 export function isAntigravityCli(instance: ProviderInstanceConfig) {

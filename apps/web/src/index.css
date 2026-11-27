@@ -1929,15 +1929,11 @@ code {
   margin: 0.65rem 0;
 }
 
-[data-assistant-stage="reply"] .chat-markdown,
-.core-project-dispatch .chat-markdown {
+[data-assistant-stage="reply"] .chat-markdown {
   line-height: 1.65;
 }
 [data-assistant-stage="reply"] .chat-markdown > p + p {
   margin-block-start: 0.9em;
-}
-.core-project-dispatch .chat-markdown {
-  color: var(--muted-foreground);
 }
 .core-project-dispatch .chat-markdown > p:only-child {
   margin-block: 0;
@@ -2171,7 +2167,8 @@ code {
   background-size: 4px 2px;
 }
 
-:is(.chat-markdown, .composer-tiptap) blockquote {
+:is(.chat-markdown, .composer-tiptap) blockquote,
+.core-project-dispatch {
   border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
   padding-inline-start: 0.8rem;
   color: inherit;
@@ -2256,7 +2253,12 @@ code {
   font-size: var(--font-size-content, 0.9375rem);
   line-height: 1.55;
 }
-.chat-markdown.assistant-reply {
+.core-project-dispatch .chat-markdown {
+  font-size: calc(var(--font-size-content, 0.9375rem) * 0.93);
+  line-height: 1.55;
+}
+.chat-markdown.assistant-reply,
+.core-project-dispatch .chat-markdown {
   color: var(--contrast-foreground);
 }
 .chat-markdown strong {

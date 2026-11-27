@@ -86,13 +86,10 @@ function readBackendSignalExits() {
 }
 async function waitForWelcome(page) {
   await page
-    .getByRole("heading", { name: "Welcome to T3 Code", exact: true })
+    .getByRole("heading", { name: /^(Connect your local agents|连接本机 Agent)$/ })
     .waitFor({ state: "visible", timeout: 60_000 });
   await page
-    .getByRole("button", { name: "Start without an agent", exact: true })
-    .waitFor({ state: "visible", timeout: 60_000 });
-  await page
-    .getByRole("button", { name: "Start", exact: true })
+    .getByRole("button", { name: /^(Customize setup|自定义初始化)$/ })
     .waitFor({ state: "visible", timeout: 60_000 });
 }
 let app;
@@ -104,6 +101,7 @@ try {
     args: [`--user-data-dir=${NodePath.join(home, "electron-profile")}`],
     env: {
       ...process.env,
+      CORE_HOME: t3Home,
       T3CODE_HOME: t3Home,
       XDG_CONFIG_HOME: NodePath.join(home, "config"),
       XDG_DATA_HOME: NodePath.join(home, "data"),

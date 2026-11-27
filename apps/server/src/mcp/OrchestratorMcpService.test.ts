@@ -2206,6 +2206,40 @@ describe("OrchestratorMcpService provider resolution", () => {
             id: "effort",
             value: "low",
           });
+          const levels = (slug: string, id: string, values: string[]) =>
+            model(slug, {
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id,
+                    label: "Reasoning",
+                    role: "reasoning",
+                    type: "select",
+                    options: values.map((value) => ({ id: value, label: value })),
+                  },
+                ],
+              },
+            });
+          const defaults = yield* capabilitiesWith(undefined, true, [
+            {
+              ...p,
+              models: [
+                levels("gpt-6.2-astra", "effort", ["low", "medium", "high", "xhigh"]),
+                levels("custom-model", "thinking_level", ["low", "balanced", "high"]),
+                levels("binary", "effort", ["low", "high"]),
+                levels("custom-budget", "budget", ["1024", "4096"]),
+              ],
+            },
+          ]);
+          assert.deepEqual(
+            defaults.providers[0]?.models.map((m) => m.recommendedReasoning),
+            [
+              { id: "effort", value: "medium" },
+              { id: "thinking_level", value: "balanced" },
+              { id: "effort", value: "low" },
+              undefined,
+            ],
+          );
           const worker = yield* capabilitiesWith("补测试", false, providers);
           assert.deepEqual(worker.providers[0]?.models, []);
         }),
@@ -5150,9 +5184,26 @@ describe("OrchestratorMcpService thread stop", () => {
         const database = SqlitePersistence.layerMemory;
         const projectId = ProjectId.make("project:core-e2e");
         const projectCoordinators = {
-          [projectId]: { enabled: true, rootThreadId: threadId, workerPolicy: "mixed" as const },
+          [projectId]: {
+            enabled: true,
+            rootThreadId: threadId,
+            workerPolicy: scenario === "components" ? ("inherit" as const) : ("mixed" as const),
+          },
         };
         const settings = ServerSettings.layerTest({ projectCoordinators });
+        const componentOptions =
+          scenario === "components"
+            ? {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    type: "select" as const,
+                    label: "Reasoning",
+                    options: ["low", "medium", "high"].map((id) => ({ id, label: id })),
+                  },
+                ],
+              }
+            : null;
         const registry = Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([
             {
@@ -5165,11 +5216,11 @@ describe("OrchestratorMcpService thread stop", () => {
               auth: { status: "authenticated" },
               checkedAt: "2026-09-13T00:00:00.000Z",
               models: [
-                { slug: "editor", name: "Editor", capabilities: null, isCustom: false },
+                { slug: "editor", name: "Editor", capabilities: componentOptions, isCustom: false },
                 {
                   slug: modelSelection.model,
                   name: "Fixture",
-                  capabilities: null,
+                  capabilities: componentOptions,
                   isCustom: false,
                 },
               ],
@@ -5222,7 +5273,10 @@ describe("OrchestratorMcpService thread stop", () => {
             threadId,
             projectId,
             title: "Core",
-            modelSelection,
+            modelSelection:
+              scenario === "components"
+                ? { ...modelSelection, options: [{ id: "effort", value: "high" }] }
+                : modelSelection,
             runtimeMode: "approval-required",
             interactionMode: "default",
             branch: null,
@@ -5277,7 +5331,13 @@ describe("OrchestratorMcpService thread stop", () => {
                   ...args,
                   task: id,
                   title: id,
-                  target: { ...args.target, model: more ? modelSelection.model : "editor" },
+                  target: {
+                    ...args.target,
+                    model: more ? modelSelection.model : "editor",
+                    ...(scenario === "components" && !more
+                      ? { options: [{ id: "effort", value: "high" }] }
+                      : {}),
+                  },
                   clientRequestId: id,
                   continueDispatch: more,
                   independentWork: {
@@ -5323,6 +5383,14 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.notEqual(firstAck.childThreadId, lastAck.childThreadId);
             for (const task of team.subagents) {
               const child = yield* engine.getThreadProjection(task.childThreadId!);
+              if (scenario === "components") {
+                assert.deepEqual(child.thread.modelSelection.options, [
+                  {
+                    id: "effort",
+                    value: task.childThreadId === firstAck.childThreadId ? "medium" : "high",
+                  },
+                ]);
+              }
               assert.equal(child.runs[0]?.status, "running");
               assert.equal(child.thread.lineage.parentThreadId, threadId);
             }

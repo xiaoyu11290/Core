@@ -1749,12 +1749,25 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         )
       : Effect.void;
 
+  const resolveLocalExecutable = (command: string, env: NodeJS.ProcessEnv) => {
+    if (command !== "mimo" && !(platform === "win32" && command.toLowerCase() === "mimo.exe"))
+      return resolveExecutable(command, platform, env);
+    const name = platform === "win32" ? "mimo.exe" : "mimo";
+    const home = platform === "win32" ? env.USERPROFILE : env.HOME;
+    return (
+      resolveExecutable(name, platform, env) ??
+      (home
+        ? resolveExecutable(path.join(home, ".mimocode", "bin", name), platform, env)
+        : undefined)
+    );
+  };
+
   const inspect: AcpRegistryCatalog["Service"]["inspect"] = Effect.fn("AcpRegistryCatalog.inspect")(
     function* (settings, environment) {
       if (settings.source === "local") {
         const command = settings.commandPath.trim();
         if (!command) return { status: "unconfigured" } as const;
-        const executable = resolveExecutable(command, platform, environment ?? hostEnvironment);
+        const executable = resolveLocalExecutable(command, environment ?? hostEnvironment);
         if (executable !== undefined) yield* validateLocalExecutable(executable);
         return executable === undefined
           ? ({
@@ -1877,7 +1890,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         const env = environment ?? hostEnvironment;
-        const command = resolveExecutable(executable, platform, env);
+        const command = resolveLocalExecutable(executable, env);
         if (command === undefined) {
           return yield* new AcpRegistryError({
             reason: "runner_unavailable",

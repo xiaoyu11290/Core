@@ -728,6 +728,7 @@ const buildCodexBase = (
   options: {
     readonly model: Model;
     readonly keepUserInstructions: boolean;
+    readonly coreProjectMain: boolean;
     readonly effort?: string | undefined;
     readonly subagent?: boolean;
     readonly links?: boolean;
@@ -771,6 +772,7 @@ const buildCodexBase = (
   const context = buildCodexAdditionalContext(
     { model: options.model, reasoningEffort: effort },
     { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
+    options.coreProjectMain,
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) => message(`<${key}>${entry.value}</${key}>`)),
@@ -2590,6 +2592,7 @@ const main = Effect.gen(function* () {
     deviceAccess: boolean,
     browserAccess: boolean,
     links: boolean,
+    coreProjectMain: boolean,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -2598,6 +2601,7 @@ const main = Effect.gen(function* () {
               model: flags.model,
               keepUserInstructions,
               effort: flags.effort,
+              coreProjectMain,
               subagent: role === "delegated-child",
               links,
               deviceAccess,
@@ -2624,22 +2628,24 @@ const main = Effect.gen(function* () {
           }),
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
-  const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}`;
-  const base = yield* buildFor("top", true, true, false);
-  const bases = new Map<string, Base>([["top:true:true:false", base]]);
-  for (const testCase of selected) {
-    const key = baseKey(testCase);
-    if (bases.has(key)) continue;
-    const [role = "top", device, browser, links] = key.split(":") as [
-      McpToolUseCase["setup"]["role"],
-      string,
-      string,
-      string,
-    ];
-    bases.set(key, yield* buildFor(role, device === "true", browser === "true", links === "true"));
+  const baseOptions = (setup: McpToolUseCase["setup"]) =>
+    [
+      codex && setup.role === "native-subagent" ? "top" : setup.role,
+      setup.world?.deviceAgentAccess !== false,
+      setup.world?.browserAgentAccess !== false,
+      setup.linkedEnvironments === true,
+      codex && setup.coreProjectMain === true,
+    ] as const;
+  const defaults = baseOptions({ role: "top" });
+  const base = yield* buildFor(...defaults);
+  const bases = new Map<string, Base>([[defaults.join(":"), base]]);
+  for (const { setup } of selected) {
+    const options = baseOptions(setup);
+    const key = options.join(":");
+    if (!bases.has(key)) bases.set(key, yield* buildFor(...options));
   }
-  const baseFor = (testCase: McpToolUseCase) => bases.get(baseKey(testCase)) ?? base;
+  const baseFor = (testCase: McpToolUseCase) =>
+    bases.get(baseOptions(testCase.setup).join(":")) ?? base;
   const effort = flags.effort ?? base.codex?.reasoning.effort ?? "high";
   if (flags["dry-run"]) {
     // One JSON line per case. Without --case this also checks that every case builds.

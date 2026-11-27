@@ -12,9 +12,11 @@ import {
   companionAccessoryLayout,
   companionCharacters,
   companionCharacterRows,
+  companionDisplaySize,
   companionEfforts,
   companionEmblems,
   companionFrames,
+  companionPerchOffset,
   companionPoseCount,
   companionRunIsActive,
   companionRunJustCompleted,
@@ -39,6 +41,10 @@ import {
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const atlases: Record<CompanionAtlas, number> = {
+  mimo: require("../../../../../packages/client-runtime/assets/companions/mimo.png"),
+  "mimo-pro": require("../../../../../packages/client-runtime/assets/companions/mimo-pro.png"),
+  "mimo-flash": require("../../../../../packages/client-runtime/assets/companions/mimo-flash.png"),
+  "mimo-ultraspeed": require("../../../../../packages/client-runtime/assets/companions/mimo-ultraspeed.png"),
   claude: require("../../../../../packages/client-runtime/assets/companions/claude.png"),
   deepseek: require("../../../../../packages/client-runtime/assets/companions/deepseek.png"),
   kimi: require("../../../../../packages/client-runtime/assets/companions/kimi.png"),
@@ -230,7 +236,7 @@ function Worker({ thread }: { thread: EnvironmentThreadShell }) {
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={thread.title}
-      className="h-11 w-11 items-center justify-end rounded-md pb-1"
+      className="shrink-0 items-center justify-end rounded-md px-2 pb-1"
       onPress={() => open({ environmentId: thread.environmentId, threadId: thread.id })}
     >
       <NativeCompanionArt
@@ -238,7 +244,7 @@ function Worker({ thread }: { thread: EnvironmentThreadShell }) {
         identity={identity}
         effort={resolveCompanionEffort(selection, catalogModel)}
         frame={waiting ? "waiting" : "working"}
-        size={32}
+        size={companionDisplaySize.worker}
       />
     </Pressable>
   );
@@ -273,7 +279,7 @@ function Primary({
         MOBILE_LOCALE === "zh-CN" ? `${model} 伙伴 · 变形` : `Transform ${model} companion`
       }
       className="shrink-0 rounded-md"
-      style={{ top: 48 - identity.anchor }}
+      style={{ top: companionPerchOffset(identity.anchor) }}
       onPress={() => {
         if (frame !== "waiting") setTap((counter) => counter + 1);
       }}
@@ -282,7 +288,7 @@ function Primary({
         identity={identity}
         effort={effort}
         frame={tap && frame !== "waiting" ? "tap" : frame}
-        size={48}
+        size={companionDisplaySize.primary}
       />
     </Pressable>
   );
@@ -327,7 +333,7 @@ export function NativeComposerCompanions({
   const identity = resolveCompanionIdentity(selection, catalogModel);
   if (!identity && workers.length === 0) return null;
   return (
-    <View pointerEvents="box-none" className="z-10 flex-row items-end justify-end gap-1 pr-4">
+    <View pointerEvents="box-none" className="z-10 flex-row items-end justify-end gap-3 pr-4">
       {workers.length > 0 ? (
         <ScrollView
           horizontal

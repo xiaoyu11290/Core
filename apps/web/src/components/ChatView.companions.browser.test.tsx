@@ -1,3 +1,7 @@
+import {
+  companionCharacterRows,
+  companionPoseCount,
+} from "@t3tools/client-runtime/composer-companions";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -179,9 +183,10 @@ it("shows active workers beside the selected model and follows effort, clicks an
     .closest("form")
     ?.querySelector("[data-chat-composer-main-surface]")
     ?.getBoundingClientRect();
-  expect(ownBounds.width).toBe(48);
+  expect(ownBounds.width).toBe(72);
   expect(ownBounds.top).toBeLessThan(composerBounds!.top);
-  expect(workerLink.element().getBoundingClientRect().width).toBe(32);
+  const workerWidth = workerLink.element().getBoundingClientRect().width;
+  expect(workerWidth).toBe(48);
   const originalPose = (element: Element) =>
     getComputedStyle(element.querySelector("[data-companion-layer='character']")!);
   const lunaLink = row.getByRole("link", { name: luna.title });
@@ -191,12 +196,12 @@ it("shows active workers beside the selected model and follows effort, clicks an
   expect(lunaPose.backgroundPositionY).not.toBe(
     originalPose(workerLink.element()).backgroundPositionY,
   );
-  expect(parseFloat(solPose.backgroundPositionY) / 48).toBe(
-    parseFloat(lunaPose.backgroundPositionY) / 32,
+  expect(parseFloat(solPose.backgroundPositionY) / ownBounds.width).toBe(
+    parseFloat(lunaPose.backgroundPositionY) / workerWidth,
   );
   const originalRow = solPose.backgroundPositionY;
   const sprite = own.element().querySelector("[data-companion-layer='current']");
-  expect(sprite!.getBoundingClientRect().width).toBe(64);
+  expect(sprite!.getBoundingClientRect().width).toBe(96);
   const transparentAtlasSize = async (background: string) => {
     const png = new Image();
     png.src = background.match(/^url\("(.*)"\)$/)?.[1] ?? "";
@@ -207,7 +212,10 @@ it("shows active workers beside the selected model and follows effort, clicks an
     return [png.naturalWidth, png.naturalHeight];
   };
   expect(await transparentAtlasSize(getComputedStyle(sprite!).backgroundImage)).toEqual([768, 96]);
-  expect(await transparentAtlasSize(solPose.backgroundImage)).toEqual([576, 1248]);
+  expect(await transparentAtlasSize(solPose.backgroundImage)).toEqual([
+    96 * companionPoseCount,
+    96 * companionCharacterRows,
+  ]);
   await userEvent.hover(own);
   await expect.element(own).toHaveAttribute("data-companion-frame", "hover");
   await own.click();

@@ -5,10 +5,9 @@
   inset-inline: 18px;
   bottom: 100%;
   display: flex;
-  block-size: 48px;
   align-items: end;
   justify-content: end;
-  gap: 10px;
+  gap: 12px;
 }
 
 [data-composer-companions]:not(:has([data-companion-family])) {
@@ -16,10 +15,11 @@
 }
 
 [data-companion-workers] {
+  pointer-events: auto;
   display: flex;
   min-inline-size: 0;
-  gap: 12px;
-  padding: 3px 6px 2px;
+  gap: 16px;
+  padding: 3px 8px 2px;
   overflow: auto hidden;
   scrollbar-width: none;
 }

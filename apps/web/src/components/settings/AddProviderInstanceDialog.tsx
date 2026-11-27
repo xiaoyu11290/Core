@@ -49,7 +49,12 @@ import { DeepSeekHarnessSetup } from "./DeepSeekHarnessSetup";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
-import { isAntigravityCli, providerClients, providerConnectionMethod } from "./providerDriverMeta";
+import {
+  isAntigravityCli,
+  isMiMoCodeCli,
+  providerClients,
+  providerConnectionMethod,
+} from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
@@ -78,6 +83,15 @@ const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const QUICK_CONNECTIONS = [
+  {
+    key: "mimo-code",
+    label: "MiMo Code",
+    displayName: "MiMo Code",
+    driver: ACP_REGISTRY_DRIVER_KIND,
+    description: "Xiaomi · mimo acp",
+    config: { source: "local", commandPath: "mimo", commandArgs: ["acp"] },
+    matches: isMiMoCodeCli,
+  },
   {
     key: "codebuddy",
     label: "CodeBuddy CLI",

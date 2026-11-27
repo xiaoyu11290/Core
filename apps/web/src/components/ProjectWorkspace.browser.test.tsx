@@ -99,6 +99,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     {
       acceptCommands: true,
       projectRoots: { [PROJECT_ID]: main.id, [otherId]: other.id },
+      newProjectsRoot: "/workspace/projects",
       extraProjects: [
         { id: otherId, title: "Field notes" },
         { id: scratch.projectId, title: "scratch" },
@@ -152,6 +153,16 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   const left = screen.getByRole("navigation", { name: "render", exact: true });
   const header = left.getByRole("button", { name: "render", exact: true });
   const mainEditor = screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true });
+  await expect.element(mainEditor).toBeVisible();
+  const newChat = screen.getByRole("button", { name: "New chat", exact: true });
+  const newProject = screen.getByRole("button", { name: "New project", exact: true });
+  expect(newChat.element().nextElementSibling).toBe(newProject.element());
+  await newProject.click();
+  const create = page.getByRole("dialog").getByRole("button", { name: /^Create \(/ });
+  await expect.element(create).toBeDisabled();
+  await page.getByRole("dialog").getByRole("combobox").fill("voxel-town");
+  await expect.element(create).toBeEnabled();
+  await userEvent.keyboard("{Escape}");
   await expect.element(mainEditor).toBeVisible();
   const busy = left
     .getByRole("button", { name: /Analyze results/ })

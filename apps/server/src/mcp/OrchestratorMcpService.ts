@@ -3,7 +3,7 @@ import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import {
   coreModelGuidance,
   coreModelVisible,
-  coreReasoningSelection,
+  coreWorkerReasoning,
 } from "@t3tools/shared/coreModelGuidance";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import {
@@ -80,6 +80,7 @@ import {
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
+  type ServerSettings as Settings,
   ThreadId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -414,6 +415,19 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
   return `Advertised models: ${listed.map((model) => model.slug).join(", ")}${
     omitted > 0 ? ` and ${omitted} more; orchestrator_capabilities with search finds them` : ""
   }.`;
+}
+
+function projectWorkerReasoning(
+  settings: Settings,
+  projectId: ProjectId,
+  instanceId: ServerProvider["instanceId"],
+  model: ServerProviderModel,
+) {
+  return coreWorkerReasoning(
+    model,
+    settings.projectCoordinators[projectId]?.modelReasoning?.[instanceId]?.[model.slug],
+    settings.coreModelReasoning?.[instanceId]?.[model.slug],
+  );
 }
 
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
@@ -1589,6 +1603,7 @@ const make = Effect.gen(function* () {
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
+    readonly projectWorkerSettings?: Settings;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1701,14 +1716,24 @@ const make = Effect.gen(function* () {
           descriptors,
         )
       : undefined;
-    if (requestedOptions !== undefined) {
+    const workerEffort =
+      input.projectWorkerSettings && advertised && requestedOptions?.length !== 0
+        ? projectWorkerReasoning(
+            input.projectWorkerSettings,
+            input.parent.thread.projectId,
+            instanceId,
+            advertised,
+          )
+        : undefined;
+    if (requestedOptions !== undefined || workerEffort) {
       const selections = new Map(
-        (requestedOptions.length === 0 ? [] : (options ?? [])).map((selection) => [
+        (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
           selection.id,
           selection,
         ]),
       );
-      for (const selection of requestedOptions) {
+      if (workerEffort) selections.set(workerEffort.id, workerEffort);
+      for (const selection of requestedOptions ?? []) {
         selections.set(selection.id, selection);
       }
       options = [...selections.values()];
@@ -2795,18 +2820,14 @@ const make = Effect.gen(function* () {
           const nativeHarness = isHarnessConfig(
             settings.providerInstances[provider.instanceId]?.config,
           );
-          const guidance = new Map(
-            parent && scope.coreProjectMain
-              ? provider.models.map(
-                  (m) => [m.slug, coreModelGuidance(provider.driver, m, nativeHarness)] as const,
-                )
-              : [],
-          );
           const notes =
             parent && scope.coreProjectMain
               ? {
                   ...Object.fromEntries(
-                    [...guidance].flatMap(([id, preset]) => (preset ? [[id, preset.task]] : [])),
+                    provider.models.flatMap((m) => {
+                      const note = coreModelGuidance(provider.driver, m, nativeHarness);
+                      return note ? [[m.slug, note]] : [];
+                    }),
                   ),
                   ...settings.coreModelUsageNotes?.[provider.instanceId],
                   ...Object.fromEntries(
@@ -2840,13 +2861,11 @@ const make = Effect.gen(function* () {
               const options = model.capabilities?.optionDescriptors ?? [];
               const recommendedReasoning =
                 parent && scope.coreProjectMain
-                  ? coreReasoningSelection(
+                  ? projectWorkerReasoning(
+                      settings,
+                      parent.thread.projectId,
+                      provider.instanceId,
                       model,
-                      settings.projectCoordinators[parent.thread.projectId]?.modelReasoning?.[
-                        provider.instanceId
-                      ]?.[model.slug],
-                      settings.coreModelReasoning?.[provider.instanceId]?.[model.slug],
-                      guidance.get(model.slug)?.option?.value,
                     )
                   : undefined;
               const quota = scope.coreProjectMain
@@ -3027,6 +3046,9 @@ const make = Effect.gen(function* () {
         target: input.target,
         providers,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+        ...(isProjectManager && !isRetryOfAcceptedDelegation
+          ? { projectWorkerSettings: coordinatorSettings }
+          : {}),
       });
       if (isProjectManager && !isRetryOfAcceptedDelegation) {
         const p = providers.find(

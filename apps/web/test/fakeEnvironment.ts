@@ -616,12 +616,14 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly newProjectsRoot?: string;
     readonly projectRoots?: Readonly<Record<string, ThreadId>>;
   },
 ): Disposable {
   threads = fixtures;
   baseServerConfig = {
     ...makeServerConfig(options?.providers ?? [CODEX_PROVIDER], options?.projectRoots),
+    ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
   // An app-level connection can span fixtures in one test file.

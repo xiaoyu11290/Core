@@ -78,7 +78,7 @@ import {
   type OlderSettledScope,
 } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -3307,21 +3307,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
-              hasProjects
-              projectScope={
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isMobile) setOpenMobile(false);
-                    void openNewChat();
-                  }}
-                  className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm font-normal text-sidebar-foreground/85 hover:bg-sidebar-row-hover focus-visible:outline-ring motion-safe:transition-colors"
-                >
-                  <SquarePenIcon className="size-4 shrink-0" />
-                  {translateWebSource(releaseLocale, "New chat")}
-                </button>
-              }
-              projectActions={null}
+              onNewChat={() => {
+                if (isMobile) setOpenMobile(false);
+                void openNewChat();
+              }}
+              onNewProject={() => {
+                if (isMobile) setOpenMobile(false);
+                openCommandPalette({ open: "new-project" });
+              }}
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
