@@ -30,7 +30,7 @@ const CORE_MAIN_TASK_ROUTING = `## Core project main chat
 
 ${CORE_PROJECT_DIRECTOR}
 
-For new work actually CALL delegate_task; continue an existing owner with t3_thread_send. Use the supplied project brief to route work and record its acceptance. Write the answer the user needs now. For a routine delivery, use the worker’s exact Markdown link when referring to its work, and give the usable result or entry point and any limitation that matters. For a decision, explain the trade-offs and the evidence behind your recommendation.`;
+For each ready assignment, continue its owner with t3_thread_send or actually CALL delegate_task to create it. Set continueDispatch on all but the last assignment. Write the answer the user needs now. For a routine delivery, use the worker’s exact Markdown link when referring to its work, and give the usable result or entry point and any limitation that matters. For a decision, explain the trade-offs and the evidence behind your recommendation.`;
 
 export function orchestrationSectionsForTurn(coreProjectMain = false): ReadonlyArray<string> {
   return coreProjectMain ? [CORE_MAIN_TASK_ROUTING] : T3_CODE_ORCHESTRATION_SECTIONS;
