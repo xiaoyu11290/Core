@@ -16,7 +16,8 @@ it("opens shared actions and runs the selected agent's command without a Codex p
     canEnterCommand: true,
     goal: vi.fn(),
     composingGoal: false,
-    planning: false,
+    planning: true,
+    executePlan: vi.fn(),
     plan: vi.fn(),
     compact: undefined,
     compactWithExcerpt: false,
@@ -31,6 +32,9 @@ it("opens shared actions and runs the selected agent's command without a Codex p
       addComposerAttachments={async () => true}
     />,
   );
+  await screen.getByRole("button", { name: "Execute the plan" }).click();
+  expect(actions.executePlan).toHaveBeenCalledOnce();
+  expect(actions.plan).not.toHaveBeenCalled();
   const add = screen.getByRole("button", { name: "Add files or commands" });
   await add.click();
   await expect

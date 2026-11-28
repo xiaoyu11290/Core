@@ -91,8 +91,9 @@ it("uses the current language each time a sidebar context menu opens", async () 
     .element(page.getByRole("menuitem", { name: "重命名任务", exact: true }))
     .toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "置顶任务", exact: true })).toBeVisible();
+  await userEvent.hover(page.getByRole("menuitem", { name: "更多操作", exact: true }));
   await expect.element(page.getByRole("menuitem", { name: "项目设置", exact: true })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}{Escape}");
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   // Mounted subscribers must observe the same update path as the language setting.
   await act(() => updateClientSettings({ appLocale: "en" }));
@@ -102,9 +103,10 @@ it("uses the current language each time a sidebar context menu opens", async () 
   await expect
     .element(page.getByRole("menuitem", { name: "Rename thread", exact: true }))
     .toBeVisible();
+  await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
   await expect
     .element(page.getByRole("menuitem", { name: "Project settings", exact: true }))
     .toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}{Escape}");
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
 });

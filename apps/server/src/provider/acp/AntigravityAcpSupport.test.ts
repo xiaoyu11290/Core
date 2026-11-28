@@ -94,6 +94,13 @@ describe("Antigravity release gates", () => {
       expect(antigravitySessionMeta(initialize, "<pull_request_linking/>")).toEqual(
         filter || native || advertisedAppend ? { antigravity } : undefined,
       );
+      const manager = antigravitySessionMeta(initialize, "<pull_request_linking/>", true);
+      expect(manager?.antigravity).toMatchObject({
+        disabledTools: filter ? ["run_workflow", "invoke_subagent"] : ["invoke_subagent"],
+        ...(native || advertisedAppend
+          ? { systemPrompt: { append: expect.stringContaining("actually CALL delegate_task") } }
+          : {}),
+      });
       expect(isQualifiedAntigravityRelease(version)).toBe(native);
       expect(antigravityClientInfo(version).name).toBe(ownName ? "t3-code" : "zed");
     },

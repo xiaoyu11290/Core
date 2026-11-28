@@ -1,8 +1,13 @@
 import { harnessIcon, isHarnessConfig, projectModelName } from "./deepSeekHarness";
+import workBuddyIcon from "./assets/workbuddy.svg";
+import miMoIcon from "./assets/xiaomimimo.svg";
+import doubaoIcon from "./assets/doubao.svg";
+import zcodeIcon from "./assets/zai.svg";
 import codeBuddyIcon from "./assets/codebuddy.svg";
 import { pipe } from "effect/Function";
 import {
   codeBuddyDisplayName,
+  isMiMoCodeCli,
   codeBuddyConnectionKind,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -144,13 +149,26 @@ export function configuredProviderIcon(
     instance.driver === "claudeAgent" &&
     config &&
     typeof config === "object" &&
-    "gateway" in config &&
-    config.gateway === "deepseek"
-  )
-    return harnessIcon;
+    "gateway" in config
+  ) {
+    if (config.gateway === "doubao") return doubaoIcon;
+    if (config.gateway === "deepseek") return harnessIcon;
+  }
   if (instance.driver !== "acpRegistry") return undefined;
   if (isHarnessConfig(config)) return harnessIcon;
-  return codeBuddyConnectionKind(instance) ? codeBuddyIcon : undefined;
+  if (isMiMoCodeCli(instance)) return miMoIcon;
+  if (
+    config &&
+    typeof config === "object" &&
+    "source" in config &&
+    config.source === "local" &&
+    "commandPath" in config &&
+    typeof config.commandPath === "string" &&
+    /(?:^|[\\/])zcode-acp-server(?:\.(?:exe|cmd))?$/i.test(config.commandPath)
+  )
+    return zcodeIcon;
+  const kind = codeBuddyConnectionKind(instance);
+  return kind === "desktop-cli" ? workBuddyIcon : kind === "cli" ? codeBuddyIcon : undefined;
 }
 
 function applyProviderInstanceBranding(

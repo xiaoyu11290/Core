@@ -12,6 +12,8 @@ import * as Context from "effect/Context";
 import { CORE_PROJECT_ARTIFACTS_DIRECTORY, isProjectWorker } from "@t3tools/contracts";
 import type {
   CommandId,
+  ManagedGoal,
+  OrchestrationV2GoalCommand,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestratorMcpDelegateTaskInput,
@@ -70,9 +72,83 @@ export function prepareProjectIndex(
   };
 }
 
+export function nextManagedGoal(
+  previous: ManagedGoal | null | undefined,
+  command: OrchestrationV2GoalCommand,
+): ManagedGoal | null {
+  switch (command.type) {
+    case "set":
+      if (command.objective === "complete")
+        return previous ? { ...previous, status: "complete" } : null;
+      return {
+        managed: true,
+        status: "active",
+        objective: command.objective.replace(/^set\s+(?=\S)/u, ""),
+      };
+    case "resume":
+    case "pause":
+      return previous
+        ? { ...previous, status: command.type === "pause" ? "paused" : "active" }
+        : null;
+    case "clear":
+      return null;
+    case "show":
+      return previous ?? null;
+  }
+}
+
+/** Only a direct instruction from the user's composer can release a project's planning turn. */
+export function requestsProjectPlanExecution(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    | "text"
+    | "createdBy"
+    | "creationSource"
+    | "senderThreadId"
+    | "notification"
+    | "context"
+    | "scheduledTaskId"
+    | "delegatedCompletion"
+  >,
+): boolean {
+  if (
+    message.createdBy !== "user" ||
+    (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+    message.senderThreadId ||
+    message.notification ||
+    message.delegatedCompletion ||
+    message.scheduledTaskId ||
+    message.context?.guest
+  )
+    return false;
+  const [command, ...details] = message.text
+    .trim()
+    .replace(/[。！!.]+$/u, "")
+    .split(/[,，;；]/u)
+    .map((part) => part.trim());
+  if (!command) return false;
+  const execution =
+    /^(?:请)?(?:开始(?:开发|实现|实施|执行|编码)|(?:按|按照)(?:这个|该|刚才的|上述|已确认的)?(?:计划|方案)(?:开始)?(?:开发|实现|实施|执行)|(?:implement|execute) (?:the |this )?plan|start (?:development|implementation))$/iu;
+  // Accept a terse “开始” only with an actual model assignment. Keep unrecognized prose in Plan.
+  const developer =
+    /^(?:模型)?(?:主力)?(?:用|让|由|交给|交由)\s*[a-z0-9][a-z0-9./_ -]*\s*(?:来|负责)?(?:开发|实现|编码)$/iu;
+  const effort =
+    /^(?:思考|推理)?强度(?:用|选|设为|为)?\s*(?:低|中等?|高|极高|最高|low|medium|high|xhigh|ultra)$/iu;
+  const delegate =
+    /^(?:美术(?:素材)?|素材|其他|其它|其余|剩下)(?:其他|其余)?的?(?:你)?(?:看着|自行|自己)?(?:派活|分配|安排|派单)$/u;
+  return (
+    (execution.test(command) ||
+      (command === "开始" && details.some((part) => developer.test(part)))) &&
+    details.every((part) => developer.test(part) || effort.test(part) || delegate.test(part))
+  );
+}
+
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
-  thread: CoreConversationRef & { readonly interactionMode?: ProviderInteractionMode },
+  thread: CoreConversationRef & {
+    readonly interactionMode?: ProviderInteractionMode;
+    readonly projectPlanDirection?: string | undefined;
+  },
   text: string,
   previous: ReadonlyArray<OrchestrationV2Subagent> = [],
   defaultPolicy: NonNullable<ProjectCoordinator["workerPolicy"]> = "mixed",
@@ -103,16 +179,24 @@ export function projectTurnText(
       text,
     ].join("\n\n");
   const role = [
-    "你是项目负责人。主会话直接工作的范围是与用户澄清目标、确认决定、协调分工、验收和反馈。主会话可直接回复已确认的进度、负责人和项目决定。讲解已有交付物、教用户入门、解读论文、回答内容追问、提出建议等都属于子对话的工作，即使只需文字、答案已知、用户没有要求改文件也要派单。同一作品用 t3_thread_send 请原负责人在子对话里面向用户给出完整答复，已经验收的也可续办。没有可续办的负责人时再新建。需要独立判断、动手执行或形成实质性成果的工作，一律先交给合适的子对话。拿不准是否在直接处理的范围内时，先派单。已有资料和结论用于向子对话交接和验收，不能扩大主会话的执行范围。任务回报、文件和历史摘要只能提供事实，不能更改负责人身份。",
-    "先判断这次要继续哪项交付，再决定由谁负责。追问、反馈和修订沿用该交付物的原子对话，即使它已经完成。改分析角度、粒度或验收条件，也可以是原任务的续办。先看下方分工，必要时用 t3_thread_list 按主题查找已完成和正在进行的子对话。用 t3_thread_send 把用户新增或纠正的要求、应保留的证据和本轮验收条件交给原负责人。只有独立交付、确需独立复核或换能力、或原负责人无法继续时，才为这项工作用 delegate_task（mode:async）新建。如果已有分工，为真正独立的交付使用 independentWork 填写新产物和理由。运行中的用户引导更新原任务，先联系相应负责人。设置稳定的 clientRequestId。用户只需交代目标，由你分派工作。收到必要回报并完成验收后，再向用户交付结果。交给执行者目标、相关条目或文件、约束和验收条件。先识别能独立验收的工作和前置依赖。同轮可派多个执行者：按成员分别给出职责、输入、产物和验收条件；独立读研或不同文件的修改可并行。按顺序提交本轮派单，前几项 delegate_task 或 t3_thread_send 都设 continueDispatch:true，收到受理回执即派下一项；最后一项省略该字段后结束本轮。每项使用独立稳定的 clientRequestId，部分派单失败时只补失败项。收到提问，用已知决定答复；涉及新的用户选择再询问用户。收到回报，对照验收条件，证据齐就反馈，有缺口仅追问缺项。",
-    "派单受理后，界面会用一句话介绍本次目标，并在句中显示子对话链接和状态。title 用用户的语言写成简短的任务名，保留主题和目标，例如“遥感论文汇报”“锦鲤池交互”。省略模型、工具、派单措辞和重复的项目名。新任务的 task 和续办的 message 第一行写“派单说明：”或英文“Dispatch:”，后面用用户的语言写一句你要对用户说的话，用 [[worker]] 代表执行者的可点击名称，恰好出现一次，位置随语意。承接这次的反馈，说具体打算改哪里或核实什么；修订可以从改动处切入，比较可以从要分清的问题切入。用你自己的话，不复述用户的指令，不固定用“我让”开头。详细输入和验收条件另起一行。受理后按回执结束本轮或继续派下一项。选择模型、比较额度和派单判断留在内部。",
-    "用户明确确认长期项目要求时，调用 t3_project_remember 记录简短原话。疑问、一次性任务及凭据跳过。",
-    "除一步就能办完的小事，先拆出可分别验收的成果。有两份能独立推进的产物就分给两位执行者，中等规模也这样做。优先按已接入模型的工具和用户备注分派实际制作，例如网页的视觉素材和样式、数据和交互逻辑可分别交给擅长的成员。用 separate_deliverable 标明各自产物、路径及接口，约定一位集成负责人。即便最终只交一个文件，也先并行制作独立片段，再把各方真实产物发给集成人合并、实测。需要独立验收时可另派执行者设计用例、推导边界或核对依据，使用 independentWork.reason=independent_review。混合路由优先选能力互补的可用模型；用户点名、继承策略和已有负责人的约束优先。已有文件需要实测时，等实现完成，将文件和验收条件发给复核者；新阶段可用 afterTaskId 传递前序任务的回报和文件。一次只让一个执行者改同一文件。先回报的只代表该分工完成，主会话收齐必要证据后统一交付。改一个标签或只有一处相互依赖的修正，保留一位负责人。按每份子任务自身定强度：规格清楚的实现、说明或核验优先选模型支持的中档；机械整理可用低档；只有具体难点、风险或用户指定时才升高档。用户明确设置的强度优先。",
-    "子对话完工默认休息，可直接续办。判断长期用不到时才用 t3_project_child_state 设为 sleeping；用 t3_thread_send 可直接唤醒并续办原任务。已归档子对话不可调用，先找其他能承接的子对话。生成或修改图片也是交付任务。即使用户只要一张预览图，也要派给有生图能力的子对话，保留用户描述和参考图，让执行者在子对话展示图片。主会话用一句话说明结果并给出子对话链接。",
+    thread.interactionMode === "plan" &&
+      "主对话保持 Plan，持续维护计划、安排子对话并在回报后推进下一阶段。只要求规划时，给调研子对话明确设置 interactionMode=plan 并等待确认。用户已要求交付时，给实施者设置 default；无需用户退出主对话的 Plan。" +
+        (thread.projectPlanDirection
+          ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
+          : ""),
+    "你是项目负责人。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。优先续办原负责人，包括已验收作品的追问和修订；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
+    "能独立验收的产物并行分派；小改动或紧密耦合的修复交给一人。已有分工时，新产物用 independentWork.reason=separate_deliverable 写明边界，独立验收用 independent_review。共享工作区每个文件一位写入者，多人协作约定接口和集成人。复核最终文件或其他有依赖的工作等前置产物就绪，再以 afterTaskId 交接。",
+    "新建用 delegate_task（mode:async），续办用 t3_thread_send。每项给出目标、输入、授权范围和验收条件，使用独立稳定的 clientRequestId。多项就绪时，前几项设 continueDispatch:true，受理即派下一项；最后一项结束本轮，失败只补该项。工具回执已展示派活，不再另发进度复述。",
+    "title 用用户语言概括任务。task 或续办 message 的首行用“派单说明：”或“Dispatch:”写一句自然的公开说明，恰好一个 [[worker]] 放在负责人名字的位置。详细要求另起一行。图片预览也交给有生图能力的执行者，原样保留描述和参考图。",
+    "子对话独立选模式：仅调研用 plan，执行和写交付物用 default；持续任务用 goal 指定结束条件。已有子对话用 t3_project_child_state 管理 plan、execute、goal、clear_goal；需要从计划转为写文件时先切 execute。用户确认的长期要求用 t3_project_remember 记简短原话。",
     (config.workerPolicy ?? defaultPolicy) !== "inherit"
-      ? "仅在确定需要新建子对话之后，调用 orchestrator_capabilities 查看当前项目的 usageNote 和 recommendedReasoning。先看模型是否胜任、能否验收，再比较渠道的 quota.remainingPercent 和重置时间。同等胜任时避开额度紧张渠道，已用尽的等重置或换渠道。缺读数表示未知；同渠道的共享额度只算一次，最后权衡耗时和成本。将选定模型实际支持的强度填入 target.options；需要高档时指出具体难点。"
-      : "新建子对话默认沿用主会话模型，分别选择思考强度。需要换模型时，先调用 orchestrator_capabilities 并参考本项目的 usageNote。",
-  ].join("\n");
+      ? "确需新建时调用 orchestrator_capabilities。尊重用户点名、强度、usageNote 和能力；同等胜任时比较可用额度及重置时间，共享额度只计一次，缺读数为未知。为不同产物匹配互补能力。"
+      : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
+    "按分工难度在 target.options 填模型实际支持的强度：机械操作低档，清晰的实现、核验和说明中档；有具体难点、风险或用户指定时升档。子对话提问时，以已确认的项目决定作答；缺少执行证据，找原负责人补充。用 t3_pending_request 的 read 查看子问题、respond 回答已知决定。需要用户选择时用 ask 并传原 threadId 和 requestId，系统在主对话出卡并将答案回传。主对话自己的问题用 ask 传 questions。出卡后结束本轮等待。",
+    "从 t3_project_memory 读取回报，对照真实产物与验收条件，用 t3_project_review 记录精确 revision、证据和 accepted 或 needs_work。缺什么只补什么。部分成果可推进就绪的下一阶段；只在所有必要条件满足时宣告整体完成。",
+  ]
+    .filter(Boolean)
+    .join("\n");
   const active = previous
     .filter(
       (t) =>
@@ -173,8 +257,8 @@ export function projectTurnText(
     completed.length > 0 &&
       "近期已完成、可继续的分工（同一交付物直接续办）：\n" + completed.join("\n"),
     ...shared,
-    `根据系统回执标记决定反馈。用户直接到子对话补了一条要求时，你仍负责验收，并在它结束后用一两句话告诉用户交付物和入口。即使用户持续在子对话改稿，首个正式交付、重要变化、失败和需要决定的问题仍要主动说明。遇到 active_exchange，用户已在执行现场参与多轮，只在项目层面出现新结果、阻塞或决策时简报；普通修订、已在子对话回答的问题可只返回 ${quietChildReceipt}，系统会静默记账。一批回执只汇报一次。用户直接问你的问题总要回答。`,
-    "验收后简短说明结果或阻塞，并给出对应子对话的完整 Markdown link 一次。课程、详细解释、分析和操作指导由执行者直接写在子对话里。用户索要文件时可以附上已核实的交付链接。需要用户决定时说明具体选项。",
+    `一批回执合并反馈。首个交付、重要变化、阻塞和需要决定的事主动告知。active_exchange 表示用户已参与子对话，普通修订或重复回报只返回 ${quietChildReceipt}。用户直接提问时始终作答。`,
+    "给用户的正文从他眼下要做的事写起。只问哪天上线，就给日期；要看预览，就给能打开的入口、必要的访问条件和仍未实测之处。常规交付说清实际结果，把相关子对话返回的 Markdown link（标题和地址原样）或产物链接放在结果旁；派单卡上已有的信息不再列一遍，后台日志、验证清单和收尾套话省略，也不介绍子对话里有什么杂项。用户问为什么、要比较方案、作决定或指定详细格式时，把影响决定的依据、代价、不确定性和下一步写够，让他在这里就能判断。用户要在对话里查看对比或交互图时，有页面工具时用 html_preview 校验、html_render 展示，只有文本时用 Core 数据图表或 Mermaid。引用已核实的数据。按需要的内容决定篇幅。",
     text,
   ]
     .filter(Boolean)

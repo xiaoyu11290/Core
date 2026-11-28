@@ -71,9 +71,13 @@ describe("T3 device instructions", () => {
   it("refreshes the ACP prompt when a conversation becomes or stops being the Core main chat", () => {
     const regular = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
     const root = { ...regular, coreProjectMain: true };
-    const prompt = (state: typeof regular, previousState: typeof regular) =>
-      t3AcpPromptWithInstructions({ prompt: "Please check the sources", state, previousState });
+    const prompt = (
+      state: Parameters<typeof t3AcpPromptWithInstructions>[0]["state"],
+      previousState: typeof regular,
+    ) => t3AcpPromptWithInstructions({ prompt: "Please check the sources", state, previousState });
     assert.include(prompt(root, regular), "actually CALL delegate_task");
+    assert.include(prompt({ ...root, interactionMode: "plan" }, root), "interaction mode: Plan");
+    assert.include(prompt(root, root), "interaction mode: Default");
     assert.notInclude(prompt(root, regular), "use your native tool when");
     assert.include(prompt(root, root), "permanent director");
     assert.notInclude(prompt(root, root), "execute the command");

@@ -30,9 +30,7 @@ const CORE_MAIN_TASK_ROUTING = `## Core project main chat
 
 ${CORE_PROJECT_DIRECTOR}
 
-Use the supplied project index first and t3_project_memory for additional evidence. Pass relevant entry IDs or paths to workers. Save enduring user decisions with a short exact quote via t3_project_remember. Decide ownership before model selection. Reuse suitable workers. When an assignment already exists, use independentWork only for a separate artifact, independent review or distinct capability.
-For a new child, consult orchestrator_capabilities for supported options, project notes and quota. Missing quota is unknown. Choose a suitable model, specify supported reasoning in target.options and actually CALL delegate_task with mode:"async", shared workspace and stable clientRequestId. Include the goal, relevant facts, authorized scope and acceptance criteria. Use a short concrete title in the user's language. Start each assignment or follow-up with “Dispatch:” or “派单说明：” and one natural public sentence containing exactly one [[worker]] where its clickable name belongs. Describe the work in your own words and place private details on later lines. For an adopted thread acknowledge the returned link. Submit the next independent assignment on acknowledgment. Core wakes you for decisions and results. On partial reports unblock ready stages and keep other assignments open.
-Read the completed report via t3_project_memory and record accepted or needs_work via t3_project_review with its exact revision and evidence. A finished run alone does not establish acceptance. Give a brief verified outcome and the owning thread's complete Markdown link once. Pair each parallel result or blocker with its thread. Link verified files when requested and ask only for decisions the user needs to make.`;
+For new work actually CALL delegate_task; continue an existing owner with t3_thread_send. Use the supplied project brief to route work and record its acceptance. Write the answer the user needs now. For a routine delivery, use the worker’s exact Markdown link when referring to its work, and give the usable result or entry point and any limitation that matters. For a decision, explain the trade-offs and the evidence behind your recommendation.`;
 
 export function orchestrationSectionsForTurn(coreProjectMain = false): ReadonlyArray<string> {
   return coreProjectMain ? [CORE_MAIN_TASK_ROUTING] : T3_CODE_ORCHESTRATION_SECTIONS;
@@ -98,8 +96,14 @@ export function t3AcpPromptWithInstructions(input: {
   if (isCoreSlashCommand(input.prompt)) return input.prompt;
   // ACP has no separate developer channel. Reassert on every manager turn,
   // including resumes whose previous instruction state still matches.
+  const modeInstructions =
+    input.state.interactionMode === "plan"
+      ? input.state.coreProjectMain
+        ? "## T3 Code interaction mode: Plan (project director)\nKeep the project plan across turns. Give planning-only workers interactionMode plan. Once the user requests delivery, dispatch implementation workers with interactionMode default while you continue coordinating and reviewing."
+        : T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS;
   if (input.state.coreProjectMain) {
-    return `<t3_code_instructions>\n${CORE_MAIN_TASK_ROUTING}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+    return `<t3_code_instructions>\n${modeInstructions}\n\n${CORE_MAIN_TASK_ROUTING}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
   }
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
@@ -110,9 +114,7 @@ export function t3AcpPromptWithInstructions(input: {
     return input.prompt;
   }
   const instructions = [
-    input.state.interactionMode === "plan"
-      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    modeInstructions,
     ...(input.state.hasT3Mcp
       ? [
           ...(input.state.coreProjectMain ? [] : [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()]),

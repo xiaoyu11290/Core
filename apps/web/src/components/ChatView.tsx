@@ -308,6 +308,7 @@ import {
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { projectReportActivity } from "./chat/coreProjectTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -3362,16 +3363,19 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     if (!activeThread) return;
+    const deliver = () => {
+      const composer = composerRef.current;
+      if (!composer) return;
+      const drop = consumePendingFileDrop(composerDraftTarget);
+      if (!drop) return;
+      if (drop.files.length) composer.addDroppedFiles(drop.files);
+      if (drop.references.length) composer.addDroppedThreadReferences(drop.references);
+    };
     if (!composerRef.current) {
-      const raf = window.requestAnimationFrame(() => {
-        if (!composerRef.current || typeof composerDraftTarget === "string") return;
-        const files = consumePendingFileDrop(composerDraftTarget);
-        if (files !== null) composerRef.current?.addDroppedFiles(files);
-      });
+      const raf = window.requestAnimationFrame(deliver);
       return () => window.cancelAnimationFrame(raf);
     }
-    const files = consumePendingFileDrop(composerDraftTarget);
-    if (files !== null) composerRef.current.addDroppedFiles(files);
+    deliver();
   }, [
     activeThread,
     composerDraftTarget,
@@ -3656,6 +3660,9 @@ export default function ChatView(props: ChatViewProps) {
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   projectMode={isMainConversation ? "brief" : null}
+                  projectReport={
+                    isMainConversation ? projectReportActivity(serverProjection) : null
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

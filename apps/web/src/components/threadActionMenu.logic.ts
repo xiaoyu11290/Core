@@ -9,6 +9,7 @@ import type { WebTranslate } from "../i18n/WebI18nContext";
  * remains data-driven.
  */
 export type ThreadActionMenuId =
+  | "more"
   | "find"
   | "filter-by-project"
   | "turn-into-project"
@@ -355,7 +356,7 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
-  return state.canOperate
+  const available = state.canOperate
     ? items
     : items.map((item) =>
         threadActionRequiresOperate(item.id)
@@ -368,4 +369,18 @@ export function buildThreadActionMenuItems(
             }
           : item,
       );
+  const primary = ["find", "pin", "unpin", "rename"];
+  const lifecycle = ["archive", "delete"];
+  return [
+    ...available.filter((item) => primary.includes(item.id)),
+    {
+      id: "more",
+      label: t("sidebar.additionalActions"),
+      icon: "ellipsis",
+      children: available.filter(
+        (item) => !primary.includes(item.id) && !lifecycle.includes(item.id),
+      ),
+    },
+    ...available.filter((item) => lifecycle.includes(item.id)),
+  ];
 }

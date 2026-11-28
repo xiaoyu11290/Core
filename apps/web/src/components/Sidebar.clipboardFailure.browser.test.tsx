@@ -130,6 +130,7 @@ it("uses settlement locale for sidebar clipboard failure titles", async () => {
       },
     };
     await userEvent.click(row, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
     await userEvent.hover(page.getByRole("menuitem", { name: "Copy", exact: true }));
     await page.getByRole("menuitem", { name: entry.label, exact: true }).click();
     await expect.poll(() => plain.mock.calls.length, { timeout: 5000 }).toBe(index + 1);

@@ -239,8 +239,9 @@ export function buildSidebarProjectPickerEntries(input: {
 
     return [{ group, targetProject, isPreferred }];
   });
-  // The current project leads, even ahead of pinned projects.
-  const preferred = entries.find((entry) => entry.isPreferred);
-  if (!preferred) return entries;
-  return [preferred, ...entries.filter((entry) => entry !== preferred)];
+  return entries.sort(
+    (a, b) =>
+      Number(b.group.pinned) - Number(a.group.pinned) ||
+      Number(b.isPreferred) - Number(a.isPreferred),
+  );
 }

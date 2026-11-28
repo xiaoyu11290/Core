@@ -197,8 +197,12 @@ import {
   environmentContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
-import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
-import { droppedThreadContextRecord } from "./threadContextDrop.logic";
+import {
+  THREAD_CONTEXT_DROP_EVENT,
+  useThreadContextDrop,
+  threadContextDropTargetProps,
+} from "./threadContextDrag";
+import { droppedThreadContextRecord, type ThreadContextDropRef } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -308,6 +312,7 @@ export interface ChatComposerHandle {
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
   addDroppedFolders: (folders: File[]) => void;
+  addDroppedThreadReferences: (refs: ReadonlyArray<ThreadContextDropRef>) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
     text: string,
@@ -1986,13 +1991,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
     }
   };
+  const planning = (composerDraft.interactionMode ?? activeThread?.interactionMode) === "plan";
   const togglePlanMode = () =>
     useComposerDraftStore
       .getState()
-      .setInteractionMode(
-        composerDraftTarget,
-        composerDraft.interactionMode === "plan" ? "default" : "plan",
-      );
+      .setInteractionMode(composerDraftTarget, planning ? "default" : "plan");
   const feedbackPrefix =
     codexPluginPicker || selectedProviderSlashCommands.some((c) => c.name === "feedback")
       ? "/feedback "
@@ -3079,6 +3082,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   useThreadContextDrop(composerFormRef, environmentId, attachmentTargetKey, (refs, isActive) => {
     const records = refs.flatMap((ref) => {
+      if (ref.environmentId === environmentId && ref.threadId === activeThreadId) return [];
       // The agent reads a linked machine's thread itself, like the `@` picker's; any other
       // machine's comes in as its transcript.
       if (ref.environmentId !== environmentId && !linkedEnvironments.has(ref.environmentId)) {
@@ -3229,6 +3233,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       addDroppedFolders: addComposerFoldersStable,
+      addDroppedThreadReferences: (refs) =>
+        composerFormRef.current?.dispatchEvent(
+          new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: refs }),
+        ),
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
@@ -3596,7 +3604,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   focusComposer();
                 },
                 plan: togglePlanMode,
-                planning: composerDraft.interactionMode === "plan",
+                planning,
+                executePlan:
+                  planning &&
+                  activeThread?.interactionMode === "plan" &&
+                  props.projectRole === "main" &&
+                  !composerSendState.hasSendableContent &&
+                  !activePendingProgress &&
+                  !pendingApprovals.length &&
+                  !isSendBusy &&
+                  !showResumeAction &&
+                  !submissionBlocked &&
+                  !voiceInputActive &&
+                  !composerDraft.goalMode &&
+                  !environmentUnavailable &&
+                  phase !== "running" &&
+                  phase !== "connecting"
+                    ? () => {
+                        editPromptFromTraitsStable(() => t("coreMenu.executePlan"));
+                        submitComposerStable();
+                      }
+                    : undefined,
                 pickItems:
                   window.desktopBridge?.corePickFilesAndFolders &&
                   resolveFolderDropTarget() === "local"
@@ -3723,25 +3751,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
-      <ComposerCompanions
-        key={composerDraftTargetKey}
-        selection={
-          multipleModelSelections === null
-            ? noProviderAvailable
-              ? (activeThreadModelSelection ?? null)
-              : selectedModelSelection
-            : multipleModelSelections.length === 1
-              ? (multipleModelSelections[0] ?? null)
-              : null
-        }
-        reported={reportedModelSelection}
-        providers={providerStatuses}
-        run={props.companionRun ?? null}
-        working={props.companionWorking ?? false}
-        waiting={incomingPendingApproval !== null || incomingPendingUserInputs.length > 0}
-        root={props.companionRoot ?? null}
-        maxPromptEffort={composerProviderState.composerFrameClassName === "ultrathink-frame"}
-      />
+      {settings.composerCompanionsEnabled && (
+        <ComposerCompanions
+          key={composerDraftTargetKey}
+          selection={
+            multipleModelSelections === null
+              ? noProviderAvailable
+                ? (activeThreadModelSelection ?? null)
+                : selectedModelSelection
+              : multipleModelSelections.length === 1
+                ? (multipleModelSelections[0] ?? null)
+                : null
+          }
+          reported={reportedModelSelection}
+          providers={providerStatuses}
+          run={props.companionRun ?? null}
+          working={props.companionWorking ?? false}
+          waiting={incomingPendingApproval !== null || incomingPendingUserInputs.length > 0}
+          root={props.companionRoot ?? null}
+          maxPromptEffort={composerProviderState.composerFrameClassName === "ultrathink-frame"}
+        />
+      )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />

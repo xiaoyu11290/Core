@@ -1,13 +1,10 @@
-import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
-export { isHarnessConfig, isHarnessCommand } from "@t3tools/shared/deepSeekHarness";
-import type { ProviderInstanceConfig } from "@t3tools/contracts";
+export { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import harnessIcon from "./assets/deepseek-whale.svg";
 
 export { harnessIcon };
 export {
   harnessDisplayName,
   harnessInstanceId,
-  macHarnessCommand,
   harnessModels,
 } from "@t3tools/shared/deepSeekHarness";
 import { harnessRoutes } from "@t3tools/shared/deepSeekHarness";
@@ -26,8 +23,4 @@ export function projectModelName(slug: string, advertised?: string) {
   if (route && (!advertised || advertised === slug || advertised === route.model))
     return route.name;
   return advertised || slug;
-}
-
-export function isHarnessInstance(instance: ProviderInstanceConfig): boolean {
-  return instance.driver === "acpRegistry" && isHarnessConfig(instance.config);
 }

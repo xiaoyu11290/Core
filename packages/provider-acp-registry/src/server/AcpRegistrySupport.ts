@@ -1,3 +1,4 @@
+import { macHarnessCommand } from "@t3tools/shared/deepSeekHarness";
 import {
   ACP_REGISTRY_MAX_AGENTS,
   AcpRegistryOperationError,
@@ -1763,6 +1764,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   });
 
   const resolveLocalExecutable = (command: string, env: NodeJS.ProcessEnv) => {
+    if (platform === "darwin" && command === "dsh")
+      return (
+        resolveExecutable(command, platform, env) ??
+        resolveExecutable(macHarnessCommand, platform, env)
+      );
     if (command !== "mimo" && !(platform === "win32" && command.toLowerCase() === "mimo.exe"))
       return resolveExecutable(command, platform, env);
     const name = platform === "win32" ? "mimo.exe" : "mimo";

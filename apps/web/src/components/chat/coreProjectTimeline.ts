@@ -5,6 +5,7 @@ import type {
   EnvironmentId,
   NodeId,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
   RunId,
   ScopedThreadRef,
   TurnItemId,
@@ -23,6 +24,32 @@ export const CoreProjectTimeline = createContext<CoreTimelineMode | null>(null);
 type Item = OrchestrationV2ProjectedTurnItem["item"];
 type Task = Extract<Item, { type: "subagent" }>;
 export const ProjectWorkerTargets = createContext<ReadonlyMap<string, Task>>(new Map());
+
+export function projectReportActivity(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | null,
+) {
+  if (!projection) return null;
+  let queued: { runId: RunId; queued: boolean } | null = null;
+  for (const run of projection.runs) {
+    if (
+      !["queued", "preparing", "starting", "running", "waiting"].includes(run.status) ||
+      run.queueHeld
+    )
+      continue;
+    const wake = projection.messages.findLast((message) => message.id === run.userMessageId);
+    if (
+      !wake?.delegatedCompletion &&
+      !(
+        wake?.notification?.source.kind === "delegated_task" &&
+        ["completed", "failed", "cancelled"].includes(wake.notification.outcome)
+      )
+    )
+      continue;
+    if (run.status !== "queued") return { runId: run.id, queued: false };
+    queued ??= { runId: run.id, queued: true };
+  }
+  return queued;
+}
 
 export function workerTarget(
   task: Task,

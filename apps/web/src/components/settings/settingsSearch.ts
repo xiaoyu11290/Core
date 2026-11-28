@@ -140,12 +140,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   },
   {
     heading: msg("Agents"),
-    paths: [
-      "/settings/providers",
-      "/settings/core",
-      "/settings/threads",
-      "/settings/scheduled-tasks",
-    ],
+    paths: ["/settings/providers", "/settings/threads", "/settings/scheduled-tasks"],
   },
   {
     heading: msg("Projects & code"),
@@ -400,6 +395,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Effort display",
     to: "/settings/appearance",
     searchTerms: ["reasoning effort thinking bars graph word label level composer"],
+  },
+  {
+    id: "composer-companions",
+    title: "Show pixel companions",
+    to: "/settings/appearance",
+    searchTerms: ["pixel mascot companion avatar 伙伴 形象 像素"],
   },
   {
     id: "math-rendering",

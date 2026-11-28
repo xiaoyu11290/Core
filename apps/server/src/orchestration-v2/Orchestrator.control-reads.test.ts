@@ -40,6 +40,8 @@ import {
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
+import { projectQuestionId } from "@t3tools/shared/coreProjectQuestions";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -74,6 +76,177 @@ const layerTest = Layer.mergeAll(
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
+);
+
+it.effect("records one answerable main chat card and wakes the main chat on a user's answer", () =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const projectId = ProjectId.make("cards");
+    const threadId = ThreadId.make("core-main:cards");
+    yield* engine.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("cards-create"),
+      threadId,
+      projectId,
+      title: "Cards",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("cards-start"),
+      threadId,
+      messageId: MessageId.make("cards-start"),
+      text: "Plan the release",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const [run] = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
+    assert.ok(run);
+    const ask = {
+      type: "project.question.ask",
+      commandId: CommandId.make("cards-ask"),
+      threadId,
+      runId: run.id,
+      requestId: RuntimeRequestId.make("core-question:cards"),
+      questions: [{ id: "release", header: "Release", question: "Which release?", options: [] }],
+    } as const;
+    yield* engine.dispatch(ask);
+    yield* engine.dispatch(ask);
+    const before = yield* store.getRuntimeResponseContext(threadId, ask.requestId);
+    assert.equal(before.request?.status, "pending");
+    assert.equal(before.item?.type, "user_input_request");
+    assert.notEqual(before.node?.id, run.rootNodeId);
+    yield* engine.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("cards-answer"),
+      threadId,
+      requestId: ask.requestId,
+      answers: { release: "Beta" },
+    });
+    const after = yield* store.getThreadRecords(threadId, ["runtimeRequests", "messages"]);
+    assert.deepEqual(
+      after.runtimeRequests.map((r) => r.status),
+      ["resolved"],
+    );
+    assert.include(
+      after.messages.find((m) => m.id === "async-answer:" + ask.requestId)?.text ?? "",
+      "Beta",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("forwards the main card answer to the original worker exactly once", () =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const projectId = ProjectId.make("forward");
+    const threadId = ThreadId.make("core-main:forward");
+    yield* engine.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("forward-create"),
+      threadId,
+      projectId,
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("forward-start"),
+      threadId,
+      messageId: MessageId.make("forward-start"),
+      text: "Prepare release",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parent = (yield* store.getThreadRecords(threadId, ["runs"])).runs[0]!;
+    yield* engine.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("forward-delegate"),
+      parentThreadId: threadId,
+      parentRunId: parent.id,
+      parentNodeId: parent.rootNodeId!,
+      task: "Package release",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const childId = (yield* store.getThreadRecords(threadId, ["subagents"])).subagents[0]!
+      .childThreadId!;
+    const child = (yield* store.getThreadRecords(childId, ["runs"])).runs[0]!;
+    const questions = [
+      { id: "channel", header: "Channel", question: "Which channel?", options: [] },
+    ] as const;
+    const delegatedQuestion = {
+      threadId: childId,
+      requestId: RuntimeRequestId.make("worker-question"),
+    };
+    yield* engine.dispatch({
+      type: "project.question.ask",
+      threadId: childId,
+      commandId: CommandId.make("worker-ask"),
+      requestId: delegatedQuestion.requestId,
+      runId: child.id,
+      questions,
+    });
+    const requestId = projectQuestionId(threadId, delegatedQuestion);
+    yield* engine.dispatch({
+      type: "project.question.ask",
+      threadId,
+      commandId: CommandId.make(requestId),
+      requestId,
+      runId: parent.id,
+      questions,
+      delegatedQuestion,
+    });
+    for (const id of [threadId, childId])
+      yield* outbox.cancelUnsettled({
+        threadId: id,
+        effectTypes: ["provider-turn.start", "thread-title.generate"],
+        reason: "No provider process in this fixture",
+      });
+    const reply = {
+      type: "runtime-request.respond",
+      commandId: CommandId.make("forward-reply"),
+      threadId,
+      requestId,
+      answers: { channel: "Beta" },
+    } as const;
+    yield* engine.dispatch(reply);
+    yield* engine.dispatch(reply);
+    yield* worker.drain();
+    const result = yield* store.getThreadRecords(childId, ["runtimeRequests", "messages"]);
+    assert.equal(
+      result.runtimeRequests.find((r) => r.id === delegatedQuestion.requestId)?.status,
+      "resolved",
+    );
+    assert.deepEqual(
+      result.messages
+        .filter((m) => m.id === "async-answer:" + delegatedQuestion.requestId)
+        .map((m) => m.text),
+      ["Which channel?\nBeta"],
+    );
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(

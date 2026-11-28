@@ -511,6 +511,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
       ? ["Effort display"]
       : []),
+    ...(!settings.composerCompanionsEnabled ? ["Show pixel companions"] : []),
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? ["Render math"]
       : []),
@@ -705,6 +706,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       chatAccentColor: DEFAULT_UNIFIED_SETTINGS.chatAccentColor,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
+      composerCompanionsEnabled: DEFAULT_UNIFIED_SETTINGS.composerCompanionsEnabled,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: resolveClientLanguage(DEFAULT_UNIFIED_SETTINGS),
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,

@@ -235,6 +235,7 @@ function Probe({
     focusAt: () => undefined,
     addDroppedFiles: () => undefined,
     addDroppedFolders: () => undefined,
+    addDroppedThreadReferences: () => undefined,
     hasPendingAttachments: () => false,
     insertTextAtEnd: () => false,
     pasteTextAtEnd: () => false,

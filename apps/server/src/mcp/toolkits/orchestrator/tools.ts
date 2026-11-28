@@ -1,4 +1,5 @@
 import {
+  ProjectChildState,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -103,12 +104,13 @@ const ProjectRememberTool = Tool.make("t3_project_remember", {
 
 const ProjectChildStateTool = Tool.make("t3_project_child_state", {
   description:
-    "Project director only. Put an idle child to sleep when unlikely to be needed, or return it to the visible resting list. Both states accept follow-up work.",
+    "Project director only. Set an idle worker to plan or execute, set its ongoing goal (supply objective), pause_goal, resume_goal or clear_goal. sleeping and resting only affect its place in the project list. Send a follow-up to start work.",
   parameters: Schema.Struct({
     threadId: ThreadId,
-    state: Schema.Literals(["sleeping", "resting"]),
+    state: ProjectChildState,
+    objective: Schema.optional(TrimmedNonEmptyString),
   }),
-  success: Schema.Struct({ state: Schema.Literals(["sleeping", "resting"]) }),
+  success: Schema.Struct({ state: ProjectChildState }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
@@ -125,6 +127,12 @@ const ProjectReviewTool = Tool.make("t3_project_review", {
     revision: TrimmedNonEmptyString,
     outcome: Schema.Literals(["accepted", "needs_work"]),
     note: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+    completeGoal: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "When this accepted review verifies the entire active project goal and no other worker is outstanding, set true to complete that project goal.",
+      }),
+    ),
   }),
   success: Schema.Struct({ recorded: Schema.Boolean }),
   failure: OrchestratorMcpFailure,

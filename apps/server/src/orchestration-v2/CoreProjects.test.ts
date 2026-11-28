@@ -493,6 +493,12 @@ it.effect(
         proposed?.owners.map((candidate) => candidate.threadId),
         [owner],
       );
+      yield* sql`UPDATE orchestration_v2_projection_threads SET interaction_mode = 'plan' WHERE thread_id = ${owner}`;
+      assert.include(
+        (yield* gate.taskRouting(threadId, current))?.owners.map((entry) => entry.threadId) ?? [],
+        owner,
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads SET interaction_mode = 'default' WHERE thread_id = ${owner}`;
       const missingIntent = yield* Effect.flip(
         gate.request(projectId, command("no-intent"), choices),
       );

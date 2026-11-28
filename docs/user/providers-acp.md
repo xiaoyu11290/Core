@@ -21,20 +21,20 @@ provider instance's environment overrides to use ACP v1.
 ## Add an agent
 
 1. Open **Settings → Agent connections**.
-2. Select **Add provider → Configure manually → Show more**.
+2. Select **Add provider → Show more**.
 3. Search the ACP Registry for the agent and select **Add** on its result.
 4. Confirm the name and instance ID, then complete the agent's sign-in step.
 
 Search only shows agents that can run on the connected server. Registry agents are third-party
 code; review an agent's source and license before adding it.
 
-For CodeBuddy, choose **CodeBuddy CLI** directly from **Add provider**. It runs
-`codebuddy --acp` on the selected environment. Selecting an existing connection
-opens its settings.
+Under **Show more**, select **MiMo Code**, **CodeBuddy CLI**, **DeepSeek Harness**, or **ZCode** to prefill a local command. Check its path and arguments, choose **Next**, then confirm the instance name. MiMo, CodeBuddy and DeepSeek use their installed CLIs. ZCode uses the installed ZCode CLI and the community [ZCode ACP bridge](https://github.com/william0wang/zcode-acp#install).
+
+**DeepSeek API** and **Doubao · Ark Coding Plan** use Claude Code on the selected host. Enter the provider key in the authentication step. For Doubao, use a [Volcengine Ark Coding Plan key](https://console.volcengine.com/ark/region%3Acn-beijing/docs/coding-plan-personal-ai-claude-code).
 
 ## Add a local command
 
-In **Settings → Agent connections → Add provider**, select **Configure manually → Show more → Local ACP command**. Enter the executable
+In **Settings → Agent connections → Add provider**, select **Show more → Local ACP command**. Enter the executable
 name or path on the selected environment, add one literal argument per row, and choose a display
 name. For DeepSeek Harness, use `dsh` with arguments `--profile` and `acp`.
 

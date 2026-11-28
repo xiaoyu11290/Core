@@ -153,6 +153,7 @@ it("uses settlement locale for sidebar snooze failures", async () => {
       },
     };
     await userEvent.click(row, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
     const snooze = page.getByRole("menuitem", { name: "Snooze", exact: true });
     await expect.element(snooze).toBeEnabled();
     await userEvent.hover(snooze);
@@ -169,6 +170,7 @@ it("uses settlement locale for sidebar snooze failures", async () => {
     if (index === 0) {
       const picksBeforeDuplicate = commands.picked.mock.calls.length;
       await userEvent.click(row, { button: "right" });
+      await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
       await userEvent.hover(page.getByRole("menuitem", { name: "Snooze", exact: true }));
       await page.getByRole("menuitem", { name: /^In 1 hour(?:,|$)/ }).click();
       await expect.poll(() => commands.picked.mock.calls.length).toBe(picksBeforeDuplicate + 1);

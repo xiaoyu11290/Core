@@ -1,6 +1,12 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { CoreSettings } from "../components/settings/CoreSettings";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/settings/core")({
-  component: CoreSettings,
+  beforeLoad: ({ search }) => {
+    throw redirect({
+      to: "/settings/providers",
+      search: { ...search, section: "coordination" },
+      hash: true,
+      replace: true,
+    });
+  },
 });

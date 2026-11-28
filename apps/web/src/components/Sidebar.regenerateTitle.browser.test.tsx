@@ -133,6 +133,7 @@ it("uses settlement locale for sidebar regenerate title failures", async () => {
       },
     };
     await userEvent.click(row, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
     const regenerate = page.getByRole("menuitem", { name: "Regenerate title", exact: true });
     await expect.element(regenerate).toBeEnabled();
     await regenerate.click();

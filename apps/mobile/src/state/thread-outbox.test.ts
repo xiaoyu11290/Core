@@ -367,6 +367,14 @@ describe("thread outbox", () => {
       interactionMode: "plan",
     } satisfies QueuedThreadMessage;
 
+    const { interactionMode: _unspecified, ...followup } = message;
+    expect(
+      resolveQueuedThreadSettings(
+        followup,
+        { modelSelection: antigravity, runtimeMode: "approval-required", interactionMode: "plan" },
+        providers,
+      ).interactionMode,
+    ).toBe("plan");
     expect(
       resolveQueuedThreadSettings(
         message,

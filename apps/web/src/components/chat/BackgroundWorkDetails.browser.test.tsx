@@ -103,7 +103,7 @@ it("switches actual activity and goal presentation without changing command para
   const objective = "Goal complete / opaque/{0}/$&";
   const onStop = vi.fn(async () => {});
   const onSendCommand = vi.fn(async () => {});
-  const surface = (locale: "en" | "zh-CN") => (
+  const surface = (locale: "en" | "zh-CN", managed = false) => (
     <WebI18nContext
       value={{
         locale,
@@ -129,7 +129,14 @@ it("switches actual activity and goal presentation without changing command para
         goal={goalNowItem({
           locale,
           threadId: ThreadId.make("thread"),
-          goal: { objective, status: "active", tokensUsed: 1000, tokenBudget: 2000, checks: 2 },
+          goal: {
+            objective,
+            status: "active",
+            tokensUsed: 1000,
+            tokenBudget: 2000,
+            checks: 2,
+            ...(managed ? ({ managed: true, lastCheck: "Verified both files" } as const) : {}),
+          },
           isWorking: true,
           onSendCommand,
         })}
@@ -150,6 +157,14 @@ it("switches actual activity and goal presentation without changing command para
   await screen.getByRole("button", { name: "停止", exact: true }).click();
   expect(onStop).toHaveBeenCalledOnce();
   expect(onSendCommand).not.toHaveBeenCalled();
+  await screen.rerender(surface("en", true));
+  await expect.element(screen.getByText("Verified both files", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Edit", exact: true }).click();
+  await screen.getByRole("textbox").fill("Retest the receipts");
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
+  expect(onSendCommand).toHaveBeenCalledWith("/goal set Retest the receipts", expect.any(String));
+  await screen.getByRole("button", { name: "Pause", exact: true }).click();
+  expect(onSendCommand).toHaveBeenCalledWith("/goal pause", expect.any(String));
   await screen.rerender(surface("en"));
   await expect.element(screen.getByText(`Waiting · ${command}`, { exact: true })).toBeVisible();
 });

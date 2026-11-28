@@ -183,6 +183,24 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
 
+it("shows a text-only agent's chart and lets the reader inspect a value", async () => {
+  setup();
+  const data = {
+    title: "Generation speed",
+    unit: "tokens/s",
+    rows: [
+      { label: "Alpha", value: 12, detail: "Measured locally" },
+      { label: "Beta", value: 30 },
+    ],
+  };
+  await using screen = await renderText(["```core-chart", JSON.stringify(data), "```"].join("\n"));
+  const alpha = screen.getByRole("button", { name: /Alpha/ });
+  await alpha.click();
+  await expect.element(screen.getByText("Measured locally")).toBeVisible();
+  await alpha.click();
+  expect(screen.getByText("Measured locally").all()).toHaveLength(0);
+});
+
 function buttonsLabelled(container: HTMLElement, label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
     (button) => button.getAttribute("aria-label") === label,

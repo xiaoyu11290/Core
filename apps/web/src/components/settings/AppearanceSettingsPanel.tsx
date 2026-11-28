@@ -393,6 +393,18 @@ export function AppearanceSettingsPanel() {
           }
         />
         <SettingsRow
+          {...searchableSetting("composer-companions")}
+          control={
+            <Switch
+              checked={settings.composerCompanionsEnabled}
+              aria-label={translateWebSource(locale, "Show pixel companions")}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerCompanionsEnabled: Boolean(checked) })
+              }
+            />
+          }
+        />
+        <SettingsRow
           {...searchableSetting("math-rendering")}
           description={translateWebSource(
             locale,

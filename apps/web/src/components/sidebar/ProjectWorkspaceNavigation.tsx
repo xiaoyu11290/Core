@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { ChevronRightIcon, FolderOpenIcon, SquarePenIcon } from "lucide-react";
+import { ChevronRightIcon, FolderOpenIcon, PinIcon, SquarePenIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -13,6 +13,7 @@ import { resolveProjectExpanded, useUiStateStore } from "../../uiStateStore";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { taskPageSize } from "./projectTaskState";
@@ -25,6 +26,8 @@ export function ProjectWorkspaceNavigation({
   projectThreads,
   label,
   mainBound,
+  mainThread,
+  pinned,
   rowId,
   active,
   working,
@@ -46,6 +49,8 @@ export function ProjectWorkspaceNavigation({
   projectThreads: readonly EnvironmentThreadShell[];
   label: string;
   mainBound: boolean;
+  mainThread?: EnvironmentThreadShell | undefined;
+  pinned?: boolean;
   rowId: string;
   active: boolean;
   working: boolean;
@@ -60,6 +65,9 @@ export function ProjectWorkspaceNavigation({
   onDrop: () => void;
   renderRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
+  const referenceDrop = useThreadReferenceRowDrop(
+    mainThread ? { environmentId: mainThread.environmentId, threadId: mainThread.id } : null,
+  );
   const [dropTarget, setDropTarget] = useState(false);
   const { locale, t } = useI18n();
   const copy = (source: string) => translateWebSource(locale, source);
@@ -101,10 +109,12 @@ export function ProjectWorkspaceNavigation({
           active && "core-directory-selected",
           dropTarget && "ring-1 ring-inset ring-primary/50 bg-sidebar-row-hover",
         )}
+        {...referenceDrop}
         draggable={!!onDragStart}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
+          if (mainThread) setThreadContextDragData(event.dataTransfer, mainThread);
           onDragStart?.();
         }}
         onDragOver={(event) => {
@@ -181,6 +191,12 @@ export function ProjectWorkspaceNavigation({
                 ? "font-medium text-sidebar-foreground"
                 : "font-normal text-sidebar-foreground/80",
             )}
+            draggable={!!mainThread}
+            onDragStart={(event) => {
+              if (!mainThread) return;
+              event.stopPropagation();
+              setThreadContextDragData(event.dataTransfer, mainThread);
+            }}
             onClick={openMain}
           >
             {!hasChildren && (
@@ -189,15 +205,17 @@ export function ProjectWorkspaceNavigation({
               </span>
             )}
             <span className="min-w-0 flex-1 truncate">{label}</span>
+            {pinned && (
+              <PinIcon
+                aria-label={copy("Pinned")}
+                className="size-3 shrink-0 text-muted-foreground"
+              />
+            )}
+            {working && <SidebarWorkingRing label={t("sidebar.status.working")} />}
             {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
           </button>
         )}
         <div className="relative flex shrink-0 items-center">
-          {working && (
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center group-hover/project:invisible group-has-[:focus-visible]/project:invisible pointer-coarse:static pointer-coarse:visible pointer-coarse:me-1">
-              <SidebarWorkingRing label={t("sidebar.status.working")} />
-            </span>
-          )}
           <div className="flex items-center opacity-0 group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity">
             {actions}
             {!project.isScratch && canOpenNew && (

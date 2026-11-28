@@ -235,6 +235,7 @@ interface MessagesTimelineProps {
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
+  projectReport?: { runId: RunId; queued: boolean } | null;
   isWorking: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
@@ -355,6 +356,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
   onReplyToResponse,
+  projectReport,
   isWorking,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
@@ -769,14 +771,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const lastPublicRow = rawRows.at(-1);
+  const reportVisible =
+    !!projectReport &&
+    (projectReport.queued ||
+      !rawRows.some(
+        (row) =>
+          row.kind === "message" &&
+          row.message.role === "assistant" &&
+          (row.message.runId ?? row.projectedItem?.item.runId) === projectReport.runId,
+      ));
   const showPrivateActivity =
     projectMode === "brief" &&
-    isWorking &&
     !awaitingUser &&
     !pendingApprovalRequestIds.size &&
-    !latestRun?.turnEnded &&
     !isCompacting &&
-    (!lastPublicRow || (lastPublicRow.kind === "message" && lastPublicRow.message.role === "user"));
+    (reportVisible ||
+      (isWorking &&
+        !projectReport &&
+        !latestRun?.turnEnded &&
+        (!lastPublicRow ||
+          (lastPublicRow.kind === "message" && lastPublicRow.message.role === "user"))));
   const rows = useStableRows(
     showPrivateActivity
       ? [
@@ -784,6 +798,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
           {
             kind: "thinking",
             id: "project-main-thinking",
+            ...(reportVisible
+              ? {
+                  label: residualT(
+                    projectReport.queued
+                      ? "chat.projectReportQueued"
+                      : "chat.projectReportReviewing",
+                  ),
+                }
+              : {}),
             createdAt: activeTurnStartedAt ?? null,
           },
         ]

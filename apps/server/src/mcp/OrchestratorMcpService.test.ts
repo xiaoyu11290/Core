@@ -5159,7 +5159,15 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   });
 
-  it.live.each([false, true, "stages", "parallel", "components", "busy-router"] as const)(
+  it.live.each([
+    false,
+    true,
+    "stages",
+    "parallel",
+    "components",
+    "busy-router",
+    "plan-queue",
+  ] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -5191,6 +5199,7 @@ describe("OrchestratorMcpService thread stop", () => {
           },
         };
         const settings = ServerSettings.layerTest({ projectCoordinators });
+        const developerModel = scenario === "components" ? "gpt-6.2-sol" : "editor";
         const componentOptions =
           scenario === "components"
             ? {
@@ -5199,7 +5208,7 @@ describe("OrchestratorMcpService thread stop", () => {
                     id: "effort",
                     type: "select" as const,
                     label: "Reasoning",
-                    options: ["low", "medium", "high"].map((id) => ({ id, label: id })),
+                    options: ["low", "medium", "high", "xhigh"].map((id) => ({ id, label: id })),
                   },
                 ],
               }
@@ -5216,7 +5225,12 @@ describe("OrchestratorMcpService thread stop", () => {
               auth: { status: "authenticated" },
               checkedAt: "2026-09-13T00:00:00.000Z",
               models: [
-                { slug: "editor", name: "Editor", capabilities: componentOptions, isCustom: false },
+                {
+                  slug: developerModel,
+                  name: developerModel,
+                  capabilities: componentOptions,
+                  isCustom: false,
+                },
                 {
                   slug: modelSelection.model,
                   name: "Fixture",
@@ -5234,7 +5248,7 @@ describe("OrchestratorMcpService thread stop", () => {
           adapters,
           {
             databaseLayer: database,
-            runEffectWorker: false,
+            runEffectWorker: scenario === "plan-queue",
             runContinuationWorker: true,
             projectCoordinators,
           },
@@ -5278,7 +5292,8 @@ describe("OrchestratorMcpService thread stop", () => {
                 ? { ...modelSelection, options: [{ id: "effort", value: "high" }] }
                 : modelSelection,
             runtimeMode: "approval-required",
-            interactionMode: "default",
+            interactionMode:
+              scenario === "components" || scenario === "plan-queue" ? "plan" : "default",
             branch: null,
             worktreePath: cwd,
             createdBy: "user",
@@ -5302,7 +5317,10 @@ describe("OrchestratorMcpService thread stop", () => {
             commandId: CommandId.make("core:send"),
             threadId,
             messageId: MessageId.make("core:msg"),
-            text: "Project background plus a private unrelated detail",
+            text:
+              scenario === "components"
+                ? "开始，模型主力用sol开发，强度极高，美术素材其他的你看着派活"
+                : "Project background plus a private unrelated detail",
             attachments: [],
             dispatchMode: { type: "start_immediately" },
             createdBy: "user",
@@ -5310,6 +5328,85 @@ describe("OrchestratorMcpService thread stop", () => {
           });
           yield* worker.drain();
           yield* Fiber.join(main);
+          if (scenario === "components") {
+            const mainThread = (yield* engine.getThreadProjection(threadId)).thread;
+            assert.equal(mainThread.interactionMode, "plan");
+            assert.equal(mainThread.runtimeMode, "approval-required");
+          }
+          if (scenario === "plan-queue") {
+            const approval = {
+              type: "message.dispatch" as const,
+              threadId,
+              commandId: CommandId.make("core:approve-plan"),
+              messageId: MessageId.make("core:execute-plan"),
+              text: "按计划执行",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" as const },
+              deliveryIntent: "auto" as const,
+              createdBy: "user" as const,
+              creationSource: "mobile" as const,
+            };
+            yield* engine.dispatch(approval);
+            yield* engine.dispatch(approval);
+            const planning = yield* engine.getThreadProjection(threadId);
+            assert.equal(planning.thread.interactionMode, "plan");
+            assert.deepEqual(
+              planning.runs.map((r) => r.status),
+              ["running", "queued"],
+            );
+            assert.equal(planning.runs[1]?.projectPlanApproved, true);
+            const next = yield* started(true);
+            yield* finish.get(threadId)!("completed");
+            yield* Fiber.join(next);
+            const building = yield* engine.getThreadProjection(threadId);
+            assert.equal(building.thread.interactionMode, "plan");
+            assert.equal(building.thread.runtimeMode, "approval-required");
+            assert.deepEqual(
+              building.runs.map((r) => r.status),
+              ["completed", "running"],
+            );
+            const sendControl = (id: string, text: string) =>
+              engine.dispatch({
+                ...approval,
+                commandId: CommandId.make("goal-command:" + id),
+                messageId: MessageId.make("goal-message:" + id),
+                text,
+              });
+            const persistedGoal = () =>
+              engine
+                .getShellSnapshot({ location: "active", threadIds: [threadId] })
+                .pipe(Effect.map((snapshot) => snapshot.threads[0]?.goal));
+            yield* sendControl("new", "/goal Ship the verified files");
+            assert.deepEqual(yield* persistedGoal(), {
+              managed: true,
+              objective: "Ship the verified files",
+              status: "active",
+            });
+            const beforePause = yield* engine.getThreadProjection(threadId);
+            yield* sendControl("pause", "/goal pause");
+            yield* sendControl("pause", "/goal pause");
+            assert.equal((yield* persistedGoal())?.status, "paused");
+            assert.lengthOf(
+              (yield* engine.getThreadProjection(threadId)).runs,
+              beforePause.runs.length,
+            );
+            yield* sendControl("resume", "/goal resume");
+            assert.equal((yield* persistedGoal())?.status, "active");
+            yield* sendControl("edit", "/goal Verify the second milestone");
+            yield* sendControl("done", "/goal complete");
+            assert.deepEqual(yield* persistedGoal(), {
+              managed: true,
+              objective: "Verify the second milestone",
+              status: "complete",
+            });
+            yield* sendControl("clear", "/goal clear");
+            assert.isNull(yield* persistedGoal());
+            assert.equal(
+              (yield* engine.getThreadProjection(threadId)).thread.interactionMode,
+              "plan",
+            );
+            return;
+          }
           const scope: McpInvocationScope = {
             ...client,
             client: undefined,
@@ -5333,11 +5430,16 @@ describe("OrchestratorMcpService thread stop", () => {
                   title: id,
                   target: {
                     ...args.target,
-                    model: more ? modelSelection.model : "editor",
+                    model: more ? modelSelection.model : developerModel,
                     ...(scenario === "components" && !more
-                      ? { options: [{ id: "effort", value: "high" }] }
+                      ? { options: [{ id: "effort", value: "xhigh" }] }
                       : {}),
                   },
+                  ...(scenario === "components"
+                    ? more
+                      ? { interactionMode: "plan" as const }
+                      : { goal: "Ship interactions.js" }
+                    : {}),
                   clientRequestId: id,
                   continueDispatch: more,
                   independentWork: {
@@ -5378,16 +5480,22 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.equal(team.subagents.length, 2);
             assert.sameMembers(
               team.subagents.map((task) => task.modelSelection?.model),
-              [modelSelection.model, "editor"],
+              [modelSelection.model, developerModel],
             );
             assert.notEqual(firstAck.childThreadId, lastAck.childThreadId);
             for (const task of team.subagents) {
               const child = yield* engine.getThreadProjection(task.childThreadId!);
               if (scenario === "components") {
+                assert.equal(
+                  child.thread.interactionMode,
+                  task.childThreadId === firstAck.childThreadId ? "plan" : "default",
+                );
+                if (task.childThreadId === lastAck.childThreadId)
+                  assert.equal(child.thread.managedGoal?.objective, "Ship interactions.js");
                 assert.deepEqual(child.thread.modelSelection.options, [
                   {
                     id: "effort",
-                    value: task.childThreadId === firstAck.childThreadId ? "medium" : "high",
+                    value: task.childThreadId === firstAck.childThreadId ? "medium" : "xhigh",
                   },
                 ]);
               }
@@ -5517,6 +5625,37 @@ describe("OrchestratorMcpService thread stop", () => {
               yield* Fiber.join(created);
               yield* worker.drain();
               yield* Fiber.join(wake);
+              if (scenario === "components" && ack.taskId === lastAck.taskId) {
+                const rootScope = { ...scope, coreProjectMain: true };
+                const id = ack.childThreadId!;
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "plan" });
+                yield* mcp.setProjectChildState(rootScope, {
+                  threadId: id,
+                  state: "goal",
+                  objective: "Review the integration",
+                });
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "pause_goal" });
+                assert.equal(
+                  (yield* engine.getThreadProjection(id)).thread.managedGoal?.status,
+                  "paused",
+                );
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "resume_goal" });
+                assert.equal(
+                  (yield* engine.getThreadProjection(id)).thread.managedGoal?.status,
+                  "active",
+                );
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "clear_goal" });
+                assert.isNull((yield* engine.getThreadProjection(id)).thread.managedGoal);
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "execute" });
+                assert.equal(
+                  (yield* engine.getThreadProjection(id)).thread.interactionMode,
+                  "default",
+                );
+                assert.equal(
+                  (yield* engine.getThreadProjection(threadId)).thread.interactionMode,
+                  "plan",
+                );
+              }
               if (ack.taskId === lastAck.taskId) {
                 const partial = yield* engine.getThreadProjection(threadId);
                 assert.deepEqual(

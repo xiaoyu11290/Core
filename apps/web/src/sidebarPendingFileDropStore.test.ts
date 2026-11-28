@@ -43,9 +43,8 @@ describe("sidebarPendingFileDropStore", () => {
 
     expect(
       fileNames(
-        useSidebarPendingFileDropStore
-          .getState()
-          .consumePendingFileDrop(refOf("env-1", "thread-1")) ?? [],
+        useSidebarPendingFileDropStore.getState().consumePendingFileDrop(refOf("env-1", "thread-1"))
+          ?.files ?? [],
       ),
     ).toEqual(["a.png", "b.png"]);
     expect(useSidebarPendingFileDropStore.getState().pending).toEqual([]);
@@ -64,9 +63,8 @@ describe("sidebarPendingFileDropStore", () => {
 
     expect(
       fileNames(
-        useSidebarPendingFileDropStore
-          .getState()
-          .consumePendingFileDrop(refOf("env-1", "thread-1")) ?? [],
+        useSidebarPendingFileDropStore.getState().consumePendingFileDrop(refOf("env-1", "thread-1"))
+          ?.files ?? [],
       ),
     ).toEqual(["b.png"]);
     expect(useSidebarPendingFileDropStore.getState().pending).toEqual([]);

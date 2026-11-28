@@ -79,7 +79,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
-  if (config.gateway === "deepseek") {
+  if (config.gateway) {
     // Only the credential configured on this instance may authenticate to its gateway.
     for (const name of Object.keys(baseEnvironment)) {
       if (
@@ -90,15 +90,19 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
         delete baseEnvironment[name];
     }
     const env = yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment);
+    const doubao = config.gateway === "doubao";
+    const defaultModel = doubao ? "doubao-seed-evolving" : "deepseek-flash";
     return {
       ...env,
       ANTHROPIC_API_KEY: "",
       CLAUDE_CODE_OAUTH_TOKEN: "",
-      ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
-      ANTHROPIC_MODEL: "deepseek-flash",
-      ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-flash",
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
-      ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4-pro",
+      ANTHROPIC_BASE_URL: doubao
+        ? "https://ark.cn-beijing.volces.com/api/coding"
+        : "https://api.deepseek.com/anthropic",
+      ANTHROPIC_MODEL: defaultModel,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: defaultModel,
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: defaultModel,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: doubao ? defaultModel : "deepseek-v4-pro",
       CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1",
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_CONFIG_DIR: yield* resolveClaudeHomePath(config),

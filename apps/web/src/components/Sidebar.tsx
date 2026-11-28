@@ -1,6 +1,10 @@
 import { reportCommandFailure } from "../lib/commandFailure";
 import { useShallow } from "zustand/react/shallow";
-import { listProjectConversations, taskPageSize } from "./sidebar/projectTaskState";
+import {
+  listProjectConversations,
+  projectTaskState,
+  taskPageSize,
+} from "./sidebar/projectTaskState";
 import { useArchiveThreadWithConfirmation } from "../hooks/useArchiveThreadWithConfirmation";
 import { useOpenNewChat } from "../hooks/useOpenNewChat";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -200,7 +204,6 @@ import {
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
-  resolveSidebarThreadStatus,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
   shouldNavigateAfterThreadPark,
@@ -1097,7 +1100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             label: group.groupedProjectCount > 1 ? member.title : group.displayName,
           })),
   );
-  const conversationProjects =
+  const orderedConversationProjects =
     projectSort === "manual"
       ? orderItemsByPreferredIds({
           items: unsortedConversations,
@@ -1105,9 +1108,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           getId: (row) => row.member.physicalProjectKey,
         })
       : unsortedConversations;
+  const conversationProjects = orderedConversationProjects.toSorted(
+    (a, b) => Number(b.group.pinned) - Number(a.group.pinned),
+  );
   const visibleOrder = conversationProjects.map(({ member }) => member.physicalProjectKey);
   function moveProject(from: string, to: string | undefined) {
     if (!to || from === to || !visibleOrder.includes(from) || !visibleOrder.includes(to)) return;
+    if (
+      conversationProjects.find((row) => row.value === from)?.group.pinned !==
+      conversationProjects.find((row) => row.value === to)?.group.pinned
+    )
+      return;
     const order = [...new Set([...visibleOrder, ...savedProjectOrder])];
     useUiStateStore.getState().reorderProjects(order, [from], [to]);
     if (projectSort !== "manual") void updateClientSettings({ sidebarProjectSortOrder: "manual" });
@@ -1396,10 +1407,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ]
                 : []),
-              {
-                id: "copy-path",
-                label: translateWebSource(releaseLocale, "Copy path"),
-              },
               ...(canPinProject(group)
                 ? [
                     group.pinned
@@ -1415,24 +1422,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         },
                   ]
                 : []),
-              ...(member &&
-              !group.archived &&
-              readEnvironmentScope(member.environmentId, AuthOrchestrationReadScope)
-                ? [
-                    {
-                      id: "deliverables",
-                      label: translateWebSource(releaseLocale, "Deliverables"),
-                    },
-                  ]
-                : []),
-              ...(openMemory
-                ? [
-                    {
-                      id: "project-memory",
-                      label: translateWebSource(releaseLocale, "Project memory"),
-                    },
-                  ]
-                : []),
+              {
+                id: "more",
+                label: t("sidebar.additionalActions"),
+                children: [
+                  {
+                    id: "copy-path",
+                    label: translateWebSource(releaseLocale, "Copy path"),
+                  },
+                  ...(member &&
+                  !group.archived &&
+                  readEnvironmentScope(member.environmentId, AuthOrchestrationReadScope)
+                    ? [
+                        {
+                          id: "deliverables",
+                          label: translateWebSource(releaseLocale, "Deliverables"),
+                        },
+                      ]
+                    : []),
+                  ...(openMemory
+                    ? [
+                        {
+                          id: "project-memory",
+                          label: translateWebSource(releaseLocale, "Project memory"),
+                        },
+                      ]
+                    : []),
+                ],
+              },
               {
                 id: "project-settings",
                 label: translateWebSource(releaseLocale, "Project settings"),
@@ -3354,13 +3371,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   key={member.physicalProjectKey}
                   project={member}
                   label={label}
+                  mainThread={mainThread ?? undefined}
+                  pinned={group.pinned}
                   mainBound={!!config?.enabled && !!config.rootThreadId}
                   rowId={rootKey ?? sidebarFolderRowId(member.physicalProjectKey)}
                   active={rootKey !== null && rootKey === routeThreadKey}
-                  working={
-                    mainThread != null &&
-                    ["working", "preparing"].includes(resolveSidebarThreadStatus(mainThread) ?? "")
-                  }
+                  working={mainThread != null && projectTaskState(mainThread).group === "working"}
                   jumpHint={showJumpHints && rootKey ? jumpLabelByKey.get(rootKey) : undefined}
                   openMain={() => void openCoreProject(member.environmentId, member.id)}
                   newConversation={() => void startThreadInProjectFolder(group, member)}

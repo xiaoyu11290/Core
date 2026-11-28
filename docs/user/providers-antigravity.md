@@ -59,10 +59,11 @@ space for downloading and staging an update.
 
 Install [Antigravity CLI](https://antigravity.google/docs/getting-started) on the environment.
 Set **Binary path** to its `agy` executable and update it yourself.
-Leave the field blank to use the managed runtime, or a compatible executable on
-`PATH` if no managed runtime is installed.
+Leave the field blank to use the managed runtime. If its install record is incomplete, Core can continue with the standalone `agy` CLI on the host’s `PATH` or in `~/.gemini/bin`. You can also select the CLI explicitly in the instance’s binary path.
 
 ## Update the managed runtime
+
+If setup reports a damaged installation, choose **Repair downloaded runtime**. Core removes the damaged copy after confirmation and downloads a replacement. Running sessions must finish before the runtime can be removed.
 
 In web or desktop provider settings, choose **Update Antigravity** when an update
 is available. T3 checks Google's CLI release channel while provider update checks
