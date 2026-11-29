@@ -2099,7 +2099,12 @@ describe("OrchestratorMcpService provider resolution", () => {
       },
     ];
 
-    const capabilitiesWith = (search?: string, director = false, providers = catalog) =>
+    const capabilitiesWith = (
+      search?: string,
+      director = false,
+      providers = catalog,
+      coreWorkProfile: "general" | "research" = "general",
+    ) =>
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.capabilities(
@@ -2120,6 +2125,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                     ),
                 }),
                 ServerSettings.layerTest({
+                  coreWorkProfile,
                   coreModelReasoning: {
                     [codexInstanceId]: { "gpt-6.2-sol": "high", "sol-fast": "low" },
                   },
@@ -2198,7 +2204,9 @@ describe("OrchestratorMcpService provider resolution", () => {
           const providers = [{ ...p, models }];
           const lead = yield* capabilitiesWith("补测试", true, providers);
           const item = lead.providers[0]?.models[0];
-          assert.equal(item?.usageNote, "实现功能并补测试");
+          assert.include(item?.usageNote ?? "", "实现功能并补测试");
+          const research = yield* capabilitiesWith("数据处理", true, providers, "research");
+          assert.equal(research.providers[0]?.models[0]?.id, "gpt-6.2-sol");
           assert.deepEqual(item?.recommendedReasoning, { id: "effort", value: "low" });
           const custom = [{ ...p, models: [{ ...p.models[0]!, slug: "sol-fast" }] }];
           const fallback = yield* capabilitiesWith("sol-fast", true, custom);

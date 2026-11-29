@@ -30,7 +30,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService, layerTest as settingsLayer } from "../serverSettings.ts";
 import { CoreProjects, layer } from "./CoreProjects.ts";
-import { coreTaskSendIssue } from "./CoreTaskRouting.ts";
+import { coreTaskSendIssue, newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ThreadLaunchService } from "./ThreadLaunchService.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 
@@ -325,11 +325,12 @@ it.effect(
     return Effect.gen(function* () {
       const gate = yield* CoreProjects;
       const settings = yield* ServerSettingsService;
-      yield* settings.updateSettings({ defaultModelSelection: alternate });
+      const selected = { ...alternate, options: [{ id: "reasoningEffort", value: "high" }] };
+      yield* settings.updateSettings({ defaultModelSelection: selected });
       yield* gate.initializeMissing;
       yield* gate.initializeMissing;
       const id = (yield* settings.getSettings).projectCoordinators[fresh]?.rootThreadId;
-      assert.deepStrictEqual(dispatched, [alternate]);
+      assert.deepStrictEqual(dispatched, [selected]);
       assert.equal(id, coreProjectMainThreadId(fresh));
     }).pipe(
       Effect.provide(
@@ -512,6 +513,25 @@ it.effect(
       yield* gate.decide({ id: independent.commandId, threadId, action: "accept" });
       assert.equal(yield* Fiber.join(first), taskId);
       assert.lengthOf(dispatched, 1);
+
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+        VALUES ('task:first-part',${threadId},${current},'node:first','codex',${other},'app_owned','running',${at},${at},'{"continueDispatch":true}')`;
+      const batch = yield* gate.taskRouting(threadId, current);
+      assert.isUndefined(
+        newCoreTaskIssue(batch, { independent: false, title: "Second deliverable" }),
+      );
+      assert.isString(
+        newCoreTaskIssue(batch, { independent: false, title: "Unrelated assignment" }),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json='{}' WHERE subagent_id='task:first-part'`;
+      assert.isString(
+        newCoreTaskIssue(yield* gate.taskRouting(threadId, current), {
+          independent: false,
+          title: "Second deliverable",
+        }),
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id='task:first-part'`;
 
       const obsolete = command("awaiting-confirmation");
       const pending = yield* gate

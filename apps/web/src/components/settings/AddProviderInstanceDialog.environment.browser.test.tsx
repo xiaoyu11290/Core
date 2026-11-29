@@ -428,6 +428,30 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(signInStep()).toBeNull();
   });
 
+  it("can keep Antigravity's other ACP arguments when switching to the default agent", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use local command");
+    await type("#add-provider-acpRegistry-manual-commandPath", "agy");
+    for (const [index, arg] of ["acp", "--agent=reviewer", "--sandbox"].entries()) {
+      await click("Add argument");
+      await type(`input[aria-label="Argument ${index + 1}"]`, arg);
+    }
+    await page.getByRole("button", { name: "Use default agent" }).click();
+    expect(input('input[aria-label="Argument 2"]').value).toBe("--sandbox");
+    await click("Next");
+    await type("#add-provider-label", "Gemini");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instance: expect.objectContaining({
+          config: { source: "local", commandPath: "agy", commandArgs: ["acp", "--sandbox"] },
+        }),
+      }),
+    );
+  });
+
   it("rejects a queued save after the provider grant is revoked", async () => {
     setup();
     await using screen = await prepareCodexInstance();

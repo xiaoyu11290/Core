@@ -3749,6 +3749,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
+    // Native objects and V8 caches can retain the absolute staging path.
+    directory: hostPlatform === "darwin" ? "/private/tmp" : undefined,
     prefix: `t3code-desktop-${options.platform}-stage-`,
   });
 

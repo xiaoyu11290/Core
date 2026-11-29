@@ -667,6 +667,10 @@ describe("ChatMarkdown headings", () => {
       "重点：这组文件需要按相同的条件逐一核对。",
     );
     expect(screen.container.querySelector("p")?.textContent).toBe("重点：" + prose);
+    const handoff = "验收结果：两个学段通过。\n待你确认：先做哪一个？\n待验收：手机端布局。";
+    await screen.rerender(markdown(handoff, true));
+    expect(cues()).toEqual(["验收结果：", "待你确认：", "待验收："]);
+    expect(screen.container.querySelector("p")?.textContent).toBe(handoff);
   });
 
   it("keeps insight streaming, reference links, and heading anchors in one message", async () => {

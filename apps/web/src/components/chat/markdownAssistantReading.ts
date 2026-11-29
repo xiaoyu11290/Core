@@ -2,7 +2,7 @@ import type { Element, ElementContent, Root, Text } from "hast";
 import { hastPlainTextDeep, plainHastText } from "./markdownHast.logic";
 
 const leadIn =
-  /^(?:((?:核心|关键|主要)?结论|(?:核心|关键)?要点|重点|(?:主要|关键)发现|小结|总结|摘要|(?:主要|关键)?结果|summary|conclusions?|key findings?|(?:key )?takeaways?|results?|bottom line|tl;?dr)|(下一步|后续步骤|建议|注意事项|注意|风险|next steps?|recommendations?|notes?|caution|risks?))[ \t]*[:：]/iu;
+  /^(?:((?:核心|关键|主要)?结论|(?:核心|关键)?要点|重点|(?:主要|关键)发现|小结|总结|摘要|已完成|(?:主要|关键|验收|验证)?结果|summary|conclusions?|key findings?|(?:key )?takeaways?|results?|bottom line|tl;?dr)|(待你确认|待确认|待验收|阻塞项|需要决定|pending decision|awaiting review|blockers?|下一步|后续步骤|建议|注意事项|注意|风险|next steps?|recommendations?|notes?|caution|risks?))[ \t]*[:：]/iu;
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 

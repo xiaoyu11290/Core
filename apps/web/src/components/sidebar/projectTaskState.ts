@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isProjectWorker, isProjectTaskBranch, type ThreadId } from "@t3tools/contracts";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 
@@ -63,7 +64,11 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
   const run = thread.latestRun;
   const phase =
     thread.runtime?.status === "idle" ? run?.status : (thread.runtime?.status ?? run?.status);
+  const awaitingBackground =
+    (phase === undefined || phase === "completed" || phase === "waiting" || phase === "running") &&
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks);
   const working =
+    awaitingBackground ||
     phase === "preparing" ||
     phase === "starting" ||
     phase === "queued" ||
@@ -92,11 +97,13 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
   else if (phase === "completed" && run?.status === "completed") group = "resolved";
   const label =
     request?.label ??
-    (working && thread.blockedOnThreadWait
-      ? "Waiting for child tasks"
-      : phase
-        ? taskPhaseLabels[phase]
-        : "Not started");
+    (awaitingBackground
+      ? "Waiting for background work"
+      : working && thread.blockedOnThreadWait
+        ? "Waiting for child tasks"
+        : phase
+          ? taskPhaseLabels[phase]
+          : "Not started");
   const ring = thread.archivedAt
     ? "archived"
     : request
@@ -105,7 +112,7 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
         ? "sleeping"
         : phase === "preparing" || phase === "starting" || phase === "queued"
           ? "pending"
-          : thread.blockedOnThreadWait && working
+          : awaitingBackground || (thread.blockedOnThreadWait && working)
             ? "waiting"
             : phase === "rolled_back"
               ? "cancelled"
@@ -118,6 +125,48 @@ export function projectTaskState(thread: EnvironmentThreadShell) {
     resting,
     canChangeRest: !thread.archivedAt && canChangeRest,
   } as const;
+}
+
+export function projectActivityLabel(
+  rootId: ThreadId | undefined,
+  projectThreads: ReadonlyArray<EnvironmentThreadShell>,
+) {
+  if (!rootId) return null;
+  const main = projectThreads.find((thread) => thread.id === rootId);
+  if (main?.archivedAt || main?.deletedAt) return null;
+  if (main?.hasPendingApprovals || main?.pendingSubagentRequest === "approval")
+    return "sidebar.status.approval";
+  if (main?.hasPendingUserInput) return "sidebar.status.projectQuestion";
+  let childQuestion = main?.pendingSubagentRequest === "user_input";
+  let childWorking = false;
+  for (const thread of projectThreads) {
+    if (thread.deletedAt || thread.archivedAt || thread.lineage.sideChat || thread.id === rootId)
+      continue;
+    const approval = thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval";
+    const question = thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input";
+    const working = !childWorking && projectTaskState(thread).group === "working";
+    if (!approval && !question && !working) continue;
+    const lineage = thread.lineage;
+    const belongs =
+      isProjectWorker(rootId, thread) ||
+      (lineage.rootThreadId === rootId &&
+        (lineage.relationshipToParent === "subagent" ||
+          (lineage.relationshipToParent === "fork" &&
+            isProjectTaskBranch(
+              rootId,
+              lineage,
+              projectThreads.find((parent) => parent.id === lineage.parentThreadId),
+            ))));
+    if (!belongs) continue;
+    if (approval) return "sidebar.status.approval";
+    childQuestion ||= question;
+    if (working) childWorking = true;
+  }
+  if (childQuestion) return "sidebar.status.projectChildQuestion";
+  const state = main && projectTaskState(main);
+  if (state?.group === "working")
+    return state.ring === "waiting" ? "sidebar.status.projectWaiting" : "sidebar.status.working";
+  return childWorking ? "sidebar.status.projectChildWorking" : null;
 }
 
 const taskPhaseLabels = {

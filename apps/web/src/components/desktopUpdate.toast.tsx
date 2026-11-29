@@ -1,6 +1,8 @@
 import { readWebI18n } from "../i18n/readWebI18n";
 import { useI18n } from "../i18n/WebI18nContext";
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { ArrowRightIcon } from "lucide-react";
 
 import {
@@ -46,6 +48,21 @@ function ReleaseNotesLink({
       />
     </button>
   );
+}
+
+export function announceDesktopUpdate(channel: string, version: string) {
+  const key = "core:desktop-update-notice:" + channel;
+  if (readLocalStorageValue(key, "", Schema.String) === version) return;
+  writeLocalStorageValue(key, version, "", Schema.String);
+  const { t } = readWebI18n();
+  const releaseUrl = getDesktopUpdateReleaseUrl(version);
+  const shell = window.desktopBridge;
+  toastManager.add({
+    type: "info",
+    title: t("desktopUpdate.readyDownload", { version }),
+    description:
+      shell && releaseUrl ? <ReleaseNotesLink shell={shell} releaseUrl={releaseUrl} /> : undefined,
+  });
 }
 
 export function showDesktopUpdateDownloadedToast(

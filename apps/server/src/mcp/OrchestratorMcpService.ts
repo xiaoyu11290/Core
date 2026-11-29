@@ -2911,7 +2911,12 @@ const make = Effect.gen(function* () {
               ? {
                   ...Object.fromEntries(
                     provider.models.flatMap((m) => {
-                      const note = coreModelGuidance(provider.driver, m, nativeHarness);
+                      const note = coreModelGuidance(
+                        provider.driver,
+                        m,
+                        nativeHarness,
+                        settings.coreWorkProfile,
+                      );
                       return note ? [[m.slug, note]] : [];
                     }),
                   ),

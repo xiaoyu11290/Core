@@ -992,15 +992,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       .map((entry) => path.join(cwd, entry));
   });
 
-  // Git defaults and macOS writeout-only can leave empty refs after crashes; flush before publication.
-  // Set fsync first: Git 2.36 ignores unknown batch without resetting the method.
-  // Batch fully flushes refs and equals fsync on macOS HFS+/APFS and Windows NTFS/ReFS.
-  // Keep per-object fsync elsewhere; VcsProcess retries unsupported macOS full flushes with plain fsync.
+  // Batch fsync nests a temporary object directory. Mixed loose and packed blobs can then fail
+  // to finalize the pack inside the checkpoint quarantine, including on Apple Git 2.54.
+  const durableStaging = ["-c", "core.fsync=objects,reference", "-c", "core.fsyncMethod=fsync"];
   const durableWrite = [
-    "-c",
-    "core.fsync=objects,reference",
-    "-c",
-    "core.fsyncMethod=fsync",
+    ...durableStaging,
     ...(hostPlatform === "darwin" || hostPlatform === "win32"
       ? ["-c", "core.fsyncMethod=batch"]
       : []),
@@ -1400,7 +1396,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             cwd: input.cwd,
             args: [
               ...indexConfig,
-              ...durableWrite,
+              ...durableStaging,
               ...longPaths,
               // safecrlf=true refuses LF files under CRLF conversion; capture them as Git's default does.
               "-c",

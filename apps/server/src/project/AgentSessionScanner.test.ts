@@ -1232,14 +1232,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const repo = yield* makeTempDir("t3code-workspace-repo-");
         yield* fileSystem.makeDirectory(path.join(repo, ".git"));
         yield* fileSystem.writeFileString(path.join(repo, ".git", "config"), "[core]\n");
-        const worktreeGitDir = path.join(repo, ".git", "worktrees", "feature");
+        const worktreeGitDir = path.join(repo, ".git", "worktrees", "feature\u2028tools");
         yield* fileSystem.makeDirectory(worktreeGitDir, { recursive: true });
         yield* fileSystem.writeFileString(path.join(worktreeGitDir, "commondir"), "../..\n");
         yield* fileSystem.writeFileString(
           path.join(worktreeGitDir, "HEAD"),
           "ref: refs/heads/feature\n",
         );
-        const worktree = path.join(repo, ".claude", "worktrees", "feature");
+        const worktree = path.join(repo, ".claude", "worktrees", "feature\u2028tools");
         yield* fileSystem.makeDirectory(worktree, { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(worktree, ".git"),

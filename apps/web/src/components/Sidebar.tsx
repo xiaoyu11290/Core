@@ -2,7 +2,7 @@ import { reportCommandFailure } from "../lib/commandFailure";
 import { useShallow } from "zustand/react/shallow";
 import {
   listProjectConversations,
-  projectTaskState,
+  projectActivityLabel,
   taskPageSize,
 } from "./sidebar/projectTaskState";
 import { useArchiveThreadWithConfirmation } from "../hooks/useArchiveThreadWithConfirmation";
@@ -3361,6 +3361,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 label,
                 config,
                 rootKey,
+                rootId,
                 mainThread,
                 rows,
                 projectThreads,
@@ -3376,7 +3377,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   mainBound={!!config?.enabled && !!config.rootThreadId}
                   rowId={rootKey ?? sidebarFolderRowId(member.physicalProjectKey)}
                   active={rootKey !== null && rootKey === routeThreadKey}
-                  working={mainThread != null && projectTaskState(mainThread).group === "working"}
+                  activityLabel={projectActivityLabel(rootId, projectThreads)}
                   jumpHint={showJumpHints && rootKey ? jumpLabelByKey.get(rootKey) : undefined}
                   openMain={() => void openCoreProject(member.environmentId, member.id)}
                   newConversation={() => void startThreadInProjectFolder(group, member)}

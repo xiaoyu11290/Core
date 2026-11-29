@@ -15,6 +15,9 @@ import {
   resolveCompanionEffort,
   resolveCompanionIdentity,
   selectProjectCompanionWorkers,
+  type CompanionAtlas,
+  type CompanionEmblem,
+  type CompanionFamily,
   type CompanionEffort,
   type CompanionFrame,
   type CompanionRun,
@@ -44,16 +47,54 @@ const EVOLUTION_MS = 560;
 
 type Identity = NonNullable<ReturnType<typeof resolveCompanionIdentity>>;
 
+const familyCharms: Record<CompanionFamily, CompanionEmblem> = {
+  claude: "quill",
+  deepseek: "tide",
+  kimi: "moon",
+  qwen: "fan",
+  glm: "fox",
+  gemini: "orbit",
+  grok: "bat",
+  meta: "star",
+  seed: "capsule",
+  github: "branch",
+  hunyuan: "flame",
+  opencode: "leaf",
+  mimo: "terminal",
+  gpt: "star",
+};
+const modelCharms: Partial<Record<CompanionAtlas, CompanionEmblem>> = {
+  "gpt-sol": "sun",
+  "gpt-luna": "moon",
+  "gpt-astra": "star",
+  "gpt-terra": "crystal",
+  "claude-haiku": "leaf",
+  "claude-opus": "book",
+  "claude-fable": "fox",
+  "claude-mythos": "crown",
+  "gemini-neon": "bolt",
+  "gemini-argon": "crystal",
+  "gemini-flash": "bolt",
+  "mimo-pro": "terminal",
+  "mimo-flash": "flame",
+  "mimo-ultraspeed": "bolt",
+  "kimi-code": "terminal",
+  "grok-build": "terminal",
+  "meta-scout": "leaf",
+};
+
 function CompanionArt({
   identity,
   effort,
   frame,
   small = false,
+  gesture = 0,
 }: {
   identity: Identity;
   effort: CompanionEffort;
   frame: CompanionFrame;
   small?: boolean;
+  gesture?: number;
 }) {
   const [lastEffort, setLastEffort] = useState(effort);
   const [change, setChange] = useState<{ from: CompanionEffort; rising: boolean } | null>(null);
@@ -78,6 +119,7 @@ function CompanionArt({
     "--companion-size": `${size}px`,
     "--companion-ink": emblem?.color ?? identity.accent,
   } as CSSProperties;
+  const charm = identity.emblem ?? modelCharms[identity.atlas] ?? familyCharms[identity.family];
   const atlas = asset(identity.atlas);
   const accessory = (tier: CompanionEffort) => ({
     left: layout.left,
@@ -91,6 +133,7 @@ function CompanionArt({
     <span
       aria-hidden="true"
       data-companion-art
+      data-pose={frame}
       data-testid="composer-companion-art"
       data-companion-atlas={identity.atlas}
       data-companion-effort={effort}
@@ -124,12 +167,27 @@ function CompanionArt({
       ) : null}
       <span
         data-companion-layer="character"
-        style={{
-          backgroundImage: `url("${asset("characters")}")`,
-          backgroundPosition: `${-companionFrames[frame] * size}px ${-companionCharacters[identity.family].row * size}px`,
-          backgroundSize: `${companionPoseCount * size}px ${companionCharacterRows * size}px`,
-        }}
+        style={
+          {
+            "--character-x": `${-companionFrames[frame] * size}px`,
+            "--character-y": `${-companionCharacters[identity.family].row * size}px`,
+            "--character-width": `${companionPoseCount * size}px`,
+            "--character-height": `${companionCharacterRows * size}px`,
+          } as CSSProperties
+        }
       />
+      {frame === "tap" && (
+        <span
+          key={gesture}
+          data-companion-charm={charm}
+          data-flight={gesture % 2 === 0 ? "arc" : "rise"}
+          style={{
+            backgroundImage: `url("${asset("emblems")}")`,
+            backgroundPositionX: -EMBLEMS.indexOf(charm) * 20,
+            backgroundSize: `${EMBLEMS.length * 20}px 20px`,
+          }}
+        />
+      )}
     </span>
   );
 }
@@ -147,16 +205,17 @@ function MainCompanion({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [tap, setTap] = useState(0);
+  const [settledTap, setSettledTap] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- end the temporary press reaction and cancel it on unmount.
   useEffect(() => {
-    if (tap === 0) return;
-    const timer = setTimeout(() => setTap(0), TAP_MS);
+    if (!tap) return;
+    const timer = setTimeout(() => setSettledTap(tap), TAP_MS);
     return () => clearTimeout(timer);
   }, [tap]);
   const frame =
     state === "waiting"
       ? state
-      : tap > 0
+      : tap !== settledTap
         ? "tap"
         : state === "idle" && (hovered || focused)
           ? "hover"
@@ -185,12 +244,13 @@ function MainCompanion({
         if (state !== "waiting") setTap((count) => count + 1);
       }}
     >
-      <CompanionArt identity={identity} effort={effort} frame={frame} />
+      <CompanionArt identity={identity} effort={effort} frame={frame} gesture={tap} />
     </button>
   );
 }
 
 function WorkerCompanion({ thread }: { thread: EnvironmentThreadShell }) {
+  const { t } = useI18n();
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const activeProjection = useQuietThreadProjection(ref)?.projection;
   const providers = useEnvironmentProviders().get(thread.environmentId);
@@ -201,12 +261,20 @@ function WorkerCompanion({ thread }: { thread: EnvironmentThreadShell }) {
   if (!identity) return null;
   const waiting =
     thread.hasPendingApprovals || thread.hasPendingUserInput || thread.pendingSubagentRequest;
+  const activity = t(
+    thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
+      ? "sidebar.status.approval"
+      : waiting
+        ? "sidebar.status.projectChildQuestion"
+        : "sidebar.status.working",
+  );
   return (
     <Link
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
       aria-label={thread.title}
-      title={thread.title}
+      aria-description={activity}
+      title={`${thread.title} · ${activity}`}
       data-companion-family={identity.family}
       data-companion-variant={identity.variant || undefined}
       data-companion-worker

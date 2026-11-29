@@ -2,7 +2,7 @@
 
 Core 是一款在 Mac 和 Windows 上组织 AI 编程项目的桌面应用。每个项目可用主对话协调任务，让多个本机 Agent 在子对话中并行处理，并在项目内查看进度和交付文件。
 
-当前版本为 Core 0.3.0，面向 Apple Silicon Mac 和 Windows x64 私有测试。首次启动选择「一键完成初始化」，即可识别本机 Agent、查看可读取的账号额度，并把已确认项目的历史会话导入为子对话。支持 Codex、Claude Code、Pi、DeepSeek Harness、Antigravity（Gemini 模型）、CodeBuddy Code 和 WorkBuddy 的本地记录。未归属项目的会话会跳过。也可以选择「自定义初始化」选择项目、设置主对话默认模型及填写模型备注。
+Core 0.3.2 适用于 Apple Silicon Mac。Windows x64 用户可在 [GitHub Releases](https://github.com/xiaoyu11290/Core/releases) 下载附带 Windows 安装包的历史版本。首次启动选择「一键完成初始化」，即可识别本机 Agent、查看可读取的账号额度，并把已确认项目的历史会话导入为子对话。支持 Codex、Claude Code、Pi、DeepSeek Harness、Antigravity（Gemini 模型）、CodeBuddy Code 和 WorkBuddy 的本地记录。未归属项目的会话会跳过。也可以选择「自定义初始化」选择项目、设置主对话默认模型及填写模型备注。
 
 安装 [小米 MiMo Code](https://github.com/XiaomiMiMo/MiMo-Code) 后，运行 `mimo auth login` 登录小米账号，再在「设置 → 提供方 → 添加」中选择 MiMo Code。Core 会通过 ACP 读取该环境可用的模型。Windows 使用原生 x64 安装包。
 

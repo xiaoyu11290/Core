@@ -129,34 +129,9 @@ export function WelcomePage({
   const agentReady = useWelcomeAgents(environmentId).readyCount > 0;
   const isPrimary = usePrimaryEnvironmentId() === environmentId;
   const scans = useProjectScans([environmentId]);
-  const [storedSelection, storeSelection] = useLocalStorage(
-    welcomeImportSelectionKey(environmentId),
-    null,
-    StoredWelcomeImportSelection,
-  );
-  // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
-  const [importSelection, setImportSelectionState] = useState(storedSelection);
-  const setImportSelection = (next: WelcomeImportSelection | null) => {
-    setImportSelectionState(next);
-    storeSelection(next);
-  };
+  const [importSelection, setImportSelection] = useWelcomeImportSelection(environmentId);
   const [isImporting, setIsImporting] = useState(false);
-  // True from Start until the landing; leaving earlier would drop the import or the landing.
-  const holdPageRef = useRef(false);
-  useBlocker({
-    shouldBlockFn: () => {
-      if (!holdPageRef.current) return false;
-      toastManager.add({
-        id: "welcome-finishing",
-        type: "info",
-        title: tx("Finishing setup"),
-        description: tx("One moment."),
-      });
-      return true;
-    },
-    // Electron cancels a quit silently when unload is blocked. A later visit resumes the import.
-    enableBeforeUnload: false,
-  });
+  const holdPageRef = useWelcomeNavigationGuard();
   const finishingPromiseRef = useRef<Promise<boolean> | null>(null);
   // Starting before the project list loads keeps saved picks, such as an import a quit cut short.
   const keepChoicesRef = useRef(false);
@@ -1368,6 +1343,43 @@ function AgentInstallTerminal({
 
 const IMPORT_PERMISSION_MESSAGE = "This connection cannot import projects or thread history.";
 
+export function useWelcomeImportSelection(environmentId: EnvironmentId) {
+  const [storedSelection, storeSelection] = useLocalStorage(
+    welcomeImportSelectionKey(environmentId),
+    null,
+    StoredWelcomeImportSelection,
+  );
+  // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
+  const [importSelection, setImportSelectionState] = useState(storedSelection);
+  const setImportSelection = (next: WelcomeImportSelection | null) => {
+    setImportSelectionState(next);
+    storeSelection(next);
+  };
+  return [importSelection, setImportSelection] as const;
+}
+
+export function useWelcomeNavigationGuard() {
+  const { locale } = useI18n();
+  const tx = (source: string) => translateWebSource(locale, source);
+  // True from Start until the landing; leaving earlier would drop the import or the landing.
+  const holdPageRef = useRef(false);
+  useBlocker({
+    shouldBlockFn: () => {
+      if (!holdPageRef.current) return false;
+      toastManager.add({
+        id: "welcome-finishing",
+        type: "info",
+        title: tx("Finishing setup"),
+        description: tx("One moment."),
+      });
+      return true;
+    },
+    // Electron cancels a quit silently when unload is blocked. A later visit resumes the import.
+    enableBeforeUnload: false,
+  });
+  return holdPageRef;
+}
+
 // Creates the selected projects, then imports each one's agent history. Owns retry state so a
 // second Start resumes instead of recreating projects.
 export function useProjectImport({
@@ -1583,6 +1595,10 @@ export function useProjectImport({
         if (selectAllProjects) {
           const main = await openMain({ environmentId, input: { projectId } });
           if (importGeneration !== importGenerationRef.current) return false;
+          if (!hasAccess()) {
+            stopForDeniedAccess();
+            return false;
+          }
           if (main._tag !== "Success") {
             if (!isAtomCommandInterrupted(main))
               rememberFailure(candidate.title, squashAtomCommandFailure(main));
@@ -1623,7 +1639,7 @@ export function useProjectImport({
             (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
           );
           skippedThreadCount += threadImportResult.value.skippedCount;
-          if (threadImportResult.value.importedCount > 0) {
+          if ((importedThreads.get(candidate.key) ?? 0) > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
               scopeProjectRef(environmentId, projectId),

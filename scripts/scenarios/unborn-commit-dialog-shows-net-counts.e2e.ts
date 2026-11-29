@@ -26,6 +26,9 @@ test(
     const thread = await t3.thread({ project, title: "First commit", messages: ["first"] });
 
     await t3.open(thread);
+    const details = screen.getByRole("button", "Toggle thread details panel");
+    if ((await details.getAttribute("aria-pressed")) !== "true") await details.tap();
+    await screen.getByRole("button", "Workspace tools").tap();
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Commit").tap();
     const row = screen.getByRole("button", "Open new.txt in editor");

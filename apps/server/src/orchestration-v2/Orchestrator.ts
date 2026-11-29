@@ -9631,6 +9631,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command));
         const issue = newCoreTaskIssue(context, {
           independent: command.coreRouting?.independent ?? false,
+          title: command.title,
           ...(command.coreRouting ? { revision: command.coreRouting.revision } : {}),
         });
         if (issue) {
@@ -9728,6 +9729,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         title: command.title ?? null,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
+        ...(command.continueDispatch ? { continueDispatch: true } : {}),
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
         status: "running",
         result: null,
@@ -9983,6 +9985,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
     const task: OrchestrationV2Subagent = {
       ...original,
+      continueDispatch: command.continueDispatch,
       createdBy: command.createdBy,
       driver: adapter.driver,
       id: taskId,

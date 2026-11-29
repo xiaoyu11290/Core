@@ -41,31 +41,29 @@ The setup terminal uses the home directory and environment configured for the
 provider instance. Sensitive values remain redacted in Settings and
 terminal metadata while the terminal process can use them.
 
-**Start** waits for one ready agent. Select **Start without an agent** to finish
-without one. Checked projects are still imported.
+**Complete setup** imports the selected projects once a local agent is ready.
+Choose **Customize setup** to choose the main chat model and its reasoning effort, set a suggested effort for each worker model, or review the projects first. Effort choices come from the connected agent. Automatic keeps the default, and you can return to this setup from Settings → About.
+
+## Model notes for your work
+
+Choose **Type of work** on the welcome screen or in collaboration settings. Model notes describe the strengths of recognized GPT, Claude, Gemini and DeepSeek models. For common models, choosing software development, research, or product work adds relevant example assignments. For example, Gemini Neon can polish an existing draft while preserving the author’s meaning, terminology, numbers and qualifications. Your own notes and project overrides take priority.
+
+The suggestions draw on [WebDev Arena](https://arena.ai/leaderboard/code/webdev) for interface preferences, [FrontierCode](https://cognition.com/frontiercode) for repository work and [Search Arena](https://arena.ai/leaderboard/chat/search) for answers produced with search tools. Available tools and prices depend on the provider connection.
 
 ## Projects
 
-Core finds directories that Claude Code, Codex or Pi has used. Git repositories
+Core looks for project history from enabled Claude Code, Codex, Pi, Antigravity,
+DeepSeek Harness, CodeBuddy and WorkBuddy connections. Git repositories
 are listed first, newest activity on top. When the remote is on GitHub, the
 group shows the repository as `owner/name`. Clones with the same remote share
 one group. Directories that are not git repositories sit under "Other folders".
 
-The page offers git repositories active within the last 30 days with at least
-three conversations, already checked. Projects already in Core are not checked
-again. Uncheck the box to start without them, or
-select **Review all** to pick from everything found, with "Select all" and
-"Select none". Linked worktrees of bare repositories
-can be offered as separate projects. Conversations in other linked git worktrees
-count toward their main checkout, so a repository is offered even if you only
-worked in its worktrees. Codex scratch directories under `Documents/Codex`, and
-anything under `Downloads` are not offered.
+Core selects verified projects, including previously imported projects with additional history. In **Customize setup**, review the project list to choose a subset. Each imported project has a main chat, with its imported conversations under **Discussions**. Conversations without a verified project are skipped.
 
 A large or malformed history can reach the scan limit. Core keeps the
 projects it found and warns when projects or conversations may be missing.
 
-Imported projects include Claude, Codex and Pi conversations active within the last
-30 days. Open the project's **Discussions** tab to find each imported conversation under the main chat and continue it. Pi is off by default:
+Project history includes older conversations. Pi is off by default:
 open **Add more agents** and select **Turn on** next to Pi, and the page looks for
 its sessions too. Pi sessions
 are read from each enabled Pi provider's session directory, which follows
@@ -86,9 +84,7 @@ malformed records and conversations with no messages, such as a session opened
 in an editor but never used. It skips unreadable or unparseable conversations.
 
 Each import attempt reads up to 100 conversations and 4 GiB per project.
-Conversations with no messages count toward the 4 GiB but not the 100. To
-continue a large batch, open the Welcome page again and pick the project in
-**Review all**. Completed conversations are not imported again. You can continue
+Conversations with no messages count toward the 4 GiB but not the 100. Setup continues in batches while it can import more conversations. You can reopen the Welcome page to retry a partially imported project. Completed conversations are skipped on retry. You can continue
 without the remaining history.
 
 You can start without importing. While an import runs, Core stays on the

@@ -1487,6 +1487,10 @@ export const CloudSpeechCredentials = Schema.Struct({
 
 export const CORE_CONFIRMATION_SECONDS = [10, 20, 30] as const;
 const CoreConfirmationSeconds = Schema.Literals(CORE_CONFIRMATION_SECONDS);
+export const CORE_WORK_PROFILES = ["general", "engineering", "research", "product"] as const;
+export const CoreWorkProfile = Schema.Literals(CORE_WORK_PROFILES);
+export type CoreWorkProfile = typeof CoreWorkProfile.Type;
+
 const CoreWorkerPolicy = Schema.Literals(["inherit", "mixed"]);
 const CoreTimelineMode = Schema.Literals(["brief", "detailed"]);
 export type CoreTimelineMode = typeof CoreTimelineMode.Type;
@@ -1564,6 +1568,7 @@ export const ServerSettings = Schema.Struct({
   providerInstanceOrder: Schema.Array(ProviderInstanceId).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: CoreModelUsageNotes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   coreDefaultWorkerPolicy: CoreWorkerPolicy.pipe(
     Schema.withDecodingDefault(Effect.succeed("mixed" as const)),
@@ -2012,6 +2017,7 @@ export const ServerSettingsPatch = Schema.Struct({
   coreTimelineMode: Schema.optionalKey(CoreTimelineMode),
   coreQuickActions: Schema.optionalKey(CoreQuickActions),
   providerInstanceOrder: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+  coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
   coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
   coreDefaultWorkerPolicy: Schema.optionalKey(CoreWorkerPolicy),

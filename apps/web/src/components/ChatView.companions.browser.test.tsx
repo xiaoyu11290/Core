@@ -193,9 +193,11 @@ it("shows active workers beside the selected model and follows effort, clicks an
   const solPose = originalPose(own.element());
   const lunaPose = originalPose(lunaLink.element());
   expect(solPose.backgroundImage).toBe(lunaPose.backgroundImage);
-  expect(lunaPose.backgroundPositionY).not.toBe(
-    originalPose(workerLink.element()).backgroundPositionY,
-  );
+  const claudePose = originalPose(workerLink.element());
+  expect([lunaPose.backgroundImage, lunaPose.backgroundPositionY]).not.toEqual([
+    claudePose.backgroundImage,
+    claudePose.backgroundPositionY,
+  ]);
   expect(parseFloat(solPose.backgroundPositionY) / ownBounds.width).toBe(
     parseFloat(lunaPose.backgroundPositionY) / workerWidth,
   );
@@ -212,14 +214,24 @@ it("shows active workers beside the selected model and follows effort, clicks an
     return [png.naturalWidth, png.naturalHeight];
   };
   expect(await transparentAtlasSize(getComputedStyle(sprite!).backgroundImage)).toEqual([768, 96]);
-  expect(await transparentAtlasSize(solPose.backgroundImage)).toEqual([
-    96 * companionPoseCount,
-    96 * companionCharacterRows,
-  ]);
+  const highDensity = matchMedia("(min-resolution: 1.5dppx)").matches;
+  expect(await transparentAtlasSize(solPose.backgroundImage)).toEqual(
+    highDensity
+      ? [192 * companionPoseCount, 192]
+      : [96 * companionPoseCount, 96 * companionCharacterRows],
+  );
   await userEvent.hover(own);
   await expect.element(own).toHaveAttribute("data-companion-frame", "hover");
   await own.click();
   await expect.element(own).toHaveAttribute("data-companion-frame", "tap");
+  const firstCharm = own.element().querySelector('[data-companion-charm="sun"]');
+  expect(firstCharm?.getAttribute("data-flight")).toBe("rise");
+  (own.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const nextCharm = own.element().querySelector('[data-companion-charm="sun"]');
+  expect(nextCharm?.getAttribute("data-flight")).toBe("arc");
+  expect(nextCharm).not.toBe(firstCharm);
+
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 
   await page.getByRole("button", { name: "Reasoning effort", exact: true }).click();
@@ -231,6 +243,8 @@ it("shows active workers beside the selected model and follows effort, clicks an
   expect(evolved.element().querySelector("[data-companion-layer=motif]")).not.toBeNull();
   await userEvent.keyboard("{Escape}");
   await expect.element(evolved).not.toHaveAttribute("data-companion-evolution");
+
+  await expect.element(own).not.toHaveAttribute("data-companion-frame", "tap");
   expect(originalPose(own.element()).backgroundPositionY).toBe(originalRow);
 
   await workerLink.click();

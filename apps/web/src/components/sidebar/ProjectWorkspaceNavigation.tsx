@@ -1,6 +1,14 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { ChevronRightIcon, FolderOpenIcon, PinIcon, SquarePenIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  HourglassIcon,
+  MessageCircleQuestionMarkIcon,
+  ChevronRightIcon,
+  FolderOpenIcon,
+  PinIcon,
+  SquarePenIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -11,12 +19,13 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/ol
 import { useEnvironmentScope } from "../../state/session";
 import { resolveProjectExpanded, useUiStateStore } from "../../uiStateStore";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Kbd } from "../ui/kbd";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { taskPageSize } from "./projectTaskState";
+import { type projectActivityLabel, taskPageSize } from "./projectTaskState";
 
 export function ProjectWorkspaceNavigation({
   project,
@@ -30,7 +39,7 @@ export function ProjectWorkspaceNavigation({
   pinned,
   rowId,
   active,
-  working,
+  activityLabel,
   jumpHint,
   openMain,
   newConversation,
@@ -53,7 +62,7 @@ export function ProjectWorkspaceNavigation({
   pinned?: boolean;
   rowId: string;
   active: boolean;
-  working: boolean;
+  activityLabel: ReturnType<typeof projectActivityLabel>;
   jumpHint: string | undefined;
   openMain: () => void;
   newConversation: () => void;
@@ -211,7 +220,35 @@ export function ProjectWorkspaceNavigation({
                 className="size-3 shrink-0 text-muted-foreground"
               />
             )}
-            {working && <SidebarWorkingRing label={t("sidebar.status.working")} />}
+            {activityLabel && (
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  {activityLabel === "sidebar.status.approval" ? (
+                    <CircleAlertIcon
+                      role="img"
+                      aria-label={t(activityLabel)}
+                      className="size-3.5 text-approval-foreground"
+                    />
+                  ) : activityLabel === "sidebar.status.projectQuestion" ||
+                    activityLabel === "sidebar.status.projectChildQuestion" ? (
+                    <MessageCircleQuestionMarkIcon
+                      role="img"
+                      aria-label={t(activityLabel)}
+                      className="size-3.5 text-warning-foreground"
+                    />
+                  ) : activityLabel === "sidebar.status.projectWaiting" ? (
+                    <HourglassIcon
+                      role="img"
+                      aria-label={t(activityLabel)}
+                      className="size-3.5 text-sidebar-muted-foreground"
+                    />
+                  ) : (
+                    <SidebarWorkingRing label={t(activityLabel)} />
+                  )}
+                </TooltipTrigger>
+                <TooltipPopup side="top">{t(activityLabel)}</TooltipPopup>
+              </Tooltip>
+            )}
             {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
           </button>
         )}

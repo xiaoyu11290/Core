@@ -322,10 +322,10 @@ async function click(label: string) {
   await act(async () => target.click());
 }
 
-async function mountWelcome() {
+async function mountWelcome(Page: typeof CoreWelcomePage | typeof WelcomePage = WelcomePage) {
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <WelcomePage environmentId={primaryId} onDone={state.onDone} />
+      <Page environmentId={primaryId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
 }
@@ -465,55 +465,61 @@ it("waits for a ready agent to start, and Start without an agent still finishes 
   expect(state.createProject).toHaveBeenCalledTimes(2);
 });
 
-it("blocks leaving the page until the imported projects have landed", async () => {
-  using _now = setup();
-  const creation = deferred<void>();
-  state.createProject.mockImplementationOnce(async (input: CreateProjectInput) => {
-    await creation.promise;
-    return recordProject(input);
-  });
-  const landing = deferred<void>();
-  state.waitForProject.mockImplementation(
-    async (ref: { environmentId: EnvironmentId; projectId: string }) => {
-      await landing.promise;
-      return waitForRecordedProject(ref);
-    },
-  );
-  await using screen = await mountWelcome();
-  await click("Import 2 projects and start");
-
-  // A blocked navigation never settles, so it is not awaited.
-  const leave = () =>
-    act(async () => {
-      void screen.router?.navigate({ to: "/settings" });
+it.each(["legacy", "Core"])(
+  "blocks leaving %s setup until the imported projects have landed",
+  async (mode) => {
+    using _now = setup();
+    state.candidates = Atom.make(
+      ["/one", "/two"].map((path) => ({ ...candidate(path), verifiedProject: true })),
+    ).pipe(Atom.keepAlive);
+    const creation = deferred<void>();
+    state.createProject.mockImplementationOnce(async (input: CreateProjectInput) => {
+      await creation.promise;
+      return recordProject(input);
     });
-  await leave();
-  await act(async () => {
-    creation.resolve();
-    await creation.promise;
-  });
-  await vi.waitFor(() => expect(state.waitForProject).toHaveBeenCalledOnce());
-  await leave();
-  expect(screen.router?.state.location.pathname).toBe("/");
+    const landing = deferred<void>();
+    state.waitForProject.mockImplementation(
+      async (ref: { environmentId: EnvironmentId; projectId: string }) => {
+        await landing.promise;
+        return waitForRecordedProject(ref);
+      },
+    );
+    await using screen = await mountWelcome(mode === "Core" ? CoreWelcomePage : WelcomePage);
+    await click(mode === "Core" ? "Complete setup" : "Import 2 projects and start");
 
-  const saved = deferred<void>();
-  state.completeOnboarding.mockImplementationOnce(() => saved.promise);
-  await act(async () => {
-    landing.resolve();
-    await landing.promise;
-  });
-  await vi.waitFor(() => expect(state.completeOnboarding).toHaveBeenCalledOnce());
-  await leave();
-  expect(screen.router?.state.location.pathname).toBe("/");
+    // A blocked navigation never settles, so it is not awaited.
+    const leave = () =>
+      act(async () => {
+        void screen.router?.navigate({ to: "/settings" });
+      });
+    await leave();
+    await act(async () => {
+      creation.resolve();
+      await creation.promise;
+    });
+    await vi.waitFor(() => expect(state.waitForProject).toHaveBeenCalledOnce());
+    await leave();
+    expect(screen.router?.state.location.pathname).toBe("/");
 
-  await act(async () => {
-    saved.resolve();
-    await saved.promise;
-  });
-  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
-  expect(screen.router?.state.location.pathname).toBe("/");
-  expect(state.createProject).toHaveBeenCalledTimes(2);
-});
+    const saved = deferred<void>();
+    state.completeOnboarding.mockImplementationOnce(() => saved.promise);
+    await act(async () => {
+      landing.resolve();
+      await landing.promise;
+    });
+    await vi.waitFor(() => expect(state.completeOnboarding).toHaveBeenCalledOnce());
+    await leave();
+    expect(screen.router?.state.location.pathname).toBe("/");
+
+    await act(async () => {
+      saved.resolve();
+      await saved.promise;
+    });
+    await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+    expect(screen.router?.state.location.pathname).toBe("/");
+    expect(state.createProject).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("gives projects a later scan finds the default, unless the main box was unchecked", async () => {
   using _now = setup();
@@ -750,16 +756,19 @@ it("opens the list of agents to add once the checks find none, even after a wron
   expect(fold()?.getAttribute("aria-expanded")).toBe("true");
 });
 
-it("starts without importing when this connection cannot import projects", async () => {
-  using _now = setup();
-  setGrant(primaryId, false);
-  await using _screen = await mountWelcome();
-  expect(pageText()).not.toContain("Review all");
+it.each(["legacy", "Core"])(
+  "starts %s without importing when this connection cannot import projects",
+  async (mode) => {
+    using _now = setup();
+    setGrant(primaryId, false);
+    await using _screen = await mountWelcome(mode === "Core" ? CoreWelcomePage : WelcomePage);
+    expect(pageText()).not.toContain("Review all");
 
-  await click("Start");
-  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
-  expect(state.createProject).not.toHaveBeenCalled();
-});
+    await click(mode === "Core" ? "Open Core without importing" : "Start");
+    await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+    expect(state.createProject).not.toHaveBeenCalled();
+  },
+);
 
 it("completes Core setup in one click and imports only verified project children", async () => {
   using _now = setup();
@@ -776,6 +785,10 @@ it("completes Core setup in one click and imports only verified project children
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.createProject).toHaveBeenCalledOnce();
   expect(state.openMain).toHaveBeenCalledOnce();
+  expect(state.onDone).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    projectId: state.createProject.mock.calls[0]![0].input.projectId,
+  });
   expect(state.importThreads).toHaveBeenCalledWith({
     environmentId: primaryId,
     input: expect.objectContaining({ expectedWorkspaceRoot: "/saved", projectHistory: true }),
@@ -794,11 +807,27 @@ it("saves the chosen main model before importing history in custom Core setup", 
   state.providers = Atom.make([
     {
       ...readyClaude,
-      models: ["visual", "logic"].map((slug) => ({
+      models: ["visual", "logic", "plain"].map((slug) => ({
         slug,
         name: slug,
         isCustom: false,
-        capabilities: null,
+        capabilities:
+          slug === "plain"
+            ? null
+            : {
+                optionDescriptors: [
+                  {
+                    id: "thought_level",
+                    type: "select" as const,
+                    role: "reasoning" as const,
+                    label: "Thinking",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                ],
+              },
       })),
     },
   ]).pipe(Atom.keepAlive);
@@ -810,23 +839,90 @@ it("saves the chosen main model before importing history in custom Core setup", 
       <CoreWelcomePage environmentId={primaryId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
+  await screen.getByLabelText("Type of work").selectOptions("research");
   await click("Customize setup");
   await screen
     .getByLabelText("Default main chat model")
     .selectOptions(JSON.stringify([readyClaude.instanceId, "logic"]));
   await screen.getByLabelText("My note").fill("Visual assets");
+  await screen.getByLabelText("Main chat reasoning effort").selectOptions("high");
+  await screen.getByLabelText("Worker reasoning effort").selectOptions("low");
+  await screen
+    .getByLabelText("Model to annotate")
+    .selectOptions(JSON.stringify([readyClaude.instanceId, "plain"]));
+  await expect.element(screen.getByLabelText("Worker reasoning effort")).not.toBeInTheDocument();
   await click("Next");
   expect(state.updateSettings).toHaveBeenCalledWith({
     environmentId: primaryId,
     input: {
       patch: {
-        defaultModelSelection: { instanceId: readyClaude.instanceId, model: "logic" },
+        coreWorkProfile: "research",
+        defaultModelSelection: {
+          instanceId: readyClaude.instanceId,
+          model: "logic",
+          options: [{ id: "thought_level", value: "high" }],
+        },
         coreModelUsageNotes: { claudeAgent: { visual: "Visual assets" } },
+        coreModelReasoning: { claudeAgent: { visual: "low" } },
       },
     },
   });
   expect(state.createProject).not.toHaveBeenCalled();
   await click("Import 1 projects and their conversations");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.importThreads).toHaveBeenCalledOnce();
+});
+
+it("stops before reading history when access changes while Core opens the project chat", async () => {
+  using _now = setup();
+  state.candidates = Atom.make([{ ...candidate("/one"), verifiedProject: true }]).pipe(
+    Atom.keepAlive,
+  );
+  const opened = deferred<void>();
+  state.openMain.mockImplementationOnce(async () => {
+    await opened.promise;
+    return AsyncResult.success("root");
+  });
+  await using _screen = await mountWelcome(CoreWelcomePage);
+  await click("Complete setup");
+  await vi.waitFor(() => expect(state.openMain).toHaveBeenCalledOnce());
+  await act(async () => {
+    setGrant(primaryId, false);
+    opened.resolve();
+    await opened.promise;
+  });
+  expect(state.importThreads).not.toHaveBeenCalled();
+  expect(state.onDone).not.toHaveBeenCalled();
+  await act(async () => setGrant(primaryId, true));
+  await click("Complete setup");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.createProject).toHaveBeenCalledOnce();
+});
+
+it("retries a quick setup profile save before importing and leaves manual settings intact", async () => {
+  using _now = setup();
+  state.sessions.set(
+    primaryId,
+    Atom.make(
+      AsyncResult.success(session([AuthOrchestrationOperateScope, AuthSettingsWriteScope])),
+    ).pipe(Atom.keepAlive),
+  );
+  state.candidates = Atom.make([{ ...candidate("/saved"), verifiedProject: true }]).pipe(
+    Atom.keepAlive,
+  );
+  state.updateSettings.mockRejectedValueOnce(new Error("Offline"));
+  await using screen = await mountWelcome(CoreWelcomePage);
+  const input = screen.getByLabelText("Type of work");
+  await input.selectOptions("product");
+  await click("Complete setup");
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  expect(state.createProject).not.toHaveBeenCalled();
+  await click("Complete setup");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.updateSettings).toHaveBeenCalledTimes(2);
+  expect(state.updateSettings).toHaveBeenLastCalledWith({
+    environmentId: primaryId,
+    input: { patch: { coreWorkProfile: "product" } },
+  });
   expect(state.importThreads).toHaveBeenCalledOnce();
 });

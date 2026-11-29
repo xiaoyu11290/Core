@@ -145,6 +145,7 @@ const make = Effect.gen(function* () {
           const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
           const issue = newCoreTaskIssue(context, {
             independent: cmd.coreRouting?.independent ?? false,
+            title: cmd.title,
             ...(cmd.coreRouting ? { revision: cmd.coreRouting.revision } : {}),
           });
           if (issue) return yield* err(issue);
@@ -292,7 +293,7 @@ const make = Effect.gen(function* () {
           if (yield* row(cmd.commandId)) return;
           const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
           const independent = routing?.independent ?? false;
-          const issue = newCoreTaskIssue(context, { independent });
+          const issue = newCoreTaskIssue(context, { independent, title: cmd.title });
           if (issue) return yield* err(issue);
           const checkedCommand = context
             ? { ...cmd, coreRouting: { revision: context.revision, independent } }

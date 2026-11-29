@@ -1,6 +1,8 @@
 export {
   PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,
+  peekPairingTokenFromUrl,
+  stripPairingTokenFromUrl,
   resolveInitialServerAuthGateState,
   submitServerAuthCredential,
   takePairingTokenFromUrl,

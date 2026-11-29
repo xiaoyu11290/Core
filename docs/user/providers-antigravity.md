@@ -161,6 +161,13 @@ Open **Usage > Limits** to see the remaining Gemini and shared Claude/GPT allowa
 for Google sign-ins. Each group has separate five-hour and weekly limits and reset
 times. Limits refresh with provider status and include usage outside T3 Code.
 
+The built-in Antigravity connection starts project chats and delegated workers with the default ACP agent.
+If you configure a local `agy acp` command with `--agent`, check which agent you selected.
+Google applies a higher Gemini quota rate to custom agents and their subagents.
+Choose **Use default agent** in the local command's arguments to remove that selection.
+Project instructions can live in `AGENTS.md`, `GEMINI.md`, or skills.
+[Google's explanation of custom-agent quota](https://github.com/google-antigravity/antigravity-cli/issues/1890#issuecomment-7228660501)
+
 A server restart keeps your Google sign-in. The provider shows the saved account
 until a session, a refresh, or a sign-out reports something new.
 

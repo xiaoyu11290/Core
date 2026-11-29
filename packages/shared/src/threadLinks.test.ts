@@ -198,6 +198,10 @@ describe("thread links", () => {
     expect(formatThreadLink(ref("e", "t1"), "Fix [ci] \\ build")).toBe(
       "[Fix ci build](t3-thread://v2/e/t1)",
     );
+    const worker = ref("e", "Review sprint #2");
+    for (const title of ["复核", undefined]) {
+      expect(threadLinkRefs(formatThreadLink(worker, title), local)).toEqual([worker]);
+    }
     expect(formatThreadLink(ref("e", "t1"), " ] ")).toBe("<t3-thread://v2/e/t1>");
   });
 });

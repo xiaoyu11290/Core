@@ -33,12 +33,15 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL } from "../../branding";
+import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
+  getDesktopUpdateReleaseHistoryUrl,
+  usesManualReleaseDownloads,
   getDesktopUpdateInstallConfirmationMessage,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
@@ -184,6 +187,7 @@ function AboutVersionSection() {
   // The desktop updates this machine, whose policy the primary environment reports.
   const primaryPolicy = usePrimaryManagedPolicy();
   const updatesDenial = hasDesktopBridge ? managedUpdatesDenial(primaryPolicy, t) : undefined;
+  const manualRelease = hasDesktopBridge && usesManualReleaseDownloads(updateState, updatesDenial);
   const nightlyDeniedBy =
     hasDesktopBridge && primaryPolicy?.limits?.updates?.allowNightly === false
       ? primaryPolicy.organization
@@ -212,6 +216,10 @@ function AboutVersionSection() {
     const bridge = window.desktopBridge;
     if (!bridge) return;
 
+    if (manualRelease) {
+      await openDesktopUpdateReleaseNotes(bridge, getDesktopUpdateReleaseHistoryUrl());
+      return;
+    }
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
     if (action === "download") {
@@ -304,7 +312,7 @@ function AboutVersionSection() {
   const buttonTooltip = updateState ? getDesktopUpdateButtonTooltip(updateState, t) : null;
   const buttonDisabled =
     action === "none"
-      ? !canCheckForUpdate(updateState)
+      ? !manualRelease && !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
   const actionLabel: Record<string, string> = {
@@ -319,7 +327,7 @@ function AboutVersionSection() {
   const buttonLabel =
     actionLabel[action] ??
     statusLabel[updateState?.status ?? ""] ??
-    t("settings.about.action.checkForUpdates");
+    (manualRelease ? t("desktopUpdate.viewReleases") : t("settings.about.action.checkForUpdates"));
   const description =
     action === "download" || action === "install"
       ? t("settings.about.updateAvailable")

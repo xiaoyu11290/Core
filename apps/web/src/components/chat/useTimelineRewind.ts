@@ -226,6 +226,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
+    if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
     const route = projectTaskRoot
       ? scopeThreadRef(environmentId, projectTaskRoot)
       : targetThreadRef;

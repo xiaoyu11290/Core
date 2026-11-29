@@ -168,7 +168,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    the variables and Settings -> Appearance can override them at runtime. The
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -1175,8 +1175,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --placeholder: var(--muted-foreground);
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
-  --message-surface: light-dark(#def3e5, #183126);
-  --message-foreground: light-dark(#14361a, #dbf2e3);
+  --message-surface: light-dark(#def3e5, #25252c);
+  --message-foreground: light-dark(#14361a, #e9e9ed);
   --chat-link-foreground: light-dark(#367d42, #83d593);
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
@@ -1229,29 +1229,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @variant dark {
     color-scheme: dark;
-    /* The canvas is true black, matching the sidebar. Raised surfaces keep the tone they had
-       over neutral-950, so cards, popovers, and the composer still lift. Borders and hover
-       states provide separation without milky gray fills. */
-    --background: #000;
-    --surface-raised: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --foreground: var(--color-neutral-100);
-    --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --card-foreground: var(--color-neutral-100);
-    --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --popover-foreground: var(--color-neutral-100);
+    --background: #070708;
+    --app-chrome-background: #111114;
+    --toolbar-control: #1a1a1f;
+    --toolbar-control-foreground: #d3d3db;
+    --toolbar-control-hover: #26262b;
+    --foreground: #e9e9ed;
+    --card: #15151a;
+    --surface-raised: var(--card);
+    --card-foreground: var(--foreground);
+    --popover: #1e1e24;
+    --popover-foreground: var(--foreground);
     --primary: oklch(0.571 0.21 264);
-    --secondary: --alpha(var(--color-white) / 3%);
-    --secondary-foreground: var(--color-neutral-100);
-    --muted: --alpha(var(--color-white) / 3%);
-    --muted-foreground: var(--color-neutral-400);
-    --accent: --alpha(var(--color-white) / 4%);
-    --accent-foreground: var(--color-neutral-100);
+    --secondary: #1b1b20;
+    --secondary-foreground: var(--foreground);
+    --muted: #18181d;
+    --muted-foreground: #a2a2ae;
+    --placeholder: #9696a2;
+    --icon-muted: #ababb6;
+    --accent: #242429;
+    --accent-foreground: #efeff2;
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
     --tool-error-icon: #fca5a5;
     --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
-    --border: --alpha(var(--color-white) / 8%);
-    --input: --alpha(var(--color-white) / 11%);
+    --border: #27272c;
+    --input: #37373e;
     --info-foreground: var(--color-blue-400);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
@@ -1260,12 +1263,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --approval-foreground: var(--color-violet-300);
     --approval-surface: color-mix(in srgb, var(--approval) 14%, transparent);
     --update-foreground: var(--color-blue-400);
-    --sidebar: var(--card);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: var(--accent);
-    --sidebar-row-active: var(--accent);
-    --sidebar-row-selected: var(--muted);
-    --sidebar-stage-fade: var(--card);
+    --sidebar: var(--app-chrome-background);
+    --sidebar-foreground: #c3c3cd;
+    --sidebar-muted-foreground: #9797a2;
+    --sidebar-control-surface: var(--secondary);
+    --sidebar-row-hover: #1d1d22;
+    --sidebar-row-active: #2a2a30;
+    --sidebar-row-selected: #262629;
+    --sidebar-border: #242429;
+    --sidebar-stage-fade: var(--sidebar);
+    --code-background: var(--card);
     --terminal-cursor: rgb(180 203 255);
     --terminal-selection-background: rgb(180 203 255 / 25%);
   }
@@ -1296,27 +1303,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-stage-fade: var(--sidebar);
 
   @variant dark {
-    --background: #000;
-    --foreground: #f1f3f7;
-    --card: #000;
+    --background: var(--sidebar);
+    --foreground: var(--sidebar-foreground);
+    --card: var(--sidebar-control-surface);
     --card-foreground: var(--foreground);
-    --accent: #191a1d;
-    --accent-foreground: #f7f9ff;
-    --muted: #0a0a0a;
-    --muted-foreground: #a3a3a3;
-    --border: rgb(255 255 255 / 8%);
-    --input: rgb(255 255 255 / 18%);
-    --sidebar: var(--card);
-    --sidebar-foreground: var(--foreground);
-    --sidebar-muted-foreground: var(--muted-foreground);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: color-mix(in srgb, var(--contrast-foreground) 8%, transparent);
-    --sidebar-row-active: color-mix(in srgb, var(--contrast-foreground) 11%, transparent);
-    --sidebar-row-selected: color-mix(in srgb, var(--contrast-foreground) 7%, transparent);
-    --sidebar-border: var(--border);
-    --sidebar-stage-fade: var(--card);
-    /* Row metadata sits a step below read titles (75% white). */
-    --secondary-label: #8f8f8f;
+    --accent: var(--sidebar-row-hover);
+    --accent-foreground: #efeff2;
+    --muted: var(--sidebar-control-surface);
+    --muted-foreground: var(--sidebar-muted-foreground);
+    --border: var(--sidebar-border);
+    --input: #37373e;
+    --sidebar: inherit;
+    --sidebar-foreground: inherit;
+    --sidebar-muted-foreground: inherit;
+    --sidebar-control-surface: inherit;
+    --sidebar-row-hover: inherit;
+    --sidebar-row-active: inherit;
+    --sidebar-row-selected: inherit;
+    --sidebar-border: inherit;
+    --secondary-label: var(--sidebar-muted-foreground);
   }
 }
 
@@ -1827,6 +1832,66 @@ body {
   background-size: var(--surface-grain-size);
 }
 
+html.dark:not([data-theme-id]) {
+  --surface-grain: none;
+
+  & .core-directory-selected {
+    background-color: var(--sidebar-row-selected);
+    box-shadow: inset 0 0 0 1px var(--contrast-sidebar-border);
+  }
+
+  & [data-project-role="main"] {
+    background-color: var(--sidebar-row-selected);
+    color: var(--contrast-foreground);
+  }
+
+  & [data-slot="composer-shell"] {
+    --chat-composer-outline: #303036;
+    --chat-composer-highlight: rgb(255 255 255 / 4%);
+  }
+
+  & [data-slot="composer-shell"]:focus-within {
+    --chat-composer-outline: #484850;
+  }
+
+  &
+    [data-slot="composer-shell"]:not(:has([data-composer-banner-surface="attached"]))
+    [data-slot="composer-host"],
+  &
+    [data-slot="composer-shell"]:has([data-composer-banner-surface="attached"])
+    [data-chat-composer-main-surface] {
+    box-shadow:
+      0 0 0 3px #0d0d11,
+      var(--shadow-composer-dark);
+  }
+
+  @media (min-width: 48rem) {
+    & [data-chat-workspace="main"],
+    & [data-chat-workspace="main"] > [data-chat-column] > [data-chat-header],
+    & [data-chat-workspace="main"] > [data-preview-panel-mode="inline"] {
+      background-color: var(--app-chrome-background);
+    }
+
+    & [data-app-sidebar][data-slot="sidebar-container"],
+    & [data-chat-workspace="main"] > [data-preview-panel-mode="inline"] {
+      border-color: transparent;
+    }
+
+    & [data-chat-workspace="main"] > [data-chat-column] > [data-chat-pane-body],
+    & [data-preview-panel-mode="inline"] [data-right-panel-surface-content] {
+      margin: 0 6px 7px;
+      overflow: clip;
+      border: 1px solid var(--contrast-border);
+      border-radius: 13px;
+      background-color: var(--background);
+    }
+
+    & [data-preview-panel-mode="inline"] [data-right-panel-surface-content] {
+      margin-inline-start: 0;
+    }
+  }
+}
+
 pre,
 code {
   font-family: var(--font-mono);
@@ -1929,12 +1994,6 @@ code {
   margin: 0.65rem 0;
 }
 
-[data-assistant-stage="reply"] .chat-markdown {
-  line-height: 1.65;
-}
-[data-assistant-stage="reply"] .chat-markdown > p + p {
-  margin-block-start: 0.9em;
-}
 .core-project-dispatch .chat-markdown > p:only-child {
   margin-block: 0;
 }
@@ -2251,7 +2310,7 @@ code {
 
 .chat-markdown:is(.assistant-reply, .user-message-markdown) {
   font-size: var(--font-size-content, 0.9375rem);
-  line-height: 1.55;
+  line-height: var(--leading-chat-reply);
 }
 .core-project-dispatch .chat-markdown {
   font-size: calc(var(--font-size-content, 0.9375rem) * 0.93);
@@ -2266,35 +2325,52 @@ code {
 }
 
 .assistant-reply > :is(h1, h2, h3, h4, h5, h6) {
-  margin-block: 1.45em 0.45em;
+  margin-block: 1.05em 0.32em;
   font-weight: 600;
   line-height: 1.35;
   text-wrap: pretty;
 }
 
 .assistant-reply > h1 {
-  font-size: 1.5em;
+  font-size: 1.3em;
 }
 
 .assistant-reply > h2 {
-  font-size: 1.27em;
+  font-size: 1.16em;
 }
 
 .assistant-reply > :is(h3, h4, h5, h6) {
-  font-size: 1.08em;
+  font-size: 1.03em;
   color: var(--contrast-foreground);
 }
 
-.assistant-reply > :first-child {
+/* Set spacing on the arriving block. Adjacent margins otherwise separate a short heading
+   from its list as much as two independent paragraphs, particularly in a narrow worker pane. */
+.chat-markdown.assistant-reply > :where(p, ul, ol, blockquote) {
+  margin-block: 0.7em 0;
+}
+
+.chat-markdown.assistant-reply > :is(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol),
+.chat-markdown.assistant-reply > p:has(> strong:only-child) + :where(ul, ol) {
+  margin-block-start: 0.3em;
+}
+
+.assistant-reply li > :where(p, ul, ol) {
+  margin-block: 0.25em 0;
+}
+
+.chat-markdown.assistant-reply :where(blockquote, li) > :first-child,
+.chat-markdown.assistant-reply > :first-child {
   margin-block-start: 0;
 }
 
-.assistant-reply > :is(p, ul, ol) + :is(p, ul, ol) {
-  margin-block-start: 0.9em;
+.chat-markdown.assistant-reply :where(blockquote, li) > :last-child,
+.chat-markdown.assistant-reply > :last-child {
+  margin-block-end: 0;
 }
 
 .assistant-reply > :is(ul, ol) > li + li {
-  margin-block-start: 0.45em;
+  margin-block-start: 0.3em;
 }
 
 .assistant-reply > :is(ul, ol) > li::marker {
@@ -2318,7 +2394,7 @@ code {
 }
 
 .assistant-reply [data-reply-section]:not(:first-child) {
-  margin-block-start: 0.65em;
+  margin-block-start: 0.45em;
 }
 
 .assistant-reply [data-reply-section="detail"] > [data-reply-section="takeaway"] {

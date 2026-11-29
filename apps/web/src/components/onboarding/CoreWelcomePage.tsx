@@ -1,23 +1,40 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { coreModelVisible } from "@t3tools/shared/coreModelGuidance";
-import { useRef, useState } from "react";
+import {
+  AuthSettingsWriteScope,
+  type CoreWorkProfile,
+  type ScopedProjectRef,
+  type SelectProviderOptionDescriptor,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import {
+  coreModelGuidance,
+  coreModelVisible,
+  coreReasoningDescriptor,
+} from "@t3tools/shared/coreModelGuidance";
+import { useId, useState } from "react";
+import { translateWebSource } from "../../i18n/messages";
 import { useI18n } from "../../i18n/WebI18nContext";
-import { projectModelName } from "../../deepSeekHarness";
+import { isHarnessConfig, projectModelName } from "../../deepSeekHarness";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import { useProjectScans } from "../../onboarding/useProjectScans";
-import type { WelcomeImportSelection } from "../../onboarding/welcomeState";
 import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { CoreWorkProfileSelect } from "../CoreWorkProfileSelect";
 import { CoreMark } from "../CoreMark";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
-import { AgentsSection, ProjectsSection, useProjectImport } from "./WelcomePage";
+import {
+  AgentsSection,
+  ProjectsSection,
+  useProjectImport,
+  useWelcomeImportSelection,
+  useWelcomeNavigationGuard,
+} from "./WelcomePage";
 
 type NoteEdit = {
   instanceId: string;
@@ -25,21 +42,62 @@ type NoteEdit = {
   text: string;
 };
 
+function EffortSelect({
+  label,
+  descriptor,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  descriptor: SelectProviderOptionDescriptor;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const { locale } = useI18n();
+  return (
+    <div className="grid gap-2">
+      <label className="text-sm font-medium" htmlFor={id}>
+        {label}
+      </label>
+      <select
+        id={id}
+        className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+        disabled={disabled}
+        value={descriptor.options.some((option) => option.id === value) ? value : ""}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">{locale === "zh-CN" ? "自动" : "Automatic"}</option>
+        {descriptor.options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {translateWebSource(locale, option.label)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function CoreWelcomePage({
   environmentId,
   onDone,
 }: {
   environmentId: EnvironmentId;
-  onDone: () => Promise<void>;
+  onDone: (project?: ScopedProjectRef) => Promise<void>;
 }) {
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [projectSelection, setProjectSelection] = useState<WelcomeImportSelection | null>(null);
+  const [projectSelection, setProjectSelection] = useWelcomeImportSelection(environmentId);
   const [isImporting, setIsImporting] = useState(false);
   const [importWarning, setImportWarning] = useState("");
-  const holdPageRef = useRef(false);
+  const holdPageRef = useWelcomeNavigationGuard();
+  const [chosenProfile, setChosenProfile] = useState<CoreWorkProfile | null>(null);
   const [mainModelKey, setMainModelKey] = useState("");
+  const [mainEfforts, setMainEfforts] = useState<Record<string, string>>({});
+  const [workerEfforts, setWorkerEfforts] = useState<Record<string, string>>({});
   const [agentsChecked, setAgentsChecked] = useState<boolean | null>(null);
   const [agentCheck, setAgentCheck] = useState(0);
   const scans = useProjectScans([environmentId]);
@@ -52,13 +110,14 @@ export function CoreWelcomePage({
     isImporting,
     setIsImporting,
     holdPageRef,
-    onDone: async (_projectRef, warning) => {
+    onDone: async (projectRef, warning) => {
       setImportWarning(warning ?? "");
-      setIsImporting(false);
       if (warning) {
+        holdPageRef.current = false;
         setStep(3);
-      } else await finish();
-      return true;
+        return false;
+      }
+      return finish(projectRef);
     },
   });
   const selectedProjects = projectImport.canWrite ? projectImport.selected : [];
@@ -72,12 +131,15 @@ export function CoreWelcomePage({
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const settings = config?.settings;
+  const profile = chosenProfile ?? settings?.coreWorkProfile ?? "general";
   const groups = (providers ?? [])
     .filter((p) => welcomeAgentState(p, settings) === "ready")
     .map((p) => {
       const visible = p.models.filter((m) =>
         coreModelVisible(m, settings?.providerModelPreferences?.[p.instanceId]?.hiddenModels ?? []),
       );
+      const configured = settings?.coreModelUsageNotes?.[p.instanceId];
+      const harness = isHarnessConfig(settings?.providerInstances?.[p.instanceId]?.config);
       const specific = visible.filter((model) => model.slug !== "default");
       return {
         provider: p,
@@ -85,11 +147,15 @@ export function CoreWelcomePage({
           key: JSON.stringify([p.instanceId, model.slug]),
           instanceId: p.instanceId,
           slug: model.slug,
+          effort: coreReasoningDescriptor(model),
           label:
             model.slug === "default"
               ? agentName(p) + (zh ? " · 默认模型" : " · Default model")
               : projectModelName(model.slug, model.name),
-          saved: settings?.coreModelUsageNotes?.[p.instanceId]?.[model.slug] ?? "",
+          saved:
+            configured?.[model.slug] === undefined
+              ? (coreModelGuidance(p.driver, model, harness, profile) ?? "")
+              : (configured[model.slug] ?? ""),
         })),
       };
     })
@@ -106,57 +172,108 @@ export function CoreWelcomePage({
     choices[0];
   const count = Object.keys(edits).length;
 
-  async function saveModelPreferences() {
-    if (saving) return;
+  const existingMain = settings?.defaultModelSelection;
+  const sameMain =
+    mainModel?.instanceId === existingMain?.instanceId && mainModel?.slug === existingMain?.model;
+  const savedMainEffort =
+    sameMain && mainModel?.effort
+      ? existingMain?.options?.find((o) => o.id === mainModel.effort?.id)?.value
+      : undefined;
+
+  async function saveModelPreferences(custom: boolean) {
+    const changedProfile =
+      chosenProfile !== null && chosenProfile !== (settings?.coreWorkProfile ?? "general");
+    const mainDraft = mainModel && mainEfforts[mainModel.key];
+    const mainDescriptor = mainModel?.effort;
+    const changedMainEffort =
+      mainDescriptor?.type === "select" &&
+      mainDraft !== undefined &&
+      mainDraft !== (savedMainEffort ?? "") &&
+      (mainDraft === "" || mainDescriptor.options.some((o) => o.id === mainDraft));
+    const selectedMain =
+      custom &&
+      mainModel &&
+      (!existingMain || (mainModel.key === mainModelKey && !sameMain) || changedMainEffort)
+        ? mainModel
+        : undefined;
+    const mainOptions = sameMain ? (existingMain?.options ?? []) : [];
+    const options = changedMainEffort
+      ? [
+          ...mainOptions.filter((o) => o.id !== mainDescriptor.id),
+          ...(mainDraft ? [{ id: mainDescriptor.id, value: mainDraft }] : []),
+        ]
+      : mainOptions;
+    const reasoning: Record<string, Record<string, string | null>> = {};
+    if (custom)
+      for (const choice of choices) {
+        const value = workerEfforts[choice.key];
+        if (
+          value === undefined ||
+          choice.effort?.type !== "select" ||
+          value === (settings?.coreModelReasoning?.[choice.instanceId]?.[choice.slug] ?? "") ||
+          (value !== "" && !choice.effort.options.some((o) => o.id === value))
+        )
+          continue;
+        const instance = reasoning[choice.instanceId] ?? {};
+        instance[choice.slug] = value || null;
+        reasoning[choice.instanceId] = instance;
+      }
+    const changedWorkers = Object.keys(reasoning).length > 0;
+    if (!writable || (!changedProfile && !selectedMain && !changedWorkers && !(custom && count)))
+      return true;
     setSaving(true);
     setError(false);
-    try {
-      if (writable && (count || mainModel)) {
-        const notes: Record<string, Record<string, string | null>> = {};
-        for (const edit of Object.values(edits)) {
-          const providerNotes = notes[edit.instanceId] ?? {};
-          providerNotes[edit.slug] = edit.text.trim() || null;
-          notes[edit.instanceId] = providerNotes;
-        }
-        const result = await update({
-          environmentId,
-          input: {
-            patch: {
-              ...(count ? { coreModelUsageNotes: notes } : {}),
-              ...(mainModel
-                ? {
-                    defaultModelSelection: {
-                      instanceId: mainModel.instanceId,
-                      model: mainModel.slug,
-                    },
-                  }
-                : {}),
-            },
-          },
-        });
-        if (result._tag === "Failure") {
-          setError(true);
-          setSaving(false);
-          return;
-        }
+    holdPageRef.current = true;
+    const notes: Record<string, Record<string, string | null>> = {};
+    if (custom)
+      for (const edit of Object.values(edits)) {
+        const instance = notes[edit.instanceId] ?? {};
+        instance[edit.slug] = edit.text.trim() || null;
+        notes[edit.instanceId] = instance;
       }
-      setSaving(false);
-      setStep(3);
-    } catch {
-      setError(true);
-      setSaving(false);
-    }
+    const ok = await update({
+      environmentId,
+      input: {
+        patch: {
+          ...(changedWorkers ? { coreModelReasoning: reasoning } : {}),
+          ...(changedProfile ? { coreWorkProfile: profile } : {}),
+          ...(custom && count ? { coreModelUsageNotes: notes } : {}),
+          ...(selectedMain
+            ? {
+                defaultModelSelection: {
+                  instanceId: selectedMain.instanceId,
+                  model: selectedMain.slug,
+                  ...(options.length ? { options } : {}),
+                },
+              }
+            : {}),
+        },
+      },
+    }).then(
+      (result) => result._tag === "Success",
+      () => false,
+    );
+    holdPageRef.current = false;
+    setSaving(false);
+    setError(!ok);
+    return ok;
   }
 
-  async function finish() {
+  async function finish(project?: ScopedProjectRef) {
+    holdPageRef.current = true;
     setSaving(true);
     setError(false);
     try {
       await completeOnboarding();
-      await onDone();
+      holdPageRef.current = false;
+      await onDone(project);
+      setProjectSelection(null);
+      return true;
     } catch {
+      holdPageRef.current = false;
       setError(true);
       setSaving(false);
+      return false;
     }
   }
 
@@ -176,7 +293,7 @@ export function CoreWelcomePage({
           label: "模型",
           title: "选择主对话模型",
           detail:
-            "写下你希望什么时候调用这个模型。主会话会在所有项目中参考你的备注，每个项目仍可单独调整。",
+            "选好主对话的模型和思考强度。也可以给子任务指定建议强度，注明每个模型适合做什么。",
         },
       ]
     : [
@@ -196,7 +313,7 @@ export function CoreWelcomePage({
           label: "Models",
           title: "Choose your main chat model",
           detail:
-            "Tell Core when to use each model. Your notes guide all projects, and individual projects can override them.",
+            "Choose a model and reasoning effort for your main chat. You can also suggest an effort and describe suitable tasks for each worker model.",
         },
       ];
   const orderedSteps = [steps[0]!, steps[2]!, steps[1]!];
@@ -231,7 +348,7 @@ export function CoreWelcomePage({
             {orderedSteps.map(({ label }, i) => (
               <li key={label} className="flex-1" aria-current={step === i + 1 ? "step" : undefined}>
                 <div
-                  className={i < step ? "h-1 rounded-full bg-primary" : "h-1 rounded-full bg-muted"}
+                  className={`h-1 rounded-full motion-safe:transition-colors ${i < step ? "bg-primary" : "bg-muted"}`}
                 />
                 <span
                   className={
@@ -249,13 +366,27 @@ export function CoreWelcomePage({
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{currentStep.detail}</p>
           <div className="mt-6">
             {step === 1 ? (
-              <AgentsSection
-                environmentId={environmentId}
-                key={agentCheck}
-                onChecked={setAgentsChecked}
-                onImportSourceEnabled={() => scan?.refresh()}
-                label={zh ? "本机" : "this computer"}
-              />
+              <div className="space-y-5" aria-busy={isImporting || saving}>
+                <AgentsSection
+                  environmentId={environmentId}
+                  key={agentCheck}
+                  onChecked={setAgentsChecked}
+                  onImportSourceEnabled={() => scan?.refresh()}
+                  label={zh ? "本机" : "this computer"}
+                />
+                <div className="grid gap-1.5">
+                  <CoreWorkProfileSelect
+                    value={profile}
+                    onChange={setChosenProfile}
+                    disabled={!writable || saving || isImporting}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {zh
+                      ? "按工作类型推荐模型分工。选「自定义初始化」可调整模型、思考强度和备注。"
+                      : "Suggests model assignments for your work. Choose Customize setup to adjust models, reasoning effort, and notes."}
+                  </p>
+                </div>
+              </div>
             ) : step === 3 ? (
               projectImport.candidates.length === 0 && !scanning && scan?.error === null ? (
                 <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
@@ -294,6 +425,20 @@ export function CoreWelcomePage({
                     ))}
                   </select>
                 </div>
+                {mainModel?.effort?.type === "select" && mainModel.effort.options.length > 0 && (
+                  <EffortSelect
+                    label={zh ? "主对话思考强度" : "Main chat reasoning effort"}
+                    descriptor={mainModel.effort}
+                    value={
+                      mainEfforts[mainModel.key] ??
+                      (typeof savedMainEffort === "string" ? savedMainEffort : "")
+                    }
+                    disabled={!writable || saving}
+                    onChange={(value) =>
+                      setMainEfforts((prev) => ({ ...prev, [mainModel.key]: value }))
+                    }
+                  />
+                )}
                 <div className="grid gap-2">
                   <label className="text-sm font-medium" htmlFor="core-setup-model">
                     {zh ? "选择要备注的模型" : "Model to annotate"}
@@ -316,6 +461,21 @@ export function CoreWelcomePage({
                     ))}
                   </select>
                 </div>
+                {current.effort?.type === "select" && current.effort.options.length > 0 && (
+                  <EffortSelect
+                    label={zh ? "子对话建议强度" : "Worker reasoning effort"}
+                    descriptor={current.effort}
+                    value={
+                      workerEfforts[current.key] ??
+                      settings?.coreModelReasoning?.[current.instanceId]?.[current.slug] ??
+                      ""
+                    }
+                    disabled={!writable || saving}
+                    onChange={(value) =>
+                      setWorkerEfforts((prev) => ({ ...prev, [current.key]: value }))
+                    }
+                  />
+                )}
                 <div className="grid gap-2">
                   <label htmlFor="core-setup-note" className="text-sm font-medium">
                     {zh ? "我的备注" : "My note"}
@@ -419,7 +579,16 @@ export function CoreWelcomePage({
                 >
                   {zh ? "自定义初始化" : "Customize setup"}
                 </Button>
-                {agentsChecked === false ? (
+                {!projectImport.canWrite ? (
+                  <Button
+                    disabled={saving || isImporting}
+                    onClick={async () => {
+                      if (await saveModelPreferences(false)) await finish();
+                    }}
+                  >
+                    {zh ? "跳过导入，进入 Core" : "Open Core without importing"}
+                  </Button>
+                ) : agentsChecked === false ? (
                   <Button
                     onClick={() => {
                       setAgentsChecked(null);
@@ -434,14 +603,9 @@ export function CoreWelcomePage({
                   </Button>
                 ) : (
                   <Button
-                    disabled={
-                      saving ||
-                      isImporting ||
-                      scanning ||
-                      agentsChecked !== true ||
-                      !projectImport.canWrite
-                    }
-                    onClick={() => {
+                    disabled={saving || isImporting || scanning || agentsChecked !== true}
+                    onClick={async () => {
+                      if (!(await saveModelPreferences(false))) return;
                       if (scan?.data?.truncated) {
                         setStep(3);
                         return;
@@ -469,7 +633,12 @@ export function CoreWelcomePage({
                 )}
               </div>
             ) : (
-              <Button disabled={saving} onClick={() => void saveModelPreferences()}>
+              <Button
+                disabled={saving}
+                onClick={async () => {
+                  if (await saveModelPreferences(true)) setStep(3);
+                }}
+              >
                 {saving ? (zh ? "正在保存…" : "Saving…") : zh ? "下一步" : "Next"}
               </Button>
             )}

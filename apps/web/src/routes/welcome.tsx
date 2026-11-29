@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { CoreWelcomePage } from "../components/onboarding/CoreWelcomePage";
+import { useOpenProjectMain } from "../hooks/useCoreProject";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
@@ -22,6 +23,7 @@ export const Route = createFileRoute("/welcome")({
 
 function WelcomeRouteView() {
   const navigate = useNavigate();
+  const openProject = useOpenProjectMain(true);
   const { authGateState } = Route.useRouteContext();
   const hash = useLocation({ select: (location) => location.hash });
   // A ChatGPT sign-in returns here with the computer it set up.
@@ -50,9 +52,9 @@ function WelcomeRouteView() {
     <CoreWelcomePage
       key={environmentId}
       environmentId={environmentId}
-      onDone={async () => {
+      onDone={async (project) => {
+        if (!project || !(await openProject(project))) await navigate({ to: "/", replace: true });
         setDismissed(true);
-        await navigate({ to: "/", replace: true });
       }}
     />
   );

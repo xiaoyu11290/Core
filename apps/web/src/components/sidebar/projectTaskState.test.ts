@@ -14,6 +14,7 @@ import {
   groupProjectDiscussions,
   listProjectConversations,
   projectTaskState,
+  projectActivityLabel,
 } from "./projectTaskState";
 
 const later = "2026-01-03T00:00:00.000Z";
@@ -103,6 +104,65 @@ describe("project task status", () => {
       label: "Waiting for plan approval",
       canChangeRest: false,
     });
+  });
+  it("keeps an awaited background task visible after the agent yields", () => {
+    const parked = withRun("completed");
+    expect(
+      projectTaskState({
+        ...parked,
+        pendingBackgroundTasks: [{ taskId: "child", kind: "subagent" }],
+      }),
+    ).toMatchObject({
+      group: "working",
+      ring: "waiting",
+      canChangeRest: false,
+    });
+    expect(
+      projectTaskState({
+        ...parked,
+        pendingBackgroundTasks: [{ taskId: "preview", kind: "command" }],
+      }).group,
+    ).toBe("resolved");
+  });
+  it("follows the handoff from a child to the project chat and clears when work stops", () => {
+    const main = withRun("completed");
+    const child = {
+      ...withRun("running"),
+      id: ThreadId.make("child"),
+      lineage: {
+        rootThreadId: main.id,
+        parentThreadId: main.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const activity = (...threads: Parameters<typeof projectActivityLabel>[1]) =>
+      projectActivityLabel(main.id, threads);
+    expect(activity(main, child)).toBe("sidebar.status.projectChildWorking");
+    expect(
+      activity({ ...main, pendingBackgroundTasks: [{ taskId: "remote", kind: "subagent" }] }),
+    ).toBe("sidebar.status.projectWaiting");
+    expect(activity(withRun("running"), { ...child, latestRun: null })).toBe(
+      "sidebar.status.working",
+    );
+    expect(
+      activity(
+        main,
+        { ...child, archivedAt: later },
+        { ...child, id: ThreadId.make("ordinary"), lineage: main.lineage },
+      ),
+    ).toBeNull();
+    expect(activity(main, { ...child, deletedAt: later })).toBeNull();
+    expect(activity(main, { ...child, hasPendingUserInput: true })).toBe(
+      "sidebar.status.projectChildQuestion",
+    );
+    expect(activity(withRun("running"), { ...child, hasPendingApprovals: true })).toBe(
+      "sidebar.status.approval",
+    );
+    expect(activity({ ...main, hasPendingUserInput: true }, child)).toBe(
+      "sidebar.status.projectQuestion",
+    );
+    expect(activity(main, { ...child, hasPendingApprovals: true, archivedAt: later })).toBeNull();
+    expect(activity(main, { ...child, latestRun: null })).toBeNull();
   });
   it("keeps archived tasks closed even if their last run was active", () => {
     expect(projectTaskState({ ...withRun("running"), archivedAt: later })).toMatchObject({

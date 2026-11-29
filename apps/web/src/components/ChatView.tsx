@@ -3517,6 +3517,7 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
+      data-chat-workspace={embedded ? "embedded" : "main"}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       {!ownsWorkspace ? null : (
@@ -3604,7 +3605,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div data-chat-pane-body className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             inert={projectOverviewOpen}
             findOptions={{
