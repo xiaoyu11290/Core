@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -9,6 +9,7 @@ import {
   migratePersistedRightPanelState,
   pullRequestSurface,
   pullRequestSurfaceId,
+  type RightPanelSurface,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelVisibility,
@@ -40,6 +41,191 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("carries other project conversations across the center and keeps native tools scoped to their owners", () => {
+    const store = useRightPanelStore.getState();
+    const peer = ThreadId.make("project-peer");
+    store.open(refB, "diff");
+    store.openFile(refA, "local-only.md");
+    store.openSideChat(refA, ThreadId.make("native-side-chat"));
+    store.openProjectView(refA, "threads");
+    store.openSideChat(refA, refB.threadId, refA.threadId);
+    store.openSideChat(refA, peer);
+    store.followProjectConversation(refA, refB, refA.threadId, (id) => id === peer);
+    const at = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
+    expect(at(refB).surfaces.map((tab) => tab.id)).toEqual([
+      "project:threads",
+      "project:context",
+      `side-chat:${peer}`,
+      "diff",
+    ]);
+    store.openSideChat(refB, refB.threadId, refA.threadId);
+    expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
+    const unhost = hostRightPanel(scopeThreadRef(refA.environmentId, peer), refB);
+    try {
+      store.openSideChat(scopeThreadRef(refA.environmentId, peer), refB.threadId, refA.threadId);
+      expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
+    } finally {
+      unhost();
+    }
+    store.followProjectConversation(refB, scopeThreadRef(refB.environmentId, peer), refA.threadId);
+    expect(at(scopeThreadRef(refB.environmentId, peer)).activeSurfaceId).toBe("project:threads");
+    expect(at(refA).surfaces.some((tab) => tab.id === "file:local-only.md")).toBe(true);
+  });
+
+  it("opens remote workers with colliding local ids in their own tabs", () => {
+    const store = useRightPanelStore.getState();
+    const remote = scopeThreadRef("other" as EnvironmentId, refA.threadId);
+    store.openSideChat(refA, remote.threadId, refA.threadId, remote.environmentId);
+    store.openSideChat(refA, remote.threadId, refA.threadId, remote.environmentId);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.surfaces.filter((tab) => tab.id === panel.activeSurfaceId)).toEqual([
+      {
+        id: `side-chat:${scopedThreadKey(remote)}`,
+        kind: "side-chat",
+        ...remote,
+        projectRootId: refA.threadId,
+      },
+    ]);
+  });
+
+  it("pins the project views before optional tabs without disturbing other threads", () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "src/app.ts", 23);
+    store.openBrowser(refA, "preview-a");
+    store.open(refB, "diff");
+    const existing = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    const other = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB);
+    const otherEnvironment = scopeThreadRef("env-2" as EnvironmentId, refA.threadId);
+
+    store.openProjectView(refA, "context");
+    const { byThreadKey } = useRightPanelStore.getState();
+    const workspace = selectThreadRightPanelState(byThreadKey, refA);
+    expect(workspace.surfaces).toEqual([
+      { kind: "project", id: "project:threads", view: "threads" },
+      { kind: "project", id: "project:context", view: "context" },
+      ...existing.surfaces,
+    ]);
+    expect(selectActiveRightPanelSurface(byThreadKey, refA)?.id).toBe("project:context");
+    expect(selectThreadRightPanelState(byThreadKey, refB)).toBe(other);
+    expect(selectThreadRightPanelState(byThreadKey, otherEnvironment).surfaces).toEqual([]);
+    expect(useClosedViewStore.getState().entries).toEqual([]);
+  });
+
+  it("keeps project tab order and dismissals across selection, panel hiding and reload", async () => {
+    const store = useRightPanelStore.getState();
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openProjectView(refA, "threads");
+    store.openProjectView(refA, "context");
+    store.openProjectView(refA, "views");
+    store.moveSurface(refA, "project:views", 0);
+    store.closeSurface(refA, "project:context");
+    store.activateSurface(refA, "project:views");
+    store.close(refA);
+    await reloadRightPanelStore();
+    expect(panel()).toMatchObject({ isOpen: false, activeSurfaceId: "project:views" });
+    store.openProjectView(refA, "threads");
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:threads" });
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual([
+      "project:threads",
+      "project:context",
+      "project:views",
+    ]);
+
+    store.closeAllSurfaces(refA);
+    await reloadRightPanelStore();
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:threads" });
+    store.open(refA, "files");
+    expect(panel().activeSurfaceId).toBe("project:context");
+    store.closeOtherSurfaces(refA, "project:context");
+    store.closeSurfacesToRight(refA, "project:threads");
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual([
+      "project:threads",
+      "project:context",
+    ]);
+  });
+
+  it("recovers one closed project view even when only the closed history survives", async () => {
+    const store = useRightPanelStore.getState();
+    store.openProjectView(refA, "views");
+    store.closeAllSurfaces(refA);
+    const entry = useClosedViewStore.getState().entries[0]!;
+    expect(entry).toMatchObject({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "project:views" },
+    });
+    useRightPanelStore.setState({ byThreadKey: {} });
+    const openPreview = () => {
+      throw new Error("A project view must not open a browser");
+    };
+    const mismatched = {
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "project", id: "project:context", view: "threads" },
+    } as const;
+    expect(await reopenClosedView(mismatched, { workspaceAvailable: true, openPreview })).toBe(
+      false,
+    );
+    expect(await reopenClosedView(entry, { workspaceAvailable: false, openPreview })).toBe(false);
+    expect(await reopenClosedView(entry, { workspaceAvailable: true, openPreview })).toBe(true);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel).toMatchObject({ isOpen: true, activeSurfaceId: "project:views" });
+    expect(panel.surfaces.map((surface) => surface.id)).toEqual([
+      "project:threads",
+      "project:context",
+      "project:views",
+    ]);
+  });
+
+  it.each(["previous", "current"])(
+    "drops invalid saved project views in the %s storage version",
+    async (schema) => {
+      const { storage, name, version } = useRightPanelStore.persist.getOptions();
+      const valid: RightPanelSurface = { kind: "project", id: "project:views", view: "views" };
+      await storage!.setItem(name!, {
+        version: schema === "current" ? version! : version! - 1,
+        state: {
+          byThreadKey: {
+            "env-1:thread-A": {
+              isOpen: true,
+              activeSurfaceId: "files",
+              surfaces: [
+                { kind: "project", id: "project:obsolete", view: "obsolete" },
+                { kind: "project", id: "project:threads", view: "context" },
+                valid,
+                valid,
+                { id: "files", kind: "files" },
+              ] as RightPanelSurface[],
+            },
+          },
+          threadPanelVisibilityByThreadKey: {},
+        },
+      });
+      await useRightPanelStore.persist.rehydrate();
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+      ).toMatchObject({
+        isOpen: true,
+        activeSurfaceId: "project:context",
+        surfaces: [
+          { kind: "project", id: "project:threads", view: "threads" },
+          { kind: "project", id: "project:context", view: "context" },
+          valid,
+        ],
+      });
+      useRightPanelStore.getState().openProjectView(refA, "threads");
+      const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      expect(panel.surfaces.map((surface) => surface.id)).toEqual([
+        "project:threads",
+        "project:context",
+        "project:views",
+      ]);
+    },
+  );
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
@@ -240,6 +426,19 @@ describe("rightPanelStore", () => {
     projectId: "project-a",
     repository: "pingdotgg/t3code",
     number: 42,
+  });
+
+  it.each([
+    completedDiff,
+    linkedPullRequest,
+    { id: "pull-requests", kind: "pull-requests" } as const,
+  ])("keeps the selected project view when entering its thread offers $kind", (request) => {
+    const store = useRightPanelStore.getState();
+    store.openProjectView(refA, "views");
+    expect(store.openProactive(refA, request, store.getUserActionRevision(refA))).toBe(false);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "project:views",
+    );
   });
 
   it.each([

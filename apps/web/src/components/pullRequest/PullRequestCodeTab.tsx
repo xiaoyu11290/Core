@@ -94,7 +94,7 @@ import {
   resolveFileDiffPreviousPath,
   type RenderablePatch,
 } from "~/lib/diffRendering";
-import { APP_BASE_NAME } from "~/branding";
+import { APP_DISPLAY_NAME } from "~/branding";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
@@ -1461,7 +1461,7 @@ function PullRequestCodeTab({
               </span>
               <span className="truncate">
                 {viewedFilesStore === "environment"
-                  ? t("pullRequests.code.viewedInApp", { app: APP_BASE_NAME })
+                  ? t("pullRequests.code.viewedInApp", { app: APP_DISPLAY_NAME })
                   : translateWebSource(uiLocale, "viewed")}
               </span>
               {viewedFilesStore === "environment" ? (

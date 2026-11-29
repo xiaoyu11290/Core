@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as AcpSchema from "effect-acp/compat";
 import { AcpRequestError } from "effect-acp/errors";
 
@@ -67,6 +68,8 @@ const makeHarness = (
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
+  workBuddy = false,
+  codeBuddyAccount?: object,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -87,7 +90,11 @@ const makeHarness = (
       instanceId: providerInstanceId,
       settings,
       cwd: "/workspace",
-      environment: { PATH: "/tools", OVERRIDE: "base" },
+      environment: {
+        PATH: "/tools",
+        OVERRIDE: "base",
+        ...(workBuddy ? { CODEBUDDY_HOST: "workbuddy-desktop" } : {}),
+      },
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
@@ -108,11 +115,23 @@ const makeHarness = (
           let elicitation:
             | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleElicitation"]>[0]
             | undefined;
+          let notifyAuthUrl: Effect.Effect<void, import("effect-acp/errors").AcpError> | undefined;
           return {
             initialize: () => Effect.succeed(initialized),
+            requestExtension: (name) => {
+              assert.equal(name, "_codebuddy.ai/getUserInfo");
+              return Effect.succeed(codeBuddyAccount ?? {});
+            },
             handleElicitation: (handler) =>
               Effect.sync(() => {
                 elicitation = handler;
+              }),
+            handleExtNotification: (name, schema, handler) =>
+              Effect.sync(() => {
+                assert.equal(name, "_codebuddy.ai/authUrl");
+                notifyAuthUrl = Schema.decodeUnknownOption(schema)({
+                  authUrl: "https://www.codebuddy.cn/login",
+                }).pipe(Option.match({ onSome: handler, onNone: () => Effect.void }));
               }),
             authenticate: (methodId) =>
               Effect.gen(function* () {
@@ -120,6 +139,7 @@ const makeHarness = (
                 if (authenticateError !== undefined) {
                   return yield* authenticateError;
                 }
+                if (notifyAuthUrl) return yield* notifyAuthUrl;
                 if (elicitation)
                   yield* elicitation(
                     {
@@ -241,6 +261,55 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
       owner: "provider",
       key: "acp:local:test-agent",
     });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("shows WorkBuddy's ACP browser URL and ends a stalled account check", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({
+        source: "local",
+        commandPath: "/Applications/WorkBuddy.app/Contents/MacOS/Electron",
+        commandArgs: [
+          "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+        ],
+      }),
+      instanceId,
+      undefined,
+      true,
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const waiting = yield* h.phase("waiting");
+    assert.equal(waiting.authorizationUrl, "https://www.codebuddy.cn/login");
+    yield* h.phase("verifying");
+    yield* TestClock.adjust("31 seconds");
+    const failed = yield* h.phase("failed");
+    assert.equal(failed.messageDescriptor?.code, "acp.sessionFailed");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("confirms a CodeBuddy CLI browser login through its public account endpoint", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({
+        source: "local",
+        commandPath: "/usr/local/bin/codebuddy",
+        commandArgs: ["--acp"],
+      }),
+      instanceId,
+      undefined,
+      false,
+      { userInfo: { userId: "codebuddy-test" } },
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const waiting = yield* h.phase("waiting");
+    assert.equal(waiting.authorizationUrl, "https://www.codebuddy.cn/login");
+    yield* Deferred.succeed(h.verify, undefined);
+    yield* h.phase("succeeded");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

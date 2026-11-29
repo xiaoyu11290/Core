@@ -81,6 +81,8 @@ export function useComposerMenuItems({
   sideChatDisabledReason,
   freshSessionAvailable,
   compactSlashCommandAvailable,
+  excerptAvailable,
+  exportAvailable,
   selectedProvider,
   selectedProviderSkills,
   selectedProviderSlashCommands,
@@ -101,6 +103,8 @@ export function useComposerMenuItems({
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
+  readonly excerptAvailable: boolean;
+  readonly exportAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
@@ -256,6 +260,25 @@ export function useComposerMenuItems({
           label: "/model",
           description: t("composer.command.modelDescription"),
         },
+        ...(["goal", "plan", "permission", "feedback", "export", "compact"] as const)
+          .filter((name) =>
+            name === "export"
+              ? exportAvailable
+              : name === "compact"
+                ? compactSlashCommandAvailable || excerptAvailable
+                : true,
+          )
+          .map((command) => ({
+            id: "slash:" + command,
+            type: "slash-command" as const,
+            command,
+            label: "/" + command,
+            description: t(
+              command === "compact" && excerptAvailable
+                ? "coreMenu.compactFallback"
+                : `coreMenu.${command}`,
+            ),
+          })),
         ...(sideChatAvailable
           ? ([
               {
@@ -319,6 +342,7 @@ export function useComposerMenuItems({
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
+          !builtInSlashCommandItems.some((builtin) => builtin.command === item.command.name) &&
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );

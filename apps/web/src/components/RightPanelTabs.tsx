@@ -4,14 +4,17 @@ import { translateWebSource } from "~/i18n/messages";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useSideChatThreadShell } from "./chat/useSideChatThreadShell";
+import { WorkerStatusRing } from "./chat/ProjectWorkerLink";
 import { projectTaskGroups, projectTaskState } from "./sidebar/projectTaskState";
 import { TaskStatusDot } from "./sidebar/TaskStatusDot";
+import { projectWorkspaceTabs } from "./sidebar/projectWorkspaceTabs";
 import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
+  isPinnedProjectTab,
+  PROJECT_WORKSPACE_VIEWS,
+  type ProjectWorkspaceView,
+} from "../rightPanelProjectView";
+import { useProjects, useServerConfigs, useThreadShells } from "~/state/entities";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -103,6 +106,7 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
+import { ProjectContextToolbarTarget } from "./files/projectContextToolbarTarget";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
@@ -141,6 +145,7 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onOpenProjectView?: ((view: ProjectWorkspaceView) => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -390,15 +395,6 @@ function RightPanelEmptyState(props: {
       disabledReason: SURFACE_UNAVAILABLE_HINTS.pullRequests,
       onClick: props.onAddPullRequests,
     },
-    {
-      label: "Device",
-      description: "Watch an iOS Simulator or Android Emulator.",
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: SURFACE_UNAVAILABLE_HINTS.device,
-      onClick: props.onAddDevice,
-    },
     ...(props.onAddSideChat
       ? [
           {
@@ -583,6 +579,8 @@ function surfaceTitle(
   locale: ResolvedAppLocale,
 ): string {
   switch (surface.kind) {
+    case "project":
+      return translateWebSource(locale, projectWorkspaceTabs[surface.view].label);
     case "diff":
       return translateWebSource(locale, "Diff");
     case "files":
@@ -668,6 +666,10 @@ function SurfaceIcon({
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
 }) {
   switch (surface.kind) {
+    case "project": {
+      const { Icon } = projectWorkspaceTabs[surface.view];
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
@@ -899,24 +901,29 @@ function RightPanelTab(
     id: surface.id,
     disabled: props.dragDisabled,
   });
-  const sideChatShell = useQuietThreadShell(
+  const childRef =
     surface.kind === "side-chat" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
-  );
+      ? scopeThreadRef(surface.environmentId ?? props.environmentId, surface.threadId)
+      : null;
+  const sideChatShell = useSideChatThreadShell(childRef);
   const title = sideChatShell?.title ?? props.title;
-  const sideChatState = sideChatTabState(sideChatShell);
-  const statusLabel = sideChatState
-    ? locale === "zh-CN"
-      ? projectTaskGroups[sideChatState]
-      : translateWebSource(locale, sideChatStateTitles[sideChatState])
-    : null;
-  const content = (
+  const projectTask =
+    surface.kind === "side-chat" && surface.projectRootId && sideChatShell
+      ? projectTaskState(sideChatShell)
+      : null;
+  const sideChatState = projectTask ? null : sideChatTabState(sideChatShell);
+  const statusLabel = projectTask
+    ? translateWebSource(locale, projectTask.label)
+    : sideChatState
+      ? locale === "zh-CN"
+        ? projectTaskGroups[sideChatState]
+        : translateWebSource(locale, sideChatStateTitles[sideChatState])
+      : null;
+  const tabIcon = (
     <>
-      <PanelTabCloseButton
-        label={t("panel.closeNamed", { title })}
-        onClick={() => onClose(surface)}
-      >
+      {projectTask && statusLabel ? (
+        <WorkerStatusRing state={projectTask.ring} label={statusLabel} />
+      ) : (
         <SurfaceIcon
           surface={surface}
           previewUrl={props.previewUrl}
@@ -926,13 +933,27 @@ function RightPanelTab(
           pullRequestStatusSeed={props.pullRequestStatusSeed}
           sideChatState={sideChatState}
         />
-        {props.pending ? (
-          <span
-            className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
-            aria-hidden
-          />
-        ) : null}
-      </PanelTabCloseButton>
+      )}
+      {props.pending ? (
+        <span
+          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
+          aria-hidden
+        />
+      ) : null}
+    </>
+  );
+  const content = (
+    <>
+      {isPinnedProjectTab(surface) ? (
+        <span className="grid size-4 shrink-0 place-items-center">{tabIcon}</span>
+      ) : (
+        <PanelTabCloseButton
+          label={t("panel.closeNamed", { title })}
+          onClick={() => onClose(surface)}
+        >
+          {tabIcon}
+        </PanelTabCloseButton>
+      )}
       {audio === "none" || !audioRuntimeTabId ? null : (
         <Tooltip>
           <TooltipTrigger
@@ -994,6 +1015,7 @@ function RightPanelTab(
                 }}
                 className="cursor-pointer flex min-w-0 items-center"
                 aria-label={statusLabel ? `${title} · ${statusLabel}` : undefined}
+                aria-current={props.active ? "page" : undefined}
                 onClick={() => onActivate(surface)}
               >
                 <span className="truncate">{title}</span>
@@ -1007,6 +1029,10 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
+            ) : projectTask && statusLabel ? (
+              <span>
+                {title} · {statusLabel}
+              </span>
             ) : statusLabel && sideChatState ? (
               <span className="flex items-center gap-1.5">
                 <TaskStatusDot group={sideChatState} />
@@ -1052,6 +1078,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
+  const [contextToolbarTarget, setContextToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
   const [tabScrollState, setTabScrollState] = useState({
@@ -1130,14 +1157,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       disabledReason: SURFACE_DISABLED_REASONS.terminal,
       onClick: props.onAddTerminal,
     },
-    {
-      label: "Files",
-      icon: Files,
-      shortcut: "F",
-      available: props.filesAvailable,
-      disabledReason: SURFACE_DISABLED_REASONS.files,
-      onClick: props.onAddFiles,
-    },
+    ...(props.onOpenProjectView
+      ? []
+      : [
+          {
+            label: "Files",
+            icon: Files,
+            shortcut: "F",
+            available: props.filesAvailable,
+            disabledReason: SURFACE_DISABLED_REASONS.files,
+            onClick: props.onAddFiles,
+          },
+        ]),
     {
       label: "Diff",
       icon: FileDiff,
@@ -1161,14 +1192,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       available: props.pullRequestsAvailable,
       disabledReason: SURFACE_DISABLED_REASONS.pullRequests,
       onClick: props.onAddPullRequests,
-    },
-    {
-      label: "Device",
-      icon: Smartphone,
-      shortcut: "M",
-      available: props.deviceAvailable,
-      disabledReason: SURFACE_DISABLED_REASONS.device,
-      onClick: props.onAddDevice,
     },
     ...(props.onAddSideChat
       ? [
@@ -1222,21 +1245,21 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       });
     }
     items.push(
-      { id: "close", label: "Close" },
+      ...(isPinnedProjectTab(surface) ? [] : [{ id: "close" as const, label: "Close" }]),
       {
         id: "close-others",
         label: "Close others",
-        disabled: props.surfaces.length <= 1,
+        disabled: !props.surfaces.some((tab) => tab.id !== surface.id && !isPinnedProjectTab(tab)),
       },
       {
         id: "close-to-right",
         label: "Close to the right",
-        disabled: surfaceIndex >= props.surfaces.length - 1,
+        disabled: !props.surfaces.slice(surfaceIndex + 1).some((tab) => !isPinnedProjectTab(tab)),
       },
       {
         id: "close-all",
         label: "Close all",
-        disabled: props.surfaces.length === 0,
+        disabled: props.surfaces.every(isPinnedProjectTab),
       },
     );
 
@@ -1283,7 +1306,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     if (event.button !== 1) return;
     event.preventDefault();
     event.stopPropagation();
-    props.onCloseSurface(surface);
+    if (!isPinnedProjectTab(surface)) props.onCloseSurface(surface);
   };
   const onActivateTab = useStableCallback(props.onActivate);
   const onCloseTab = useStableCallback(props.onCloseSurface);
@@ -1406,7 +1429,11 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   <RightPanelTab
                     key={surface.id}
                     surface={surface}
-                    dragDisabled={!props.onMoveSurface || renamingDevice === surface.id}
+                    dragDisabled={
+                      isPinnedProjectTab(surface) ||
+                      !props.onMoveSurface ||
+                      renamingDevice === surface.id
+                    }
                     active={surface.id === props.activeSurfaceId}
                     pending={props.pendingSurfaceIds.has(surface.id)}
                     title={surfaceTitle(
@@ -1460,6 +1487,21 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   sideOffset={6}
                   onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                 >
+                  {props.onOpenProjectView &&
+                    PROJECT_WORKSPACE_VIEWS.filter(
+                      (view) =>
+                        !props.surfaces.some(
+                          (surface) => surface.kind === "project" && surface.view === view,
+                        ),
+                    ).map((view) => {
+                      const { Icon, label } = projectWorkspaceTabs[view];
+                      return (
+                        <MenuItem key={view} onClick={() => props.onOpenProjectView?.(view)}>
+                          <Icon />
+                          {translateWebSource(locale, label)}
+                        </MenuItem>
+                      );
+                    })}
                   {addSurfaceActions.map((action) => {
                     const Icon = action.icon;
                     if (action.label === "Browser" && action.available) {
@@ -1559,6 +1601,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             </Tooltip>
           </div>
         ) : null}
+        {(focusedSurface?.kind === "project" && focusedSurface.view !== "threads") ||
+        (focusedSurface?.kind === "side-chat" && focusedSurface.projectRootId) ? (
+          <div className="contents" ref={setContextToolbarTarget} />
+        ) : null}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
@@ -1594,7 +1640,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />
         ) : (
-          props.children
+          <ProjectContextToolbarTarget value={props.open === false ? null : contextToolbarTarget}>
+            {props.children}
+          </ProjectContextToolbarTarget>
         )}
       </div>
     </PreviewPanelShell>

@@ -26,6 +26,15 @@ describe("path helpers", () => {
     expect(normalizeProjectPathForDispatch("C:\\repo\\")).toBe("C:\\repo");
   });
 
+  it("matches local extended-length Windows transcript roots with the saved drive path", () => {
+    expect(normalizeProjectPathForComparison(String.raw`\\?\D:\项目\Core`)).toBe(
+      normalizeProjectPathForComparison("d:/项目/Core/"),
+    );
+    expect(normalizeProjectPathForComparison(String.raw`\\?\UNC\host\share`)).not.toBe(
+      normalizeProjectPathForComparison(String.raw`\\host\share`),
+    );
+  });
+
   it("names a new project's folder from any typed name", () => {
     expect(newProjectFolderName("Pinball Stats")).toBe("pinball-stats");
     expect(newProjectFolderName("  Café & Crème!  ")).toBe("cafe-creme");

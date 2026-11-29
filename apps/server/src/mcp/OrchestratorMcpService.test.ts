@@ -2099,7 +2099,12 @@ describe("OrchestratorMcpService provider resolution", () => {
       },
     ];
 
-    const capabilitiesWith = (search?: string, director = false, providers = catalog) =>
+    const capabilitiesWith = (
+      search?: string,
+      director = false,
+      providers = catalog,
+      coreWorkProfile: "general" | "research" = "general",
+    ) =>
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.capabilities(
@@ -2120,11 +2125,18 @@ describe("OrchestratorMcpService provider resolution", () => {
                     ),
                 }),
                 ServerSettings.layerTest({
+                  coreWorkProfile,
+                  coreModelReasoning: {
+                    [codexInstanceId]: { "gpt-6.2-sol": "high", "sol-fast": "low" },
+                  },
                   coreModelUsageNotes: {
                     [opencodeInstanceId]: { "oc/m11": "被覆盖的通用备注", "oc/m07": "通用核验" },
                   },
                   projectCoordinators: {
                     [projectId]: {
+                      modelReasoning: {
+                        [codexInstanceId]: { "gpt-6.2-sol": "low", "sol-fast": "retired" },
+                      },
                       modelUsageNotes: {
                         [opencodeInstanceId]: { "oc/m11": "复核论文", "oc/m07": null },
                       },
@@ -2192,8 +2204,50 @@ describe("OrchestratorMcpService provider resolution", () => {
           const providers = [{ ...p, models }];
           const lead = yield* capabilitiesWith("补测试", true, providers);
           const item = lead.providers[0]?.models[0];
-          assert.equal(item?.usageNote, "实现功能并补测试");
-          assert.deepEqual(item?.recommendedReasoning, { id: "effort", value: "high" });
+          assert.include(item?.usageNote ?? "", "实现功能并补测试");
+          const research = yield* capabilitiesWith("数据处理", true, providers, "research");
+          assert.equal(research.providers[0]?.models[0]?.id, "gpt-6.2-sol");
+          assert.deepEqual(item?.recommendedReasoning, { id: "effort", value: "low" });
+          const custom = [{ ...p, models: [{ ...p.models[0]!, slug: "sol-fast" }] }];
+          const fallback = yield* capabilitiesWith("sol-fast", true, custom);
+          assert.deepEqual(fallback.providers[0]?.models[0]?.recommendedReasoning, {
+            id: "effort",
+            value: "low",
+          });
+          const levels = (slug: string, id: string, values: string[]) =>
+            model(slug, {
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id,
+                    label: "Reasoning",
+                    role: "reasoning",
+                    type: "select",
+                    options: values.map((value) => ({ id: value, label: value })),
+                  },
+                ],
+              },
+            });
+          const defaults = yield* capabilitiesWith(undefined, true, [
+            {
+              ...p,
+              models: [
+                levels("gpt-6.2-astra", "effort", ["low", "medium", "high", "xhigh"]),
+                levels("custom-model", "thinking_level", ["low", "balanced", "high"]),
+                levels("binary", "effort", ["low", "high"]),
+                levels("custom-budget", "budget", ["1024", "4096"]),
+              ],
+            },
+          ]);
+          assert.deepEqual(
+            defaults.providers[0]?.models.map((m) => m.recommendedReasoning),
+            [
+              { id: "effort", value: "medium" },
+              { id: "thinking_level", value: "balanced" },
+              { id: "effort", value: "low" },
+              undefined,
+            ],
+          );
           const worker = yield* capabilitiesWith("补测试", false, providers);
           assert.deepEqual(worker.providers[0]?.models, []);
         }),
@@ -4568,7 +4622,16 @@ describe("OrchestratorMcpService thread lookup", () => {
     () =>
       Effect.gen(function* () {
         const lead = liveThreadShell(ThreadId.make("lead"));
-        const archived = { ...launched, archivedAt: DateTime.makeUnsafe("2026-11-20T00:00:00Z") };
+        const archived = {
+          ...launched,
+          lineage: {
+            ...launched.lineage,
+            rootThreadId: lead.id,
+            parentThreadId: lead.id,
+            relationshipToParent: "subagent" as const,
+          },
+          archivedAt: DateTime.makeUnsafe("2026-11-20T00:00:00Z"),
+        };
         const sent = yield* Ref.make(0);
         const scope: McpInvocationScope = {
           ...client,
@@ -4587,7 +4650,7 @@ describe("OrchestratorMcpService thread lookup", () => {
               .sendToThread(scope, { threadId: archived.id, message: "resume", mode })
               .pipe(Effect.flip);
             assert.equal(error.code, "capability_denied");
-            assert.include(error.message, "新建子对话");
+            assert.include(error.message, "接手这项交付");
           }
           assert.equal(yield* Ref.get(sent), 0);
         }).pipe(
@@ -4979,6 +5042,7 @@ describe("OrchestratorMcpService thread stop", () => {
     starts?: Map<ThreadId, boolean>,
     finish?: Map<ThreadId, FinishFixtureTurn>,
     beforeInterrupt: Effect.Effect<unknown> = Effect.void,
+    observed?: { starts: Array<{ threadId: ThreadId; text: string }>; steers: ThreadId[] },
   ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
     instanceId,
     driver,
@@ -5027,6 +5091,7 @@ describe("OrchestratorMcpService thread stop", () => {
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) => {
             starts?.set(turn.threadId, turn.coreProjectMain === true);
+            observed?.starts.push({ threadId: turn.threadId, text: turn.message.text });
             const providerTurn = {
               id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
               providerThreadId: turn.providerThread.id,
@@ -5086,7 +5151,10 @@ describe("OrchestratorMcpService thread stop", () => {
               providerTurn,
             }).pipe(Effect.asVoid);
           },
-          steerTurn: () => Effect.die("unused"),
+          steerTurn: (turn) =>
+            Effect.sync(() => {
+              observed?.steers.push(turn.threadId);
+            }),
           interruptTurn: ({ providerTurnId }) =>
             beforeInterrupt.pipe(
               Effect.andThen(() => activeTurns.get(providerTurnId)?.("interrupted") ?? Effect.void),
@@ -5099,7 +5167,15 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   });
 
-  it.live.each([false, true, "stages", "parallel"] as const)(
+  it.live.each([
+    false,
+    true,
+    "stages",
+    "parallel",
+    "components",
+    "busy-router",
+    "plan-queue",
+  ] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -5108,20 +5184,43 @@ describe("OrchestratorMcpService thread stop", () => {
         const starts = new Map<ThreadId, boolean>();
         const finish = new Map<ThreadId, FinishFixtureTurn>();
         const releaseInterrupt = yield* Deferred.make<void>();
+        const observed = {
+          starts: new Array<{ threadId: ThreadId; text: string }>(),
+          steers: new Array<ThreadId>(),
+        };
         const adapters = ProviderAdapterRegistry.layerSingle(
           liveAdapter(
             cwd,
             starts,
             finish,
             fastResult ? Deferred.await(releaseInterrupt) : Effect.void,
+            observed,
           ),
         );
         const database = SqlitePersistence.layerMemory;
         const projectId = ProjectId.make("project:core-e2e");
         const projectCoordinators = {
-          [projectId]: { enabled: true, rootThreadId: threadId, workerPolicy: "mixed" as const },
+          [projectId]: {
+            enabled: true,
+            rootThreadId: threadId,
+            workerPolicy: scenario === "components" ? ("inherit" as const) : ("mixed" as const),
+          },
         };
         const settings = ServerSettings.layerTest({ projectCoordinators });
+        const developerModel = scenario === "components" ? "gpt-6.2-sol" : "editor";
+        const componentOptions =
+          scenario === "components"
+            ? {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    type: "select" as const,
+                    label: "Reasoning",
+                    options: ["low", "medium", "high", "xhigh"].map((id) => ({ id, label: id })),
+                  },
+                ],
+              }
+            : null;
         const registry = Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([
             {
@@ -5134,11 +5233,16 @@ describe("OrchestratorMcpService thread stop", () => {
               auth: { status: "authenticated" },
               checkedAt: "2026-09-13T00:00:00.000Z",
               models: [
-                { slug: "editor", name: "Editor", capabilities: null, isCustom: false },
+                {
+                  slug: developerModel,
+                  name: developerModel,
+                  capabilities: componentOptions,
+                  isCustom: false,
+                },
                 {
                   slug: modelSelection.model,
                   name: "Fixture",
-                  capabilities: null,
+                  capabilities: componentOptions,
                   isCustom: false,
                 },
               ],
@@ -5152,7 +5256,7 @@ describe("OrchestratorMcpService thread stop", () => {
           adapters,
           {
             databaseLayer: database,
-            runEffectWorker: false,
+            runEffectWorker: scenario === "plan-queue",
             runContinuationWorker: true,
             projectCoordinators,
           },
@@ -5191,9 +5295,13 @@ describe("OrchestratorMcpService thread stop", () => {
             threadId,
             projectId,
             title: "Core",
-            modelSelection,
+            modelSelection:
+              scenario === "components"
+                ? { ...modelSelection, options: [{ id: "effort", value: "high" }] }
+                : modelSelection,
             runtimeMode: "approval-required",
-            interactionMode: "default",
+            interactionMode:
+              scenario === "components" || scenario === "plan-queue" ? "plan" : "default",
             branch: null,
             worktreePath: cwd,
             createdBy: "user",
@@ -5217,7 +5325,10 @@ describe("OrchestratorMcpService thread stop", () => {
             commandId: CommandId.make("core:send"),
             threadId,
             messageId: MessageId.make("core:msg"),
-            text: "Project background plus a private unrelated detail",
+            text:
+              scenario === "components"
+                ? "开始，模型主力用sol开发，强度极高，美术素材其他的你看着派活"
+                : "Project background plus a private unrelated detail",
             attachments: [],
             dispatchMode: { type: "start_immediately" },
             createdBy: "user",
@@ -5225,6 +5336,85 @@ describe("OrchestratorMcpService thread stop", () => {
           });
           yield* worker.drain();
           yield* Fiber.join(main);
+          if (scenario === "components") {
+            const mainThread = (yield* engine.getThreadProjection(threadId)).thread;
+            assert.equal(mainThread.interactionMode, "plan");
+            assert.equal(mainThread.runtimeMode, "approval-required");
+          }
+          if (scenario === "plan-queue") {
+            const approval = {
+              type: "message.dispatch" as const,
+              threadId,
+              commandId: CommandId.make("core:approve-plan"),
+              messageId: MessageId.make("core:execute-plan"),
+              text: "按计划执行",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" as const },
+              deliveryIntent: "auto" as const,
+              createdBy: "user" as const,
+              creationSource: "mobile" as const,
+            };
+            yield* engine.dispatch(approval);
+            yield* engine.dispatch(approval);
+            const planning = yield* engine.getThreadProjection(threadId);
+            assert.equal(planning.thread.interactionMode, "plan");
+            assert.deepEqual(
+              planning.runs.map((r) => r.status),
+              ["running", "queued"],
+            );
+            assert.equal(planning.runs[1]?.projectPlanApproved, true);
+            const next = yield* started(true);
+            yield* finish.get(threadId)!("completed");
+            yield* Fiber.join(next);
+            const building = yield* engine.getThreadProjection(threadId);
+            assert.equal(building.thread.interactionMode, "plan");
+            assert.equal(building.thread.runtimeMode, "approval-required");
+            assert.deepEqual(
+              building.runs.map((r) => r.status),
+              ["completed", "running"],
+            );
+            const sendControl = (id: string, text: string) =>
+              engine.dispatch({
+                ...approval,
+                commandId: CommandId.make("goal-command:" + id),
+                messageId: MessageId.make("goal-message:" + id),
+                text,
+              });
+            const persistedGoal = () =>
+              engine
+                .getShellSnapshot({ location: "active", threadIds: [threadId] })
+                .pipe(Effect.map((snapshot) => snapshot.threads[0]?.goal));
+            yield* sendControl("new", "/goal Ship the verified files");
+            assert.deepEqual(yield* persistedGoal(), {
+              managed: true,
+              objective: "Ship the verified files",
+              status: "active",
+            });
+            const beforePause = yield* engine.getThreadProjection(threadId);
+            yield* sendControl("pause", "/goal pause");
+            yield* sendControl("pause", "/goal pause");
+            assert.equal((yield* persistedGoal())?.status, "paused");
+            assert.lengthOf(
+              (yield* engine.getThreadProjection(threadId)).runs,
+              beforePause.runs.length,
+            );
+            yield* sendControl("resume", "/goal resume");
+            assert.equal((yield* persistedGoal())?.status, "active");
+            yield* sendControl("edit", "/goal Verify the second milestone");
+            yield* sendControl("done", "/goal complete");
+            assert.deepEqual(yield* persistedGoal(), {
+              managed: true,
+              objective: "Verify the second milestone",
+              status: "complete",
+            });
+            yield* sendControl("clear", "/goal clear");
+            assert.isNull(yield* persistedGoal());
+            assert.equal(
+              (yield* engine.getThreadProjection(threadId)).thread.interactionMode,
+              "plan",
+            );
+            return;
+          }
           const scope: McpInvocationScope = {
             ...client,
             client: undefined,
@@ -5237,14 +5427,36 @@ describe("OrchestratorMcpService thread stop", () => {
             clientRequestId: "core-task",
             mode: fastResult ? ("wait" as const) : ("async" as const),
           };
-          if (scenario === "parallel") {
+          if (scenario === "parallel" || scenario === "components" || scenario === "busy-router") {
+            const firstOutput = scenario === "components" ? "visual-assets.svg" : "gather-evidence";
+            const secondOutput = scenario === "components" ? "interactions.js" : "draft-outline";
             const assign = (id: string, more: boolean) =>
               mcp
                 .delegateTask(scope, {
                   ...args,
                   task: id,
+                  title: id,
+                  target: {
+                    ...args.target,
+                    model: more ? modelSelection.model : developerModel,
+                    ...(scenario === "components" && !more
+                      ? { options: [{ id: "effort", value: "xhigh" }] }
+                      : {}),
+                  },
+                  ...(scenario === "components"
+                    ? more
+                      ? { interactionMode: "plan" as const }
+                      : { goal: "Ship interactions.js" }
+                    : {}),
                   clientRequestId: id,
                   continueDispatch: more,
+                  independentWork: {
+                    deliverable: id,
+                    reason:
+                      more || scenario === "components"
+                        ? "separate_deliverable"
+                        : "independent_review",
+                  },
                 })
                 .pipe(Effect.forkScoped);
             const accept = () =>
@@ -5255,7 +5467,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   gate.decide({ threadId, id: Option.getOrThrow(rows)[0]!.id, action: "accept" }),
                 ),
               );
-            const first = yield* assign("gather-evidence", true);
+            const first = yield* assign(firstOutput, true);
             yield* accept();
             const firstAck = yield* Fiber.join(first);
             yield* worker.drain();
@@ -5264,9 +5476,9 @@ describe("OrchestratorMcpService thread stop", () => {
               (yield* engine.getThreadProjection(firstAck.childThreadId!)).runs[0]?.status,
               "running",
             );
-            const retry = yield* assign("gather-evidence", true);
+            const retry = yield* assign(firstOutput, true);
             assert.equal((yield* Fiber.join(retry)).taskId, firstAck.taskId);
-            const second = yield* assign("draft-outline", false);
+            const second = yield* assign(secondOutput, false);
             yield* accept();
             yield* worker.drain();
             const lastAck = yield* Fiber.join(second);
@@ -5274,11 +5486,126 @@ describe("OrchestratorMcpService thread stop", () => {
             const team = yield* engine.getThreadProjection(threadId);
             assert.equal(team.runs[0]?.status, "completed");
             assert.equal(team.subagents.length, 2);
+            assert.sameMembers(
+              team.subagents.map((task) => task.modelSelection?.model),
+              [modelSelection.model, developerModel],
+            );
             assert.notEqual(firstAck.childThreadId, lastAck.childThreadId);
             for (const task of team.subagents) {
               const child = yield* engine.getThreadProjection(task.childThreadId!);
+              if (scenario === "components") {
+                assert.equal(
+                  child.thread.interactionMode,
+                  task.childThreadId === firstAck.childThreadId ? "plan" : "default",
+                );
+                if (task.childThreadId === lastAck.childThreadId)
+                  assert.equal(child.thread.managedGoal?.objective, "Ship interactions.js");
+                assert.deepEqual(child.thread.modelSelection.options, [
+                  {
+                    id: "effort",
+                    value: task.childThreadId === firstAck.childThreadId ? "medium" : "xhigh",
+                  },
+                ]);
+              }
               assert.equal(child.runs[0]?.status, "running");
               assert.equal(child.thread.lineage.parentThreadId, threadId);
+            }
+            const finishing = (id: ThreadId) =>
+              engine.streamDomainEvents.pipe(
+                Stream.filter(
+                  (event) =>
+                    event.type === "run.updated" &&
+                    event.threadId === id &&
+                    (event.payload.status === "waiting" || event.payload.status === "completed"),
+                ),
+                Stream.take(1),
+                Stream.runDrain,
+                Effect.forkScoped,
+              );
+            if (scenario === "busy-router") {
+              const discussing = yield* started(true);
+              yield* engine.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("core:other-discussion"),
+                threadId,
+                messageId: MessageId.make("core:other-input"),
+                text: "Discuss the next milestone",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+                createdBy: "user",
+                creationSource: "web",
+              });
+              yield* worker.drain();
+              yield* Fiber.join(discussing);
+              for (const ack of [lastAck, firstAck]) {
+                const delivered = yield* engine.streamDomainEvents.pipe(
+                  Stream.filter(
+                    (event) =>
+                      event.type === "message.updated" &&
+                      event.threadId === threadId &&
+                      event.payload.delegatedCompletion?.taskIds.includes(ack.taskId) === true,
+                  ),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped,
+                );
+                const checkpoint = yield* finishing(ack.childThreadId!);
+                yield* finish.get(ack.childThreadId!)!("completed");
+                yield* Fiber.join(checkpoint);
+                yield* worker.drain();
+                yield* Fiber.join(delivered);
+              }
+              const busy = yield* engine.getThreadProjection(threadId);
+              const deliveries = busy.messages.filter((message) => message.delegatedCompletion);
+              assert.notInclude(observed.steers, threadId);
+              assert.lengthOf(deliveries, 1);
+              assert.deepEqual(
+                deliveries[0]!.delegatedCompletion!.taskIds.toSorted(),
+                [firstAck.taskId, lastAck.taskId].toSorted(),
+              );
+              assert.deepEqual(
+                busy.runs.map((run) => run.status),
+                ["completed", "running", "queued"],
+              );
+              const review = yield* started(true);
+              const discussionEnded = yield* finishing(threadId);
+              yield* finish.get(threadId)!("completed");
+              yield* Fiber.join(discussionEnded);
+              yield* worker.drain();
+              yield* Fiber.join(review);
+              const after = yield* engine.getThreadProjection(threadId);
+              const routerStarts = observed.starts.filter((turn) => turn.threadId === threadId);
+              assert.lengthOf(routerStarts, 3);
+              assert.include(routerStarts[2]!.text, firstAck.taskId);
+              assert.include(routerStarts[2]!.text, lastAck.taskId);
+              assert.equal(after.runs.length, 3);
+              assert.equal(after.runs[2]!.userMessageId, deliveries[0]!.id);
+              const reviewOwners = yield* gate.taskRouting(threadId, after.runs[2]!.id);
+              assert.sameMembers(
+                reviewOwners!.owners.map((owner) => owner.threadId),
+                [firstAck.childThreadId!, lastAck.childThreadId!],
+              );
+
+              const continuing = yield* started(false);
+              yield* engine.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("core:worker-follow-up"),
+                threadId: firstAck.childThreadId!,
+                messageId: MessageId.make("core:worker-follow-up-input"),
+                text: "Recheck outline.md",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+                createdBy: "user",
+                creationSource: "web",
+              });
+              yield* worker.drain();
+              yield* Fiber.join(continuing);
+              const followUp = observed.starts.findLast(
+                (turn) => turn.threadId === firstAck.childThreadId,
+              );
+              assert.include(followUp!.text, "gather-evidence");
+              assert.notInclude(followUp!.text, "draft-outline");
+              return;
             }
             // Complete in reverse order. The manager handles the first report while its sibling still runs.
             for (const ack of [lastAck, firstAck]) {
@@ -5306,6 +5633,37 @@ describe("OrchestratorMcpService thread stop", () => {
               yield* Fiber.join(created);
               yield* worker.drain();
               yield* Fiber.join(wake);
+              if (scenario === "components" && ack.taskId === lastAck.taskId) {
+                const rootScope = { ...scope, coreProjectMain: true };
+                const id = ack.childThreadId!;
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "plan" });
+                yield* mcp.setProjectChildState(rootScope, {
+                  threadId: id,
+                  state: "goal",
+                  objective: "Review the integration",
+                });
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "pause_goal" });
+                assert.equal(
+                  (yield* engine.getThreadProjection(id)).thread.managedGoal?.status,
+                  "paused",
+                );
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "resume_goal" });
+                assert.equal(
+                  (yield* engine.getThreadProjection(id)).thread.managedGoal?.status,
+                  "active",
+                );
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "clear_goal" });
+                assert.isNull((yield* engine.getThreadProjection(id)).thread.managedGoal);
+                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "execute" });
+                assert.equal(
+                  (yield* engine.getThreadProjection(id)).thread.interactionMode,
+                  "default",
+                );
+                assert.equal(
+                  (yield* engine.getThreadProjection(threadId)).thread.interactionMode,
+                  "plan",
+                );
+              }
               if (ack.taskId === lastAck.taskId) {
                 const partial = yield* engine.getThreadProjection(threadId);
                 assert.deepEqual(
@@ -5316,17 +5674,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   partial.subagents.find((t) => t.id === firstAck.taskId)?.status,
                   "running",
                 );
-                const reviewEnded = yield* engine.streamDomainEvents.pipe(
-                  Stream.filter(
-                    (e) =>
-                      e.type === "run.updated" &&
-                      e.threadId === threadId &&
-                      (e.payload.status === "waiting" || e.payload.status === "completed"),
-                  ),
-                  Stream.take(1),
-                  Stream.runDrain,
-                  Effect.forkScoped,
-                );
+                const reviewEnded = yield* finishing(threadId);
                 yield* finish.get(threadId)!("completed");
                 yield* Fiber.join(reviewEnded);
                 yield* worker.drain();
@@ -5356,6 +5704,7 @@ describe("OrchestratorMcpService thread stop", () => {
             .delegateTask(scope, {
               ...args,
               task: "Inspect the test index",
+              independentWork: { deliverable: "Test index review", reason: "independent_review" },
               clientRequestId: "core-sibling",
               mode: "async",
             })

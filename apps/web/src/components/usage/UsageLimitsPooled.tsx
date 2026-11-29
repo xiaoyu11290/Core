@@ -58,34 +58,6 @@ function accountInitials(email: string): string {
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
 }
 
-function accountHue(email: string): number {
-  let hash = 0;
-  for (let index = 0; index < email.length; index += 1) {
-    hash = (hash * 31 + email.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash) % 360;
-}
-
-function AccountChip({ email }: { readonly email: string }) {
-  const { t } = useI18n();
-  const hue = accountHue(email);
-  return (
-    <span
-      role="img"
-      aria-label={t("usage.limits.account", {
-        account: accountInitials(email),
-      })}
-      className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs leading-none font-semibold"
-      style={{
-        backgroundColor: `oklch(0.85 0.08 ${hue})`,
-        color: `oklch(0.35 0.1 ${hue})`,
-      }}
-    >
-      {accountInitials(email)}
-    </span>
-  );
-}
-
 function AccountAvatar({
   account,
   className,
@@ -93,24 +65,16 @@ function AccountAvatar({
   readonly account: LimitAccount;
   readonly className?: string;
 }) {
-  if (account.redeem) {
-    return (
-      <ProviderInstanceIcon
-        driverKind={account.driver}
-        displayName={
-          account.displayName ??
-          providerClients.get(account.driver)?.label ??
-          String(account.driver)
-        }
-        accentColor={account.accentColor}
-        showBadge={Boolean(account.displayName)}
-        indicatorBackground="var(--popover)"
-        className={cn("size-5", className)}
-        iconClassName="size-4 text-foreground/80"
-      />
-    );
-  }
-  return account.email ? <AccountChip email={account.email} /> : null;
+  const input = account.redeem?.input;
+  return (
+    <ProviderInstanceIcon
+      driverKind={account.driver}
+      instanceId={input && "instanceId" in input ? input.instanceId : undefined}
+      displayName={account.displayName ?? String(account.driver)}
+      className={cn("size-5", className)}
+      iconClassName="size-4 text-foreground/80"
+    />
+  );
 }
 
 function AccountName({
@@ -124,7 +88,7 @@ function AccountName({
   if (account.email) {
     return (
       <span className={cn("inline-flex min-w-0 items-center", className)}>
-        <AccountChip email={account.email} />
+        {accountInitials(account.email)}
       </span>
     );
   }

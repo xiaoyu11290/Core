@@ -31,6 +31,10 @@
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
     },
+    "./composer-companions": {
+      "types": "./src/composerCompanions.ts",
+      "default": "./src/composerCompanions.ts"
+    },
     "./locales": {
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"

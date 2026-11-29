@@ -51,6 +51,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import { projectTurnText } from "../../apps/server/src/orchestration-v2/projectCoordinator.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
@@ -313,6 +314,10 @@ export const McpToolUseCase = Schema.Struct({
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
+    /** Applies Core's project coordinator instructions to a top-level user turn. */
+    coreProjectMain: Schema.optional(Schema.Boolean),
+    /** The delegated child works for a bound Core project coordinator. */
+    coreProjectWorker: Schema.optional(Schema.Boolean),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -723,6 +728,7 @@ const buildCodexBase = (
   options: {
     readonly model: Model;
     readonly keepUserInstructions: boolean;
+    readonly coreProjectMain: boolean;
     readonly effort?: string | undefined;
     readonly subagent?: boolean;
     readonly links?: boolean;
@@ -766,6 +772,7 @@ const buildCodexBase = (
   const context = buildCodexAdditionalContext(
     { model: options.model, reasoningEffort: effort },
     { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
+    options.coreProjectMain,
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) => message(`<${key}>${entry.value}</${key}>`)),
@@ -1099,8 +1106,31 @@ export const buildMessages = (sample: Sample) => {
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+  const rootThreadId = ThreadId.make("core-main:acme-project");
+  const projectPrompt =
+    testCase.setup.coreProjectMain || testCase.setup.coreProjectWorker
+      ? projectTurnText(
+          { enabled: true, rootThreadId },
+          testCase.setup.coreProjectWorker
+            ? {
+                id: ThreadId.make("core-worker:acme-project"),
+                lineage: {
+                  parentThreadId: rootThreadId,
+                  relationshipToParent: "subagent",
+                  rootThreadId,
+                },
+              }
+            : {
+                id: rootThreadId,
+                lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
+              },
+          userText,
+        )
+      : userText;
   const prompt =
-    sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
+    sideChatContext === undefined
+      ? projectPrompt
+      : withInlineContext(sideChatContext, projectPrompt);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
@@ -2562,6 +2592,7 @@ const main = Effect.gen(function* () {
     deviceAccess: boolean,
     browserAccess: boolean,
     links: boolean,
+    coreProjectMain: boolean,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -2570,6 +2601,7 @@ const main = Effect.gen(function* () {
               model: flags.model,
               keepUserInstructions,
               effort: flags.effort,
+              coreProjectMain,
               subagent: role === "delegated-child",
               links,
               deviceAccess,
@@ -2596,22 +2628,24 @@ const main = Effect.gen(function* () {
           }),
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
-  const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}`;
-  const base = yield* buildFor("top", true, true, false);
-  const bases = new Map<string, Base>([["top:true:true:false", base]]);
-  for (const testCase of selected) {
-    const key = baseKey(testCase);
-    if (bases.has(key)) continue;
-    const [role = "top", device, browser, links] = key.split(":") as [
-      McpToolUseCase["setup"]["role"],
-      string,
-      string,
-      string,
-    ];
-    bases.set(key, yield* buildFor(role, device === "true", browser === "true", links === "true"));
+  const baseOptions = (setup: McpToolUseCase["setup"]) =>
+    [
+      codex && setup.role === "native-subagent" ? "top" : setup.role,
+      setup.world?.deviceAgentAccess !== false,
+      setup.world?.browserAgentAccess !== false,
+      setup.linkedEnvironments === true,
+      codex && setup.coreProjectMain === true,
+    ] as const;
+  const defaults = baseOptions({ role: "top" });
+  const base = yield* buildFor(...defaults);
+  const bases = new Map<string, Base>([[defaults.join(":"), base]]);
+  for (const { setup } of selected) {
+    const options = baseOptions(setup);
+    const key = options.join(":");
+    if (!bases.has(key)) bases.set(key, yield* buildFor(...options));
   }
-  const baseFor = (testCase: McpToolUseCase) => bases.get(baseKey(testCase)) ?? base;
+  const baseFor = (testCase: McpToolUseCase) =>
+    bases.get(baseOptions(testCase.setup).join(":")) ?? base;
   const effort = flags.effort ?? base.codex?.reasoning.effort ?? "high";
   if (flags["dry-run"]) {
     // One JSON line per case. Without --case this also checks that every case builds.

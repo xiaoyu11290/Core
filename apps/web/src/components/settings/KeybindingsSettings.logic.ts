@@ -343,11 +343,7 @@ export function buildKeybindingRows(
 ): ReadonlyArray<KeybindingRow> {
   const rowsById = new Map<string, KeybindingRow>();
   for (const binding of keybindings) {
-    if (
-      binding.command === "chat.newWithoutProject" ||
-      binding.command === "composer.sendAndNewThread"
-    )
-      continue;
+    if (binding.command === "composer.sendAndNewThread") continue;
     const defaultBinding = defaultBindingForBinding(binding);
     const key = shortcutToKeybindingInput(binding.shortcut);
     const when = whenAstToExpression(binding.whenAst);
@@ -465,13 +461,12 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  commands.delete("chat.newWithoutProject");
   commands.delete("composer.sendAndNewThread");
   return [...commands].toSorted((left, right) => compareCommands(left, right, labelCommand));
 }
 
 export function commandLabel(command: KeybindingCommand): string {
-  if (command === "chat.new") return "Project: Add project";
+  if (command === "chat.new") return "Chat: New chat";
   if (command === "chat.newLocal") return "Project: Return to main chat";
   if (command === "workspace.focusNext") return "Focus Next Workspace Area";
   if (command === "workspace.focusPrevious") return "Focus Previous Workspace Area";

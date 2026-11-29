@@ -14,10 +14,13 @@ test(
 
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
     await screen.getByRole("button", "Fork from this response").first().tap();
-    const forkActions = screen.getByRole("button", "Thread actions for Earlier work fork");
+    const forkActions = screen
+      .getByRole("navigation", "Thread breadcrumb")
+      .getByRole("button", "Thread actions for Earlier work fork");
     await expect(forkActions).toBeVisible();
 
     await forkActions.tap();
+    await screen.getByRole("menuitem", "More actions").hover();
     await screen.getByRole("menuitem", "Regenerate title").tap();
     await expect(screen.getByText("Failed to regenerate thread title")).toBeVisible();
     await app.screenshot("regenerate-result");

@@ -222,7 +222,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       >
         <ComposerBanner.Content>
           <span
-            className={cn("min-w-0 truncate text-muted-foreground", isCollapsed && "max-w-1/2")}
+            className={cn(
+              "min-w-0 text-start text-muted-foreground",
+              isCollapsed ? "max-w-1/2 truncate" : "whitespace-normal wrap-anywhere",
+            )}
             dir={textDirection(activeQuestion.header)}
           >
             {activeQuestion.header}
@@ -269,7 +272,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         </ComposerBanner.Actions>
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        <ComposerBanner.Scroll>
+        <div
+          data-question-scroll=""
+          tabIndex={0}
+          className="max-h-[min(26rem,40dvh)] min-w-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
+        >
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
             <ChatMarkdown
               text={activeQuestion.question}
@@ -305,12 +312,15 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       )}
                     </span>
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
+                      <span
+                        className="text-sm font-medium whitespace-normal wrap-anywhere"
+                        dir={textDirection(option.label)}
+                      >
                         {localizePendingUserInputText(option.label, t)}
                       </span>
                       {option.description && option.description !== option.label ? (
                         <span
-                          className="text-secondary-label text-2xs"
+                          className="text-secondary-label text-xs whitespace-normal wrap-anywhere"
                           dir={textDirection(option.description)}
                         >
                           {localizePendingUserInputText(option.description, t)}
@@ -352,7 +362,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               })}
             </div>
           </ComposerBanner.Body>
-        </ComposerBanner.Scroll>
+        </div>
       </CollapsiblePanel>
     </Collapsible>
   );

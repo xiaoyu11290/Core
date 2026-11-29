@@ -142,7 +142,10 @@ vi.mock(import("../hooks/useSettings"), async (original) => {
 });
 
 import ChatMarkdown from "./ChatMarkdown";
-import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
+import {
+  chatMarkdownClipboardPayload,
+  serializeRenderedMarkdownFragment,
+} from "../markdown-clipboard";
 import { AudioPreview } from "./files/AudioPreview";
 
 it("keeps compact audio playback loaded across signed URL renewals", async () => {
@@ -179,6 +182,24 @@ function setup() {
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
+
+it("shows a text-only agent's chart and lets the reader inspect a value", async () => {
+  setup();
+  const data = {
+    title: "Generation speed",
+    unit: "tokens/s",
+    rows: [
+      { label: "Alpha", value: 12, detail: "Measured locally" },
+      { label: "Beta", value: 30 },
+    ],
+  };
+  await using screen = await renderText(["```core-chart", JSON.stringify(data), "```"].join("\n"));
+  const alpha = screen.getByRole("button", { name: /Alpha/ });
+  await alpha.click();
+  await expect.element(screen.getByText("Measured locally")).toBeVisible();
+  await alpha.click();
+  expect(screen.getByText("Measured locally").all()).toHaveLength(0);
+});
 
 function buttonsLabelled(container: HTMLElement, label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
@@ -582,6 +603,76 @@ describe("ChatMarkdown skill chips", () => {
 });
 
 describe("ChatMarkdown headings", () => {
+  it("shows the opening of an ordinary assistant reply after its heading, including inline links and code", async () => {
+    setup();
+    const opening = "I added `clamp` beside [sum](https://example.com/sum) and the tests pass.";
+    const renderReply = (text: string, isStreaming = false) => (
+      <ChatMarkdown cwd={undefined} assistantReply text={text} isStreaming={isStreaming} />
+    );
+    await using screen = await render(
+      renderReply("## Done\n\n" + opening + "\n\n- Checked the tests", true),
+    );
+    const paragraph = () => screen.container.querySelector("p")!;
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
+    expect(paragraph().querySelector("code")?.textContent).toBe("clamp");
+    expect(paragraph().querySelector("a")?.getAttribute("href")).toBe("https://example.com/sum");
+    await screen.rerender(renderReply("## Done\n\n" + opening + "\n\n- Checked the tests"));
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
+    await screen.rerender(renderReply("我会先按用途整理项目中的文件。\n\n然后逐份核对文件名。"));
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
+    await screen.rerender(renderReply("我会先按用途整理项目中的文件。"));
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
+    await screen.rerender(renderReply("`just-code`\n\n- Checked"));
+    expect(getComputedStyle(paragraph()).borderInlineStartWidth).toBe("0px");
+  });
+
+  it("keeps assistant reading cues, copied text and completed blocks stable as a reply streams", async () => {
+    setup();
+    const text = "结论：先核对输入。\n**下一步**：打开原始记录。";
+    const prose =
+      "这组文件需要按相同的条件逐一核对。" + "每份原始记录都保留了当时的设置和测量结果。".repeat(8);
+    const markdown = (value: string, assistantReply: boolean, isStreaming = false) => (
+      <ChatMarkdown
+        cwd={undefined}
+        text={value}
+        assistantReply={assistantReply}
+        isStreaming={isStreaming}
+      />
+    );
+    await using screen = await render(markdown(text + "\n\n" + prose, true, true));
+    const cues = () =>
+      [...screen.container.querySelectorAll("[data-reply-label]")].map((el) => el.textContent);
+    expect(cues()).toEqual(["结论：", "下一步"]);
+    const first = screen.container.querySelector("p")!;
+    expect(first.textContent).toBe("结论：先核对输入。\n下一步：打开原始记录。");
+    expect(screen.container.querySelector("[data-reply-break]")).toBeTruthy();
+    expect(screen.container.querySelectorAll("p")[1]!.textContent).toBe(prose);
+    const full =
+      text + "\n\n" + prose + "\n\n> 结论：引文。\n\n`下一步：代码`\n\nThe result: term in prose.";
+    await screen.rerender(markdown(full, true, true));
+    expect(screen.container.querySelector("p")).toBe(first);
+    await screen.rerender(markdown(full, true));
+    expect(cues()).toEqual(["结论：", "下一步"]);
+    const copied = serializeRenderedMarkdownFragment(screen.container);
+    await screen.rerender(markdown(full, false));
+    expect(cues()).toEqual([]);
+    expect(screen.container.querySelector("[data-reply-break]")).toBeNull();
+    expect(serializeRenderedMarkdownFragment(screen.container)).toBe(copied);
+    await screen.rerender(markdown("重点：先核对输入。后续", true, true));
+    expect(screen.container.querySelector('[data-reply-section="takeaway"]')?.textContent).toBe(
+      "重点：先核对输入。",
+    );
+    await screen.rerender(markdown("重点：" + prose, true));
+    expect(screen.container.querySelector('[data-reply-section="takeaway"]')?.textContent).toBe(
+      "重点：这组文件需要按相同的条件逐一核对。",
+    );
+    expect(screen.container.querySelector("p")?.textContent).toBe("重点：" + prose);
+    const handoff = "验收结果：两个学段通过。\n待你确认：先做哪一个？\n待验收：手机端布局。";
+    await screen.rerender(markdown(handoff, true));
+    expect(cues()).toEqual(["验收结果：", "待你确认：", "待验收："]);
+    expect(screen.container.querySelector("p")?.textContent).toBe(handoff);
+  });
+
   it("keeps insight streaming, reference links, and heading anchors in one message", async () => {
     setup();
     const rule = "─".repeat(20);
@@ -795,6 +886,19 @@ describe("ChatMarkdown file chip tooltips", () => {
 describe("ChatMarkdown editor deep links", () => {
   const hrefs = (container: HTMLElement) =>
     [...container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+
+  it("lays out adjacent file references without regrouping prose or external links", async () => {
+    setup();
+    const files = ["01.png", "02.png", "03.png"].map((name) => `[${name}](/tmp/${name})`);
+    await using screen = await renderText(
+      `- ${files.join(" | ")}\n\nRead ${files.join(" and ")}.\n\n${files.join(" | ")} | [website](https://example.com)`,
+    );
+    const lists = screen.container.querySelectorAll("[data-markdown-file-collection]");
+    expect(lists).toHaveLength(1);
+    expect(
+      [...lists[0]!.querySelectorAll(".chat-markdown-file-link")].map((link) => link.textContent),
+    ).toEqual(["01.png", "02.png", "03.png"]);
+  });
 
   it("keeps local editor file links", async () => {
     setup();

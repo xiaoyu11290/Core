@@ -5,6 +5,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
+import { CoreProjectTimeline } from "./coreProjectTimeline";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { useChatCanvas } from "./ChatCanvasContext";
@@ -66,7 +67,6 @@ import {
   ChevronRightIcon,
 } from "lucide-react";
 import { Skeleton } from "../ui/skeleton";
-import { ProjectWelcome, type WelcomeProject } from "./ProjectWelcome";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
@@ -235,6 +235,7 @@ interface MessagesTimelineProps {
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
+  projectReport?: { runId: RunId; queued: boolean } | null;
   isWorking: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
@@ -322,9 +323,7 @@ interface MessagesTimelineProps {
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
   findOpen?: boolean;
-  hideEmptyPlaceholder?: boolean;
-  welcomeProject?: WelcomeProject | undefined;
-  onChooseWelcomePrompt?: ((prompt: string) => void) | undefined;
+  emptyPlaceholder?: ReactNode;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
@@ -357,6 +356,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
   onReplyToResponse,
+  projectReport,
   isWorking,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
@@ -422,9 +422,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
-  hideEmptyPlaceholder = false,
-  welcomeProject,
-  onChooseWelcomePrompt,
+  emptyPlaceholder,
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
@@ -648,8 +646,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
-  const toolCallVisibility =
-    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  const projectMode = useContext(CoreProjectTimeline);
+  const toolCallVisibility = projectMode
+    ? "showAll"
+    : findActive && preferredToolCallVisibility === "zen"
+      ? "hideAll"
+      : preferredToolCallVisibility;
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
@@ -748,6 +750,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+    projectConversationOnly: projectMode === "brief",
     presentationLocale: incrementalLocale,
     timelineEntries,
     pendingApprovalRequestIds,
@@ -767,7 +770,49 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
-  const rows = useStableRows(rawRows, listIdentityKey);
+  const lastPublicRow = rawRows.at(-1);
+  const reportVisible =
+    !!projectReport &&
+    (projectReport.queued ||
+      !rawRows.some(
+        (row) =>
+          row.kind === "message" &&
+          row.message.role === "assistant" &&
+          (row.message.runId ?? row.projectedItem?.item.runId) === projectReport.runId,
+      ));
+  const showPrivateActivity =
+    projectMode === "brief" &&
+    !awaitingUser &&
+    !pendingApprovalRequestIds.size &&
+    !isCompacting &&
+    (reportVisible ||
+      (isWorking &&
+        !projectReport &&
+        !latestRun?.turnEnded &&
+        (!lastPublicRow ||
+          (lastPublicRow.kind === "message" && lastPublicRow.message.role === "user"))));
+  const rows = useStableRows(
+    showPrivateActivity
+      ? [
+          ...rawRows,
+          {
+            kind: "thinking",
+            id: "project-main-thinking",
+            ...(reportVisible
+              ? {
+                  label: residualT(
+                    projectReport.queued
+                      ? "chat.projectReportQueued"
+                      : "chat.projectReportReviewing",
+                  ),
+                }
+              : {}),
+            createdAt: activeTurnStartedAt ?? null,
+          },
+        ]
+      : rawRows,
+    listIdentityKey,
+  );
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1412,7 +1457,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   if (showsEmptyState) {
-    if (hideEmptyPlaceholder) {
+    if (emptyPlaceholder === null) {
       return (
         <>
           {activityAnnouncer}
@@ -1424,17 +1469,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <>
         {activityAnnouncer}
         <div
-          className={cn(
-            "scrollbar-gutter-both flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)",
-            welcomeProject && "flex-col justify-start overflow-y-auto",
-          )}
+          className="scrollbar-gutter-both flex h-full flex-col items-center overflow-y-auto overscroll-contain ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          {welcomeProject ? (
-            <ProjectWelcome project={welcomeProject} onChoosePrompt={onChooseWelcomePrompt} />
-          ) : (
-            <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
-          )}
+          <div className="my-auto w-full shrink-0 text-center">
+            {emptyPlaceholder ?? (
+              <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
+            )}
+          </div>
         </div>
       </>
     );
@@ -1449,6 +1491,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
+            data-project-timeline={projectMode ?? undefined}
           >
             {onCiteAssistantText && citationThreadRef ? (
               <AssistantSelectionToolbar
@@ -1878,7 +1921,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
+    <div className="group/timeline-row pb-2 pe-0.5 pt-1">
       <div className="relative flex items-center gap-1">
         <button
           type="button"

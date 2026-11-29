@@ -38,6 +38,7 @@ export function ThreadCommandSubtitle(props: {
   branch: string | null;
   worktreePath: string | null;
   isCurrent: boolean;
+  instanceId?: string;
   driverKind?: ProviderDriverKind | null;
   providerDisplayName?: string | null;
   acpRegistryAgentId?: string | undefined;
@@ -95,6 +96,7 @@ export function ThreadCommandSubtitle(props: {
         <>
           {projectLabel || branchLabel ? <CommandPaletteMetaDot /> : null}
           <ProviderInstanceIcon
+            instanceId={props.instanceId}
             driverKind={props.driverKind}
             displayName={props.providerDisplayName ?? props.driverKind}
             acpRegistryAgentId={props.acpRegistryAgentId}

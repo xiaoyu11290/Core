@@ -28,7 +28,7 @@ import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
-  ComposerEffortColumn,
+  ComposerModelOptionsColumn,
   QuickComposerEffort,
   ComposerPickerFooter,
   describeComposerEffort,
@@ -37,11 +37,8 @@ import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
 /**
- * The composer footer controls: the model picker (which also holds effort, speed and
- * permissions), mode controls and the overflow menu for blocks that do not fit. Rendered in the
- * expanded footer or the resting controls host.
+ * The composer footer controls, rendered in the expanded footer or the resting controls host.
  */
-// Model and effort share one trigger; it stays filled while its popup is open.
 const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-foreground";
 
 export function ComposerControlsBar(props: {
@@ -177,7 +174,7 @@ export function ComposerControlsBar(props: {
   const showQuickEffort =
     !!traitsInput &&
     !!effort.suffix &&
-    getTraitsSectionVisibility(traitsInput).selectDescriptors.some(isReasoningControl);
+    getTraitsSectionVisibility(traitsInput).descriptors.some(isReasoningControl);
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -203,7 +200,7 @@ export function ComposerControlsBar(props: {
       workspaceCwd={props.workspaceCwd}
       compact={false}
       isComposerOwned
-      // The trigger grows away from this edge when its model or effort label changes.
+      // Keep the popup anchored to the model trigger as its label changes width.
       popupAlign={composerControlsCollapsed ? "start" : "end"}
       disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
@@ -234,10 +231,8 @@ export function ComposerControlsBar(props: {
       )}
       triggerSuffix={showQuickEffort ? null : effort.suffix}
       triggerDetail={effort.detail}
-      triggerShortcuts={
-        pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
-      }
-      effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      {...(pickerOwnsModeShortcut ? { triggerShortcuts: "composer.mode" } : {})}
+      effortColumn={traitsInput ? <ComposerModelOptionsColumn traits={traitsInput} /> : null}
       footer={
         <ComposerPickerFooter
           traits={traitsInput}

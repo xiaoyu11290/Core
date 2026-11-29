@@ -122,7 +122,7 @@ describe("connection and generator localization", () => {
     const source =
       "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or {command} on this machine.";
     expect(tx("zh-CN", source, { command })).toBe(
-      `可从“在其他应用中使用 T3 Code（MCP）”、“设置 → 共享与访问”获取，或在此设备上运行 ${command}。`,
+      `可从“在其他应用中使用 Core（MCP）”、“设置 → 共享与访问”获取，或在此设备上运行 ${command}。`,
     );
     expect(tx("en", source, { command })).toBe(source.replace("{command}", command));
     expect(

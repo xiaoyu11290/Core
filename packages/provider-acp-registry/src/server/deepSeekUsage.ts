@@ -78,7 +78,7 @@ function parse(event: unknown, state: State): readonly UsageRecord[] {
   }
   return [];
 }
-export const deepSeekUsageFormat: TranscriptUsageFormat<State> = {
+const deepSeekUsageFormat: TranscriptUsageFormat<State> = {
   selectFields: {
     type: true,
     id: true,

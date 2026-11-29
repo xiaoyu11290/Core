@@ -28,8 +28,10 @@ export function NoProjectsHero() {
           <div className="w-full max-w-lg px-8 py-12">
             <EmptyHeader className="max-w-none">
               <img src="/apple-touch-icon.png" width={56} height={56} alt="Core" className="mb-3" />
-              <EmptyTitle>{archived.length ? "打开项目" : "打开你的第一个项目"}</EmptyTitle>
-              <EmptyDescription>选择工作文件夹后，Core 会为它建立一个长期主会话。</EmptyDescription>
+              <EmptyTitle>
+                {archived.length ? t("home.openProjectTitle") : t("home.firstProjectTitle")}
+              </EmptyTitle>
+              <EmptyDescription>{t("home.projectWorkspaceHint")}</EmptyDescription>
               <div className="mt-6 flex justify-center gap-2">
                 <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
                   <FolderPlusIcon className="size-4" />
@@ -38,7 +40,9 @@ export function NoProjectsHero() {
               </div>
               {archived.length > 0 && (
                 <details className="mt-4 text-sm">
-                  <summary className="cursor-pointer">已归档项目（{archived.length}）</summary>
+                  <summary className="cursor-pointer">
+                    {t("home.archivedProjectCount", { count: archived.length })}
+                  </summary>
                   {archived.map((group) => (
                     <Link
                       key={group.projectKey}

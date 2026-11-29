@@ -115,7 +115,12 @@ export function ReopenClosedViewShortcut() {
         sideChatExists:
           entry.kind !== "panel-tab" ||
           entry.surface.kind !== "side-chat" ||
-          readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId)) !== null,
+          readThreadShell(
+            scopeThreadRef(
+              entry.surface.environmentId ?? ref.environmentId,
+              entry.surface.threadId,
+            ),
+          ) !== null,
         shellLive:
           appAtomRegistry.get(environmentShell.stateValueAtom(ref.environmentId)).status === "live",
         panel,

@@ -184,6 +184,9 @@ it.each(["owned", "raw", "empty", "resolved"] as const)(
       </WebI18nContext>
     );
     await using screen = await render(surface("en"), { router: false });
+    expect(
+      screen.container.querySelector('a[href*="apps.apple.com"], a[href*="play.google.com"]'),
+    ).toBeNull();
     await using _drain = {
       async [Symbol.asyncDispose]() {
         await act(async () => {
@@ -294,7 +297,7 @@ it.each(["owned", "raw", "empty", "cancel"] as const)(
     const install = page.getByRole("button", { name: "Install", exact: true });
     await install.click();
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      "Install update 1.1.0 and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+      "Install update 1.1.0 and restart Core?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
       { initialFocus: "confirm" },
     );
     await expect.element(install).toBeDisabled();
@@ -409,7 +412,7 @@ it.each(["owned", "raw", "empty", "resolved"] as const)(
     const install = page.getByRole("button", { name: "Install", exact: true });
     await install.click();
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
-      "Install update 1.1.0 and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+      "Install update 1.1.0 and restart Core?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
       { initialFocus: "confirm" },
     );
     await expect.poll(() => fixture.install.mock.calls.length).toBe(1);

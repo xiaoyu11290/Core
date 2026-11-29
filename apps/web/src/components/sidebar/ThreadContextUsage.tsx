@@ -1,6 +1,4 @@
-import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 type ContextUsage =
   | { readonly usedTokens: number; readonly maxTokens?: number | null | undefined }
@@ -73,58 +71,4 @@ export function contextUsagePercent(usage: ContextUsage) {
   return usage && limit && limit > 0
     ? Math.min(100, Math.round((usage.usedTokens / limit) * 100))
     : null;
-}
-
-export function ThreadContextUsage({
-  usage,
-  compact = false,
-  className,
-}: {
-  usage?: ContextUsage;
-  compact?: boolean;
-  className?: string;
-}) {
-  const limit = usage?.maxTokens;
-  const percent = contextUsagePercent(usage);
-  const amount = usage ? formatContextWindowTokens(usage.usedTokens) : null;
-  const label = !usage
-    ? compact
-      ? null
-      : "上下文待上报"
-    : compact
-      ? percent !== null
-        ? `${percent}%`
-        : amount
-      : limit && limit > 0
-        ? `${amount} / ${formatContextWindowTokens(limit)}`
-        : `${amount} tokens`;
-  const detail = usage
-    ? `上下文已用 ${usage.usedTokens.toLocaleString()} tokens${limit && limit > 0 ? ` / 上限 ${limit.toLocaleString()}（${percent}%）` : "，模型尚未上报窗口上限"}`
-    : "等待模型上报上下文用量";
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            aria-label={detail}
-            role="img"
-            data-context-percent={percent ?? undefined}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs tabular-nums text-muted-foreground",
-              className,
-            )}
-          />
-        }
-      >
-        <ContextRing percent={percent} size={13} />
-        {label && <span aria-hidden>{label}</span>}
-        {!compact && percent !== null && (
-          <span aria-hidden className={cn("font-medium", contextTone(percent))}>
-            {percent}%
-          </span>
-        )}
-      </TooltipTrigger>
-      <TooltipPopup>{detail}</TooltipPopup>
-    </Tooltip>
-  );
 }

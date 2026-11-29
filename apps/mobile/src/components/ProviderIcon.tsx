@@ -1,20 +1,14 @@
 import { Image } from "expo-image";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
 import { View } from "react-native";
-import {
-  normalizeProviderAccentColor,
-  providerAccentForegroundColor,
-  providerInstanceInitials,
-} from "@t3tools/client-runtime/state/provider-instance-display";
 import { useId, useState } from "react";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { AppText as Text } from "./ui/AppText";
-import { cn } from "../lib/cn";
 import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provider-clients";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
+  readonly instanceId?: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
   readonly size?: number;
 };
@@ -84,6 +78,28 @@ export function ProviderIcon(props: ProviderIconProps) {
       />
     );
   }
+  if (
+    props.provider === "deepseek" ||
+    (props.provider === "claudeAgent" && props.instanceId === "deepseek")
+  ) {
+    return (
+      <Image
+        source={require("../../assets/deepseek-whale.png")}
+        style={{ width: size, height: size }}
+        contentFit="contain"
+      />
+    );
+  }
+  if (props.provider === "acpRegistry" || props.provider === props.instanceId || !props.provider) {
+    const brand = props.instanceId ?? props.provider;
+    if (brand === "deepseek-harness" || brand === "codebuddy" || brand === "workbuddy") {
+      const source =
+        brand === "deepseek-harness"
+          ? require("../../assets/deepseek-whale.png")
+          : require("../../assets/codebuddy.png");
+      return <Image source={source} style={{ width: size, height: size }} contentFit="contain" />;
+    }
+  }
   if (props.provider === "acpRegistry") {
     return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
   }
@@ -141,6 +157,19 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
 
+  if (props.provider !== "codex" && props.provider !== "openai") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path
+          d="M12 3v3M5 7h14a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V8a1 1 0 011-1zM1 11v4m22-4v4M9 11v2m6-2v2m-6 3h6"
+          stroke={mono}
+          strokeWidth={1.6}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    );
+  }
   return (
     <Svg width={size} height={size} viewBox="100 100 411 411" fill="none">
       <Path
@@ -153,7 +182,7 @@ export function ProviderIcon(props: ProviderIconProps) {
   );
 }
 
-/** Local ACP agents share one fallback glyph, so a badge alone cannot tell instances apart. */
+/** Name local ACP accounts explicitly when their shared glyph cannot distinguish them. */
 export function providerInstanceNameLabel(props: {
   readonly provider: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
@@ -165,57 +194,4 @@ export function providerInstanceNameLabel(props: {
     resolveOfficialAcpRegistryIconUrl(props.iconUrl) === null
     ? props.displayName
     : null;
-}
-
-export function ProviderInstanceIcon(props: {
-  readonly iconUrl?: string | null;
-  readonly provider: string | null | undefined;
-  readonly size?: number;
-  readonly displayName: string;
-  readonly accentColor?: string;
-  readonly showBadge?: boolean;
-  readonly surfaceColor?: string;
-}) {
-  const accentColor = normalizeProviderAccentColor(props.accentColor);
-  return (
-    <View style={{ position: "relative" }}>
-      <View style={{ opacity: 0.6 }}>
-        <ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={props.size} />
-      </View>
-      {props.showBadge ? (
-        // An absolute badge alone is capped at icon width and clips initials.
-        <View
-          pointerEvents="none"
-          style={{ position: "absolute", right: -3, bottom: -3, width: 32, alignItems: "flex-end" }}
-        >
-          <View
-            className={cn(!accentColor && "bg-card", !props.surfaceColor && "border-screen")}
-            style={{
-              height: 12,
-              minWidth: 12,
-              paddingHorizontal: 2,
-              borderRadius: 999,
-              borderWidth: 1,
-              ...(props.surfaceColor ? { borderColor: props.surfaceColor } : {}),
-              backgroundColor: accentColor,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text
-              className={accentColor ? undefined : "text-foreground-muted"}
-              style={{
-                fontSize: 7,
-                fontWeight: "600",
-                lineHeight: 9,
-                color: accentColor ? providerAccentForegroundColor(accentColor) : undefined,
-              }}
-            >
-              {providerInstanceInitials(props.displayName)}
-            </Text>
-          </View>
-        </View>
-      ) : null}
-    </View>
-  );
 }

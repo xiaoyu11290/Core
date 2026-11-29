@@ -1,3 +1,6 @@
+import { ProviderDriverKind, type EnvironmentId } from "@t3tools/contracts";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { useModelPresentation } from "../chat/modelPresentation";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import type { ContextMenuSource } from "@t3tools/contracts";
@@ -28,6 +31,8 @@ import { draftPenClassName, draftSurfaceClassName } from "./SidebarThreadRow";
 
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
+  compact: boolean;
+  environmentId: EnvironmentId;
   composer: ComposerThreadDraftState;
   project: ProjectFaviconProject | null;
   projectDisplayName: string | null;
@@ -42,6 +47,17 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
 }) {
   const { t } = useI18n();
   const { composer, draftId, onContextMenu, onDiscard, onNavigate } = props;
+  const selected = useComposerDraftStore((store) => {
+    const current = props.compact ? store.draftsByThreadKey[draftId] : undefined;
+    return current?.activeProvider
+      ? current.modelSelectionByProvider[current.activeProvider]
+      : undefined;
+  });
+  const model = useModelPresentation(
+    props.compact ? props.environmentId : null,
+    selected?.instanceId ?? "",
+    selected?.model ?? "",
+  );
   const promptPreview =
     assistantCitationsToPlainText(
       replaceComposerContextReferences(composer.prompt, (occurrence) => occurrence.label),
@@ -109,14 +125,36 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         onContextMenu={handleContextMenu}
         onKeyDown={handleKeyDown}
       >
-        <div className="relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)">
-          <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <SquarePenIcon aria-hidden className={draftPenClassName} />
-            {props.project ? (
+        <div
+          className={
+            props.compact
+              ? "flex h-8 items-center ps-3 pe-2"
+              : "relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
+          }
+        >
+          <div className="flex h-5 w-full min-w-0 items-center gap-1.5">
+            {props.compact && selected ? (
+              <ProviderInstanceIcon
+                driverKind={model?.driverKind ?? ProviderDriverKind.make(selected.instanceId)}
+                instanceId={selected.instanceId}
+                displayName={model?.providerDisplayName ?? selected.instanceId}
+                acpRegistryAgentId={model?.acpRegistryAgentId}
+                acpRegistryIconUrl={model?.acpRegistryIconUrl}
+                size="compact"
+              />
+            ) : (
+              <SquarePenIcon aria-hidden className={draftPenClassName} />
+            )}
+            {!props.compact && props.project ? (
               <ProjectFavicon project={props.project} className="size-4 shrink-0" />
             ) : null}
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
-              {props.projectDisplayName}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate",
+                props.compact ? "text-sm font-normal" : "text-xs font-medium text-secondary-label",
+              )}
+            >
+              {props.compact ? preview : props.projectDisplayName}
             </span>
             <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end">
               <Tooltip>
@@ -126,7 +164,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
                       type="button"
                       aria-label={t("sidebar.discardDraft")}
                       onClick={handleDiscard}
-                      className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
+                      className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100"
                     >
                       <XIcon className="size-3" />
                     </button>
@@ -136,7 +174,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               </Tooltip>
             </span>
           </div>
-          <div className="mt-0.5 truncate text-sm font-medium text-foreground/90">{preview}</div>
+          {!props.compact && (
+            <div className="mt-0.5 truncate text-sm font-medium text-foreground/90">{preview}</div>
+          )}
         </div>
       </div>
     </li>
@@ -150,6 +190,7 @@ interface SidebarDraftRowData {
 }
 
 export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
+  compact?: boolean;
   projectByKey: ReadonlyMap<string, EnvironmentProject>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   scopedProjectKeys: ReadonlySet<string> | null;
@@ -162,25 +203,44 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   ) => void;
 }) {
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+  const scopedDraftIds = Object.entries(draftThreadsByThreadKey)
+    .filter(
+      ([key, session]) =>
+        key !== props.routeDraftId &&
+        !session.promotedTo &&
+        (!props.scopedProjectKeys ||
+          props.scopedProjectKeys.has(session.environmentId + ":" + session.projectId)),
+    )
+    .map(([key]) => key);
+  const readComposer = useComposerDraftStore((store) => store.getComposerDraft);
+  const activeId = props.routeDraftId;
+  const activeSession = activeId === null ? undefined : draftThreadsByThreadKey[activeId];
+  const activeHere =
+    activeSession &&
+    !activeSession.promotedTo &&
+    (!props.scopedProjectKeys ||
+      props.scopedProjectKeys.has(activeSession.environmentId + ":" + activeSession.projectId));
+  const activeHasContent = useComposerDraftStore(
+    (store) =>
+      !!activeHere &&
+      activeId !== null &&
+      composerDraftHasUserContent(store.draftsByThreadKey[activeId]),
+  );
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
-      Object.fromEntries(
-        Object.keys(store.draftThreadsByThreadKey).map(
-          (key) => [key, store.draftsByThreadKey[key]] as const,
-        ),
-      ),
+      Object.fromEntries(scopedDraftIds.map((key) => [key, store.draftsByThreadKey[key]] as const)),
     ),
   );
   const [frozenActive, setFrozenActive] = useState<{
     routeDraftId: string | null;
     row: SidebarDraftRowData | null;
   }>({ routeDraftId: null, row: null });
-  if (frozenActive.routeDraftId !== props.routeDraftId) {
+  if (frozenActive.routeDraftId !== activeId || Boolean(frozenActive.row) !== activeHasContent) {
     let row: SidebarDraftRowData | null = null;
-    if (props.routeDraftId !== null) {
-      const draftId = DraftId.make(props.routeDraftId);
+    if (activeHasContent && activeId !== null) {
+      const draftId = DraftId.make(activeId);
       const session = draftThreadsByThreadKey[draftId];
-      const composer = draftsByThreadKey[draftId];
+      const composer = readComposer(draftId);
       row =
         session && session.promotedTo == null && composer && composerDraftHasUserContent(composer)
           ? { draftId, session, composer }
@@ -224,6 +284,8 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
         const projectKey = `${session.environmentId}:${session.projectId}`;
         return (
           <SidebarDraftRow
+            compact={props.compact === true}
+            environmentId={session.environmentId}
             key={draftId}
             draftId={draftId}
             composer={composer}
@@ -236,11 +298,13 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
           />
         );
       })}
-      <li
-        aria-hidden
-        data-testid="sidebar-draft-divider"
-        className="mx-2.5 my-1.5 h-px list-none bg-sidebar-border/60"
-      />
+      {!props.compact && (
+        <li
+          aria-hidden
+          data-testid="sidebar-draft-divider"
+          className="mx-2.5 my-1.5 h-px list-none bg-sidebar-border/60"
+        />
+      )}
     </>
   );
 });

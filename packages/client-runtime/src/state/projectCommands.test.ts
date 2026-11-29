@@ -3,6 +3,8 @@ import {
   AuthFilesystemWriteScope,
   EnvironmentId,
   ProjectId,
+  ProjectListEntriesInput,
+  ProjectListEntriesResult,
   ProjectReadFileError,
   ProjectReadFileInput,
   ProjectReadFileResult,
@@ -30,6 +32,8 @@ import type { RpcSession } from "../rpc/session.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { createProjectEnvironmentAtoms } from "./projectCommands.ts";
 
+const decodeListEntriesInput = Schema.decodeUnknownSync(ProjectListEntriesInput);
+const decodeListEntriesResult = Schema.decodeUnknownSync(ProjectListEntriesResult);
 const decodeReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
 const decodeReadFileResult = Schema.decodeUnknownSync(ProjectReadFileResult);
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
@@ -63,6 +67,21 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
       Option.some({
         client: {
           [WS_METHODS.projectsEnsureScratch]: () => Effect.succeed({ projectId: PROJECT_ID }),
+          [WS_METHODS.projectsListEntries]: (input: unknown) => {
+            const { includeModifiedAt } = decodeListEntriesInput(input);
+            return Effect.succeed(
+              decodeListEntriesResult({
+                entries: [
+                  {
+                    path: "foo",
+                    kind: "file",
+                    ...(includeModifiedAt ? { modifiedAt: 1_700_000_000_000 } : {}),
+                  },
+                ],
+                truncated: false,
+              }),
+            );
+          },
           [WS_METHODS.projectsReadFile]: () =>
             Effect.gen(function* () {
               const byteLength = file.byteLength;
@@ -145,6 +164,25 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   );
   return { registry, storedProject, openScratch, commands, metadataRequests, readResponse };
 });
+
+it.effect("caches plain and dated project listings separately", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness();
+    const input = { cwd: "/repo", directoryPath: "" };
+    const plain = h.commands.listEntries({ environmentId: ENVIRONMENT_ID, input });
+    const dated = h.commands.listEntries({
+      environmentId: ENVIRONMENT_ID,
+      input: { ...input, includeModifiedAt: true },
+    });
+    const read = (atom: typeof plain) =>
+      AtomRegistry.getResult(h.registry, atom, { suspendOnWaiting: true });
+    expect((yield* read(plain)).entries).toEqual([{ path: "foo", kind: "file" }]);
+    expect((yield* read(dated)).entries).toEqual([
+      { path: "foo", kind: "file", modifiedAt: 1_700_000_000_000 },
+    ]);
+    expect((yield* read(plain)).entries).toEqual([{ path: "foo", kind: "file" }]);
+  }),
+);
 
 describe("writeFile metadata", () => {
   it.effect("retires a saved overlay after an equal read succeeds, preserving newer drafts", () =>

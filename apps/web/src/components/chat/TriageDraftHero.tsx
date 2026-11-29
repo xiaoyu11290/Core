@@ -1,7 +1,6 @@
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { TRIAGE_CLI_COMMAND } from "~/hooks/useStartTriage";
 
 import { InlineButton } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -10,6 +9,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  * The empty-draft hero for a triage session, in place of "What should we work on?".
  * Keeps the regular hero's heading-plus-one-line rhythm above the composer.
  */
+const TRIAGE_CLI_COMMAND = "npx t3 triage";
+
 export function TriageDraftHero(props: {
   readonly machineLabel: string | null;
   readonly serverVersion: string | null;

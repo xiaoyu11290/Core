@@ -61,6 +61,7 @@ import {
   makeAcpRegistryAdapterV2,
   acpRegistryPromptFailure,
   acpRegistryProbeResult,
+  workBuddyPromptFailure,
 } from "@t3tools/provider-acp-registry/testing";
 
 const decodeAcpRegistryAdapterSettings = Schema.decodeUnknownEffect(
@@ -434,6 +435,20 @@ const claudeUnrelatedChildren = [
 ];
 
 describe("AcpRegistryAdapterV2", () => {
+  it("reports WorkBuddy's sign-in failure separately from an ordinary refusal", () => {
+    const refusal = { stopReason: "refusal" as const };
+    assert.isUndefined(workBuddyPromptFailure(refusal));
+    assert.equal(
+      workBuddyPromptFailure({
+        ...refusal,
+        _meta: {
+          "codebuddy.ai/errorMessage": '{"code":-32000,"message":"Authentication required"}',
+        },
+      })?.code,
+      "workbuddy_auth_required",
+    );
+  });
+
   it("preserves and sanitizes structured ACP errors without exposing arbitrary defects", () => {
     const limit = new EffectAcpErrors.AcpRequestError({
       code: -31001,

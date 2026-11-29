@@ -1,7 +1,9 @@
+import { formatProviderAccountUsage } from "../usage/providerAccountUsage";
+import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
+import { formatUsageWindowLabel, remainingPercent } from "@t3tools/shared/usageLimits";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
 import { welcomePrivacyClause } from "../../i18n/welcomePrivacyClause";
-import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
@@ -21,8 +23,6 @@ import {
 import {
   AgentSessionSource,
   AuthProvidersManageScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
   AuthTerminalOperateScope,
   CommandId,
   AuthOrchestrationOperateScope,
@@ -32,27 +32,15 @@ import {
 } from "@t3tools/contracts";
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  PlusIcon,
-  SmartphoneIcon,
-  TerminalIcon,
-} from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
-import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
-import { useCloudLinkState } from "../../cloud/cloudLinkState";
-import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
-import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
   groupOnboardingProjects,
@@ -76,7 +64,6 @@ import {
   isBrokenVersion,
   turnedOnInstance,
   welcomeAgentState,
-  welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
 import {
   StoredWelcomeImportSelection,
@@ -99,7 +86,7 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { harnessIcon, isHarnessConfig } from "../../deepSeekHarness";
+import { configuredProviderIcon } from "../../providerInstances";
 import { getProviderStatusKey, getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
@@ -111,7 +98,6 @@ import { ACPRegistryIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { QRCodeSvg } from "../ui/qr-code";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
@@ -141,46 +127,11 @@ export function WelcomePage({
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
     (locale === "zh-CN" ? "这台电脑" : "this computer");
   const agentReady = useWelcomeAgents(environmentId).readyCount > 0;
-  // The phone and `t3` on PATH belong to the primary computer, so only it offers them.
   const isPrimary = usePrimaryEnvironmentId() === environmentId;
-  // The same access Settings → Sharing & access checks.
-  const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
-  const canWriteRelay = useEnvironmentScope(environmentId, AuthRelayWriteScope);
-  const showPhone = welcomeOffersPhone({
-    isPrimary,
-    cloud: hasCloudPublicConfig(),
-    canShare: canReadRelay && canWriteRelay,
-    policy: useManagedPolicy(environmentId),
-  });
   const scans = useProjectScans([environmentId]);
-  const [storedSelection, storeSelection] = useLocalStorage(
-    welcomeImportSelectionKey(environmentId),
-    null,
-    StoredWelcomeImportSelection,
-  );
-  // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
-  const [importSelection, setImportSelectionState] = useState(storedSelection);
-  const setImportSelection = (next: WelcomeImportSelection | null) => {
-    setImportSelectionState(next);
-    storeSelection(next);
-  };
+  const [importSelection, setImportSelection] = useWelcomeImportSelection(environmentId);
   const [isImporting, setIsImporting] = useState(false);
-  // True from Start until the landing; leaving earlier would drop the import or the landing.
-  const holdPageRef = useRef(false);
-  useBlocker({
-    shouldBlockFn: () => {
-      if (!holdPageRef.current) return false;
-      toastManager.add({
-        id: "welcome-finishing",
-        type: "info",
-        title: tx("Finishing setup"),
-        description: tx("One moment."),
-      });
-      return true;
-    },
-    // Electron cancels a quit silently when unload is blocked. A later visit resumes the import.
-    enableBeforeUnload: false,
-  });
+  const holdPageRef = useWelcomeNavigationGuard();
   const finishingPromiseRef = useRef<Promise<boolean> | null>(null);
   // Starting before the project list loads keeps saved picks, such as an import a quit cut short.
   const keepChoicesRef = useRef(false);
@@ -300,7 +251,6 @@ export function WelcomePage({
                 projectImport={projectImport}
                 isImporting={isImporting}
               />
-              {showPhone ? <PhoneSection environmentId={environmentId} /> : null}
             </div>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {agentReady ? (
@@ -351,9 +301,9 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
       {telemetryOff ??
         translateWebSource(
           locale,
-          "T3 Code collects anonymous usage data to improve the app.",
+          "Core does not send product analytics or relay connection traces.",
         )}{" "}
-      {welcomePrivacyClause(locale, telemetryOff !== undefined)}{" "}
+      {welcomePrivacyClause(locale, true)}{" "}
       <a
         className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
         href={PRIVACY_POLICY_URL}
@@ -435,12 +385,14 @@ export function AgentsSection({
   label,
   showCliSetup = false,
   onImportSourceEnabled,
+  onChecked,
 }: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly showCliSetup?: boolean;
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled?: () => void;
+  readonly onChecked?: (ok: boolean) => void;
 }) {
   const { locale } = useI18n();
   const tx = (source: string) => translateWebSource(locale, source);
@@ -457,9 +409,16 @@ export function AgentsSection({
   const [codexSetupId, setCodexSetupId] = useState<ProviderInstanceId | null>(null);
   const [cliTerminalFor, setCliTerminalFor] = useState<ProviderInstanceId | null>(null);
 
+  const notifyChecked = useEffectEvent((ok: boolean) => onChecked?.(ok));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the environment to refresh its provider list when the environment changes
   useEffect(() => {
-    void refreshProviders({ environmentId, input: {} });
+    let active = true;
+    void refreshProviders({ environmentId, input: {} }).then((result) => {
+      if (active) notifyChecked(result._tag === "Success");
+    });
+    return () => {
+      active = false;
+    };
   }, [environmentId, refreshProviders]);
 
   // Opened once the finished checks find nothing, since adding an agent is then the task. A first
@@ -468,9 +427,8 @@ export function AgentsSection({
   const showMore = moreOpen ?? false;
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const iconFor = (provider: ServerProvider) =>
-    isHarnessConfig(serverConfig?.settings.providerInstances[provider.instanceId]?.config)
-      ? harnessIcon
-      : provider.iconUrl;
+    configuredProviderIcon(serverConfig?.settings.providerInstances[provider.instanceId]) ??
+    provider.iconUrl;
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, serverConfig?.settings);
   const needsInstallOrSignIn = (provider: ServerProvider) => {
     const state = stateOf(provider);
@@ -564,7 +522,8 @@ export function AgentsSection({
       environmentId,
       input: { instanceId: provider.instanceId },
     });
-    if (isImportSource(provider.driver)) onImportSourceEnabled?.();
+    if (provider.driver === "acpRegistry" || isImportSource(provider.driver))
+      onImportSourceEnabled?.();
   };
 
   // One action per agent, the same in the list and in the grid.
@@ -763,7 +722,7 @@ export function AgentsSection({
           onCreated={(_instanceId, driver) => {
             void refreshProviders({ environmentId, input: {} });
             // A new Claude Code, Codex, or Pi instance can bring more history to import.
-            if (isImportSource(driver)) onImportSourceEnabled?.();
+            if (driver === "acpRegistry" || isImportSource(driver)) onImportSourceEnabled?.();
           }}
         />
       ) : null}
@@ -787,6 +746,7 @@ function AgentLogoStack({
       {providers.slice(0, 6).map((provider) => (
         <ProviderInstanceIcon
           key={provider.instanceId}
+          instanceId={provider.instanceId}
           driverKind={provider.driver}
           displayName={agentName(provider)}
           acpRegistryIconUrl={iconFor(provider)}
@@ -798,7 +758,7 @@ function AgentLogoStack({
   );
 }
 
-function ProjectsSection({
+export function ProjectsSection({
   scan,
   projectImport,
   isImporting,
@@ -985,153 +945,6 @@ function ProjectsSection({
   );
 }
 
-function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { locale } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
-  const [open, setOpen] = useState(false);
-  return (
-    <WelcomeSection title={tx("Phone")}>
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex min-h-10 items-center gap-3 py-1">
-          <RowIcon>
-            <SmartphoneIcon className="size-4" />
-          </RowIcon>
-          <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-            {tx("Use T3 Code on your phone")}
-          </span>
-          <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
-            {open ? tx("Hide") : tx("Set up")}
-            <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />
-          </CollapsibleTrigger>
-        </div>
-        <CollapsiblePanel>
-          <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
-            <ol className="min-w-0 flex-1 space-y-5">
-              <PhoneStep step={1}>
-                <p className="text-sm text-foreground">
-                  {tx("Scan with your phone to get the app.")}
-                </p>
-              </PhoneStep>
-              <PhoneStep step={2}>
-                <PhoneConnectLink environmentId={environmentId} />
-              </PhoneStep>
-            </ol>
-            {/* One code for both stores: the link opens the store that matches the phone. */}
-            <div className="shrink-0 rounded-lg bg-white p-1.5">
-              <QRCodeSvg
-                value={MOBILE_APP_URL}
-                size={124}
-                level="M"
-                marginSize={2}
-                title={tx("T3 Code app for iPhone and Android")}
-              />
-            </div>
-          </div>
-        </CollapsiblePanel>
-      </Collapsible>
-    </WelcomeSection>
-  );
-}
-
-function PhoneStep({ step, children }: { readonly step: number; readonly children: ReactNode }) {
-  return (
-    <li className="flex gap-3">
-      <span className="w-3 shrink-0 text-sm text-muted-foreground tabular-nums">{step}</span>
-      <div className="flex min-w-0 flex-col items-start gap-2">{children}</div>
-    </li>
-  );
-}
-
-function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { locale } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
-  const { isLoaded, isSignedIn, userId } = useAuth({
-    treatPendingAsSignedOut: false,
-  });
-  const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  const linkState = useCloudLinkState(environmentId);
-  const refreshLinkState = useEffectEvent(linkState.refresh);
-  // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
-  useEffect(() => {
-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
-    return () => window.clearInterval(interval);
-  }, []);
-  const link = linkState.data;
-  // The phone reaches this computer through its tunnel; older servers leave that flag out.
-  const shared =
-    link !== null &&
-    link.linked &&
-    link.linkRevoked !== true &&
-    link.cloudUserId === userId &&
-    link.managedTunnelActive !== false;
-  // The server checks the tunnel on its own; until it has, the result is unknown.
-  const reachability = shared ? link.reachability?.status : undefined;
-  const settingsLink = (label: string) => (
-    <Button variant="outline" size="xs" render={<Link to="/settings/access" />}>
-      {label}
-    </Button>
-  );
-  if (isSignedIn && link === null && linkState.isPending) {
-    return <p className="text-sm text-muted-foreground">{tx("Checking T3 Connect…")}</p>;
-  }
-  if (isSignedIn && linkState.error !== null) {
-    return (
-      <>
-        <p className="text-sm text-foreground">{tx("Could not check T3 Connect.")}</p>
-        {settingsLink(tx("Check T3 Connect"))}
-      </>
-    );
-  }
-  if (isSignedIn && reachability === "reachable") {
-    return (
-      <p className="flex gap-1.5 text-sm text-foreground">
-        <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
-        {tx("Your phone can reach this computer. Sign in to the app with the same account.")}
-      </p>
-    );
-  }
-  if (isSignedIn && shared && reachability === undefined) {
-    return (
-      <p className="text-sm text-foreground">
-        {tx("T3 Connect is on for this computer. Sign in to the app with the same account.")}
-      </p>
-    );
-  }
-  if (isSignedIn) {
-    // Signing in alone does not share this computer, for example after "Not now".
-    return (
-      <>
-        <p className="text-sm text-foreground">
-          {shared
-            ? tx("T3 Connect is on, but the app cannot reach this computer.")
-            : tx("Signed in. Share this computer so the app can reach it.")}
-        </p>
-        {settingsLink(shared ? tx("Check T3 Connect") : tx("Set up T3 Connect"))}
-      </>
-    );
-  }
-  return (
-    <>
-      <p className="text-sm text-foreground">
-        {locale === "zh-CN"
-          ? "在此登录 T3 Connect，然后在手机应用中登录同一账号。"
-          : "Sign in to T3 Connect here, then in the app with the same account."}
-      </p>
-      {loadFailed ? (
-        <Button variant="outline" size="xs" onClick={retryClerkLoad}>
-          {tx("Retry sign-in")}
-        </Button>
-      ) : (
-        <Button variant="outline" size="xs" disabled={!isLoaded} onClick={openAuthPrompt}>
-          {tx("Sign in to T3 Connect")}
-        </Button>
-      )}
-    </>
-  );
-}
-
 // The ChatGPT card and the CLI card stay one card, so either choice can be undone here.
 function OnboardingCodexSetup({
   environmentId,
@@ -1270,6 +1083,7 @@ function AgentRow({
     <div className={cn("flex items-center gap-3", compact ? "min-h-9" : "min-h-10 py-1")}>
       <RowIcon>
         <ProviderInstanceIcon
+          instanceId={provider.instanceId}
           driverKind={provider.driver}
           displayName={name}
           acpRegistryIconUrl={iconUrl}
@@ -1280,6 +1094,35 @@ function AgentRow({
         <span className={cn("block truncate text-sm text-foreground", !compact && "font-medium")}>
           {name}
         </span>
+        {!compact && provider.accountUsage ? (
+          <div className="text-xs text-muted-foreground">
+            {provider.accountUsage.kind === "credits" && provider.accountUsage.balanceUrl ? (
+              <ProviderCreditsLink url={provider.accountUsage.balanceUrl} />
+            ) : (
+              formatProviderAccountUsage(provider.accountUsage, locale)
+            )}
+            {provider.accountUsage.kind === "credits" && provider.accountUsage.recordedAt
+              ? locale === "zh-CN"
+                ? " · 手动记录"
+                : " · Manually recorded"
+              : null}
+          </div>
+        ) : null}
+        {!compact &&
+          provider.usageLimits?.windows.map((window) => (
+            <div key={window.id} className="text-xs text-muted-foreground">
+              {formatUsageWindowLabel(window, locale)} ·{" "}
+              {t("usage.limits.remaining", { percent: remainingPercent(window) })}
+            </div>
+          ))}
+        {!compact &&
+        state === "ready" &&
+        !provider.accountUsage &&
+        !provider.usageLimits?.windows.length ? (
+          <div className="text-xs text-muted-foreground">
+            {locale === "zh-CN" ? "暂无可读取的额度" : "Quota unavailable"}
+          </div>
+        ) : null}
         {detail ? (
           <p className="line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
             {detail}
@@ -1500,10 +1343,48 @@ function AgentInstallTerminal({
 
 const IMPORT_PERMISSION_MESSAGE = "This connection cannot import projects or thread history.";
 
+export function useWelcomeImportSelection(environmentId: EnvironmentId) {
+  const [storedSelection, storeSelection] = useLocalStorage(
+    welcomeImportSelectionKey(environmentId),
+    null,
+    StoredWelcomeImportSelection,
+  );
+  // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
+  const [importSelection, setImportSelectionState] = useState(storedSelection);
+  const setImportSelection = (next: WelcomeImportSelection | null) => {
+    setImportSelectionState(next);
+    storeSelection(next);
+  };
+  return [importSelection, setImportSelection] as const;
+}
+
+export function useWelcomeNavigationGuard() {
+  const { locale } = useI18n();
+  const tx = (source: string) => translateWebSource(locale, source);
+  // True from Start until the landing; leaving earlier would drop the import or the landing.
+  const holdPageRef = useRef(false);
+  useBlocker({
+    shouldBlockFn: () => {
+      if (!holdPageRef.current) return false;
+      toastManager.add({
+        id: "welcome-finishing",
+        type: "info",
+        title: tx("Finishing setup"),
+        description: tx("One moment."),
+      });
+      return true;
+    },
+    // Electron cancels a quit silently when unload is blocked. A later visit resumes the import.
+    enableBeforeUnload: false,
+  });
+  return holdPageRef;
+}
+
 // Creates the selected projects, then imports each one's agent history. Owns retry state so a
 // second Start resumes instead of recreating projects.
-function useProjectImport({
+export function useProjectImport({
   scans,
+  selectAllProjects = false,
   importSelection,
   onImportSelectionChange,
   isImporting,
@@ -1512,6 +1393,7 @@ function useProjectImport({
   onDone,
 }: {
   readonly scans: ReturnType<typeof useProjectScans>;
+  readonly selectAllProjects?: boolean;
   readonly importSelection: WelcomeImportSelection | null;
   readonly onImportSelectionChange: (next: WelcomeImportSelection) => void;
   readonly isImporting: boolean;
@@ -1527,6 +1409,7 @@ function useProjectImport({
   const { locale } = useI18n();
   const tx = (source: string) => translateWebSource(locale, source);
   const writableEnvironments = useEnvironmentsWithScope(scans, AuthOrchestrationOperateScope);
+  const openMain = useAtomCommand(serverEnvironment.coreOpenProject, { reportFailure: false });
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
@@ -1554,11 +1437,13 @@ function useProjectImport({
 
   const { available: candidates, recent: recentActive } = partitionOnboardingProjects(
     scans.flatMap((scan) =>
-      (scan.data?.candidates ?? []).map((candidate) => ({
-        ...candidate,
-        environmentId: scan.environmentId,
-        key: onboardingProjectKey(scan.environmentId, candidate.path),
-      })),
+      (scan.data?.candidates ?? [])
+        .filter((candidate) => !selectAllProjects || candidate.verifiedProject === true)
+        .map((candidate) => ({
+          ...candidate,
+          environmentId: scan.environmentId,
+          key: onboardingProjectKey(scan.environmentId, candidate.path),
+        })),
     ),
   );
   // Projects already in T3 Code stay in the list, but reopening the page does not import their
@@ -1566,7 +1451,7 @@ function useProjectImport({
   const projects = useProjects();
   const isNewProject = isNewOnboardingProject(projects);
   const isNew = (candidate: ImportCandidate) => isNewProject(candidate.environmentId, candidate);
-  const recent = recentActive.filter(isNew);
+  const recent = selectAllProjects ? candidates : recentActive.filter(isNew);
   const recentKeys = new Set(recent.map((candidate) => candidate.key));
   const knownKeys = new Set(importSelection?.knownKeys);
   const pickedKeys = new Set(importSelection?.keys);
@@ -1642,6 +1527,10 @@ function useProjectImport({
       stopForDeniedAccess();
       return;
     }
+    let firstFailure = "";
+    const rememberFailure = (title: string, cause: unknown) => {
+      if (!firstFailure && cause instanceof Error) firstFailure = title + " · " + cause.message;
+    };
     setIsImporting(true);
     importWarningRef.current = "";
     lastImportSelectionRef.current = selection.map((candidate) => candidate.key);
@@ -1691,6 +1580,7 @@ function useProjectImport({
           if (importGeneration !== importGenerationRef.current) return false;
           if (result._tag !== "Success") {
             if (!isAtomCommandInterrupted(result)) {
+              rememberFailure(candidate.title, squashAtomCommandFailure(result));
               projectAttempts.delete(candidate.key);
               refreshEnvironments.add(environmentId);
             }
@@ -1702,10 +1592,46 @@ function useProjectImport({
           stopForDeniedAccess();
           return false;
         }
-        const threadImportResult = await importThreads({
-          environmentId,
-          input: { projectId, expectedWorkspaceRoot: candidate.path },
-        });
+        if (selectAllProjects) {
+          const main = await openMain({ environmentId, input: { projectId } });
+          if (importGeneration !== importGenerationRef.current) return false;
+          if (!hasAccess()) {
+            stopForDeniedAccess();
+            return false;
+          }
+          if (main._tag !== "Success") {
+            if (!isAtomCommandInterrupted(main))
+              rememberFailure(candidate.title, squashAtomCommandFailure(main));
+            continue;
+          }
+        }
+        const importBatch = () =>
+          importThreads({
+            environmentId,
+            input: {
+              projectId,
+              expectedWorkspaceRoot: candidate.path,
+              ...(selectAllProjects ? { projectHistory: true } : {}),
+            },
+          });
+        let threadImportResult = await importBatch();
+        while (
+          threadImportResult._tag === "Success" &&
+          threadImportResult.value.skippedCount > 0 &&
+          threadImportResult.value.importedCount > 0
+        ) {
+          if (!selectAllProjects) break;
+          if (importGeneration !== importGenerationRef.current) return false;
+          if (!hasAccess()) {
+            stopForDeniedAccess();
+            return false;
+          }
+          importedThreads.set(
+            candidate.key,
+            (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
+          );
+          threadImportResult = await importBatch();
+        }
         if (importGeneration !== importGenerationRef.current) return false;
         if (threadImportResult._tag === "Success") {
           importedThreads.set(
@@ -1713,7 +1639,7 @@ function useProjectImport({
             (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
           );
           skippedThreadCount += threadImportResult.value.skippedCount;
-          if (threadImportResult.value.importedCount > 0) {
+          if ((importedThreads.get(candidate.key) ?? 0) > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
               scopeProjectRef(environmentId, projectId),
@@ -1724,6 +1650,7 @@ function useProjectImport({
             importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
           }
         } else if (!isAtomCommandInterrupted(threadImportResult)) {
+          rememberFailure(candidate.title, squashAtomCommandFailure(threadImportResult));
           projectAttempts.delete(candidate.key);
           refreshEnvironments.add(environmentId);
         }
@@ -1759,6 +1686,7 @@ function useProjectImport({
       } else {
         importWarningRef.current = tx("Could not import thread history.");
       }
+      if (firstFailure) importWarningRef.current += " " + firstFailure;
     }
     finishAfterImport();
   };
@@ -1944,6 +1872,11 @@ function ImportCandidateRow({
   readonly checked: boolean;
   readonly onCheckedChange: (checked: boolean) => void;
 }) {
+  const title =
+    label ??
+    (path !== undefined && splitOnboardingProjectPath(path).name !== candidate.title
+      ? candidate.title
+      : undefined);
   return (
     <label
       className={cn(
@@ -1956,13 +1889,13 @@ function ImportCandidateRow({
         <TooltipTrigger
           render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
         >
-          {label !== undefined ? (
-            <span className="truncate text-sm font-medium">{label}</span>
+          {title !== undefined ? (
+            <span className="truncate text-sm font-medium">{title}</span>
           ) : null}
           {path !== undefined ? (
             <ProjectPathText
               path={path}
-              className={label === undefined ? "text-xs" : "text-2xs text-muted-foreground"}
+              className={title === undefined ? "text-xs" : "text-2xs text-muted-foreground"}
             />
           ) : null}
         </TooltipTrigger>
@@ -1981,6 +1914,10 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   claudeAgent: "Claude Code",
   codex: "Codex",
   pi: "Pi",
+  antigravity: "Antigravity",
+  "deepseek-harness": "DeepSeek Harness",
+  codebuddy: "CodeBuddy",
+  workbuddy: "CodeBuddy (desktop CLI)",
 };
 
 function ImportRowMeta({
@@ -2009,8 +1946,8 @@ function ImportRowMeta({
               .replace(/(\d+)d$/, "$1天")
           : relative.value;
   return (
-    <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
-      {AgentSessionSource.literals.map((source) => (
+    <span className="ml-auto flex shrink-0 items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
+      {sources?.map((source) => (
         <span key={source} className="flex size-4 items-center justify-center">
           {sources?.includes(source) ? (
             <span role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>

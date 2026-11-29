@@ -1,3 +1,6 @@
+import { projectTaskState } from "./projectTaskState";
+import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
+import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { localizeSnoozePresetLabel } from "../threadActionMenu.logic";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
@@ -33,6 +36,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
+  ProviderDriverKind,
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -50,6 +54,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  EllipsisIcon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
   PinIcon,
@@ -199,6 +204,7 @@ function SidebarProviderStack(props: {
   );
   const current = (
     <ProviderInstanceIcon
+      instanceId={currentEntry.instanceId}
       driverKind={currentEntry.driverKind}
       displayName={currentEntry.displayName}
       accentColor={currentEntry.accentColor}
@@ -220,6 +226,7 @@ function SidebarProviderStack(props: {
         return (
           <ProviderInstanceIcon
             key={instanceId}
+            instanceId={entry.instanceId}
             driverKind={entry.driverKind}
             displayName={entry.displayName}
             acpRegistryAgentId={entry.acpRegistryAgentId}
@@ -478,6 +485,7 @@ export function SortableThreadRow(
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
+    transition: { duration: 160, easing: "cubic-bezier(.2,.75,.25,1)" },
   });
   // dnd-kit memoizes each field but not the bag, so the memoized row would
   // rerender on every shell update without this.
@@ -485,7 +493,7 @@ export function SortableThreadRow(
     listeners,
     setNodeRef,
     transform: contextDrag ? null : transform,
-    transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
+    transition: isDragging || contextDrag ? undefined : transition,
     isDragging: isDragging && !contextDrag,
   };
   // The sidebar arranges rows from quiet shells, which hold still while a
@@ -676,6 +684,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     variantAction,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const referenceDrop = useThreadReferenceRowDrop(threadRef);
   const threadKey = scopedThreadKey(threadRef);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(props.isActive);
@@ -873,6 +882,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      event.preventDefault();
+      const bounds = event.currentTarget.getBoundingClientRect();
+      onContextMenu(threadRef, { x: bounds.left, y: bounds.bottom }, "keyboard");
+      return;
+    }
     if (
       event.key === "F2" &&
       !isRenaming &&
@@ -996,6 +1011,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
     shouldRecede &&
+      variant !== "folder" &&
+      variant !== "folder-multiline" &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
@@ -1073,6 +1090,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     ? "text-muted-foreground"
                     : "text-secondary-label/70",
             ),
+        (variant === "folder" || variant === "folder-multiline") &&
+          cn(
+            "core-sidebar-title",
+            props.isActive || isUnread ? "font-medium" : "font-normal",
+            !props.isActive && "text-sidebar-foreground/80",
+          ),
         isRegeneratingTitle && "opacity-55",
       )}
       dir={textDirection(thread.title)}
@@ -1230,6 +1253,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const inFolder = variant === "folder" || multiline;
     return (
       <li
+        {...referenceDrop}
         data-thread-item={threadKey}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
@@ -1249,16 +1273,26 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 data-sidebar-row={threadKey}
                 data-sidebar-parent={props.navigationParent}
                 aria-label={accessibility.label}
+                aria-description={inFolder ? modelLabel : undefined}
                 aria-current={accessibility.current}
+                draggable={inFolder && !isRenaming}
+                onDragStart={
+                  inFolder && !isRenaming
+                    ? (event) => setThreadContextDragData(event.dataTransfer, thread)
+                    : undefined
+                }
                 data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
                 aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
                   rowSurfaceClassName,
                   multiline
                     ? "flex flex-col justify-center px-2.5 py-1.5"
-                    : "flex h-9 items-center gap-2.5 px-2.5",
-                  // Lines titles up with the folder name, past its chevron and icon.
-                  inFolder && "ps-9",
+                    : inFolder
+                      ? "flex h-8 items-center gap-2 px-2.5"
+                      : "flex h-9 items-center gap-2.5 px-2.5",
+                  inFolder &&
+                    "rounded-lg ps-3 motion-safe:transition-colors motion-safe:duration-150",
+                  inFolder && props.isActive && "core-directory-selected light:ring-0",
                 )}
                 onClick={handleClick}
                 onDoubleClick={handleDoubleClick}
@@ -1269,7 +1303,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           >
             {/* `contents` keeps one-line rows a single flex row. */}
             <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-              {inFolder ? null : (
+              {inFolder ? (
+                <span
+                  aria-hidden="true"
+                  data-chat-model={modelInstanceId}
+                  className="inline-flex size-4 shrink-0 items-center justify-center"
+                >
+                  <ProviderInstanceIcon
+                    driverKind={
+                      providerEntry?.driverKind ?? ProviderDriverKind.make(modelInstanceId)
+                    }
+                    instanceId={modelInstanceId}
+                    displayName={providerEntry?.displayName ?? modelInstanceId}
+                    acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
+                    acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
+                    size="compact"
+                  />
+                </span>
+              ) : (
                 <span
                   className={cn(
                     "flex shrink-0 items-center transition-opacity",
@@ -1284,6 +1335,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
               {draftIndicator}
               {title}
+              {inFolder && projectTaskState(thread).group === "working" && (
+                <SidebarWorkingRing label={topStatus?.label ?? t("sidebar.status.working")} />
+              )}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}
@@ -1305,7 +1359,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <span
                     className={cn(
                       "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                      !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                      inFolder && "group-focus-within/sidebar-row:opacity-0",
+                      (!isWoke || inFolder) && "group-any-hover/sidebar-row:opacity-0",
                     )}
                   >
                     {variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
@@ -1336,7 +1391,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           {translateWebSource(releaseLocale, "Dismiss Woke notification")}
                         </TooltipPopup>
                       </Tooltip>
-                    ) : inFolder && topStatus ? (
+                    ) : inFolder && topStatus && topStatus.icon !== "working" ? (
                       // Folder rows have no status line, so the status takes the time slot.
                       <span
                         className={cn(
@@ -1347,7 +1402,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         <TopStatusIcon icon={topStatus.icon} className="size-3" />
                         {topStatus.label}
                       </span>
-                    ) : (
+                    ) : inFolder ? null : (
                       <span className="text-xs">
                         <RelativeTimeLabel
                           timestamp={
@@ -1359,7 +1414,26 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       </span>
                     )}
                   </span>
-                  {variantAction === "unsnooze" ? (
+                  {inFolder ? (
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-label={t("chatResidual.threadActions", { name: thread.title })}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        onContextMenu(
+                          threadRef,
+                          { x: rect.left, y: rect.bottom },
+                          event.detail === 0 ? "keyboard" : "mouse",
+                        );
+                      }}
+                      className="absolute end-0 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-none hover:bg-sidebar-row-hover hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/sidebar-row:opacity-100 group-focus-within/sidebar-row:opacity-100 pointer-coarse:static pointer-coarse:opacity-100"
+                    >
+                      <EllipsisIcon aria-hidden className="size-4" />
+                    </button>
+                  ) : variantAction === "unsnooze" ? (
                     !props.snoozeSupported ? null : (
                       <button
                         type="button"
@@ -1432,6 +1506,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   return (
     <li
+      {...referenceDrop}
       data-thread-item={threadKey}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}

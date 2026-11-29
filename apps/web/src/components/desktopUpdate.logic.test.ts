@@ -91,10 +91,10 @@ describe("desktop update UI helpers", () => {
     "falls back to upstream for an invalid configured repository: %s",
     (repository) => {
       expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases",
+        "https://github.com/xiaoyu11290/Core/releases",
       );
       expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases/tag/v1.2.3",
+        "https://github.com/xiaoyu11290/Core/releases/tag/v1.2.3",
       );
     },
   );
@@ -208,7 +208,7 @@ describe("localized desktop update presentation", () => {
         { availableVersion: "1.2.0", downloadedVersion: "1.1.0" },
         zh,
       ),
-    ).toBe("安装更新 1.1.0并重启 T3 Code？\n\n所有正在运行的任务都将中断。请确认已准备好再继续。");
+    ).toBe("安装更新 1.1.0并重启 Core？\n\n所有正在运行的任务都将中断。请确认已准备好再继续。");
     expect(getDesktopUpdateIdleTooltip({ ...baseState, enabled: false }, zh)).toEqual({
       title: "更新不可用",
       detail: "此构建不支持自动更新。",

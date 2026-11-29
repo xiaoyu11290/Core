@@ -102,14 +102,55 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
   const hiddenFileCount = totals.count - files.length;
   const hasDirectories = files.some((file) => /[/\\]/.test(file.path));
 
+  const singleFile = totals.count === 1 ? files[0] : undefined;
+  if (singleFile) {
+    const name = singleFile.path.split(/[/\\]/).at(-1) || singleFile.path;
+    return (
+      <div
+        data-changed-files-state="single"
+        className="mt-3 flex min-w-0 items-center gap-2.5 rounded-xl border border-border/70 bg-background px-3 py-2.5"
+      >
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+          <FileDiffIcon aria-hidden className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            aria-label={singleFile.path}
+            className="block max-w-full truncate text-left text-sm font-medium hover:underline focus-visible:outline-ring"
+            onClick={() => openFileOrDiff(runId, singleFile.path)}
+            onContextMenu={(event) => onFileContextMenu?.(singleFile.path, event)}
+          >
+            {name}
+          </button>
+          {hasNonZeroStat(totals) && (
+            <DiffStatLabel
+              additions={totals.additions}
+              deletions={totals.deletions}
+              layout="inline"
+              className="text-xs"
+            />
+          )}
+        </div>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={() => openFileOrDiff(runId, singleFile.path)}
+        >
+          {actionLabel}
+        </Button>
+      </div>
+    );
+  }
   return (
     <div
-      className="@container/changed-files mt-4 rounded-lg bg-secondary dark:bg-input/20"
+      className="@container/changed-files mt-3 rounded-xl border border-border/70 bg-background"
       data-changed-files-state="tree"
     >
       <div
         data-changed-files-header=""
-        className="sticky top-2 z-10 flex items-center justify-between gap-2 rounded-t-lg bg-secondary px-3 py-2 dark:bg-background dark:bg-linear-to-b dark:from-input/20 dark:to-input/20"
+        className="sticky top-2 z-10 flex items-center justify-between gap-2 rounded-t-xl bg-background px-3 py-2.5"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-foreground">
           <span>

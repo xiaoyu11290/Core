@@ -711,6 +711,8 @@ describe("composerDraftStore context persistence", () => {
     const prompt = `Inspect ${terminalLink}. Apply [Retry note](t3-context://v1/preview-annotation/preview-annotation_retry-note). Compare ${terminalLink} again.`;
     store.setPrompt(threadRef, prompt);
     let state = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, prompt);
+    expect(useComposerDraftStore.getState()).toBe(state);
     const merge = useComposerDraftStore.persist.getOptions().merge!;
 
     for (let reload = 0; reload < 3; reload++) {

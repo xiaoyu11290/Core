@@ -259,8 +259,6 @@ function panel(options?: {
   );
 }
 
-// The section header and the end of the provider list both offer Add provider.
-
 async function setup() {
   await page.viewport(1280, 900);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
@@ -577,7 +575,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
 
   it.each([
     { locale: "en", removeLabel: `Delete instance ${customId}` },
-    { locale: "zh-CN", removeLabel: `删除服务提供方实例 ${customId}` },
+    { locale: "zh-CN", removeLabel: `移除 Agent 连接 ${customId}` },
   ] as const)(
     "deletes a custom instance only once the user confirms ($locale)",
     async ({ locale, removeLabel }) => {

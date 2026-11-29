@@ -151,10 +151,16 @@ export const ReceivedProjectIcon = ForwardCompatibleUnion(projectIconMembers, "k
   ),
 );
 
+export const MAX_ADDITIONAL_PROJECT_FOLDERS = 32;
+export const AdditionalProjectFolders = Schema.Array(TrimmedNonEmptyString).check(
+  Schema.isMaxLength(MAX_ADDITIONAL_PROJECT_FOLDERS),
+);
+
 export const Project = Schema.Struct({
   id: ProjectId,
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
+  additionalFolders: Schema.optional(AdditionalProjectFolders),
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
@@ -189,6 +195,7 @@ export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 export const ProjectUpdatePayload = Schema.Struct({
   title: Schema.optional(TrimmedNonEmptyString),
   workspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  additionalFolders: Schema.optional(AdditionalProjectFolders),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   autoPull: Schema.optional(Schema.Boolean),
   projectIcon: Schema.optional(Schema.NullOr(ProjectIconOverride)),
@@ -244,6 +251,7 @@ export const ProjectSearchEntriesInput = Schema.Struct({
   limit: PositiveInt.check(Schema.isLessThanOrEqualTo(PROJECT_SEARCH_ENTRIES_MAX_LIMIT)),
   kind: Schema.optional(ProjectEntryKind),
   imageOnly: Schema.optional(Schema.Boolean),
+  includeModifiedAt: Schema.optional(Schema.Boolean),
 });
 export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 
@@ -251,6 +259,8 @@ export const ProjectEntry = Schema.Struct({
   path: TrimmedNonEmptyString,
   kind: ProjectEntryKind,
   ignored: Schema.optional(Schema.Boolean),
+  /** Filesystem modification time in milliseconds since the Unix epoch. */
+  modifiedAt: Schema.optional(Schema.Number),
 });
 export type ProjectEntry = typeof ProjectEntry.Type;
 
@@ -298,6 +308,7 @@ export type ProjectSearchContentsResult = typeof ProjectSearchContentsResult.Typ
 export const ProjectListEntriesInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   directoryPath: Schema.optional(TrimmedString),
+  includeModifiedAt: Schema.optional(Schema.Boolean),
 });
 export type ProjectListEntriesInput = typeof ProjectListEntriesInput.Type;
 
@@ -473,6 +484,7 @@ export const ProjectFileOperation = Schema.Literals([
   "read",
   "close",
   "make-directory",
+  "remove-directory",
   "write-file",
 ]);
 export type ProjectFileOperation = typeof ProjectFileOperation.Type;
@@ -524,6 +536,13 @@ export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+
+export const ProjectModifyFolderInput = Schema.Struct({
+  cwd: ProjectWriteFileInput.fields.cwd,
+  relativePath: ProjectWriteFileInput.fields.relativePath,
+  action: Schema.Literals(["create", "remove-empty"]),
+});
+export type ProjectModifyFolderInput = typeof ProjectModifyFolderInput.Type;
 
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,

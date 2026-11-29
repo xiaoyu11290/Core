@@ -31,12 +31,12 @@ it("renders offline recovery immediately and leaves commands, reports, and issue
   using _storage = override(window, "localStorage", { getItem: () => '{"appLocale":"zh-CN"}' });
   using _error = vi.spyOn(console, "error").mockImplementation(() => {});
   showBootError(new Error("provider/{name}/$&"));
-  expect(root.node.querySelector("h1")?.textContent).toBe("T3 Code 启动失败");
+  expect(root.node.querySelector("h1")?.textContent).toBe("Core 启动失败");
   expect(root.node.textContent).toContain("此浏览器似乎已离线");
   expect(root.node.querySelector("code")?.textContent).toBe("npx t3 triage");
   expect(root.node.querySelector("pre")?.textContent).toContain("provider/{name}/$&");
   const issue = root.node.querySelector<HTMLAnchorElement>('a[href*="issues/new"]')!;
-  expect(new URL(issue.href).searchParams.get("title")).toBe("T3 Code failed to start");
+  expect(new URL(issue.href).searchParams.get("title")).toBe("Core failed to start");
   expect(root.node.querySelector("#boot-error-reload")?.textContent).toBe("重新加载");
 });
 
@@ -69,7 +69,7 @@ it("reprojects delayed desktop locale without remounting, duplicate listeners, o
   using _bridge = override(window, "desktopBridge", bridge);
   showBootError("opaque failure");
   const button = root.node.querySelector<HTMLButtonElement>("#boot-error-update")!;
-  expect(root.node.querySelector("h1")?.textContent).toBe("T3 Code failed to start");
+  expect(root.node.querySelector("h1")?.textContent).toBe("Core failed to start");
   push(state("downloading", { downloadPercent: 41.6, errorContext: "download" }));
   expect(button.textContent).toBe("Downloading update (42%)");
   resolveSettings({ appLocale: "zh-CN" });
@@ -105,7 +105,7 @@ it("keeps the fallback visible when desktop locale rejects and local storage is 
   });
   showBootError("opaque");
   await Promise.resolve();
-  expect(root.node.querySelector("h1")?.textContent).toBe("T3 Code 启动失败");
+  expect(root.node.querySelector("h1")?.textContent).toBe("Core 启动失败");
   expect(root.node.querySelector("#boot-error-reload")).not.toBeNull();
 });
 

@@ -33,3 +33,30 @@ export function unsentManualContinuationSource(
   }
   return undefined;
 }
+
+/** A rejected replacement did not establish a native continuation on the newly selected model. */
+export function continuationChangedModel(
+  run: OrchestrationV2Run,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
+) {
+  const runs = new Map(projection.runs.map((row) => [row.id, row]));
+  const acceptedAttempts = new Set(projection.providerTurns.map((turn) => turn.runAttemptId));
+  const acceptedRuns = new Set(
+    projection.attempts
+      .filter((attempt) => acceptedAttempts.has(attempt.id))
+      .map((attempt) => attempt.runId),
+  );
+  let source = run;
+  while (source.manualContinuationOfRunId) {
+    const previous = runs.get(source.manualContinuationOfRunId);
+    if (!previous || previous.ordinal >= source.ordinal) break;
+    if (
+      previous.providerInstanceId !== run.providerInstanceId ||
+      previous.modelSelection.model !== run.modelSelection.model
+    )
+      return true;
+    if (acceptedRuns.has(previous.id)) break;
+    source = previous;
+  }
+  return false;
+}

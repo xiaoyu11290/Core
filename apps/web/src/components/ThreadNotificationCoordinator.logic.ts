@@ -3,12 +3,13 @@ import {
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 
-export type ThreadNotificationKind = "input" | "completion";
+export type ThreadNotificationKind = "input" | "completion" | "started";
 
 export interface ThreadNotificationObservation {
   /** Status and request key, or status and run without a request, while the thread needs attention. */
   readonly attention: string | null;
   /** The pending request's id, when it has one; null whenever attention is. */
+  readonly workingRun?: string | null;
   readonly requestId: string | null;
   /** The thread is idle and its latest run completed. */
   readonly settled: boolean;
@@ -40,6 +41,7 @@ export function createThreadNotificationGate<Key>(
   notify: (key: Key, kind: ThreadNotificationKind) => void,
 ) {
   // The newest completion already notified, or deliberately skipped.
+  const started = new Map<Key, string>();
   const handled = new Map<Key, number>();
   // Wake completions waiting out the grace, by completion time; no timer while paused.
   const releases = new Map<
@@ -84,7 +86,12 @@ export function createThreadNotificationGate<Key>(
       key: Key,
       prior: ThreadNotificationObservation | undefined,
       next: ThreadNotificationObservation,
-      options: { readonly archived: boolean; readonly quiet: boolean; readonly snoozed: boolean },
+      options: {
+        readonly archived: boolean;
+        readonly quiet: boolean;
+        readonly reconnecting?: boolean;
+        readonly snoozed: boolean;
+      },
     ): void {
       // The grace survives updates that keep the wake's completion; anything else cancels it.
       const pending = releases.get(key);
@@ -96,6 +103,17 @@ export function createThreadNotificationGate<Key>(
       cancel(key);
       // The first sighting, archived or snoozed threads, and stopped or silent runs never notify completion.
       if (!prior || silenced) skip(key, next.completedAt);
+      if (next.workingRun && started.get(key) !== next.workingRun) {
+        started.set(key, next.workingRun);
+        if (
+          prior &&
+          !silenced &&
+          !options.reconnecting &&
+          !prior.backgroundWake &&
+          !next.backgroundWake
+        )
+          notify(key, "started");
+      }
       const fresh = attend(key, prior, next);
       if (!prior || options.archived) return;
       if (fresh) {
@@ -120,12 +138,14 @@ export function createThreadNotificationGate<Key>(
     },
     /** Forgets threads that left the snapshot. */
     retain(keys: ReadonlySet<Key>): void {
+      for (const key of started.keys()) if (!keys.has(key)) started.delete(key);
       for (const key of handled.keys()) if (!keys.has(key)) handled.delete(key);
       for (const key of releases.keys()) if (!keys.has(key)) cancel(key);
       for (const key of attended.keys()) if (!keys.has(key)) attended.delete(key);
     },
     clear(): void {
       for (const key of releases.keys()) cancel(key);
+      started.clear();
       handled.clear();
       attended.clear();
     },

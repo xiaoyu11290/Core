@@ -1,4 +1,4 @@
-import { coreRoutingQuota, quotaMaxAgeMs } from "@t3tools/shared/coreRoutingQuota";
+import { coreRoutingQuotaWindows, quotaMaxAgeMs } from "@t3tools/shared/coreRoutingQuota";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
@@ -33,6 +33,7 @@ import {
   type RefObject,
 } from "react";
 import { ModelListRow } from "./ModelListRow";
+import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -553,12 +554,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       refreshOnShow: true,
     },
   );
-  const quotas = new Map<string, number>();
+  const quotas = new Map<string, ReturnType<typeof coreRoutingQuotaWindows>>();
   for (const entry of instanceEntries) {
     for (const model of modelOptionsByInstance.get(entry.instanceId) ?? []) {
-      const observation = coreRoutingQuota(entry.snapshot, model.slug, now);
-      if (observation)
-        quotas.set(modelPickerModelKey(entry.instanceId, model.slug), observation.remainingPercent);
+      const windows = coreRoutingQuotaWindows(entry.snapshot, model.slug, now);
+      if (windows.length) quotas.set(modelPickerModelKey(entry.instanceId, model.slug), windows);
     }
   }
   const getModelDisabledReason = (id: ProviderInstanceId, model: string) => {
@@ -567,7 +567,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     );
     return (
       externalDisabledReason?.(id, model) ??
-      (quotas.get(modelPickerModelKey(id, model)) === 0 && !userCanDeselect
+      (quotas.get(modelPickerModelKey(id, model))?.[0]?.usedPercent === 100 && !userCanDeselect
         ? "该渠道额度已用尽，重置后可选"
         : null)
     );
@@ -579,7 +579,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   ): string | null => {
     if (
       getModelDisabledReason(instanceId, modelSlug) ||
-      (quotas.get(modelPickerModelKey(instanceId, modelSlug)) === 0 && !(additive && onToggleModel))
+      (quotas.get(modelPickerModelKey(instanceId, modelSlug))?.[0]?.usedPercent === 100 &&
+        !(additive && onToggleModel))
     ) {
       return null;
     }
@@ -807,6 +808,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+  const selectedAccountUsage = selectedEntry?.snapshot.accountUsage;
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -938,8 +940,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex w-[min(29rem,calc(100vw-1.5rem))] min-w-0 max-w-full flex-row overflow-hidden",
+          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-[min(26rem,65dvh)]",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -948,7 +950,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             : isSearching
               ? { height: searchHeight }
               : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), min(26rem, 65dvh))`,
                 }
         }
         data-model-picker-content="true"
@@ -1137,12 +1139,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 }
                 const disabledReason =
                   getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                const provider = entryByInstanceId.get(model.instanceId);
                 return (
                   <ModelListRow
                     key={modelKey}
                     index={index}
                     slug={model.slug}
-                    remainingPercent={quotas.get(modelKey)}
+                    quotaWindows={quotas.get(modelKey)}
+                    accountUsage={provider?.snapshot.accountUsage}
+                    creditMultiplier={
+                      provider?.models.find((entry) => entry.slug === model.slug)?.creditMultiplier
+                    }
                     name={model.name}
                     aliases={model.aliases}
                     isDefault={model.isDefault}
@@ -1183,6 +1190,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {!isSearching &&
+            selectedAccountUsage?.kind === "credits" &&
+            selectedAccountUsage.balanceUrl ? (
+              <div className="flex justify-end border-t px-3 py-2">
+                <ProviderCreditsLink url={selectedAccountUsage.balanceUrl} />
+              </div>
+            ) : null}
             {props.listFooter}
           </div>
         </Combobox>

@@ -203,7 +203,7 @@ export const PromptFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_PROMPT_FONT_SIZE, maximum: MAX_PROMPT_FONT_SIZE }),
 );
 export type PromptFontSize = typeof PromptFontSize.Type;
-export const DEFAULT_PROMPT_FONT_SIZE: PromptFontSize = 14;
+export const DEFAULT_PROMPT_FONT_SIZE: PromptFontSize = 15;
 
 export const MIN_CODE_FONT_SIZE = 10;
 export const MAX_CODE_FONT_SIZE = 18;
@@ -211,7 +211,7 @@ export const CodeFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_CODE_FONT_SIZE, maximum: MAX_CODE_FONT_SIZE }),
 );
 export type CodeFontSize = typeof CodeFontSize.Type;
-export const DEFAULT_CODE_FONT_SIZE: CodeFontSize = 13;
+export const DEFAULT_CODE_FONT_SIZE: CodeFontSize = 12;
 
 export const MIN_TERMINAL_FONT_SIZE = 8;
 export const MAX_TERMINAL_FONT_SIZE = 20;
@@ -231,7 +231,7 @@ export const EnvironmentIdentificationMode = Schema.Literals([
   "none",
 ]);
 export type EnvironmentIdentificationMode = typeof EnvironmentIdentificationMode.Type;
-export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "artwork";
+export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "none";
 
 export const SnapShotKeyChord = KeybindingShortcut.check(
   Schema.makeFilter(
@@ -373,6 +373,9 @@ export type ChatWidth = typeof ChatWidth.Type;
 export const EffortDisplay = Schema.Literals(["label", "bars"]);
 export type EffortDisplay = typeof EffortDisplay.Type;
 
+export const DEFAULT_CHAT_ACCENT_COLOR = "#4eae63";
+const ChatAccentColor = Schema.NullOr(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i)));
+
 export const ToolCallVisibility = Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"]);
 export type ToolCallVisibility = typeof ToolCallVisibility.Type;
 
@@ -433,12 +436,13 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
-  inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
-  effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
+  effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("bars" as const))),
+  chatAccentColor: ChatAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   appearanceContrast: AppearanceContrast.pipe(
@@ -625,6 +629,7 @@ export const ClientSettingsSchema = Schema.Struct({
   wordWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
+  composerCompanionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
@@ -814,9 +819,13 @@ export const DEEPSEEK_AGENT_MODELS = [
   { slug: "deepseek-v4-pro", name: "DeepSeek V4 Pro" },
 ] as const;
 
+export const DOUBAO_AGENT_MODELS = [
+  { slug: "doubao-seed-evolving", name: "Doubao Seed Evolving" },
+] as const;
+
 export const ClaudeSettings = makeProviderSettingsSchema(
   {
-    gateway: Schema.optionalKey(Schema.Literal("deepseek")).pipe(
+    gateway: Schema.optionalKey(Schema.Literals(["deepseek", "doubao"])).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     enabled: Schema.Boolean.pipe(
@@ -1478,13 +1487,47 @@ export const CloudSpeechCredentials = Schema.Struct({
 
 export const CORE_CONFIRMATION_SECONDS = [10, 20, 30] as const;
 const CoreConfirmationSeconds = Schema.Literals(CORE_CONFIRMATION_SECONDS);
+export const CORE_WORK_PROFILES = ["general", "engineering", "research", "product"] as const;
+export const CoreWorkProfile = Schema.Literals(CORE_WORK_PROFILES);
+export type CoreWorkProfile = typeof CoreWorkProfile.Type;
+
 const CoreWorkerPolicy = Schema.Literals(["inherit", "mixed"]);
+const CoreTimelineMode = Schema.Literals(["brief", "detailed"]);
+export type CoreTimelineMode = typeof CoreTimelineMode.Type;
+const CORE_QUICK_ACTION_LIMIT = 6;
+const CoreQuickActions = Schema.Array(
+  Schema.Struct({
+    id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    label: TrimmedNonEmptyString.check(Schema.isMaxLength(24)),
+    prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)),
+  }),
+).check(Schema.isMaxLength(CORE_QUICK_ACTION_LIMIT));
+export type CoreQuickActions = typeof CoreQuickActions.Type;
+const DEFAULT_CORE_QUICK_ACTIONS: CoreQuickActions = [
+  {
+    id: "progress",
+    label: "查看进展",
+    prompt: "汇总当前项目的进展，列出已完成的工作、仍在执行的任务和需要我决定的事项。",
+  },
+  {
+    id: "review",
+    label: "验收交付",
+    prompt: "对照本次任务的验收条件核对交付，请附上可复查的文件或子对话，并指出尚缺的证据。",
+  },
+];
 const CoreModelUsageNotes = Schema.Record(
   Schema.String,
   Schema.Record(Schema.String, Schema.NullOr(Schema.String.check(Schema.isMaxLength(240)))),
 );
+const CoreModelReasoning = Schema.Record(
+  Schema.String,
+  Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+);
 const ProjectCoordinator = Schema.Struct({
+  timelineMode: Schema.optionalKey(Schema.NullOr(CoreTimelineMode)),
+  quickActions: Schema.optionalKey(Schema.NullOr(CoreQuickActions)),
   modelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
+  modelReasoning: Schema.optionalKey(CoreModelReasoning),
   enabled: Schema.optionalKey(Schema.Boolean),
   rootThreadId: Schema.optionalKey(ThreadId),
   instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
@@ -1515,6 +1558,17 @@ const ProjectCoordinator = Schema.Struct({
 export type ProjectCoordinator = typeof ProjectCoordinator.Type;
 
 export const ServerSettings = Schema.Struct({
+  coreTimelineMode: CoreTimelineMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("brief" as const)),
+  ),
+  coreQuickActions: CoreQuickActions.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CORE_QUICK_ACTIONS)),
+  ),
+  coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
+  providerInstanceOrder: Schema.Array(ProviderInstanceId).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: CoreModelUsageNotes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   coreDefaultWorkerPolicy: CoreWorkerPolicy.pipe(
     Schema.withDecodingDefault(Effect.succeed("mixed" as const)),
@@ -1960,7 +2014,12 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  coreTimelineMode: Schema.optionalKey(CoreTimelineMode),
+  coreQuickActions: Schema.optionalKey(CoreQuickActions),
+  providerInstanceOrder: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+  coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
+  coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
   coreDefaultWorkerPolicy: Schema.optionalKey(CoreWorkerPolicy),
   coreConfirmationSeconds: Schema.optionalKey(CoreConfirmationSeconds),
   projectCoordinators: Schema.optionalKey(Schema.Record(ProjectId, ProjectCoordinator)),
@@ -2211,6 +2270,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
   effortDisplay: Schema.optionalKey(EffortDisplay),
+  chatAccentColor: Schema.optionalKey(ChatAccentColor),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),
@@ -2293,6 +2353,7 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotFlash: Schema.optionalKey(Schema.Boolean),
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
+  composerCompanionsEnabled: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

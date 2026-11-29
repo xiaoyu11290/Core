@@ -1,9 +1,9 @@
 export {
-  peekPairingTokenFromUrl,
   PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,
-  resolveInitialServerAuthGateState,
+  peekPairingTokenFromUrl,
   stripPairingTokenFromUrl,
+  resolveInitialServerAuthGateState,
   submitServerAuthCredential,
   takePairingTokenFromUrl,
   type ServerClientSessionRecord,

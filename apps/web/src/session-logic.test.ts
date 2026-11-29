@@ -3,12 +3,14 @@ import {
   timelineOwnedText,
 } from "./components/chat/timelineOwnedPresentation";
 import {
+  EnvironmentId,
   MessageId,
   RuntimeRequestId,
   CheckpointId,
   CheckpointScopeId,
   NodeId,
   PlanId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
@@ -23,6 +25,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
+import { projectBriefItems } from "./components/chat/coreProjectTimeline";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -68,6 +71,214 @@ function streamingPlanArtifact(
 }
 
 describe("V2 session presentation", () => {
+  it("keeps actionable outcomes in a project brief and suppresses duplicate task receipts only when their report is visible", () => {
+    const f = makeStreamingWorkTimelineFixture("reasoning");
+    const base = f.base("sample", f.runId, 10);
+    const taskId = NodeId.make("worker");
+    const task: OrchestrationV2TurnItem = {
+      ...base,
+      type: "subagent",
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: ThreadId.make("child"),
+      subagentId: taskId,
+      prompt: "Review",
+      result: "Report ready",
+    };
+    const notice: OrchestrationV2TurnItem = {
+      ...base,
+      type: "notification",
+      source: { kind: "delegated_task", taskIds: [taskId] },
+      outcome: "completed",
+      summary: "Report ready",
+    };
+    const command: OrchestrationV2TurnItem = {
+      ...base,
+      type: "command_execution",
+      input: "check",
+      exitCode: 0,
+    };
+    const failed = { ...command, exitCode: 1 };
+    const failedNotice = { ...notice, outcome: "failed" as const };
+    const rows = (items: OrchestrationV2TurnItem[]) => items.map((item) => ({ item }));
+    const brief = (items: OrchestrationV2TurnItem[]) =>
+      projectBriefItems(rows(items)).map(({ item }) => item);
+    expect(brief([command, failed, task, notice, failedNotice])).toEqual([task, failedNotice]);
+    const reply = (
+      id: string,
+      phase?: "commentary" | "final_answer",
+    ): Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> => ({
+      ...base,
+      id: TurnItemId.make(id),
+      type: "assistant_message",
+      messageId: MessageId.make(id),
+      phase,
+      text: id,
+      streaming: false,
+    });
+    const narration = reply("process");
+    const untaggedAnswer = reply("answer");
+    const commentary = reply("commentary", "commentary");
+    const tool: OrchestrationV2TurnItem = {
+      ...base,
+      type: "dynamic_tool",
+      toolName: "Read",
+      input: {},
+    };
+    expect(brief([narration, tool, commentary, untaggedAnswer])).toEqual([untaggedAnswer]);
+    expect(brief([narration, task])).toEqual([task]);
+    const approval: OrchestrationV2TurnItem = {
+      ...base,
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("allow"),
+      requestKind: "command",
+    };
+    const pending = { ...approval, status: "waiting" as const };
+    expect(brief([pending, approval, { ...tool, status: "interrupted" }, task])).toEqual([
+      pending,
+      task,
+    ]);
+
+    expect(projectBriefItems(rows([narration, tool]), f.runId)).toEqual([]);
+    expect(projectBriefItems(rows([commentary]), f.runId)).toEqual([]);
+    expect(brief([narration, { ...tool, output: { isError: true } }, untaggedAnswer])).toEqual([
+      untaggedAnswer,
+    ]);
+
+    expect(
+      brief([
+        narration,
+        { ...tool, status: "running" },
+        { ...tool, status: "failed" },
+        reply("final", "final_answer"),
+      ]),
+    ).toEqual([reply("final", "final_answer")]);
+    const quietReply = { ...reply("ack", "final_answer"), text: "[[core:acknowledged]]" };
+    const engaged = { ...task, childConversation: "active_exchange" as const };
+    expect(
+      projectBriefItems(rows([engaged, notice, quietReply]), null, EnvironmentId.make("local")).map(
+        (r) => r.item.id,
+      ),
+    ).not.toContain(quietReply.id);
+    expect(
+      projectBriefItems(rows([task, notice, quietReply]), null, EnvironmentId.make("local")).map(
+        (r) => r.item.id,
+      ),
+    ).toContain(quietReply.id);
+    const longReport = (suffix: string) => ({
+      ...reply("delivered", "final_answer"),
+      text:
+        "Done.\n\n**Deliverable**: [model.html](/w/model.html) — an interactive model (800 lines).\n\n" +
+        "Internal file changes. ".repeat(15) +
+        suffix,
+    });
+    for (const suffix of ["", " [Review](t3-thread://v2/local/child)"]) {
+      const report = projectBriefItems(
+        rows([task, notice, longReport(suffix)]),
+        null,
+        EnvironmentId.make("local"),
+        "en-US",
+      ).at(-1)?.item;
+      expect(report?.type === "assistant_message" && report.text).toContain("an interactive model");
+      expect(report?.type === "assistant_message" && report.text).toContain(
+        "t3-thread://v2/local/child",
+      );
+      expect(report?.type === "assistant_message" && report.text).not.toMatch(
+        /Internal file changes|800 lines/,
+      );
+    }
+    const user = f.visibleTurnItems.find(({ item }) => item.type === "user_message")?.item;
+    if (user?.type !== "user_message") throw new Error("User message fixture missing");
+    const request = { ...user, runId: f.runId, text: "Check the winding geometry" };
+    const steer = { ...request, text: "Also check the colors" };
+    const assignment = brief([request, task, steer]).find((item) => item.type === "subagent");
+    expect(assignment?.prompt).toBe(task.prompt);
+    const parallel = { ...task, subagentId: NodeId.make("another-worker") };
+    expect(brief([request, task, parallel])).toEqual([request, task, parallel]);
+    const echo = { ...task, prompt: "Dispatch: [[worker]] " + request.text };
+    const clean = brief([request, echo]).at(-1);
+    expect(clean?.type === "subagent" && clean.prompt).not.toContain(request.text);
+    const image = "![](<generated/lighthouse (1).png>)";
+    const preview = { ...reply("preview", "final_answer"), text: image };
+    const imageReport = projectBriefItems(
+      rows([task, notice, preview]),
+      null,
+      EnvironmentId.make("local"),
+    ).at(-1)?.item;
+    expect(imageReport?.type === "assistant_message" && imageReport.text).toContain("预览图已生成");
+    expect(imageReport?.type === "assistant_message" && imageReport.text).toContain(
+      "t3-thread://v2/local/child",
+    );
+    expect(imageReport?.type === "assistant_message" && imageReport.text).not.toContain(
+      "lighthouse",
+    );
+    const recommendation = [
+      "Keep the current readout for the next comparison. Switching readouts changed where the strongest response appeared in both runs.",
+      "The two measurements differed by less than the spread across seeds. The visual change alone does not justify replacing the baseline.",
+      "Only forward measurements are available. We still need an intervention to establish causality.",
+    ].join("\n\n");
+    for (const link of ["", " [Review](t3-thread://v2/local/child)"]) {
+      const entry = { ...reply("comparison", "final_answer"), text: recommendation + link };
+      const report = projectBriefItems(
+        rows([task, notice, entry]),
+        null,
+        EnvironmentId.make("local"),
+        "en-US",
+      ).at(-1)?.item;
+      expect(report?.type === "assistant_message" && report.text).toContain(recommendation);
+    }
+    for (const ending of [
+      "- 两个学段均已验收",
+      "| 学段 | 状态 |\n| --- | --- |\n| 小学 | 已验收 |",
+      "```sh\nnpm test\n```",
+    ]) {
+      const entry = { ...reply("verified", "final_answer"), text: ending };
+      const report = projectBriefItems(
+        rows([task, notice, entry]),
+        null,
+        EnvironmentId.make("local"),
+      ).at(-1)?.item;
+      expect(report?.type === "assistant_message" && report.text).toContain(ending + "\n\n详情见 ");
+    }
+    const legacyModel = {
+      ...reply("interactive", "final_answer"),
+      text: "已完成，验收通过。\n\n**交付物**：[model.html](/w/model.html) — 单文件（800 行）。\n\n**实现与交互**：\n- 拖动可以旋转，点击可以拆开查看各层。\n- Headless Chrome 验证渲染。\n\n**截图**：\n- [桌面](/w/screen.png)",
+    };
+    const decision = "待你确认：是否把离线题库发布给所有年级？";
+    const revised = projectBriefItems(
+      rows([
+        task,
+        notice,
+        {
+          ...legacyModel,
+          text: legacyModel.text + "\n\n**视觉提升**：\n- 侧栏新增章节导航。\n\n" + decision,
+        },
+      ]),
+      null,
+      EnvironmentId.make("local"),
+    ).at(-1)?.item;
+    expect(revised?.type === "assistant_message" && revised.text).toContain(decision);
+    const projected = projectBriefItems(
+      rows([task, notice, legacyModel]),
+      null,
+      EnvironmentId.make("local"),
+    ).at(-1)?.item;
+    expect(projected?.type === "assistant_message" && projected.text).toContain(
+      "拖动可以旋转，点击可以拆开查看各层",
+    );
+    expect(projected?.type === "assistant_message" && projected.text).not.toMatch(
+      /800|Headless|screen.png/,
+    );
+    expect(brief([notice])).toEqual([notice]);
+    expect(brief([{ ...task, result: null }, notice])).toEqual([{ ...task, result: null }]);
+    expect(brief([reply("dispatch aside", "final_answer"), tool, task])).toEqual([task]);
+    expect(brief([narration, { ...tool, status: "interrupted" }])).toEqual([]);
+    expect(projectBriefItems(f.visibleTurnItems).map((row) => row.item.type)).not.toContain(
+      "reasoning",
+    );
+  });
+
   it("uses run status as the settlement boundary", () => {
     const runId = RunId.make("run-1");
     expect(

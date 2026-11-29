@@ -7,8 +7,16 @@ import type {
   OrchestrationV2AppThreadLineage,
 } from "./orchestrationV2.ts";
 
+/** Relative to the checkout where the project thread performs its work. */
+export const CORE_PROJECT_ARTIFACTS_DIRECTORY = "artifacts";
+
+export function coreProjectMainThreadId(projectId: ProjectId): ThreadId {
+  return ThreadId.make(`core-main:${projectId}`);
+}
+
 export interface CoreConversationRef {
   readonly id: ThreadId;
+  readonly historyOrigin?: OrchestrationV2AppThread["historyOrigin"];
   readonly lineage: OrchestrationV2AppThreadLineage;
   readonly delegatedFrom?:
     | Pick<NonNullable<OrchestrationV2AppThread["delegatedFrom"]>, "threadId">
@@ -19,18 +27,16 @@ export interface CoreConversationRef {
 }
 
 /** The caller resolves the project binding from the thread's own environment and project. */
-export function isAdoptedProjectConversation(
+export function isProjectWorker(
   rootId: ThreadId | null | undefined,
   thread: CoreConversationRef,
 ): boolean {
+  if (!rootId || thread.id === rootId || thread.lineage.sideChat || thread.delegatedFrom != null)
+    return false;
   return (
-    !!rootId &&
-    thread.id !== rootId &&
-    !thread.lineage.sideChat &&
-    thread.lineage.relationshipToParent !== "subagent" &&
-    thread.delegatedFrom == null &&
-    thread.deletedAt == null &&
-    thread.archivedAt == null
+    (thread.lineage.relationshipToParent === "subagent" &&
+      thread.lineage.parentThreadId === rootId) ||
+    (thread.historyOrigin === "v1_import" && thread.lineage.parentThreadId == null)
   );
 }
 

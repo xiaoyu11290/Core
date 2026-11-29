@@ -128,12 +128,10 @@ it("uses settlement locale for sidebar bulk delete failures", async () => {
     .mockImplementation(() => {});
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect
-    .element(page.getByRole("combobox", { name: "Filter threads by project", exact: true }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();
-  await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-  await page.getByRole("option", { name: "All projects", exact: true }).click();
   const row = page.getByRole("button", { name: /^Literal \$& \{sidebar\} title(?:,|$)/ });
   await expect.element(row, { timeout: 5000 }).toBeVisible();
   await expect
@@ -152,8 +150,10 @@ it("uses settlement locale for sidebar bulk delete failures", async () => {
   }
   const selectedKeys = refs.map(scopedThreadKey);
   const commandsBefore = dispatchedCommands().slice();
-  await userEvent.click(row, { modifiers: ["Control"] });
-  await userEvent.click(secondRow, { modifiers: ["Control"] });
+  await userEvent.click(row, { modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"] });
+  await userEvent.click(secondRow, {
+    modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+  });
   expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual(selectedKeys);
   const cases = [
     { cause: null, description: "发生错误。", interrupted: false },

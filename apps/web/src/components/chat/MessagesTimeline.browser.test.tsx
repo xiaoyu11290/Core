@@ -1,3 +1,4 @@
+import { CoreProjectTimeline } from "./coreProjectTimeline";
 import { WebI18nContext } from "~/i18n/WebI18nContext";
 import { translateWebMessage } from "~/i18n/messages";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
@@ -217,6 +218,157 @@ function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelinePr
     <MessagesTimeline {...baseProps()} timelineEntries={entries as Entry[]} {...props} />,
   );
 }
+
+it("shows parallel project reports as individually linked tasks in the main conversation", async () => {
+  setup();
+  const entries: Entry[] = ["Review figures", "Check references"].map((title, i) => ({
+    id: `task-${i}`,
+    kind: "event",
+    createdAt: CREATED_AT,
+    projectedItem: v2Item("subagent", {
+      id: `task-${i}`,
+      subagentId: `node-${i}`,
+      origin: "app_owned",
+      childThreadId: `child-${i}`,
+      driver: "claudeAgent",
+      providerInstanceId: "claudeAgent",
+      title,
+      prompt:
+        i === 1
+          ? "本次任务：核对两处图注。\nPrivate checklist for the worker"
+          : "Unmarked internal brief",
+      status: i === 0 ? "completed" : "running",
+      result: i === 0 ? "Two figures verified" : null,
+      progress: i === 1 ? "Checking source titles" : undefined,
+    }),
+  }));
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+    </CoreProjectTimeline>,
+  );
+  await expect
+    .element(screen.getByText("Two figures verified", { exact: true }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("link", { name: /Review figures.*Completed/i }).click();
+  expect(screen.router?.state.location.pathname).not.toMatch(/\/child-0$/);
+  await expect
+    .element(screen.getByText("Checking source titles", { exact: true }))
+    .not.toBeInTheDocument();
+  expect(screen.text()).not.toContain("I’ve asked");
+  expect(screen.text()).toContain("核对两处图注。");
+  expect(screen.text()).not.toContain("Private checklist");
+  expect(screen.text()).not.toContain("Unmarked internal brief");
+  await screen.getByRole("link", { name: /Check references.*In progress/i }).click();
+  expect(screen.router?.state.location.pathname).not.toMatch(/\/child-1$/);
+});
+
+it("shows the end of a long main-chat reply without a disclosure", async () => {
+  setup();
+  const report = message(
+    "Additional verification details. ".repeat(40) + "\n\nDelivery link follows.",
+    {
+      role: "assistant",
+    },
+  );
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <MessagesTimeline {...baseProps()} timelineEntries={[report]} />
+    </CoreProjectTimeline>,
+  );
+  const lastParagraph = screen.getByText("Delivery link follows.", { exact: true });
+  await expect.element(lastParagraph).toBeVisible();
+  const content = lastParagraph.element().closest<HTMLElement>("[data-thread-find-text]")!;
+  expect(content.scrollHeight).toBeLessThanOrEqual(content.clientHeight + 1);
+  expect(screen.getByRole("button", { name: "Show full report" }).all()).toHaveLength(0);
+});
+
+it("shows a private working indicator until the project main thread answers or asks for input", async () => {
+  setup();
+  const entries = [message("Draw a house")];
+  const ui = (overrides: Partial<TimelineProps>) => (
+    <CoreProjectTimeline value="brief">
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={entries}
+        isWorking
+        providerStartingLabel="Private work plan"
+        {...overrides}
+      />
+    </CoreProjectTimeline>
+  );
+  await using screen = await renderElement(ui({}));
+  await expect.element(screen.getByRole("status").filter({ hasText: "Thinking" })).toBeVisible();
+  expect(screen.text()).not.toContain("Private work plan");
+  await screen.rerender(ui({ awaitingUser: "input" }));
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  await screen.rerender(
+    ui({
+      timelineEntries: [...entries, message("A public result", { role: "assistant" }, "answer")],
+    }),
+  );
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  const oldReply = message(
+    "Earlier reply",
+    { role: "assistant", runId: RunId.make("previous") },
+    "previous-answer",
+  );
+  const reviewRun = RunId.make("review");
+  await screen.rerender(
+    ui({
+      timelineEntries: [oldReply],
+      isWorking: false,
+      projectReport: { runId: reviewRun, queued: true },
+    }),
+  );
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "Waiting to review" }))
+    .toBeVisible();
+  await screen.rerender(
+    ui({ timelineEntries: [oldReply], projectReport: { runId: reviewRun, queued: false } }),
+  );
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "Reviewing results" }))
+    .toBeVisible();
+  await screen.rerender(
+    ui({
+      timelineEntries: [oldReply],
+      awaitingUser: "input",
+      projectReport: { runId: reviewRun, queued: false },
+    }),
+  );
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  await screen.rerender(
+    ui({
+      timelineEntries: [
+        oldReply,
+        message("Reviewed", { role: "assistant", runId: reviewRun }, "review-answer"),
+      ],
+      projectReport: { runId: reviewRun, queued: false },
+    }),
+  );
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  await screen.rerender(ui({ isWorking: false }));
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+});
+
+it("separates a progress update and interim reply from the final message", async () => {
+  setup();
+  const entries = (
+    [
+      ["progress", "commentary", "Checking the test reports"],
+      ["partial", "partial_answer", "The signed package passed verification"],
+      ["reply", "final_answer", "The release is ready"],
+    ] as const
+  ).map(([id, phase, text]) => ({
+    ...message(text, { role: "assistant" }, id),
+    projectedItem: v2Item("assistant_message", { id, phase }),
+  }));
+  await using screen = await renderTimeline(entries);
+  await expect.element(screen.getByText("Progress update", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Interim reply", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("The release is ready", { exact: true })).toBeVisible();
+});
 
 async function click(element: HTMLElement) {
   await act(async () => element.click());

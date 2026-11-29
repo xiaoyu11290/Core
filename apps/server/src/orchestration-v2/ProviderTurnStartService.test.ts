@@ -1297,6 +1297,16 @@ function makeLocalCommandHarness(input: {
           getTurnStartContext,
           getRuntimeRecoveryProjection,
           getRun,
+          getCoreTaskRouting: () =>
+            Effect.succeed(
+              input.projectIndex
+                ? {
+                    revision: MessageId.make("routing-revision"),
+                    steering: false,
+                    owners: [{ threadId: ThreadId.make("existing-worker"), title: "核对人" }],
+                  }
+                : null,
+            ),
           getTurnStartHistory: () =>
             input.sideChat !== undefined
               ? Effect.succeed([])
@@ -2138,6 +2148,8 @@ effectIt.effect(
         expect(prompts[1]).toBe(prompts[0]);
         expect(prompts[2]).not.toContain("核对导入账本");
         expect(prompts[2]).toContain("你是项目负责人");
+        expect(prompts[2]).toContain("artifacts/");
+        expect(prompts[2]).toContain("核对人 (existing-worker)");
         expect(prompts[2]).toContain("继续梳理进度");
       }).pipe(Effect.provide(harness.layer));
     }),
@@ -2156,6 +2168,49 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("New steering instruction");
     expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
   }),
+);
+
+effectIt.effect.each([false, true])(
+  "continues on a replacement model without native resume, including an already failed switch (%s)",
+  (retry) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "",
+        manualContinuation: true,
+        nativeResumeUnsupported: true,
+        sideChat: { contextRun: "delivered", acceptedResume: true },
+      });
+      const projection = harness.projection();
+      const current = projection.runs.at(-1)!;
+      const previous = {
+        ...current,
+        id: current.manualContinuationOfRunId!,
+        manualContinuationOfRunId: undefined,
+        ordinal: 1,
+        status: "interrupted" as const,
+        modelSelection: { ...current.modelSelection, model: "previous-model" },
+      };
+      const failedSwitch = {
+        ...current,
+        id: RunId.make("failed-switch"),
+        status: "failed" as const,
+        ordinal: 2,
+      };
+      harness.setProjection({
+        ...projection,
+        runs: [
+          previous,
+          ...projection.runs.filter((row) => row.id !== current.id),
+          ...(retry
+            ? [failedSwitch, { ...current, ordinal: 3, manualContinuationOfRunId: failedSwitch.id }]
+            : [current]),
+        ],
+      });
+      yield* harness.start;
+      expect(harness.startTurn).toHaveBeenCalledOnce();
+      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain("unfinished task");
+      expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
+    }),
 );
 
 effectIt.effect("refuses unsupported resume instead of manufacturing a user prompt", () =>
@@ -2292,6 +2347,63 @@ effectIt.effect.each([
     }),
 );
 
+effectIt.effect.each([
+  { control: "/goal all checks pass", active: true },
+  { control: "/goal pause", active: false },
+  { control: "/goal clear", active: false },
+])(
+  "uses the current portable project goal when a worker reports after $control",
+  ({ control, active }) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "worker report",
+        nativeGoals: false,
+        goalDriver: "antigravity",
+        projectIndex: true,
+      });
+      const projection = harness.projection();
+      const run = projection.runs.at(-1)!;
+      const message = projection.messages.at(-1)!;
+      const prior = ["/goal all checks pass", control].map((text, i) => ({
+        ...message,
+        text,
+        id: MessageId.make("goal-message-" + i),
+        runId: RunId.make("goal-" + i),
+      }));
+      harness.setProjection({
+        ...projection,
+        runs: [
+          ...prior.map((row, i) => ({
+            ...run,
+            id: row.runId,
+            ordinal: i,
+            status: "completed" as const,
+            startedAt: run.requestedAt,
+            userMessageId: row.id,
+          })),
+          run,
+        ],
+        messages: [
+          ...prior,
+          {
+            ...message,
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: prior[0]!.runId,
+              generation: 1,
+              taskIds: [NodeId.make("worker-task")],
+            },
+          },
+        ],
+      });
+      yield* harness.start;
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+      expect(prompt).toContain("worker report");
+      expect(prompt?.includes("Conversation goal: all checks pass")).toBe(active);
+    }),
+);
+
 effectIt.effect.each(
   (
     [
@@ -2333,6 +2445,10 @@ effectIt.effect.each(
       );
       if (nativeGoals)
         expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("/goal all tests pass");
+      else
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain(
+          "Conversation goal: all tests pass",
+        );
     }),
 );
 

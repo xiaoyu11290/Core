@@ -53,14 +53,27 @@ function setup(live = true) {
   return thread;
 }
 
-it("shows a failed decision and clears the error when the user retries", async () => {
-  const thread = setup();
-  await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
-  await screen.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
-  await screen.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
-});
+it.each([
+  ["Approve", "accept"],
+  ["Decline", "decline"],
+] as const)(
+  "retries a child %s decision from its parent without changing the target",
+  async (label, decision) => {
+    const thread = setup();
+    const parent = { ...thread, threadId: ThreadId.make("parent") };
+    await using screen = await render(<ChildThreadApprovals threadRef={parent} />);
+    expect(state.respond).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: label, exact: true }).click();
+    await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
+    await screen.getByRole("button", { name: label, exact: true }).click();
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+    expect(state.respond).toHaveBeenCalledTimes(2);
+    expect(state.respond).toHaveBeenLastCalledWith({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.threadId, requestId: RuntimeRequestId.make("approval"), decision },
+    });
+  },
+);
 
 function surface(locale: "en" | "zh-CN", thread: ReturnType<typeof setup>) {
   return (

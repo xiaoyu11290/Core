@@ -38,7 +38,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
-import { PlusIcon } from "lucide-react";
+import { ArrowUpIcon, ArrowDownIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
@@ -821,6 +821,19 @@ export function EnvironmentProviderSettings({
     }
   }
 
+  const ranks = new Map((settings.providerInstanceOrder ?? []).map((id, index) => [id, index]));
+  rows.sort(
+    (a, b) =>
+      (ranks.get(a.instanceId) ?? Number.MAX_SAFE_INTEGER) -
+      (ranks.get(b.instanceId) ?? Number.MAX_SAFE_INTEGER),
+  );
+  function moveInstance(index: number, direction: number) {
+    const order = rows.map((row) => row.instanceId);
+    const destination = index + direction;
+    if (!canWriteSettings || readOnly || destination < 0 || destination >= order.length) return;
+    [order[index], order[destination]] = [order[destination]!, order[index]!];
+    updateSettings({ providerInstanceOrder: order });
+  }
   const targetInstanceMissing =
     targetInstanceId !== undefined &&
     selectedInstanceId === targetInstanceId &&
@@ -1046,23 +1059,10 @@ export function EnvironmentProviderSettings({
         variant="plain"
         titleAction={
           canAddProvider ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                    aria-label={translateWebSource(translationLocale, "Add provider")}
-                  >
-                    <PlusIcon />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">
-                {translateWebSource(translationLocale, "Add provider")}
-              </TooltipPopup>
-            </Tooltip>
+            <Button size="xs" variant="outline" onClick={() => setIsAddInstanceDialogOpen(true)}>
+              <PlusIcon />
+              {translateWebSource(translationLocale, "Add provider")}
+            </Button>
           ) : null
         }
         headerAction={
@@ -1124,18 +1124,31 @@ export function EnvironmentProviderSettings({
             >
               <div className="divide-y divide-border/50">
                 {rows.map((row) => renderProviderInstance(row, "list"))}
-                {canAddProvider ? (
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
-                    onClick={() => setIsAddInstanceDialogOpen(true)}
-                  >
-                    <PlusIcon className="size-4 shrink-0" />
-                    {translateWebSource(translationLocale, "Add provider")}
-                  </button>
-                ) : null}
               </div>
             </ScrollArea>
+            {selectedRow && !readOnly && canWriteSettings && rows.length > 1 && (
+              <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
+                <span>{translateWebSource(translationLocale, "List order")}</span>
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  aria-label={translateWebSource(translationLocale, "Move up")}
+                  disabled={selectedRow === rows[0]}
+                  onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
+                >
+                  <ArrowUpIcon />
+                </Button>
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  aria-label={translateWebSource(translationLocale, "Move down")}
+                  disabled={selectedRow === rows.at(-1)}
+                  onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
+                >
+                  <ArrowDownIcon />
+                </Button>
+              </div>
+            )}
           </div>
 
           <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">

@@ -181,9 +181,11 @@ function ContextStats({
 
 export function ContextUsagePanel({
   usage,
+  compact = false,
   projection,
   cost,
 }: {
+  compact?: boolean;
   usage: Usage | null | undefined;
   projection: ThreadStructure | null;
   cost?: Cost | undefined;
@@ -198,12 +200,20 @@ export function ContextUsagePanel({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        render={<Button type="button" size="xs" variant="secondary" />}
+        render={
+          <Button
+            type="button"
+            size={compact ? "icon-xs" : "xs"}
+            variant={compact ? "ghost-muted" : "secondary"}
+            title={percent === null ? title : title + " · " + percent + "%"}
+          />
+        }
         aria-label={zh ? "查看上下文用量" : "View context usage"}
         data-core-context-usage
       >
         <ContextRing percent={percent} size={14} />
-        {percent === null ? (usage ? amount : zh ? "上下文" : "Context") : percent + "%"}
+        {!compact &&
+          (percent === null ? (usage ? amount : zh ? "上下文" : "Context") : percent + "%")}
       </PopoverTrigger>
       <PopoverPopup
         side="top"

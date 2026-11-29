@@ -135,6 +135,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly recoverCatalog?: Effect.Effect<void>;
   } = {},
 ) {
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
@@ -149,6 +150,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.recoverCatalog ? { recoverCatalog: options.recoverCatalog } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
@@ -307,6 +309,26 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       });
       expect(yield* Ref.get(harness.probeCalls)).toBe(0);
       expect(yield* Ref.get(harness.safetyCalls)).toBe(0);
+    }),
+  );
+
+  it.effect("retries catalog discovery on a healthy unknown account and stops after sign-in", () =>
+    Effect.gen(function* () {
+      const first = yield* Deferred.make<void>();
+      const second = yield* Deferred.make<void>();
+      const calls = yield* Ref.make(0);
+      const recoverCatalog = Ref.updateAndGet(calls, (count) => count + 1).pipe(
+        Effect.flatMap((count) => Deferred.succeed(count === 1 ? first : second, undefined)),
+        Effect.asVoid,
+      );
+      const harness = yield* makeHarness({ recoverCatalog });
+      yield* harness.initialize;
+      yield* Deferred.await(first);
+      yield* harness.provider.snapshot.refresh;
+      yield* Deferred.await(second);
+      yield* harness.provider.onSessionStarted(started);
+      yield* harness.provider.snapshot.refresh;
+      expect(yield* Ref.get(calls)).toBe(2);
     }),
   );
 

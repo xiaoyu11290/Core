@@ -10,15 +10,28 @@ import { ScrollArea } from "./scroll-area";
 export function WizardPopup({
   children,
   size = "default",
+  fixedActions = false,
   ...props
 }: Omit<ComponentProps<typeof DialogPopup>, "className" | "style"> & {
   readonly size?: "default" | "wide";
+  readonly fixedActions?: boolean;
 }) {
   return (
-    <DialogPopup {...props} className={size === "wide" ? "max-w-3xl" : "max-w-xl"}>
-      <ScrollArea className="*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4">
-        <div className="flex min-h-0 flex-col">{children}</div>
-      </ScrollArea>
+    <DialogPopup
+      {...props}
+      className={cn(
+        size === "wide" ? "max-w-3xl" : "max-w-xl",
+        fixedActions &&
+          "max-h-[calc(100dvh-2rem)] overflow-hidden max-sm:max-h-[calc(100dvh-3rem)] *:data-[slot=dialog-header]:shrink-0 *:data-[slot=dialog-footer]:shrink-0 *:data-[slot=dialog-panel]:min-h-0 *:data-[slot=dialog-panel]:overflow-y-auto *:data-[slot=dialog-panel]:overscroll-contain",
+      )}
+    >
+      {fixedActions ? (
+        children
+      ) : (
+        <ScrollArea className="*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4">
+          <div className="flex min-h-0 flex-col">{children}</div>
+        </ScrollArea>
+      )}
     </DialogPopup>
   );
 }

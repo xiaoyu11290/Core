@@ -30,6 +30,17 @@ describe("Core route quota", () => {
     expect(coreRoutingQuota(route, "claude-opus-5-5", now)?.remainingPercent).toBe(0);
     expect(coreRoutingQuota(route, "gpt-oss-120b-medium", now)?.remainingPercent).toBe(0);
     expect(coreRoutingQuota(route, "unlisted", now)).toBeUndefined();
+    expect(coreRoutingQuota(route, "gemini-4-carbon", now)).toBeUndefined();
+    expect(coreRoutingQuota(route, "gemini-pro-orchestrator", now)).toBeUndefined();
+  });
+  it("uses a reported full CLI allowance when the reset is the Unix epoch sentinel", () => {
+    const windows = antigravityCliWindows(
+      "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z",
+    );
+    const observed = { ...route, usageLimits: { checkedAt, windows } };
+    expect(windows[0]?.resetsAt).toBeUndefined();
+    expect(coreRoutingQuota(observed, "claude-opus-5-5", now)?.remainingPercent).toBe(100);
+    expect(coreRoutingQuota(observed, "gemini-4-carbon", now)).toBeUndefined();
   });
   it("keeps old, expired, unsupported or missing observations unknown", () => {
     expect(coreRoutingQuota(route, "gemini-4-neon", now + 16 * 60000)).toBeUndefined();

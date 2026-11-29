@@ -4,7 +4,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
-import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
@@ -22,7 +22,10 @@ const CHAT_ROUTE_ID = "/_chat";
  * modal page (Settings, Usage) covers it. Everything is read at event time, so
  * the scope is registered once instead of re-registering on every store change.
  */
-export function installChatRouteCommands(router: AnyRouter): () => void {
+export function installChatRouteCommands(
+  router: AnyRouter,
+  openNewChat: (withoutProject?: boolean) => void,
+): () => void {
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const readRouteThreadRef = () => {
     const target = readRouteTarget();
@@ -51,11 +54,6 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     event.stopPropagation();
   };
 
-  const addProject: CommandHandler = (event) => {
-    claim(event);
-    openCommandPalette({ open: "add-project" });
-  };
-
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
@@ -66,7 +64,14 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
 
   return registerCommands(
     {
-      "chat.new": addProject,
+      "chat.new": (event) => {
+        claim(event);
+        openNewChat();
+      },
+      "chat.newWithoutProject": (event) => {
+        claim(event);
+        openNewChat(true);
+      },
       "chat.newLocal": (event) => {
         claim(event);
         void router.navigate({ to: "/" });

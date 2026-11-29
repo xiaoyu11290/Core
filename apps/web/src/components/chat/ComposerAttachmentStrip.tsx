@@ -734,7 +734,7 @@ export function ComposerAttachButton({
   readonly focusComposer: () => void;
   readonly plugins?: ReadonlyArray<ServerProviderPlugin> | undefined;
   readonly scanning?: boolean;
-  readonly actions?: DraftActions;
+  readonly actions?: DraftActions | undefined;
   readonly allowFiles?: boolean;
   readonly openPlugins?: (() => void) | undefined;
   readonly selectPlugin?: ((plugin: ServerProviderPlugin) => void) | undefined;
@@ -760,7 +760,7 @@ export function ComposerAttachButton({
           });
         }}
       />
-      {selectPlugin && actions ? (
+      {actions ? (
         <CoreAddMenu
           plugins={plugins}
           scanning={!!scanning}
@@ -794,13 +794,12 @@ export function ComposerAttachButton({
       {actions?.composingGoal && (
         <Button
           variant="ghost"
-          size="xs"
-          aria-label="取消目标模式"
+          size="sm-pill"
+          aria-label={t("coreMenu.exitGoal")}
           onClick={actions.goal}
-          className="gap-1 rounded-full bg-emerald-500/10 px-2 text-emerald-700 dark:text-emerald-300"
         >
           <GoalIcon />
-          目标 <span aria-hidden="true">×</span>
+          {t("coreMenu.goal")} <span aria-hidden="true">×</span>
         </Button>
       )}
     </>

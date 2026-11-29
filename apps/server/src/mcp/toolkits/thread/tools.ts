@@ -1,5 +1,6 @@
 import {
   OrchestratorMcpEnvironmentTarget,
+  OrchestrationV2UserInputQuestion,
   ScheduledTaskId,
   ScheduledTask,
   OrchestrationSearchThreadsInput,
@@ -109,29 +110,13 @@ const QueueTool = Tool.make("t3_queue", {
   ]),
 }).annotate(Tool.Destructive, true);
 
-const question = Schema.Struct({
-  id: Schema.String,
-  header: Schema.String,
-  question: Schema.String,
-  options: Schema.Array(
-    Schema.Struct({
-      label: Schema.String,
-      description: Schema.String,
-      value: Schema.optional(Schema.String),
-      preview: Schema.optional(Schema.String),
-    }),
-  ),
-  multiSelect: Schema.optional(Schema.Boolean),
-  allowCustomAnswer: Schema.optional(Schema.Boolean),
-  initialAnswer: Schema.optional(Schema.String),
-  required: Schema.optional(Schema.Boolean),
-});
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
+    "Read and answer pending worker questions with list, read or respond (threadId, requestId, answers). Use ask with questions for a decision card when native structured questions are unavailable. In a delegated chat the parent receives the question first. Project main chat: to forward an unresolved worker decision unchanged, ask with its threadId and requestId instead. End your turn while waiting. The user’s answer wakes the main chat and is delivered to the original worker. Permission approvals are separate.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "read", "respond"]),
+    action: Schema.Literals(["list", "read", "respond", "ask"]),
+    questions: Schema.optional(Schema.NonEmptyArray(OrchestrationV2UserInputQuestion)),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
@@ -139,7 +124,10 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
   }),
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
-    Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
+    Schema.Struct({
+      requestId: RuntimeRequestId,
+      questions: Schema.Array(OrchestrationV2UserInputQuestion),
+    }),
     OrchestrationV2DispatchCommandResult,
   ]),
 })

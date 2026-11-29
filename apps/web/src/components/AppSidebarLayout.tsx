@@ -64,6 +64,8 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useI18n } from "../i18n/WebI18nContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useOpenNewChat } from "../hooks/useOpenNewChat";
+import { installChatRouteCommands } from "../shortcuts/chatRouteCommands";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 
@@ -293,13 +295,18 @@ function registerThreadUndoCommands(
 }
 
 /** Keyboard and menu commands that live as long as the app shell. */
-function registerAppShellCommands(router: AnyRouter, shellElement: Element): () => void {
+function registerAppShellCommands(
+  router: AnyRouter,
+  shellElement: Element,
+  openNewChat: (withoutProject?: boolean) => Promise<void>,
+): () => void {
   // The provider mirrors the visibility it renders onto its wrapper, so the
   // committed state is readable when a key arrives.
   const readSidebarVisible = () =>
     shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
     "expanded";
   const disposers = [
+    installChatRouteCommands(router, openNewChat),
     registerThreadUndoCommands(router, readSidebarVisible),
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),
@@ -376,9 +383,10 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
+  const openNewChat = useOpenNewChat();
   const [appShellCommandsRef] = useState(
     () => (node: HTMLDivElement | null) =>
-      node === null ? undefined : registerAppShellCommands(router, node),
+      node === null ? undefined : registerAppShellCommands(router, node, openNewChat),
   );
 
   return (
@@ -472,7 +480,7 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+            <SidebarBrandWidthProbe onWidthChange={setBrandWidth} />
             <Sidebar
               side="left"
               collapsible="offcanvas"

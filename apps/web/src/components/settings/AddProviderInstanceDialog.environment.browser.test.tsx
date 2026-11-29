@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -136,7 +136,7 @@ function button(label: string) {
 const click = (label: string) => act(async () => button(label).click());
 const radio = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
-    (element) => element.textContent?.trim() === label,
+    (element) => element.getAttribute("aria-label") === label,
   );
 const input = (selector: string) => {
   const found = document.querySelector<HTMLInputElement>(selector);
@@ -172,11 +172,12 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("adds local DeepSeek Harness with its native account and API model routes", async () => {
     setup();
     await using _screen = await render(dialog());
-    expect(document.querySelector('[aria-label="添加 DeepSeek API"]')).toBeTruthy();
-    await act(async () => input('[aria-label="添加 DeepSeek Harness"]').click());
-    await type("#deepseek-harness-command", "/opt/DeepSeek Harness/bin/dsh");
-    expect(document.querySelector("#deepseek-agent-key")).toBeNull();
-    await click("添加到 Core");
+    await click("Show more");
+    await act(async () => radio("DeepSeek Harness")!.click());
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+    await click("Next");
+    await click("Add instance");
+
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
       instanceId: "deepseek-harness",
@@ -186,7 +187,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         displayName: "DeepSeek Harness",
         config: {
           source: "local",
-          commandPath: "/opt/DeepSeek Harness/bin/dsh",
+          commandPath: "dsh",
           commandArgs: ["--profile", "acp"],
           customModels: ["deepseek-account", "deepseek-official"].flatMap((route) =>
             ["deepseek-flash", "deepseek-v4-pro"].map((model) =>
@@ -198,30 +199,85 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
-  it("opens an existing native instance even when renamed or disabled", async () => {
+  it("connects the separate DeepSeek API route after entering its key", async () => {
     setup();
-    settingsHooks.read.mockReturnValue({
-      providerInstances: {
-        research: {
-          driver: "acpRegistry",
-          enabled: false,
-          displayName: "Research",
-          config: { source: "local", commandPath: "/opt/bin/dsh", commandArgs: ["--profile=acp"] },
-        },
+    await using screen = await render(dialog());
+    await click("Show more");
+    await screen.getByRole("radio", { name: "DeepSeek API" }).click();
+    await click("Next");
+    await click("Next");
+    await expect.element(screen.getByLabelText("DeepSeek API Key")).toBeVisible();
+    expect(button("Add instance").disabled).toBe(true);
+    await type("#gateway-agent-key", "fixture-api-key");
+    await click("Add instance");
+    expect(settingsHooks.mutate.mock.calls[0]?.[0]).toMatchObject({
+      operation: "create",
+      instanceId: "deepseek",
+      instance: {
+        driver: "claudeAgent",
+        config: { gateway: "deepseek" },
+        environment: [{ name: "ANTHROPIC_AUTH_TOKEN", value: "fixture-api-key", sensitive: true }],
       },
     });
-    await using _screen = await render(
-      <AddProviderInstanceDialog
-        open
-        environmentId={remoteEnvironmentId}
-        environmentLabel="Remote device"
-        onOpenChange={actions.onOpenChange}
-        onCreated={actions.onCreated}
-      />,
-    );
-    await act(async () => input('[aria-label="查看 DeepSeek Harness 实例"]').click());
-    expect(actions.onCreated).toHaveBeenCalledWith("research", "acpRegistry");
-    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "CodeBuddy CLI",
+      "codebuddy",
+      "acpRegistry",
+      { source: "local", commandPath: "codebuddy", commandArgs: ["--acp"] },
+    ],
+    [
+      "MiMo Code",
+      "mimo-code",
+      "acpRegistry",
+      { source: "local", commandPath: "mimo", commandArgs: ["acp"] },
+    ],
+    [
+      "ZCode",
+      "zcode",
+      "acpRegistry",
+      { source: "local", commandPath: "zcode-acp-server", commandArgs: [] },
+    ],
+  ] as const)(
+    "configures %s in the selected environment before adding it",
+    async (label, id, driver, config) => {
+      setup();
+      await using screen = await render(dialog());
+      await click("Show more");
+      await screen.getByRole("radio", { name: label, exact: true }).click();
+      expect(settingsHooks.mutate).not.toHaveBeenCalled();
+      await click("Next");
+      await click("Add instance");
+      expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
+      expect(settingsHooks.mutate.mock.calls[0]![0]).toMatchObject({
+        operation: "create",
+        instanceId: id,
+        instance: { driver, enabled: true, ...(config ? { config } : {}) },
+      });
+    },
+  );
+  it("adds a separate Ark Coding Plan instance only after the user supplies its key", async () => {
+    setup();
+    await using screen = await render(dialog());
+    await click("Show more");
+    await screen.getByRole("radio", { name: "Doubao · Ark Coding Plan" }).click();
+    await click("Next");
+    await click("Next");
+    await expect.element(screen.getByLabelText("Ark Coding Plan API Key")).toBeVisible();
+    expect(button("Add instance").disabled).toBe(true);
+    await type("#gateway-agent-key", "fixture-ark-key");
+    await click("Add instance");
+    expect(settingsHooks.mutate.mock.calls[0]?.[0]).toMatchObject({
+      operation: "create",
+      instanceId: "doubao",
+      instance: {
+        driver: "claudeAgent",
+        config: { gateway: "doubao" },
+        environment: [{ name: "ANTHROPIC_AUTH_TOKEN", value: "fixture-ark-key", sensitive: true }],
+      },
+    });
   });
 
   it("chooses an unused identity for another account without replacing configured instances", async () => {
@@ -267,6 +323,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
 
   it("keeps fx and the ACP Registry under Show more", async () => {
     setup();
+    await page.viewport(820, 600);
     await using _screen = await render(dialog());
     expect(radio("Codex")).toBeDefined();
     expect(radio("fx")).toBeUndefined();
@@ -275,6 +332,11 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Show more");
     button("Use Kilo Code");
     await act(async () => radio("fx")!.click());
+    const next = button("Next");
+    await vi.waitFor(() => {
+      const { x, y, width, height } = next.getBoundingClientRect();
+      expect(next.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+    });
     await click("Next");
     await click("Next");
     await click("Add instance");
@@ -364,6 +426,30 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
+  });
+
+  it("can keep Antigravity's other ACP arguments when switching to the default agent", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use local command");
+    await type("#add-provider-acpRegistry-manual-commandPath", "agy");
+    for (const [index, arg] of ["acp", "--agent=reviewer", "--sandbox"].entries()) {
+      await click("Add argument");
+      await type(`input[aria-label="Argument ${index + 1}"]`, arg);
+    }
+    await page.getByRole("button", { name: "Use default agent" }).click();
+    expect(input('input[aria-label="Argument 2"]').value).toBe("--sandbox");
+    await click("Next");
+    await type("#add-provider-label", "Gemini");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instance: expect.objectContaining({
+          config: { source: "local", commandPath: "agy", commandArgs: ["acp", "--sandbox"] },
+        }),
+      }),
+    );
   });
 
   it("rejects a queued save after the provider grant is revoked", async () => {
@@ -461,7 +547,7 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
     });
     expect(actions.toast).toHaveBeenCalledExactlyOnceWith({
       type: "error",
-      title: "无法添加服务提供方实例",
+      title: "无法接入 Agent",
       description:
         kind === "owned"
           ? "更新失败。"
@@ -553,7 +639,7 @@ it("uses settlement locale for provider creation success", async () => {
   expect(actions.onCreated).toHaveBeenCalledExactlyOnceWith(instanceId, "codex");
   expect(actions.toast).toHaveBeenCalledExactlyOnceWith({
     type: "success",
-    title: "已添加服务提供方实例",
+    title: "已接入 Agent",
     description: `已添加 Codex 实例“${instanceId}”。`,
   });
   expect(actions.onOpenChange).toHaveBeenCalledExactlyOnceWith(false);

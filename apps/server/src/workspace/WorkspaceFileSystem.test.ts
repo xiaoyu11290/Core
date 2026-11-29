@@ -106,6 +106,32 @@ const makeWslHost = Effect.gen(function* () {
 });
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
+  it.effect("creates a project folder and removes it only while empty", () =>
+    Effect.gen(function* () {
+      const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir;
+      const relativePath = "notes";
+      expect(yield* service.modifyFolder({ cwd, relativePath, action: "create" })).toEqual({
+        relativePath,
+      });
+      yield* writeTextFile(cwd, "notes/keep.txt", "retain");
+      const nonEmpty = yield* service
+        .modifyFolder({ cwd, relativePath, action: "remove-empty" })
+        .pipe(Effect.flip);
+      expect(nonEmpty._tag).toBe("WorkspaceFileSystemOperationError");
+      expect(yield* fs.readFileString(path.join(cwd, "notes/keep.txt"))).toBe("retain");
+      yield* fs.remove(path.join(cwd, "notes/keep.txt"));
+      yield* service.modifyFolder({ cwd, relativePath, action: "remove-empty" });
+      expect(yield* fs.exists(path.join(cwd, relativePath))).toBe(false);
+      const outside = yield* service
+        .modifyFolder({ cwd, relativePath: "../outside", action: "create" })
+        .pipe(Effect.flip);
+      expect(outside._tag).toBe("WorkspacePathOutsideRootError");
+    }),
+  );
+
   describe("getMetadata", () => {
     it.effect(
       "reports actual kinds for extensionless files, dotfiles, and dotted directories",

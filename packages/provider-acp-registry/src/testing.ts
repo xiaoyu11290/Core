@@ -4,6 +4,7 @@ export {
   acpRegistryPromptFailure,
   makeAcpRegistryAdapterV2,
   registerMistralVibeAcpExtensions,
+  workBuddyPromptFailure,
 } from "./server/adapter.ts";
 export {
   extractDevinSubagentUpdate,

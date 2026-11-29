@@ -613,6 +613,7 @@ type MessagesTimelineRowContent =
       suppressEmptyResponse?: boolean;
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
+      projectElapsedLabel?: string;
       assistantTurnDiffSummary?: TurnDiffSummary | undefined;
       revertTurnCount?: number | undefined;
       /** Another of your messages follows directly, so the two sit closer together. */
@@ -1560,10 +1561,12 @@ function deriveTimelineTurnFolds(
     | "runlessWorkActive"
     | "runningRunId"
     | "toolCallVisibility"
+    | "projectConversationOnly"
     | "revealedMessageId"
   >,
 ) {
-  if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
+  if (input.toolCallVisibility === "zen" || input.projectConversationOnly)
+    return new Map<string, TurnFold>();
   const timelineEntries = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
@@ -1602,6 +1605,7 @@ export function deriveMessagesTimelineRows(input: {
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlySet<number> | undefined;
   worktreeSetup?: WorktreeSetupSnapshot | null;
+  projectConversationOnly?: boolean;
   toolCallVisibility?: ToolCallVisibility;
   revealedMessageId?: MessageId | null;
 }): MessagesTimelineRow[] {
@@ -1659,7 +1663,7 @@ export function deriveMessagesTimelineRows(input: {
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
   const foldsByAnchorEntryId =
-    input.toolCallVisibility === "zen"
+    input.toolCallVisibility === "zen" || input.projectConversationOnly
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
           ...(input.presentationLocale ? { presentationLocale: input.presentationLocale } : {}),
@@ -2296,7 +2300,7 @@ export function deriveMessagesTimelineRows(input: {
       showAssistantCopyButton: showAssistantMeta,
       assistantCopyStreaming: timelineEntry.message.streaming || assistantResponseStillInProgress,
       assistantTurnDiffSummary:
-        timelineEntry.message.role === "assistant"
+        !input.projectConversationOnly && timelineEntry.message.role === "assistant"
           ? turnDiffSummaryByAssistantMessageId.get(timelineEntry.message.id)
           : undefined,
       revertTurnCount:
@@ -2394,13 +2398,52 @@ export function deriveMessagesTimelineRows(input: {
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
-  return result.map((row, index) => {
-    if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
+  const visible = input.projectConversationOnly
+    ? result.filter((row) => {
+        switch (row.kind) {
+          case "work":
+          case "work-live":
+            return row.groupedEntries.some(
+              ({ itemType }) =>
+                itemType === "approval_request" ||
+                itemType === "user_input_request" ||
+                itemType === "error" ||
+                itemType === "notification",
+            );
+          case "work-toggle":
+          case "working":
+          case "thinking":
+          case "turn-fold":
+          case "attempt-fold":
+          case "viewed-images":
+          case "context-compaction":
+            return false;
+          default:
+            return true;
+        }
+      })
+    : result;
+  let projectRequestAt: string | null = null;
+  return visible.map((row, index) => {
+    if (input.projectConversationOnly && row.kind === "message") {
+      if (
+        row.message.role === "user" &&
+        resolveUserMessagePresentation(row.message).attribution === null
+      )
+        projectRequestAt = row.createdAt;
+      else if (row.message.role === "assistant" && !row.message.streaming && projectRequestAt) {
+        const elapsed = computeElapsedMs(projectRequestAt, row.message.updatedAt ?? row.createdAt);
+        if (elapsed !== null && elapsed >= 1000) {
+          return { ...row, projectElapsedLabel: text("Worked for {0}", [formatDuration(elapsed)]) };
+        }
+      }
+    }
+    if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(visible[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
     if (!timelineRowIsOwnUserMessage(row)) return row;
-    const previous = result[index - 1];
-    const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
+    const previous = visible[index - 1];
+    const groupedWithNext = timelineRowIsOwnUserMessage(visible[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
       groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
@@ -2883,6 +2926,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
+        a.projectElapsedLabel === bm.projectElapsedLabel &&
         a.assistantTurnDiffSummary === bm.assistantTurnDiffSummary &&
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&

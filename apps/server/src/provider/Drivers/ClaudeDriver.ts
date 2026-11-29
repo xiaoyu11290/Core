@@ -111,13 +111,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // The server cwd is $HOME in packaged desktop builds, and `claude`
     // wrappers that scope themselves to their cwd refuse to run there.
     const { stateDir } = yield* ServerConfig.ServerConfig;
-    if (config.gateway === "deepseek") {
+    if (config.gateway) {
       const credential = environment?.find((variable) => variable.name === "ANTHROPIC_AUTH_TOKEN");
       if (typeof credential?.value !== "string" || !credential.value.trim()) {
         return yield* new ProviderDriverError({
           driver: DRIVER_KIND,
           instanceId,
-          detail: "请为 DeepSeek 实例配置 API Key。",
+          detail: `请为 ${config.gateway === "doubao" ? "豆包" : "DeepSeek"} 实例配置 API Key。`,
         });
       }
       const privateCli = path.join(
@@ -135,7 +135,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         (yield* fileSystem.exists(privateCli).pipe(Effect.orElseSucceed(() => false)));
       config = {
         ...config,
-        homePath: path.join(stateDir, "providers", "deepseek", instanceId),
+        homePath: path.join(stateDir, "providers", config.gateway, instanceId),
         binaryPath: hasPrivateCli ? privateCli : config.binaryPath,
       };
     }

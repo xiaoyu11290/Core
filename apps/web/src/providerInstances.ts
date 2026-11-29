@@ -1,11 +1,20 @@
 import { harnessIcon, isHarnessConfig, projectModelName } from "./deepSeekHarness";
+import workBuddyIcon from "./assets/workbuddy.svg";
+import miMoIcon from "./assets/xiaomimimo.svg";
+import doubaoIcon from "./assets/doubao.svg";
+import zcodeIcon from "./assets/zai.svg";
+import codeBuddyIcon from "./assets/codebuddy.svg";
 import { pipe } from "effect/Function";
 import {
+  codeBuddyDisplayName,
+  isMiMoCodeCli,
+  codeBuddyConnectionKind,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
+  type ProviderInstanceConfig,
   type ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -131,6 +140,37 @@ export function applyProviderInstanceSettings(
   });
 }
 
+export function configuredProviderIcon(
+  instance: ProviderInstanceConfig | undefined,
+): string | undefined {
+  if (!instance) return undefined;
+  const config = instance.config;
+  if (
+    instance.driver === "claudeAgent" &&
+    config &&
+    typeof config === "object" &&
+    "gateway" in config
+  ) {
+    if (config.gateway === "doubao") return doubaoIcon;
+    if (config.gateway === "deepseek") return harnessIcon;
+  }
+  if (instance.driver !== "acpRegistry") return undefined;
+  if (isHarnessConfig(config)) return harnessIcon;
+  if (isMiMoCodeCli(instance)) return miMoIcon;
+  if (
+    config &&
+    typeof config === "object" &&
+    "source" in config &&
+    config.source === "local" &&
+    "commandPath" in config &&
+    typeof config.commandPath === "string" &&
+    /(?:^|[\\/])zcode-acp-server(?:\.(?:exe|cmd))?$/i.test(config.commandPath)
+  )
+    return zcodeIcon;
+  const kind = codeBuddyConnectionKind(instance);
+  return kind === "desktop-cli" ? workBuddyIcon : kind === "cli" ? codeBuddyIcon : undefined;
+}
+
 function applyProviderInstanceBranding(
   entry: ProviderInstanceEntry,
   settings: Pick<ServerSettings, "providerInstances">,
@@ -138,7 +178,10 @@ function applyProviderInstanceBranding(
   const explicitInstance = Object.hasOwn(settings.providerInstances, entry.instanceId)
     ? settings.providerInstances[entry.instanceId]
     : undefined;
-  if (entry.driverKind !== "acpRegistry" || explicitInstance === undefined) return entry;
+  if (!explicitInstance) return entry;
+  const brandIcon = configuredProviderIcon(explicitInstance);
+  if (entry.driverKind !== "acpRegistry")
+    return brandIcon ? { ...entry, acpRegistryIconUrl: brandIcon } : entry;
   const config =
     explicitInstance.config !== null && typeof explicitInstance.config === "object"
       ? (explicitInstance.config as Readonly<Record<string, unknown>>)
@@ -147,8 +190,9 @@ function applyProviderInstanceBranding(
     const nativeHarness = isHarnessConfig(config);
     return {
       ...entry,
+      displayName: codeBuddyDisplayName(explicitInstance) ?? entry.displayName,
       acpRegistryAgentId: undefined,
-      acpRegistryIconUrl: nativeHarness ? harnessIcon : undefined,
+      acpRegistryIconUrl: brandIcon,
       ...(nativeHarness && {
         models: entry.models.map((model) => {
           const name = projectModelName(model.slug, model.name);

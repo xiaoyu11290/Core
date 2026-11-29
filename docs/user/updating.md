@@ -176,7 +176,7 @@ Machines without npm check the public npm registry directly.
 
 ## Update providers
 
-**Settings → Providers** shows provider updates for the selected environment.
+**Settings → Agent connections** shows provider updates for the selected environment.
 **Update all** updates every outdated provider on every connected environment
 at once. Hover it to see which providers it will update. A provider is left out
 when any of its enabled, outdated instances offers only a manual update command,

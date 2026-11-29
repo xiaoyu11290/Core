@@ -8,6 +8,7 @@ import {
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  RunId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -19,9 +20,11 @@ import * as DateTime from "effect/DateTime";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  childReportParticipation,
   prepareProjectIndex,
   projectDispatchIssue,
   projectTurnText,
+  requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
 
 const root = ThreadId.make("main");
@@ -59,12 +62,32 @@ const gpt = {
 
 describe("native project coordination", () => {
   it("supplies project context to the main chat, delegated tasks and adopted conversations", () => {
-    expect(projectTurnText(config, rootThread, "检查")).toContain("引用页码");
-    expect(projectTurnText(config, childThread, "追问")).toContain("引用页码");
+    const main = projectTurnText(config, rootThread, "检查");
+    const worker = projectTurnText(config, childThread, "追问");
     const existing = { ...rootThread, id: child };
     const adopted = projectTurnText(config, existing, "接着核对");
-    expect(adopted).toContain("引用页码");
-    expect(adopted).toContain("项目的子对话");
+    const branch = projectTurnText(
+      config,
+      {
+        id: ThreadId.make("worker-fork"),
+        lineage: { parentThreadId: child, rootThreadId: root, relationshipToParent: "fork" },
+      },
+      "继续整理",
+      [],
+      "mixed",
+      true,
+    );
+    for (const brief of [main, worker, branch]) {
+      expect(brief).toContain("引用页码");
+      expect(brief).toContain("artifacts/");
+    }
+    expect(
+      projectTurnText(config, { ...childThread, interactionMode: "plan" }, "制定计划"),
+    ).not.toContain("artifacts/");
+    expect(adopted).toBe("接着核对");
+    expect(projectTurnText(config, { ...existing, historyOrigin: "v1_import" }, "续办")).toContain(
+      "执行者",
+    );
     expect(adopted).not.toContain("你是项目负责人");
     for (const excluded of [
       { ...existing, lineage: { ...existing.lineage, sideChat: true } },
@@ -79,6 +102,37 @@ describe("native project coordination", () => {
       "你是项目负责人",
     );
   });
+  it.each([
+    ["开始，模型主力用sol开发，强度极高，美术素材其他的你看着派活", true],
+    ["按计划执行", true],
+    ["Execute the plan", true],
+    ["开始开发", true],
+    ["开始规划", false],
+    ["先别开发", false],
+    ["开始，先看一下可行性", false],
+    ["“按计划执行”", false],
+    ["开始开发可以吗？", false],
+    ["按计划执行，如果明天批准", false],
+    ["开始，模型不要用sol开发", false],
+    ["开始", false],
+    ["继续", false],
+  ] as const)("recognizes a direct project execution instruction: %s", (text, approved) => {
+    const message = { createdBy: "user" as const, creationSource: "web" as const, text };
+    expect(requestsProjectPlanExecution(message)).toBe(approved);
+    expect(
+      requestsProjectPlanExecution({ ...message, createdBy: "agent", creationSource: "mcp" }),
+    ).toBe(false);
+  });
+  it("delegates new plans even when the project's evidence is already available", () => {
+    const request = "基于现有核验结果，制定接下来的计划";
+    const brief = projectTurnText(config, rootThread, request);
+    expect(brief).toContain("讲解已有交付物");
+    expect(brief).toContain("设计计划");
+    expect(projectTurnText(config, childThread, request)).not.toContain("主会话直接工作的范围");
+    expect(brief).not.toContain("已有可靠结论直接回答");
+    expect(brief).toMatch(new RegExp(request + "$"));
+  });
+
   it("merges decisions from concurrent writers by key and retains provenance across restarts", () => {
     const project = ProjectId.make("one");
     const enabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
@@ -143,6 +197,56 @@ describe("native project coordination", () => {
     expect(text).not.toContain("取消项目");
     expect(projectTurnText(config, childThread, "继续", [active])).not.toContain("现有分工");
   });
+  it("offers the most recent completed owner for a revision without resurrecting archived tasks", () => {
+    const completed: OrchestrationV2Subagent = {
+      id: NodeId.make("comparison-task"),
+      threadId: root,
+      runId: null,
+      parentNodeId: NodeId.make("parent"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: gpt.driver,
+      providerInstanceId: gpt.instanceId,
+      providerThreadId: null,
+      childThreadId: child,
+      nativeTaskRef: null,
+      prompt: "Compare the methods.",
+      title: "算法优势对比",
+      model: null,
+      status: "completed",
+      result: "Private transcript and evidence",
+      startedAt: null,
+      completedAt: DateTime.makeUnsafe(2),
+      updatedAt: DateTime.makeUnsafe(2),
+    };
+    const busy = ThreadId.make("busy");
+    const tasks = [
+      { ...completed, title: "旧题目", updatedAt: DateTime.makeUnsafe(1) },
+      { ...completed, childThreadId: ThreadId.make("archived"), title: "已归档题目" },
+      { ...completed, childThreadId: busy, title: "上次的交付" },
+      { ...completed, childThreadId: busy, title: "进行中的续办", status: "running" as const },
+      completed,
+    ];
+    const request = "我指的是宏观层面的优势，再从那个角度提炼一下";
+    const brief = projectTurnText(
+      config,
+      rootThread,
+      request,
+      tasks,
+      "mixed",
+      false,
+      true,
+      "",
+      new Set([child, busy]),
+    );
+    expect(brief).toContain("优先续办原负责人");
+    expect(brief).toContain("确需新建时调用 orchestrator_capabilities");
+    expect(brief).toContain("算法优势对比 · child");
+    expect(brief).toContain("taskId=comparison-task");
+    expect(brief).toContain("进行中的续办 · busy");
+    expect(brief).not.toMatch(/旧题目|已归档题目|上次的交付|Private transcript/);
+  });
+
   it("briefs a new worker on an older sibling's matching files and reads only the chosen record", () => {
     const reports: OrchestrationV2Subagent[] = Array.from({ length: 16 }, (_, i) => ({
       id: NodeId.make("historical-long-id-" + i),
@@ -306,4 +410,44 @@ describe("native project coordination", () => {
       ),
     ).toBeUndefined();
   });
+});
+
+it("always reports the original handoff and distinguishes an active child conversation from a single follow-up", () => {
+  const now = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
+  const run = { id: RunId.make("current"), ordinal: 1, startedAt: now };
+  const message = {
+    role: "user" as const,
+    runId: run.id,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    createdAt: now,
+  };
+  const three = [message, { ...message, creationSource: "mobile" as const }, message];
+  expect(childReportParticipation([message], [run], run, true)).toBe("direct");
+  expect(childReportParticipation(three, [run], run, false)).toBe("direct");
+  expect(childReportParticipation(three, [run], run, true)).toBe("active_exchange");
+  expect(
+    childReportParticipation(
+      [...three, { ...message, createdAt: DateTime.add(now, { minutes: 15 }) }],
+      [run],
+      run,
+      true,
+    ),
+  ).toBe("direct");
+  expect(
+    childReportParticipation(
+      [...three, { ...message, senderThreadId: root }, message],
+      [run],
+      run,
+      true,
+    ),
+  ).toBe("direct");
+  expect(
+    childReportParticipation(
+      [{ ...message, createdBy: "agent", creationSource: "mcp" }],
+      [run],
+      run,
+      true,
+    ),
+  ).toBeUndefined();
 });

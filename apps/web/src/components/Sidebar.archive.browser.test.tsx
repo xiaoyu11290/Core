@@ -113,18 +113,11 @@ it("uses settlement locale for sidebar archive failures", async () => {
   await using _app = await render(<AppRoot router={router} />, { router: false });
   diagnostic("render:end"); // archive-diagnostic
   await expect
-    .element(page.getByRole("combobox", { name: "Filter threads by project", exact: true }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();
-  diagnostic("filter-open:begin"); // archive-diagnostic
-  await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-  diagnostic("filter-open:end"); // archive-diagnostic
-  diagnostic("filter-all:begin"); // archive-diagnostic
-  await page.getByRole("option", { name: "All projects", exact: true }).click();
-  // The following gesture targets the thread, not the closing project popup.
   await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
-  diagnostic("filter-all:end"); // archive-diagnostic
   const row = page.getByRole("button", { name: /^Literal \$& \{sidebar\} title(?:,|$)/ });
   diagnostic("row-visible:begin"); // archive-diagnostic
   await expect.element(row, { timeout: 5000 }).toBeVisible();

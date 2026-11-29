@@ -1,4 +1,6 @@
-import { projectMainTitle, isDefaultProjectMainTitle } from "../../projectMainTitle";
+import { projectMainTitle } from "../../projectMainTitle";
+import { translateWebSource } from "~/i18n/messages";
+import { Button } from "../ui/button";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { useI18n } from "~/i18n/WebI18nContext";
 import {
@@ -13,7 +15,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, PanelsLeftRightIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -50,6 +52,8 @@ import { GuestShareIndicator } from "./GuestShareControls";
 
 interface ChatHeaderProps {
   projectRole?: ProjectRole | "other";
+  workerStatus?: React.ReactNode;
+  onReturnToProjectSplit?: (() => void) | undefined;
   onProjectHome?: (() => void) | undefined;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
@@ -77,6 +81,8 @@ function resolveRenameCommit(input: {
 
 export const ChatHeader = memo(function ChatHeader({
   projectRole,
+  workerStatus,
+  onReturnToProjectSplit,
   onProjectHome,
   activeThreadEnvironmentId,
   activeThreadId,
@@ -91,11 +97,11 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
-  const { t: residualT } = useI18n();
+  const { t: residualT, locale } = useI18n();
   const activeProjectName = activeProject?.isScratch
     ? residualT("chatCorrection.noProject")
     : (activeProject?.title ?? "");
-  const useMainRoleAsTitle = projectRole === "main" && isDefaultProjectMainTitle(activeThreadTitle);
+  const useMainRoleAsTitle = projectRole === "main";
   const displayedTitle = useMainRoleAsTitle
     ? projectMainTitle(activeProjectName)
     : activeThreadTitle;
@@ -282,7 +288,9 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={residualT("chatResidual.copy1")}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {activeProject &&
+        projectRole !== "main" &&
+        !(projectRole === "task" && parentThreadLink) ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <Tooltip>
@@ -292,7 +300,7 @@ export const ChatHeader = memo(function ChatHeader({
                       type="button"
                       aria-label={
                         onProjectHome
-                          ? "返回" + activeProjectName + "的主会话"
+                          ? residualT("coreWelcome.openOverview", { name: activeProjectName })
                           : residualT("chatResidual.newThread", { name: activeProjectName })
                       }
                       onClick={onProjectHome ?? onNewThreadInProject}
@@ -303,14 +311,18 @@ export const ChatHeader = memo(function ChatHeader({
                   <ProjectFavicon project={activeProject} className="size-3.5" />
                   <MiddleTruncate
                     data-slot="workspace-breadcrumb-text"
-                    value={activeProjectName ?? ""}
+                    value={
+                      projectRole === "task"
+                        ? projectMainTitle(activeProjectName)
+                        : activeProjectName
+                    }
                     showTitle={false}
                     variant="cap-aligned"
                   />
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   {onProjectHome
-                    ? "返回项目主会话"
+                    ? residualT("coreWelcome.overview")
                     : residualT("chatResidual.newThread", { name: activeProjectName })}
                 </TooltipPopup>
               </Tooltip>
@@ -356,7 +368,7 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        {projectRole && projectRole !== "other" && !useMainRoleAsTitle && (
+        {projectRole && projectRole !== "other" && !workerStatus && !useMainRoleAsTitle && (
           <WorkspaceBreadcrumbItem>
             <ProjectRoleBadge role={projectRole} projectName={activeProjectName} />
           </WorkspaceBreadcrumbItem>
@@ -428,6 +440,24 @@ export const ChatHeader = memo(function ChatHeader({
                 <WorkspaceBreadcrumbText>{displayedTitle}</WorkspaceBreadcrumbText>
               </TooltipTrigger>
               <TooltipPopup side="top">{displayedTitle}</TooltipPopup>
+            </Tooltip>
+          )}
+          {workerStatus}
+          {onReturnToProjectSplit && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={translateWebSource(locale, "Return to project split")}
+                    onClick={onReturnToProjectSplit}
+                  />
+                }
+              >
+                <PanelsLeftRightIcon aria-hidden />
+              </TooltipTrigger>
+              <TooltipPopup>{translateWebSource(locale, "Return to project split")}</TooltipPopup>
             </Tooltip>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (

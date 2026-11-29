@@ -1,4 +1,4 @@
-export function isHarnessCommand(command: string) {
+function isHarnessCommand(command: string) {
   return /(?:^|[\\/])dsh(?:\.exe|\.cmd)?$/i.test(command.trim());
 }
 

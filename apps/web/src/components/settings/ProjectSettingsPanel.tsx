@@ -15,7 +15,7 @@ import {
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { InfoIcon, Trash2Icon } from "lucide-react";
+import { Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -34,7 +34,6 @@ import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -52,6 +51,7 @@ import {
   ProjectFaviconPickerDialog,
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
+import { ProjectFoldersDialog } from "./ProjectFoldersDialog";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import {
   defaultProjectIcon,
@@ -202,7 +202,7 @@ export function ProjectSettingsPanel({
       key: selected.projectKey,
       environmentId,
       checkoutKey,
-      memberKeys: members.map((member) => member.physicalProjectKey),
+      memberKeys: members.map((member) => `${member.environmentId}:${member.id}`),
     };
     if (!sameProjectSelection(lastSelection, current)) setLastSelection(current);
   }
@@ -214,7 +214,7 @@ export function ProjectSettingsPanel({
     lastSelection.checkoutKey === checkoutKey
       ? groups.find((group) =>
           group.memberProjects.some((member) =>
-            lastSelection.memberKeys.includes(member.physicalProjectKey),
+            lastSelection.memberKeys.includes(`${member.environmentId}:${member.id}`),
           ),
         )
       : undefined;
@@ -225,7 +225,12 @@ export function ProjectSettingsPanel({
         search={{
           project: successor.projectKey,
           machine: environmentId ?? undefined,
-          checkout: checkoutKey ?? undefined,
+          checkout:
+            checkoutKey === null
+              ? undefined
+              : successor.memberProjects.find((member) =>
+                  lastSelection?.memberKeys.includes(`${member.environmentId}:${member.id}`),
+                )?.physicalProjectKey,
         }}
         replace
         hashScrollIntoView={false}
@@ -356,6 +361,11 @@ function ProjectDetail({
     setIsSavingFavicon(false);
   };
 
+  const [folderEditor, setFolderEditor] = useState<SidebarProjectGroupMember | null>(null);
+  const singleFolderEditor =
+    allMembers.length === 1 && !group.isScratch && group.additionalFolders !== undefined;
+  const canEditFolders = (member: SidebarProjectGroupMember) =>
+    !member.isScratch && member.additionalFolders !== undefined;
   const hasMultipleCheckouts = group.memberProjects.length > 1;
   const canResetScratchTitle =
     group.memberProjects.every((member) => member.isScratch) &&
@@ -459,6 +469,11 @@ function ProjectDetail({
       <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
         <CheckoutGroupingSelect member={member} />
       </div>
+      {!singleFolderEditor && canEditFolders(member) && (
+        <Button size="sm" variant="outline" onClick={() => setFolderEditor(member)}>
+          {tx("Edit project folders")}
+        </Button>
+      )}
       {hasMultipleCheckouts ? (
         <Button
           size="sm"
@@ -554,14 +569,6 @@ function ProjectDetail({
   return (
     <>
       <SettingsPageContainer className="gap-6">
-        <Alert variant="info">
-          <InfoIcon aria-hidden />
-          <AlertDescription>
-            {tx(
-              "Can't find a setting? Keep this project picked above and hop to any other settings page.",
-            )}
-          </AlertDescription>
-        </Alert>
         <SettingsSection
           id="project-overview"
           title={translateWebSource(locale, "Project")}
@@ -574,46 +581,63 @@ function ProjectDetail({
                 : tx("This connection cannot change this project.")}
             </p>
           ) : null}
-          <SettingsRow
-            title={t("projectSettings.name")}
-            description={t("projectSettings.nameDescription")}
-            resetAction={
-              canResetScratchTitle ? (
-                <SettingResetButton
-                  label={translateWebSource(locale, "project name")}
+          {singleFolderEditor ? (
+            <SettingsRow
+              title={group.displayName}
+              description={group.workspaceRoot}
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-project-folders-editor
+                  onClick={() => setFolderEditor(group.memberProjects[0]!)}
+                >
+                  {tx("Edit project")}
+                </Button>
+              }
+            />
+          ) : (
+            <SettingsRow
+              title={t("projectSettings.name")}
+              description={t("projectSettings.nameDescription")}
+              resetAction={
+                canResetScratchTitle ? (
+                  <SettingResetButton
+                    label={translateWebSource(locale, "project name")}
+                    disabled={!canEditGroup}
+                    onClick={() =>
+                      void updateAllMembers(
+                        { title: SCRATCH_PROJECT_TITLE },
+                        t("projectSettings.renameFailed"),
+                      )
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <Input
+                  key={`${group.projectKey}:${group.displayName}`}
+                  size="sm"
+                  className="w-full sm:w-64"
+                  aria-label={t("projectSettings.projectName")}
                   disabled={!canEditGroup}
-                  onClick={() =>
-                    void updateAllMembers(
-                      { title: SCRATCH_PROJECT_TITLE },
-                      t("projectSettings.renameFailed"),
-                    )
-                  }
+                  defaultValue={group.displayName}
+                  onChange={() => {
+                    projectNameEditedRef.current = true;
+                  }}
+                  onBlur={(event) => {
+                    const wasEdited = projectNameEditedRef.current;
+                    projectNameEditedRef.current = false;
+                    void renameGroup(event.currentTarget.value, wasEdited);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
                 />
-              ) : null
-            }
-            control={
-              <Input
-                key={`${group.projectKey}:${group.displayName}`}
-                size="sm"
-                className="w-full sm:w-64"
-                aria-label={t("projectSettings.projectName")}
-                disabled={!canEditGroup}
-                defaultValue={group.displayName}
-                onChange={() => {
-                  projectNameEditedRef.current = true;
-                }}
-                onBlur={(event) => {
-                  const wasEdited = projectNameEditedRef.current;
-                  projectNameEditedRef.current = false;
-                  void renameGroup(event.currentTarget.value, wasEdited);
-                }}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                  if (event.key === "Enter") event.currentTarget.blur();
-                }}
-              />
-            }
-          />
+              }
+            />
+          )}
           <SettingsRow
             title={t("projectSettings.icon")}
             description={
@@ -762,6 +786,13 @@ function ProjectDetail({
         </SettingsSection>
       </SettingsPageContainer>
 
+      {folderEditor && (
+        <ProjectFoldersDialog
+          project={folderEditor}
+          canRename={singleFolderEditor}
+          onClose={() => setFolderEditor(null)}
+        />
+      )}
       <ProjectFaviconPickerDialog
         key={`${filePickerProject.environmentId}:${filePickerProject.workspaceRoot}:${faviconPickerOpen}`}
         cwd={filePickerProject.workspaceRoot}

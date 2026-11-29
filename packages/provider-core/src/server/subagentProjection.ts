@@ -36,7 +36,12 @@ export function subagentThreadTitle(input: {
   readonly prompt: string;
   readonly ordinal: number;
 }): string {
-  const detail = trimmed(input.title) ?? trimmed(input.prompt);
+  const detail =
+    trimmed(input.title)?.split(/\r?\n/u)[0]?.trim() ||
+    input.prompt
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find((line) => line && !/^(?:派单说明[：:]|Dispatch:)/iu.test(line));
   if (detail === undefined) {
     return `${input.parentTitle} subagent ${input.ordinal}`;
   }
@@ -63,7 +68,12 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents.
-  const { delegatedFrom: _delegatedFrom, ...inherited } = input.parentThread;
+  const {
+    delegatedFrom: _delegatedFrom,
+    managedGoal: _goal,
+    projectPlanDirection: _plan,
+    ...inherited
+  } = input.parentThread;
   return {
     ...inherited,
     createdBy: input.createdBy,

@@ -6,6 +6,7 @@ import {
   type ProviderSendTurnInput,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { orchestrationSectionsForTurn } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -49,6 +50,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly runtimeVersion?: string | null;
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
+  readonly coreProjectMain?: boolean;
   readonly authMethod?: AntigravityAuthMethod;
 }
 
@@ -108,13 +110,20 @@ export const antigravityAppendsSystemPrompt = (
 export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,
+  coreProjectMain = false,
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
+  const disabledTools = antigravityWritesRunWorkflowSkill(initializeResult.agentInfo?.version)
+    ? ["run_workflow"]
+    : [];
+  if (coreProjectMain) disabledTools.push("invoke_subagent");
+  // Native /goal consumes its prompt verbatim. Its director role belongs to the session.
+  const append = coreProjectMain
+    ? [...orchestrationSectionsForTurn(true), systemPromptAppend].filter(Boolean).join("\n\n")
+    : systemPromptAppend;
   const antigravity = {
-    ...(antigravityWritesRunWorkflowSkill(initializeResult.agentInfo?.version)
-      ? { disabledTools: ["run_workflow"] }
-      : {}),
-    ...(systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
-      ? { systemPrompt: { append: systemPromptAppend } }
+    ...(disabledTools.length ? { disabledTools } : {}),
+    ...(append !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+      ? { systemPrompt: { append } }
       : {}),
   };
   return Object.keys(antigravity).length === 0 ? undefined : { antigravity };
@@ -124,7 +133,7 @@ export function antigravitySessionMeta(
 export function antigravityClientInfo(version: string | null | undefined) {
   const parsed = parseAntigravityVersion(version);
   return parsed !== undefined && compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0
-    ? { name: "t3-code", title: "T3 Code", version: packageJson.version }
+    ? { name: "t3-code", title: "Core", version: packageJson.version }
     : { name: "zed", version: "0.0.0" };
 }
 
@@ -144,7 +153,11 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       cancelBehavior: "wait-for-prompt",
       clientInfo: antigravityClientInfo(input.runtimeVersion),
       sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
+        antigravitySessionMeta(
+          initializeResult,
+          input.sessionSystemPromptAppend,
+          input.coreProjectMain,
+        ),
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.

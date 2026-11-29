@@ -33,9 +33,7 @@ const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 // Compiled into the native project. Without a relay, Observe's native side could dispatch to
 // Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
+const observeEndpointUrl = "https://observe.invalid";
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
@@ -91,7 +89,7 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "T3 Code Dev",
+    appName: "Core Dev",
     scheme: "t3code-dev",
     iosBundleIdentifier: "com.t3tools.t3code.dev",
     androidPackage: "com.t3tools.t3code.dev",
@@ -99,7 +97,7 @@ const VARIANT_CONFIG = {
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "T3 Code Preview",
+    appName: "Core Preview",
     scheme: "t3code-preview",
     iosBundleIdentifier: "com.t3tools.t3code.preview",
     androidPackage: "com.t3tools.t3code.preview",
@@ -107,7 +105,7 @@ const VARIANT_CONFIG = {
     assets: PREVIEW_ASSETS,
   },
   community: {
-    appName: "T3 Code 中文版",
+    appName: "Core",
     scheme: "t3code-zhcn",
     iosBundleIdentifier: "com.zhiweixiao.t3code.zhcn",
     androidPackage: "com.zhiweixiao.t3code.zhcn",
@@ -115,7 +113,7 @@ const VARIANT_CONFIG = {
     assets: RELEASE_ASSETS,
   },
   production: {
-    appName: "T3 Code",
+    appName: "Core",
     scheme: "t3code",
     iosBundleIdentifier: "com.t3tools.t3code",
     androidPackage: "com.t3tools.t3code",
@@ -168,8 +166,8 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
         name: "SubscriptionUsage",
         displayName: appCopy("Subscription usage", "订阅用量"),
         description: appCopy(
-          "Subscription quotas from your connected T3 Code environments.",
-          "已连接 T3 Code 环境的订阅额度。",
+          "Subscription quotas from your connected Core environments.",
+          "已连接 Core 环境的订阅额度。",
         ),
         ios: {
           configuration: {
@@ -223,8 +221,8 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
         name: "AgentActivity",
         displayName: appCopy("Agent Activity", "Agent 动态"),
         description: appCopy(
-          "Shows the current state of active T3 Code agents.",
-          "显示活跃 T3 Code Agent 的当前状态。",
+          "Shows the current state of active Core agents.",
+          "显示活跃 Core Agent 的当前状态。",
         ),
         android: null,
         ios: {
@@ -314,12 +312,12 @@ const config: ExpoConfig = {
         NSAllowsArbitraryLoads: true,
       },
       NSLocalNetworkUsageDescription: appCopy(
-        "Allow T3 Code to connect to T3 Code servers on your local network or tailnet.",
-        "允许 T3 Code 连接本地网络或 tailnet 中的 T3 Code 服务器。",
+        "Allow Core to connect to Core servers on your local network or tailnet.",
+        "允许 Core 连接本地网络或 tailnet 中的 Core 服务器。",
       ),
       NSPhotoLibraryAddUsageDescription: appCopy(
-        "Allow T3 Code to save images to your photo library.",
-        "允许 T3 Code 将图片保存到照片图库。",
+        "Allow Core to save images to your photo library.",
+        "允许 Core 将图片保存到照片图库。",
       ),
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
@@ -430,8 +428,8 @@ const config: ExpoConfig = {
       {
         microphonePermission:
           APP_VARIANT === "community"
-            ? "允许 T3 Code 中文版使用麦克风进行语音输入。"
-            : "Allow T3 Code to use your microphone for voice input.",
+            ? "允许 Core使用麦克风进行语音输入。"
+            : "Allow Core to use your microphone for voice input.",
         recordAudioAndroid: true,
         enableBackgroundPlayback: false,
         enableBackgroundRecording: false,
@@ -442,8 +440,8 @@ const config: ExpoConfig = {
       {
         cameraPermission:
           APP_VARIANT === "community"
-            ? "允许 T3 Code 中文版使用相机，以便扫描配对二维码。"
-            : "Allow T3 Code to access your camera so you can scan pairing QR codes.",
+            ? "允许 Core使用相机，以便扫描配对二维码。"
+            : "Allow Core to access your camera so you can scan pairing QR codes.",
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -456,8 +454,8 @@ const config: ExpoConfig = {
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
         microphonePermission:
           APP_VARIANT === "community"
-            ? "允许 T3 Code 中文版使用麦克风进行语音输入。"
-            : "Allow T3 Code to use your microphone for voice input.",
+            ? "允许 Core使用麦克风进行语音输入。"
+            : "Allow Core to use your microphone for voice input.",
       },
     ],
     [
@@ -535,9 +533,9 @@ const config: ExpoConfig = {
     EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
     EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
     observability: {
-      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
-      tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
-      tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
+      tracesUrl: null,
+      tracesDataset: null,
+      tracesToken: null,
     },
     eas: {
       projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",

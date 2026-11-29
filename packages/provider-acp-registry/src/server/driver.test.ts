@@ -36,7 +36,7 @@ import {
 import {
   acpRegistryAdvertisesModelCatalog,
   acpRegistryProbeResult,
-  readDeepSeekModelEfforts,
+  readModelEfforts,
   normalizeAcpRegistryLiveConfiguration,
 } from "./probe.ts";
 
@@ -121,6 +121,11 @@ describe("acpRegistrySnapshotReadiness", () => {
       checkedAt: "2026-08-13T10:00:00.000Z",
       inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
     });
+    expect(snapshot.supportedRuntimeModes).toEqual([
+      "approval-required",
+      "auto-accept-edits",
+      "full-access",
+    ]);
     const model = snapshot.models.find((entry) => entry.slug === "gateway/my-model");
     expect(model?.name).toBe("My model");
     expect(model?.capabilities?.optionDescriptors).toEqual([fastMode]);
@@ -417,6 +422,37 @@ describe("acpRegistrySnapshotReadiness", () => {
     ]);
   });
 
+  it("preserves CodeBuddy model rates, including a free tier and a changed rate", () => {
+    const configuration = normalizeAcpRegistryLiveConfiguration(
+      [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: "glm-5.3",
+          options: [
+            { value: "hy4flash-free", name: "Hy4 flash", description: "x0.00 credits" },
+            { value: "glm-5.3", name: "GLM-5.3", description: "x0.69 credits" },
+            { value: "custom", name: "Custom" },
+          ],
+        },
+      ],
+      undefined,
+      {
+        currentModelId: "glm-5.3",
+        availableModels: [
+          { modelId: "glm-5.3", name: "GLM-5.3", _meta: { credits: "x0.79 credits" } },
+        ],
+      },
+    );
+    expect(configuration.models.map(({ id, creditMultiplier }) => [id, creditMultiplier])).toEqual([
+      ["hy4flash-free", 0],
+      ["glm-5.3", 0.69],
+      ["custom", undefined],
+    ]);
+  });
+
   it.effect(
     "reads each Harness model's own effort from a disposable session without changing the catalog default",
     () =>
@@ -432,7 +468,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         };
         const current = normalizeAcpRegistryLiveConfiguration([model]);
         const selected: string[] = [];
-        const scanned = yield* readDeepSeekModelEfforts(current, model.id, (key, value) => {
+        const scanned = yield* readModelEfforts(current, model.id, (key, value) => {
           expect(key).toBe("model");
           const id = String(value);
           selected.push(id);

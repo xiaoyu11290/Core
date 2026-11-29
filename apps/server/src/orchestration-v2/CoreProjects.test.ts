@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  coreProjectMainThreadId,
   NodeId,
   ProjectId,
   ProviderDriverKind,
@@ -23,10 +24,13 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { layerMemory } from "../persistence/Sqlite.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService, layerTest as settingsLayer } from "../serverSettings.ts";
 import { CoreProjects, layer } from "./CoreProjects.ts";
+import { coreTaskSendIssue, newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ThreadLaunchService } from "./ThreadLaunchService.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 
@@ -79,6 +83,7 @@ function testLayer(
     project: Pick<Project, "id" | "archivedAt">;
     root: Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "archivedAt" | "deletedAt"> | null;
     restores: ThreadId[];
+    offline?: boolean;
   },
 ) {
   const event = {
@@ -102,11 +107,19 @@ function testLayer(
           },
         }),
         Layer.mock(ProjectService)({
+          listShells: () => Effect.succeed(saved ? [saved.project as Project] : []),
           getById: () =>
             Effect.succeed(saved ? Option.some(saved.project as Project) : Option.none()),
         }),
+        Layer.mock(ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
         Layer.mock(ThreadLaunchService)({}),
-        Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
+        Layer.mock(ProviderRegistry)({
+          getProviders: Effect.succeed(saved?.offline ? [] : [provider]),
+          refresh: () => Effect.succeed(saved?.offline ? [] : [provider]),
+        }),
         Layer.mock(ThreadManagementService)({
           getThreadShell: () =>
             Effect.succeed((saved?.root ?? null) as OrchestrationV2ThreadShell | null),
@@ -304,6 +317,33 @@ it.effect("opens a new project with a visible available model when its default i
     ),
   );
 });
+it.effect(
+  "initializes the main conversation for historical projects before any agent signs in",
+  () => {
+    const dispatched: ModelSelection[] = [];
+    const fresh = ProjectId.make("project:offline");
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects;
+      const settings = yield* ServerSettingsService;
+      const selected = { ...alternate, options: [{ id: "reasoningEffort", value: "high" }] };
+      yield* settings.updateSettings({ defaultModelSelection: selected });
+      yield* gate.initializeMissing;
+      yield* gate.initializeMissing;
+      const id = (yield* settings.getSettings).projectCoordinators[fresh]?.rootThreadId;
+      assert.deepStrictEqual(dispatched, [selected]);
+      assert.equal(id, coreProjectMainThreadId(fresh));
+    }).pipe(
+      Effect.provide(
+        testLayer(dispatched, 10, undefined, {
+          project: { id: fresh, archivedAt: null },
+          root: null,
+          restores: [],
+          offline: true,
+        }),
+      ),
+    );
+  },
+);
 it.effect.each(["active", "archived-root", "archived-project", "missing", "moved"] as const)(
   "opens only the saved project's own live conversation (%s)",
   (scenario) => {
@@ -394,4 +434,182 @@ it.effect("remembers only exact project decisions from the latest human message,
       ),
     );
   }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "routes a live correction to the original owner and discards a stale confirmation",
+  () => {
+    const dispatched: ModelSelection[] = [];
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const owner = ThreadId.make("thread:comparison-owner");
+      const other = ThreadId.make("thread:other-owner");
+      const previous = RunId.make("run:original");
+      const returned = RunId.make("run:result-wake");
+      const current = command("unused").parentRunId;
+      const at = "2026-10-03T10:00:00.000Z";
+
+      for (const [id, title, lineage] of [
+        [threadId, "Main", {}],
+        [
+          other,
+          "Unrelated assignment",
+          { parentThreadId: threadId, relationshipToParent: "subagent" },
+        ],
+        [
+          owner,
+          "Compare aerial detection methods",
+          { parentThreadId: threadId, relationshipToParent: "subagent" },
+        ],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${id},${projectId},${title},'codex','approval-required','default',${at},${at},${JSON.stringify({ lineage })})`;
+      }
+
+      const addMessage = (id: string, run: RunId, actor: "user" | "agent", date = at) =>
+        sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES (${id},${threadId},${run},'user',0,${date},${date},${JSON.stringify({ createdBy: actor })})`;
+
+      for (const [run, order, message, actor] of [
+        [previous, 1, "original-request", "user"],
+        [returned, 2, "agent-result", "agent"],
+        [current, 3, "request-refinement", "user"],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES (${run},${threadId},${order},'codex','running',${at},${JSON.stringify({ userMessageId: message })})`;
+        yield* addMessage(message, run, actor);
+      }
+
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+      VALUES ('task:comparison',${threadId},${previous},'node:original','codex',${owner},'app_owned','completed',${at},${at},'{}')`;
+
+      const proposed = yield* gate.taskRouting(threadId, current);
+      assert.isFalse(proposed?.steering);
+      assert.deepEqual(
+        proposed?.owners.map((candidate) => candidate.threadId),
+        [owner],
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads SET interaction_mode = 'plan' WHERE thread_id = ${owner}`;
+      assert.include(
+        (yield* gate.taskRouting(threadId, current))?.owners.map((entry) => entry.threadId) ?? [],
+        owner,
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads SET interaction_mode = 'default' WHERE thread_id = ${owner}`;
+      const missingIntent = yield* Effect.flip(
+        gate.request(projectId, command("no-intent"), choices),
+      );
+      assert.include(missingIntent.message, "t3_thread_send");
+
+      const independent = command("independent-accepted");
+      const first = yield* gate
+        .request(projectId, independent, choices, { independent: true })
+        .pipe(Effect.forkScoped);
+      yield* waiting(gate);
+      yield* gate.decide({ id: independent.commandId, threadId, action: "accept" });
+      assert.equal(yield* Fiber.join(first), taskId);
+      assert.lengthOf(dispatched, 1);
+
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+        VALUES ('task:first-part',${threadId},${current},'node:first','codex',${other},'app_owned','running',${at},${at},'{"continueDispatch":true}')`;
+      const batch = yield* gate.taskRouting(threadId, current);
+      assert.isUndefined(
+        newCoreTaskIssue(batch, { independent: false, title: "Second deliverable" }),
+      );
+      assert.isString(
+        newCoreTaskIssue(batch, { independent: false, title: "Unrelated assignment" }),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json='{}' WHERE subagent_id='task:first-part'`;
+      assert.isString(
+        newCoreTaskIssue(yield* gate.taskRouting(threadId, current), {
+          independent: false,
+          title: "Second deliverable",
+        }),
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id='task:first-part'`;
+
+      const obsolete = command("awaiting-confirmation");
+      const pending = yield* gate
+        .request(projectId, obsolete, choices, { independent: true })
+        .pipe(Effect.result, Effect.forkScoped);
+      yield* waiting(gate);
+      yield* addMessage("refinement-steer", current, "user", "2026-10-03T10:00:02.000Z");
+      // A restart-style steer updates userMessageId. Both original and updated inputs remain on the run.
+      yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = '{"userMessageId":"refinement-steer"}' WHERE run_id = ${current}`;
+      yield* gate.decide({ id: obsolete.commandId, threadId, action: "accept" });
+      const result = yield* Fiber.join(pending);
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure") assert.include(result.failure.message, "收到更新的要求");
+      assert.lengthOf(dispatched, 1);
+
+      const route = yield* gate.taskRouting(threadId, current);
+      assert.isTrue(route?.steering);
+      assert.deepEqual(
+        route?.owners.map((candidate) => candidate.threadId),
+        [owner],
+      );
+      assert.isUndefined(coreTaskSendIssue(route, owner));
+      assert.include(coreTaskSendIssue(route, other) ?? "", owner);
+      const duplicate = yield* Effect.flip(
+        gate.request(projectId, command("steering-is-not-new"), choices, { independent: true }),
+      );
+      assert.include(duplicate.message, owner);
+      assert.lengthOf(dispatched, 1);
+
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+        VALUES ('task:other',${threadId},${current},'node:other','codex',${other},'app_owned','running',${at},${at},'{}')`;
+      const review = RunId.make("run:review-comparison");
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES (${review},${threadId},4,'codex','running',${at},'{"userMessageId":"review-result"}')`;
+      const report = {
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: { parentRunId: previous, generation: 1, taskIds: ["task:comparison"] },
+      };
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('review-result',${threadId},${review},'user',0,${at},${at},${JSON.stringify(report)})`;
+      const traced = traceSqlRouting();
+      const reviewRoute = yield* traced.trace(gate.taskRouting(threadId, review));
+      const routingQuery = traced.queries.find(({ query }) =>
+        query.includes("WITH current_request AS"),
+      );
+      assert.isDefined(routingQuery);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        "EXPLAIN QUERY PLAN " + routingQuery.query,
+      )).map((row) => row.detail);
+      assert.isTrue(
+        plan.some((step) => step.includes("subagents_assignment_idx (thread_id=? AND run_id=?)")),
+      );
+      assert.isTrue(plan.some((step) => step.includes("(subagent_id=?)")));
+      assert.isFalse(reviewRoute?.steering);
+      assert.deepEqual(
+        reviewRoute?.owners.map((candidate) => candidate.threadId),
+        [owner],
+      );
+
+      yield* addMessage("review-correction", review, "user", "2026-10-03T10:00:05.000Z");
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = '{"userMessageId":"review-correction"}' WHERE run_id = ${review}`;
+      const correction = yield* gate.taskRouting(threadId, review);
+      assert.isTrue(correction?.steering);
+      assert.deepEqual(
+        correction?.owners.map((candidate) => candidate.threadId),
+        [owner],
+      );
+      assert.isUndefined(coreTaskSendIssue(correction, owner));
+      assert.include(coreTaskSendIssue(correction, other) ?? "", owner);
+
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at} WHERE thread_id = ${owner}`;
+      assert.deepEqual((yield* gate.taskRouting(threadId, review))?.owners, []);
+    }).pipe(Effect.provide(testLayer(dispatched)));
+  },
 );

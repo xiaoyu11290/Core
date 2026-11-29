@@ -38,6 +38,7 @@ import {
   CloudDownloadIcon,
   CloudUploadIcon,
   FileDiffIcon,
+  GitBranchIcon,
   GitBranchPlusIcon,
   GitCommitIcon,
   InfoIcon,
@@ -145,6 +146,7 @@ interface GitActionsControlProps {
   compact?: boolean;
   showActions?: boolean;
   showChanges?: boolean;
+  summaryProjectName?: string;
   onOpenChanges?: (scope: "branch" | "unstaged") => void;
   workspaceMutationId?: string | null;
 }
@@ -967,6 +969,7 @@ export default function GitActionsControl({
   compact = false,
   showActions = true,
   showChanges = true,
+  summaryProjectName,
   onOpenChanges,
   workspaceMutationId = null,
 }: GitActionsControlProps) {
@@ -1798,7 +1801,7 @@ export default function GitActionsControl({
         </div>
       )}
 
-      {showChanges && isRepo && !quietEmptyDraft ? (
+      {showChanges && isRepo && (!quietEmptyDraft || summaryProjectName !== undefined) ? (
         <ThreadDetailsControl
           type="button"
           variant="ghost"
@@ -1807,10 +1810,28 @@ export default function GitActionsControl({
           disabled={!onOpenChanges || !canReadFiles || !changesTotals}
           onClick={() => changesTotals && onOpenChanges?.(changesTotals.scope)}
         >
-          <FileDiffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+          {summaryProjectName !== undefined ? (
+            <GitBranchIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+          ) : (
+            <FileDiffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+          )}
           <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span className="shrink-0">{translateWebSource(locale, "Changes")}</span>
-            {changesBaseLabel ? (
+            {summaryProjectName !== undefined ? (
+              <span
+                className="min-w-0 truncate font-normal"
+                aria-description={changesBaseLabel ?? undefined}
+              >
+                {[
+                  summaryProjectName,
+                  gitStatusForActions?.refName ?? translateWebSource(locale, "(detached HEAD)"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            ) : (
+              <span className="shrink-0">{translateWebSource(locale, "Changes")}</span>
+            )}
+            {summaryProjectName === undefined && changesBaseLabel ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -1825,7 +1846,7 @@ export default function GitActionsControl({
               </Tooltip>
             ) : null}
             {changesTotals && (changesTotals.insertions > 0 || changesTotals.deletions > 0) ? (
-              <span className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+              <span className="ml-auto flex shrink-0 items-baseline gap-1.5 ps-2 font-normal tabular-nums">
                 <span
                   className={
                     changesTotals.insertions

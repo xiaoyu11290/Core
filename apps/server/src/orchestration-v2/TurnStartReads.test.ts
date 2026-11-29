@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerDatabase = Layer.mergeAll(
@@ -275,7 +276,63 @@ it.effect.each(["sqlite"] as const)(
         (yield* store.getTimelinePage(threadId, { view: "messages", limit: 1 })).items,
         [],
       );
-      const context = yield* store.getTurnStartContext(threadId, runId);
+      const ownWorker = ThreadId.make("worker:own");
+      for (let index = 0; index < 65; index++) {
+        const id = NodeId.make(`finished:${index}`);
+        yield* store.apply({
+          id: EventId.make(`event:${id}`),
+          type: "subagent.updated",
+          threadId,
+          runId: oldRunId,
+          nodeId: id,
+          occurredAt: now,
+          payload: {
+            id,
+            threadId,
+            runId: oldRunId,
+            parentNodeId: run.rootNodeId!,
+            origin: index === 64 ? "provider_native" : "app_owned",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId: index === 0 ? ownWorker : ThreadId.make(`sibling:${index}`),
+            nativeTaskRef: null,
+            prompt: "Independent worker assignment",
+            title: null,
+            model: "test",
+            status: "completed",
+            result: "x".repeat(4096),
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      const startup = traceSqlRouting();
+      const context = yield* startup.trace(store.getTurnStartContext(threadId, runId));
+      const taskQuery = startup.queries.find(({ query }) =>
+        query.includes("FROM orchestration_v2_projection_subagents"),
+      );
+      assert.isDefined(taskQuery);
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
+        "EXPLAIN QUERY PLAN " + taskQuery.query,
+        [threadId],
+      );
+      assert.include(plan.map((row) => row.detail).join("\n"), "subagents_turn_start_idx");
+      assert.deepEqual(
+        context.subagents.map((task) => task.id),
+        ["finished:64"],
+      );
+      const ownHistory = yield* store.getThreadRecords(threadId, ["subagents"], {
+        completedAppOwnedReportsOnly: true,
+        subagentChildThreadIds: [ownWorker],
+      });
+      assert.deepEqual(
+        ownHistory.subagents.map((task) => task.id),
+        ["finished:0"],
+      );
       assert.equal(context.thread.id, threadId);
       assert.deepEqual(
         context.checkpointScopes.map((scope) => scope.id),

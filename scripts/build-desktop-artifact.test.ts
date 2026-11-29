@@ -935,6 +935,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ...WINDOWS_SERVER_EXTRA_RESOURCES,
       ]);
       assert.deepStrictEqual(win.nsis, {
+        oneClick: false,
+        allowToChangeInstallationDirectory: true,
         differentialPackage: true,
         include: "apps/desktop/resources/installer.nsh",
       });

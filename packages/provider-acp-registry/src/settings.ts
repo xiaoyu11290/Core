@@ -1,4 +1,9 @@
-import { CustomModelSetting, TrimmedString, makeProviderSettingsSchema } from "@t3tools/contracts";
+import {
+  CustomModelSetting,
+  IsoDateTime,
+  TrimmedString,
+  makeProviderSettingsSchema,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -62,6 +67,12 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    workBuddyCreditSnapshot: Schema.optionalKey(
+      Schema.Struct({
+        amount: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+        recordedAt: IsoDateTime,
+      }),
+    ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
   },
   {
     order: ["source", "agentId", "commandPath", "authMethodId"],

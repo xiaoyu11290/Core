@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -93,6 +94,51 @@ function publish(update: DesktopUpdateState | null) {
 const releaseNotes = () => document.querySelector('[aria-label="Update release notes"]');
 
 describe("SidebarUpdatePill release notes", () => {
+  it("announces an available version once when repeated checks publish it", async () => {
+    setup(null);
+    await using _screen = await render(<SidebarUpdatePill />);
+    using notice = vi.spyOn(toastManager, "add");
+    const available = { ...nightlyUpdate([]), availableVersion: "0.4.3-test.7" };
+    await publish(available);
+    await vi.waitFor(() =>
+      expect(notice).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Update 0.4.3-test.7 ready to download" }),
+      ),
+    );
+    await publish({ ...available, status: "checking" });
+    await publish({ ...available });
+    expect(notice).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens releases for a manual build and keeps the button disabled for a policy denial", async () => {
+    const manual = {
+      ...nightlyUpdate([]),
+      enabled: false,
+      status: "disabled" as const,
+      availableVersion: null,
+      message: "Automatic updates are not available because no update feed is configured.",
+    };
+    setup(manual);
+    const url = vi.fn().mockResolvedValue(true);
+    const previous = Object.getOwnPropertyDescriptor(window, "desktopBridge");
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { openExternal: url },
+    });
+    using _restore = {
+      [Symbol.dispose]() {
+        if (previous) Object.defineProperty(window, "desktopBridge", previous);
+        else Reflect.deleteProperty(window, "desktopBridge");
+      },
+    };
+    await using screen = await render(<SidebarUpdatePill />);
+    await screen.getByRole("button", { name: /View Core releases/ }).click();
+    expect(url).toHaveBeenCalledExactlyOnceWith("https://github.com/xiaoyu11290/Core/releases");
+    await publish({ ...manual, message: "Updates disabled by your administrator." });
+    await expect
+      .element(screen.getByRole("button", { name: /Updates unavailable/i }))
+      .toHaveAttribute("aria-disabled", "true");
+  });
   it("closes when the release notes stop applying", async () => {
     setup(nightlyUpdate(RELEASE_NOTES));
     await using _screen = await render(<SidebarUpdatePill />);
@@ -161,7 +207,9 @@ describe("SidebarUpdatePill update everything", () => {
 
     const table = page.getByRole("table");
     await expect.element(table.getByRole("columnheader", { name: "Machine" })).toBeVisible();
-    await expect.element(table.getByRole("columnheader", { name: "T3 Code" })).toBeVisible();
+    await expect
+      .element(table.getByRole("columnheader", { name: "Core", exact: true }))
+      .toBeVisible();
     await expect.element(table.getByRole("columnheader", { name: "Providers" })).toBeVisible();
     const row = table.getByRole("row", { name: new RegExp(label) });
     await expect.element(row.getByRole("cell", { name: label, exact: true })).toBeVisible();

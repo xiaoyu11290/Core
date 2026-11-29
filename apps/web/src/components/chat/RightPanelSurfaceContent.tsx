@@ -1,3 +1,4 @@
+import { projectWorkspaceSurface } from "../../rightPanelProjectView";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 
@@ -8,10 +9,13 @@ import type {
   ProjectId,
   ResolvedKeybindingsConfig,
   ScopedThreadRef,
+  ThreadId,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { fileBasename, isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { lazy, Suspense } from "react";
 import SideChatPane from "./SideChatPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -36,6 +40,16 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const ProjectWorkspaceFiles = lazy(() =>
+  import("../files/ProjectWorkspaceFiles").then((module) => ({
+    default: module.ProjectWorkspaceFiles,
+  })),
+);
+const ProjectChildrenPanel = lazy(() =>
+  import("../sidebar/ProjectCoordinator").then((module) => ({
+    default: module.ProjectChildrenPanel,
+  })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -56,6 +70,8 @@ interface RightPanelFileProps {
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;
+  readonly projectRoot: string | undefined;
+  readonly additionalFolders: ReadonlyArray<string> | undefined;
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
   readonly onOpenFile: (relativePath: string) => void;
@@ -81,12 +97,69 @@ export function RightPanelSurfaceContent(props: {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly files: RightPanelFileProps;
+  readonly projectWorkspace: {
+    readonly rootId: ThreadId;
+    readonly onOpenBrowser: (() => void) | undefined;
+    readonly onManageFolders: (() => void) | undefined;
+  } | null;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { locale } = useI18n();
-  const { surface, threadRef, visible, onCloseSurface } = props;
+  const { threadRef, visible, onCloseSurface } = props;
+  const surface =
+    props.surface?.kind === "files" && props.projectWorkspace
+      ? projectWorkspaceSurface("context")
+      : props.surface;
   if (surface === null) return null;
   switch (surface.kind) {
+    case "project": {
+      const { projectWorkspace, files } = props;
+      if (!projectWorkspace || !files.projectId) {
+        return (
+          <p className="m-auto p-4 text-sm text-muted-foreground">
+            {translateWebSource(locale, "Project workspace unavailable")}
+          </p>
+        );
+      }
+      const key = scopedThreadKey(threadRef);
+      if (surface.view === "threads") {
+        return (
+          <Suspense fallback={null}>
+            <ProjectChildrenPanel
+              key={key}
+              project={{ environmentId: props.environmentId, id: files.projectId }}
+              rootId={projectWorkspace.rootId}
+              centralThreadId={threadRef.threadId}
+            />
+          </Suspense>
+        );
+      }
+      if (!files.workspaceRoot) return null;
+      return (
+        <Suspense fallback={null}>
+          <ProjectWorkspaceFiles
+            key={key}
+            view={surface.view}
+            threadRef={threadRef}
+            projectId={files.projectId}
+            projectName={files.projectName ?? ""}
+            workspaceRoot={files.workspaceRoot}
+            projectRoot={files.projectRoot}
+            visible={visible}
+            workspaceMutationId={props.workspaceMutationId}
+            additionalFolders={[
+              ...(files.projectRoot && files.projectRoot !== files.workspaceRoot
+                ? [files.projectRoot]
+                : []),
+              ...(files.additionalFolders ?? []),
+            ]}
+            onOpenFile={files.onOpenFile}
+            onOpenBrowser={projectWorkspace.onOpenBrowser}
+            onManageFolders={projectWorkspace.onManageFolders}
+          />
+        </Suspense>
+      );
+    }
     case "preview":
       return (
         <Suspense fallback={null}>
@@ -115,6 +188,7 @@ export function RightPanelSurfaceContent(props: {
           <DiffPanel
             key={scopedThreadKey(threadRef)}
             mode="embedded"
+            threadRef={threadRef}
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceMutationId}
             visible={visible}
@@ -181,12 +255,15 @@ export function RightPanelSurfaceContent(props: {
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "side-chat":
+      if (!surface.environmentId && surface.threadId === threadRef.threadId) return null;
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
         <SideChatPane
           key={surface.id}
           parentRef={threadRef}
+          environmentId={surface.environmentId ?? threadRef.environmentId}
           threadId={surface.threadId}
+          projectDiscussion={surface.projectRootId !== undefined}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
         />
@@ -212,8 +289,59 @@ export function RightPanelSurfaceContent(props: {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+      const paths =
+        !attachment && files.workspaceRoot && files.additionalFolders?.length
+          ? [
+              ...new Set([
+                files.workspaceRoot,
+                files.projectRoot ?? files.workspaceRoot,
+                ...files.additionalFolders,
+              ]),
+            ]
+          : [];
+      const activePath =
+        surface.kind === "file" && isHostPath(surface.relativePath)
+          ? paths
+              .filter((root) => workspaceRelativeFilePath(surface.relativePath, root) !== null)
+              .reduce<string | undefined>(
+                (longest, root) => (!longest || root.length > longest.length ? root : longest),
+                undefined,
+              )
+          : files.workspaceRoot;
       return (
         <Suspense fallback={null}>
+          {paths.length > 1 && (
+            <div className="shrink-0 border-b border-border/65 px-2 py-1.5">
+              <Select
+                value={activePath ?? null}
+                onValueChange={(path) => {
+                  if (path) files.onOpenFile(path === files.workspaceRoot ? "." : path);
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={translateWebSource(locale, "Source folders")}
+                  className="w-full"
+                >
+                  <SelectValue>
+                    {activePath
+                      ? fileBasename(activePath)
+                      : translateWebSource(locale, "Source folders")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {paths.map((path) => (
+                    <SelectItem key={path} value={path} title={path}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{fileBasename(path)}</span>
+                        <span className="truncate text-xs text-muted-foreground">{path}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          )}
           <FilePreviewPanel
             key={`${props.environmentId}:${
               attachment ? `attachment:${attachment.id}` : files.workspaceRoot

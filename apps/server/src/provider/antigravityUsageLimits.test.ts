@@ -391,6 +391,27 @@ describe("Antigravity subscription limits", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("keeps dedicated model quotas separate when only the model endpoint responds", () =>
+    Effect.gen(function* () {
+      const { probe } = yield* fixture({
+        summaryStatus: 404,
+        models: {
+          models: {
+            "gemini-4-neon": { quotaInfo: { remainingFraction: 0.75 } },
+            "gemini-4-argon": { quotaInfo: { remainingFraction: 0 } },
+            "gemini-pro-orchestrator": { weeklyQuotaInfo: { remainingFraction: 0.5 } },
+          },
+        },
+      });
+      const windows = (yield* probe).windows;
+      expect(Object.fromEntries(windows.map((w) => [w.id, w.usedPercent]))).toEqual({
+        "gemini-quota": 25,
+        "gemini-argon-quota": 100,
+        "gemini-carbon-weekly": 50,
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   // Oracle: model quotas have no evidence for the summary-only rule.
   it.effect("keeps full model fallback resets even at a full window from the request", () =>
     Effect.gen(function* () {

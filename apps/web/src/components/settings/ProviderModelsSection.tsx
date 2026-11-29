@@ -4,7 +4,15 @@ import { translateWebSource } from "../../i18n/messages";
 
 import { useI18n } from "../../i18n/WebI18nContext";
 
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, StarIcon, XIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChevronRightIcon,
+  PencilIcon,
+  PlusIcon,
+  StarIcon,
+  XIcon,
+} from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import {
   ProviderDriverKind,
@@ -147,6 +155,7 @@ export function ProviderModelsSection({
   const [isAdding, setIsAdding] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const addAttemptRef = useRef(0);
+  const [showHidden, setShowHidden] = useState(false);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<"required" | "builtIn" | "tooLong" | "duplicate" | null>(null);
   const [editingSlug, setEditingSlug] = useState<string | null>(null);
@@ -351,7 +360,7 @@ export function ProviderModelsSection({
           />
         ) : null}
         <div className="flex items-center gap-2">
-          {builtInModels.length > 0 ? (
+          {canWritePreferences && builtInModels.length > 0 ? (
             <Button
               type="button"
               size="xs"
@@ -383,7 +392,7 @@ export function ProviderModelsSection({
             {hiddenCount > 0 ? t("settingsControls.hiddenCount", { count: hiddenCount }) : ""}
           </span>
         </div>
-        {driverKind !== "antigravity" && !isAdding ? (
+        {canManageCustomModels && driverKind !== "antigravity" && !isAdding ? (
           <Button
             type="button"
             size="xs"
@@ -414,6 +423,8 @@ export function ProviderModelsSection({
             canManageCustomModels && model.isCustom && editingSlug === model.slug
               ? customModels.find((entry) => entry.slug === model.slug)
               : undefined;
+          const collapsed = group === "hidden" && !isFiltering && !showHidden;
+          if (collapsed && !startsGroup) return null;
           return (
             <div key={`${instanceId}:${model.slug}:group`}>
               {startsGroup && favoriteCount > 0 && group === "favorite"
@@ -422,10 +433,21 @@ export function ProviderModelsSection({
               {startsGroup && favoriteCount > 0 && group === "visible"
                 ? groupLabel(t("providers.models.group.all"), index === 0)
                 : null}
-              {startsGroup && group === "hidden"
-                ? groupLabel(t("providers.models.hiddenFromPicker"), index === 0)
-                : null}
-              {renderRow(model)}
+              {startsGroup && group === "hidden" && !isFiltering ? (
+                <div className="px-1 pt-2">
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    aria-expanded={showHidden}
+                    onClick={() => setShowHidden(!showHidden)}
+                  >
+                    <ChevronRightIcon className={cn("size-3", showHidden && "rotate-90")} />
+                    {t("providers.models.hiddenFromPicker")} ·{" "}
+                    {displayModels.filter((entry) => groupOf(entry) === "hidden").length}
+                  </Button>
+                </div>
+              ) : null}
+              {!collapsed && renderRow(model)}
               {editingEntry ? (
                 <CustomModelEditor
                   key={`${instanceId}:${model.slug}:editor`}

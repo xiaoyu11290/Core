@@ -95,12 +95,10 @@ it("uses settlement locale for sidebar rich thread reference copy", async () => 
     },
   };
   await expect
-    .element(page.getByRole("combobox", { name: "Filter threads by project", exact: true }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();
-  await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-  await page.getByRole("option", { name: "All projects", exact: true }).click();
   const row = page.getByRole("button", { name: /^Literal \$& \{sidebar\} title(?:,|$)/ });
   await expect.element(row, { timeout: 5000 }).toBeVisible();
   await expect
@@ -111,6 +109,7 @@ it("uses settlement locale for sidebar rich thread reference copy", async () => 
     );
   const commandsBefore = dispatchedCommands().slice();
   await userEvent.click(row, { button: "right" });
+  await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
   await userEvent.hover(page.getByRole("menuitem", { name: "Copy", exact: true }));
   await page.getByRole("menuitem", { name: "Thread", exact: true }).click();
   await expect.poll(() => write.mock.calls.length, { timeout: 5000 }).toBe(1);

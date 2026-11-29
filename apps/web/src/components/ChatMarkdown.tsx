@@ -210,6 +210,8 @@ import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import { readChatChart } from "@t3tools/shared/chatChart";
+import { MarkdownChart } from "./chat/MarkdownChart";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -225,6 +227,7 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { rehypeAssistantReading } from "./chat/markdownAssistantReading";
 import { rehypeChipPunctuation } from "./chat/markdownChipPunctuation";
 import { handleMarkdownFragmentClick, rehypeHeadingIds } from "./chat/markdownFragments";
 import { rehypeTextDirection } from "./chat/markdownTextDirection";
@@ -242,6 +245,7 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
+  assistantReply?: boolean;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -432,6 +436,8 @@ const CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS = [
   rehypeTextDirection,
   rehypeChipPunctuation,
 ] satisfies NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
+
+const ASSISTANT_READING_PLUGINS: PluggableList = [rehypeAssistantReading];
 
 function markdownUrlTransform(href: string) {
   if (codexPluginId(href)) return href;
@@ -1097,6 +1103,25 @@ function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   };
 }
 
+function fileReferenceCollection(
+  children: ReactNode,
+  files: ReadonlyMap<string, MarkdownFileLinkMeta>,
+) {
+  if (files.size < 2) return null;
+  const links: ReactNode[] = [];
+  for (const child of React.Children.toArray(children)) {
+    if (typeof child === "string" && /^[\s|·•｜]*$/u.test(child)) continue;
+    if (
+      !React.isValidElement<{ href?: string }>(child) ||
+      !child.props.href ||
+      !files.has(normalizeMarkdownLinkHrefKey(child.props.href))
+    )
+      return null;
+    links.push(child);
+  }
+  return links.length >= 3 ? <span data-markdown-file-collection="">{links}</span> : null;
+}
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -1115,10 +1140,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <div {...props}>{children}</div>;
   },
   p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, markdownFileLinkMetaByHref } = use(
+      ChatMarkdownRendererContext,
+    );
     return (
       <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {fileReferenceCollection(children, markdownFileLinkMetaByHref) ??
+          renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </p>
     );
   },
@@ -1159,12 +1187,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   li: function MarkdownListItem({ node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, markdownFileLinkMetaByHref } = use(
+      ChatMarkdownRendererContext,
+    );
     // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
     const isTaskItem = String(props.className ?? "").includes("task-list-item");
     return (
       <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {fileReferenceCollection(children, markdownFileLinkMetaByHref) ??
+          renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </li>
     );
   },
@@ -1773,6 +1804,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
     ) {
       return <MarkdownMath tex={codeBlock.code} display focusable={!inline} />;
     }
+    if (
+      language === "core-chart" &&
+      (!isStreaming || isClosedCodeFence(node, text, codeBlock.code))
+    ) {
+      const chart = readChatChart(codeBlock.code);
+      if (chart) return <MarkdownChart chart={chart} />;
+    }
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
     const highlightedCode = (
       <RenderErrorBoundary
@@ -1911,6 +1949,7 @@ const MarkdownSource = memo(function MarkdownSource({
 function ChatMarkdown({
   text,
   className,
+  assistantReply = false,
   inline = false,
   lineBreaks = false,
   parseRawHtml = true,
@@ -1959,6 +1998,12 @@ function ChatMarkdown({
           : sharedRemarkPlugins,
         extraRemarkPlugins,
       );
+  const baseRehypePlugins = parseRawHtml
+    ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
+    : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS;
+  const rehypePlugins = assistantReply
+    ? withExtraPlugins(baseRehypePlugins, ASSISTANT_READING_PLUGINS)
+    : baseRehypePlugins;
   const blocks = streamingBlocks ?? [text];
 
   return (
@@ -1966,6 +2011,7 @@ function ChatMarkdown({
       ref={bindMarkdownRef}
       className={cn(
         "chat-markdown w-full min-w-0 [overflow-wrap:anywhere] [word-break:break-word]",
+        assistantReply && "assistant-reply",
         !inline &&
           "text-sm leading-relaxed text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]",
         className,
@@ -1980,11 +2026,7 @@ function ChatMarkdown({
             key={index}
             text={source}
             remarkPlugins={remarkPlugins}
-            rehypePlugins={
-              parseRawHtml
-                ? CHAT_MARKDOWN_RENDER_REHYPE_PLUGINS
-                : CHAT_MARKDOWN_LITERAL_HTML_REHYPE_PLUGINS
-            }
+            rehypePlugins={rehypePlugins}
             shared={!uncachedPlugins}
             // Every block before the last is finished, so its parse can be reused.
             cache={!props.isStreaming || index < blocks.length - 1}

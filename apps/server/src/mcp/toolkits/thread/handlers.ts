@@ -1,6 +1,9 @@
+import { projectQuestionId } from "@t3tools/shared/coreProjectQuestions";
 import {
-  type CommandId,
+  CommandId,
   type RuntimeRequestId,
+  isProjectWorker,
+  coreProjectMainThreadId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
   type RunId,
@@ -14,13 +17,14 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  type Caller,
   dispatchFailure,
   newCommandId,
   readCaller,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
-import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
@@ -66,11 +70,37 @@ const topOfPinnedRunKey = Effect.fn("mcp.topOfPinnedRunKey")(function* (
   return topOfPinnedRunOrderKey(pinnedKeys) ?? undefined;
 });
 
+const questionAccess = (
+  context: Pick<Caller, "scope" | "caller"> & {
+    projection: Pick<OrchestrationV2ThreadProjection, "thread">;
+  },
+) => {
+  const {
+    scope,
+    caller,
+    projection: { thread },
+  } = context;
+  return scope.coreProjectMain &&
+    caller &&
+    thread.id !== caller.id &&
+    (caller.projectId !== thread.projectId ||
+      !isProjectWorker(caller.id, thread) ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null)
+    ? Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "The question belongs to another project or worker.",
+        }),
+      )
+    : Effect.void;
+};
 const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
   requestId: RuntimeRequestId;
 }) {
   const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"]);
+  yield* questionAccess(context);
   const request = context.projection.runtimeRequests.find(
     (request) => request.id === input.requestId && request.kind === "user_input",
   );
@@ -245,11 +275,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_pending_request: McpToolAccess.either(
-    (input) => input.action !== "respond",
+    (input) => input.action === "read" || input.action === "list",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
-          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
+          const context = yield* readThread(input.threadId, ["runtimeRequests"]);
+          yield* questionAccess(context);
+          const { projection } = context;
           return {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
@@ -261,25 +293,99 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return { requestId, questions: item.questions };
       }),
     ),
-    writesThread((input) =>
-      Effect.gen(function* () {
-        const requestId = yield* required(input.requestId, "requestId");
-        const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
-          threadId: input.threadId,
-          requestId,
-        });
-        const result = yield* threads
-          .dispatch({
-            type: "runtime-request.respond",
-            threadId: projection.thread.id,
-            commandId: yield* newCommandId(),
+    McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      (input) =>
+        Effect.gen(function* () {
+          if (input.action === "ask") {
+            const owner = yield* readThread(undefined, ["runs"]);
+            if (!owner.caller)
+              return yield* new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "Asking a question requires an active conversation.",
+              });
+            const run = ThreadManagement.latestActiveRun(owner.projection);
+            if (!run)
+              return yield* new OrchestratorMcpFailure({
+                code: "parent_not_active",
+                message: "The conversation is no longer running.",
+              });
+            let questions = input.questions;
+            let delegatedQuestion;
+            if (input.threadId || input.requestId) {
+              if (!owner.scope.coreProjectMain)
+                return yield* new OrchestratorMcpFailure({
+                  code: "capability_denied",
+                  message: "Only the project main chat can forward a worker question.",
+                });
+              const threadId = yield* required(input.threadId, "threadId");
+              const requestId = yield* required(input.requestId, "requestId");
+              if (threadId === owner.caller.id || questions)
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "To forward a worker question pass only its threadId and requestId.",
+                });
+              const { item } = yield* readQuestion({ threadId, requestId });
+              const [first, ...rest] = item.questions;
+              if (!first)
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "The worker question is empty.",
+                });
+              questions = [first, ...rest];
+              delegatedQuestion = { threadId, requestId };
+            }
+            const card = yield* required(questions, "questions");
+            const requestId = projectQuestionId(
+              owner.caller.id,
+              delegatedQuestion ?? { runId: run.id, questions: card },
+            );
+            const result = yield* owner.threads
+              .dispatch({
+                type: "project.question.ask",
+                threadId: owner.caller.id,
+                runId: run.id,
+                commandId: CommandId.make(requestId),
+                requestId,
+                questions: card,
+                ...(delegatedQuestion ? { delegatedQuestion } : {}),
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            return { sequence: result.sequence };
+          }
+          const requestId = yield* required(input.requestId, "requestId");
+          const answers = yield* required(input.answers, "answers");
+          const { threads, projection, scope, caller } = yield* readQuestion({
+            threadId: input.threadId,
             requestId,
-            answers,
-          })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
-      }),
+          });
+          if (
+            (requestId.startsWith("core-question:") &&
+              !(
+                scope.coreProjectMain &&
+                caller &&
+                isProjectWorker(caller.id, projection.thread)
+              )) ||
+            projection.thread.id === coreProjectMainThreadId(projection.thread.projectId) ||
+            (scope.coreProjectMain && projection.thread.id === caller?.id) ||
+            caller?.lineage.parentThreadId === projection.thread.id
+          )
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "This question requires a user answer.",
+            });
+          const result = yield* threads
+            .dispatch({
+              type: "runtime-request.respond",
+              threadId: projection.thread.id,
+              commandId: yield* newCommandId(),
+              requestId,
+              answers,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }),
+      true,
     ),
   ),
   t3_queue: McpToolAccess.either(

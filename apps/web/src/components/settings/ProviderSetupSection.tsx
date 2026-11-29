@@ -147,6 +147,9 @@ function ProviderSetupActions({
     installation?.phase === "extracting" ||
     installation?.phase === "verifying";
   const usesCustomBinary = Boolean(binaryPath?.trim());
+  const brokenManagedRuntime =
+    installation?.phase === "failed" && installation.operationId === null && installation.canRemove;
+  const staleManagedFailure = brokenManagedRuntime && (usesCustomBinary || provider.installed);
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
   const queryError = authQuery.error ?? installQuery.error;
@@ -210,12 +213,21 @@ function ProviderSetupActions({
     return true;
   }
 
-  async function removeRuntime() {
+  async function removeRuntime(reinstall = false) {
     const confirmed = await ensureLocalApi().dialogs.confirm(
-      t("providers.setup.install.removeConfirm", { environment: environmentLabel }),
+      t(
+        reinstall
+          ? "providers.setup.install.repairConfirm"
+          : "providers.setup.install.removeConfirm",
+        {
+          environment: environmentLabel,
+        },
+      ),
     );
-    if (confirmed) {
-      await runCommand("removing", () => removeInstall(target));
+    if (!confirmed) return;
+    const removed = await runCommand("removing", () => removeInstall(target));
+    if (removed && reinstall) {
+      await runCommand("startingInstall", () => startInstall(target));
     }
   }
 
@@ -272,6 +284,7 @@ function ProviderSetupActions({
               ) : null}
             </div>
             {!installActive &&
+            !staleManagedFailure &&
             installation?.message &&
             installation.message !== installationStatusMessage ? (
               <p className="text-muted-foreground [overflow-wrap:anywhere]">
@@ -300,18 +313,23 @@ function ProviderSetupActions({
                     size="sm"
                     variant="outline"
                     disabled={actionsDisabled || authActive}
-                    onClick={() => void runCommand("startingInstall", () => startInstall(target))}
+                    onClick={() => {
+                      if (brokenManagedRuntime) void removeRuntime(true);
+                      else void runCommand("startingInstall", () => startInstall(target));
+                    }}
                   >
-                    {installation?.installedVersion
-                      ? installation.version &&
-                        installation.version !== installation.installedVersion
-                        ? t("providers.setup.install.update")
-                        : t("providers.setup.install.reinstall")
-                      : installation?.phase === "failed" || installation?.phase === "cancelled"
-                        ? t("providers.setup.install.retry")
-                        : installed
-                          ? t("providers.setup.install.managed")
-                          : t("providers.setup.install.install")}
+                    {brokenManagedRuntime
+                      ? t("providers.setup.install.repair")
+                      : installation?.installedVersion
+                        ? installation.version &&
+                          installation.version !== installation.installedVersion
+                          ? t("providers.setup.install.update")
+                          : t("providers.setup.install.reinstall")
+                        : installation?.phase === "failed" || installation?.phase === "cancelled"
+                          ? t("providers.setup.install.retry")
+                          : installed
+                            ? t("providers.setup.install.managed")
+                            : t("providers.setup.install.install")}
                   </Button>
                 ) : null}
               </div>

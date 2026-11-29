@@ -285,6 +285,42 @@ describe("Antigravity setup", () => {
     expect(screen.button("Sign in")?.disabled).toBe(true);
     expect(setup.startAuth).not.toHaveBeenCalled();
   });
+
+  it("shows a requested installation failure even when a standalone CLI is working", async () => {
+    resetSetup();
+    setup.installation = {
+      ...setup.installation!,
+      phase: "failed",
+      message: "The managed runtime is incomplete.",
+      canRemove: true,
+    };
+    await using screen = await renderSetup({ binaryPath: "/local/agy" });
+    expect(screen.occurrences("The managed runtime is incomplete.")).toBe(0);
+    setup.installation = {
+      ...setup.installation,
+      operationId: "install-2",
+      message: "Download failed.",
+    };
+    await publish();
+    await expect.element(screen.getByText("Download failed.")).toBeVisible();
+  });
+
+  it("repairs a broken managed runtime after confirmation and successful removal", async () => {
+    resetSetup();
+    setup.auth = authState({ phase: "idle" });
+    setup.installation = { ...setup.installation!, phase: "failed", canRemove: true };
+    await using screen = await renderSetup({ provider: { ...provider, installed: false } });
+    await screen.click("Repair downloaded runtime");
+    expect(setup.removeInstall).not.toHaveBeenCalled();
+    setup.confirm.mockResolvedValue(true);
+    setup.removeInstall.mockRejectedValueOnce(new Error("runtime busy"));
+    await screen.click("Repair downloaded runtime");
+    expect(setup.startInstall).not.toHaveBeenCalled();
+    await screen.click("Repair downloaded runtime");
+    const target = { environmentId, input: { instanceId } };
+    expect(setup.removeInstall).toHaveBeenLastCalledWith(target);
+    expect(setup.startInstall).toHaveBeenCalledExactlyOnceWith(target);
+  });
 });
 
 it("rerenders tagged provider state and command failures in the current locale without restarting auth", async () => {

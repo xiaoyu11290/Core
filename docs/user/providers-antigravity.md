@@ -6,7 +6,7 @@ which models and account access are available through this agent.
 
 ## Set up Antigravity
 
-On web or desktop, open **Settings > Providers**, choose the environment that runs
+On web or desktop, open **Settings > Agent connections**, choose the environment that runs
 your project, and enable Antigravity. Install its runtime there, then choose
 **Sign in** and complete the browser sign-in. Wait for T3 Code to confirm
 account access and load models before starting a thread. Once the runtime is installed,
@@ -59,10 +59,11 @@ space for downloading and staging an update.
 
 Install [Antigravity CLI](https://antigravity.google/docs/getting-started) on the environment.
 Set **Binary path** to its `agy` executable and update it yourself.
-Leave the field blank to use the managed runtime, or a compatible executable on
-`PATH` if no managed runtime is installed.
+Leave the field blank to use the managed runtime. If its install record is incomplete, Core can continue with the standalone `agy` CLI on the host’s `PATH` or in `~/.gemini/bin`. You can also select the CLI explicitly in the instance’s binary path.
 
 ## Update the managed runtime
+
+If setup reports a damaged installation, choose **Repair downloaded runtime**. Core removes the damaged copy after confirmation and downloads a replacement. Running sessions must finish before the runtime can be removed.
 
 In web or desktop provider settings, choose **Update Antigravity** when an update
 is available. T3 checks Google's CLI release channel while provider update checks
@@ -126,7 +127,7 @@ activity.
 ## Accounts and removal
 
 Add an Antigravity provider instance for each Google account in
-**Settings > Providers** on web or desktop. Each has its own sign-in; downloaded
+**Settings > Agent connections** on web or desktop. Each has its own sign-in; downloaded
 runtimes are shared on the environment.
 
 | Action                    | Effect                                                            |
@@ -159,6 +160,13 @@ T3 does not support Antigravity goal status, pause, resume, or clear commands.
 Open **Usage > Limits** to see the remaining Gemini and shared Claude/GPT allowances
 for Google sign-ins. Each group has separate five-hour and weekly limits and reset
 times. Limits refresh with provider status and include usage outside T3 Code.
+
+The built-in Antigravity connection starts project chats and delegated workers with the default ACP agent.
+If you configure a local `agy acp` command with `--agent`, check which agent you selected.
+Google applies a higher Gemini quota rate to custom agents and their subagents.
+Choose **Use default agent** in the local command's arguments to remove that selection.
+Project instructions can live in `AGENTS.md`, `GEMINI.md`, or skills.
+[Google's explanation of custom-agent quota](https://github.com/google-antigravity/antigravity-cli/issues/1890#issuecomment-7228660501)
 
 A server restart keeps your Google sign-in. The provider shows the saved account
 until a session, a refresh, or a sign-out reports something new.

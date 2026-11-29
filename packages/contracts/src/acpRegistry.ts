@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { ProjectId, ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import { ProviderOptionDescriptor } from "./model.ts";
-import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderInstanceId, type ProviderInstanceConfig } from "./providerInstance.ts";
 
 const AcpRegistryAgentId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(128),
@@ -268,6 +268,7 @@ export const AcpRegistryProbeModel = Schema.Struct({
   id: AcpRegistryProbeText,
   name: AcpRegistryProbeText,
   description: AcpRegistryProbeDescription,
+  creditMultiplier: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   // The reasoning control the agent advertises for this model; null when it has none.
   reasoningEffort: Schema.optionalKey(Schema.NullOr(ProviderOptionDescriptor)),
 });
@@ -349,3 +350,69 @@ export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOpe
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}
+
+export function isCodeBuddyCliAcpLaunch(settings: unknown): boolean {
+  return (
+    settings !== null &&
+    typeof settings === "object" &&
+    "source" in settings &&
+    settings.source === "local" &&
+    "commandPath" in settings &&
+    typeof settings.commandPath === "string" &&
+    /(?:^|[\\/])(?:codebuddy(?:-code)?|cbc)(?:\.(?:exe|cmd))?$/i.test(settings.commandPath) &&
+    "commandArgs" in settings &&
+    Array.isArray(settings.commandArgs) &&
+    settings.commandArgs.includes("--acp")
+  );
+}
+
+export function isMiMoCodeCli(instance: ProviderInstanceConfig): boolean {
+  const config = instance.config;
+  return (
+    instance.driver === "acpRegistry" &&
+    typeof config === "object" &&
+    config !== null &&
+    "source" in config &&
+    config.source === "local" &&
+    "commandPath" in config &&
+    typeof config.commandPath === "string" &&
+    /(?:^|[\\/])mimo(?:\.(?:exe|cmd))?$/i.test(config.commandPath.trim()) &&
+    "commandArgs" in config &&
+    Array.isArray(config.commandArgs) &&
+    config.commandArgs[0] === "acp"
+  );
+}
+
+export function codeBuddyConnectionKind(
+  instance: ProviderInstanceConfig,
+): "cli" | "desktop-cli" | undefined {
+  if (instance.driver !== "acpRegistry") return undefined;
+  if (isCodeBuddyCliAcpLaunch(instance.config)) return "cli";
+  const config = instance.config;
+  if (
+    config &&
+    typeof config === "object" &&
+    "source" in config &&
+    config.source === "local" &&
+    "commandArgs" in config &&
+    Array.isArray(config.commandArgs) &&
+    typeof config.commandArgs[0] === "string" &&
+    config.commandArgs[0].endsWith(
+      "/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+    ) &&
+    instance.environment?.some(
+      ({ name, value }) => name === "CODEBUDDY_HOST" && value === "workbuddy-desktop",
+    )
+  )
+    return "desktop-cli";
+  return undefined;
+}
+
+export function codeBuddyDisplayName(instance: ProviderInstanceConfig): string | undefined {
+  const kind = codeBuddyConnectionKind(instance);
+  if (!kind) return undefined;
+  const label = instance.displayName?.trim();
+  return !label || label === "CodeBuddy Code" || (kind === "desktop-cli" && label === "WorkBuddy")
+    ? "CodeBuddy"
+    : label;
+}

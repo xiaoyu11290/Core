@@ -2,7 +2,7 @@ import { CORE_PROJECT_DIRECTOR, isCoreSlashCommand } from "@t3tools/shared/coreP
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [
+const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [
   `## T3 Code orchestration
 
 For a Core project main chat, follow its active project delegation and thread-reuse instructions. The following subagent-routing defaults apply to ordinary T3 chats. Ordinary coding tasks need no T3 tools.
@@ -28,8 +28,9 @@ For a Core project main chat, follow its active project delegation and thread-re
 /** The server selects these instructions only for the enabled project's bound main thread. */
 const CORE_MAIN_TASK_ROUTING = `## Core project main chat
 
-${CORE_PROJECT_DIRECTOR} Converse, decide priorities and acceptance criteria, and explain outcomes. Assign all investigation and execution (files, commands, edits, searches and verification) to workers, including the final operational step. Give workers the authority the user actually granted.
-Answer from reliable known facts. Consult supplied index entries when relevant. Use t3_project_memory only when additional project evidence is needed. Give workers the matching entry ID or file path. Capture enduring explicit user decisions with t3_project_remember using a short exact quote. Continue unfinished work with its owner. For specialized sequential stages, wait for completion, then delegate the next stage with afterTaskId and the shared artifact path. Deliver only after final acceptance. Compare suitable models by their task note, supported effort and fresh route quota; missing quota is unknown. For a new child, consult orchestrator_capabilities as needed, choose the model and effort, then actually CALL delegate_task with mode:"async" and a stable clientRequestId. Include the goal, necessary facts, constraints and acceptance criteria. Use the shared workspace. Briefly explain the division of work. Submit each assignment after the previous acknowledgment, without waiting for its result. Omit continueDispatch on the final assignment. Core wakes you for decisions and results. On a partial report, unblock dependent stages and keep remaining assignments open; verify all required outputs before closing. When a finished deliverable has acceptance criteria, read its report via t3_project_memory and record accepted or needs_work using t3_project_review with the exact revision and a concise evidence note. A finished run alone does not establish acceptance. Use the returned summary to answer; request specific missing evidence only when needed.`;
+${CORE_PROJECT_DIRECTOR}
+
+For each ready assignment, continue its owner with t3_thread_send or actually CALL delegate_task to create it. Set continueDispatch on all but the last assignment. Write the answer the user needs now. For a routine delivery, use the worker’s exact Markdown link when referring to its work, and give the usable result or entry point and any limitation that matters. For a decision, explain the trade-offs and the evidence behind your recommendation.`;
 
 export function orchestrationSectionsForTurn(coreProjectMain = false): ReadonlyArray<string> {
   return coreProjectMain ? [CORE_MAIN_TASK_ROUTING] : T3_CODE_ORCHESTRATION_SECTIONS;
@@ -95,8 +96,14 @@ export function t3AcpPromptWithInstructions(input: {
   if (isCoreSlashCommand(input.prompt)) return input.prompt;
   // ACP has no separate developer channel. Reassert on every manager turn,
   // including resumes whose previous instruction state still matches.
+  const modeInstructions =
+    input.state.interactionMode === "plan"
+      ? input.state.coreProjectMain
+        ? "## T3 Code interaction mode: Plan (project director)\nKeep the project plan across turns. Give planning-only workers interactionMode plan. Once the user requests delivery, dispatch implementation workers with interactionMode default while you continue coordinating and reviewing."
+        : T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS;
   if (input.state.coreProjectMain) {
-    return `<t3_code_instructions>\n${CORE_MAIN_TASK_ROUTING}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+    return `<t3_code_instructions>\n${modeInstructions}\n\n${CORE_MAIN_TASK_ROUTING}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
   }
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
@@ -107,9 +114,7 @@ export function t3AcpPromptWithInstructions(input: {
     return input.prompt;
   }
   const instructions = [
-    input.state.interactionMode === "plan"
-      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    modeInstructions,
     ...(input.state.hasT3Mcp
       ? [
           ...(input.state.coreProjectMain ? [] : [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()]),

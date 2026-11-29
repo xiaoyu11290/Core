@@ -450,6 +450,17 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const ctx = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, liveAnswerPreview, providerStartingLabel } =
     use(TimelineRowActivityCtx);
+  if (row.id === "project-main-thinking") {
+    return (
+      <div role="status" data-project-main-thinking="">
+        <LiveActivityRow
+          label={row.label ?? residualT("chatResidual.copy56")}
+          iconName="brain"
+          active
+        />
+      </div>
+    );
+  }
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;

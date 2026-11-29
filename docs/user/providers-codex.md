@@ -4,7 +4,7 @@ Use your ChatGPT plan or an existing Codex CLI login to code in T3 Code.
 
 ## Connect with ChatGPT
 
-Connect during onboarding or in **Settings → Providers**. For a remote machine,
+Connect during onboarding or in **Settings → Agent connections**. For a remote machine,
 select that environment first. T3 Code handles Codex installation; sign in on
 OpenAI and allow sharing of your ChatGPT plan.
 
@@ -29,7 +29,7 @@ on the environment's machine to sign in. [Provider setup](./install.md#providers
 covers installation and custom configuration.
 
 Running `codex login` does not change a managed ChatGPT connection. In
-**Settings > Providers**, add a Codex instance, choose **Configure manually**,
+**Settings > Agent connections**, add a Codex instance, choose **Configure manually**,
 and complete the wizard. Then select that instance from the thread's model
 picker. See [Use multiple accounts](#use-multiple-accounts).
 
@@ -46,7 +46,7 @@ Codex can generate images directly in a T3 Code thread when your Codex version,
 model, and account support native image generation.
 
 If Codex reports that its image tool is unavailable, image generation may be
-disabled in its configuration. In **Settings → Providers**, edit your existing
+disabled in its configuration. In **Settings → Agent connections**, edit your existing
 Codex provider and add this to **Launch arguments**, keeping any other arguments:
 
 ```text
@@ -63,7 +63,7 @@ image appears in the thread.
 
 ## Use multiple accounts
 
-Add another ChatGPT account in **Settings → Providers**, then select the account
+Add another ChatGPT account in **Settings → Agent connections**, then select the account
 from the thread's model picker. Compatible accounts can continue the same thread.
 Connecting accounts through T3 Code leaves your CLI login unchanged.
 
@@ -81,7 +81,7 @@ mkdir -p ~/.codex_personal
 CODEX_HOME=~/.codex_personal codex login
 ```
 
-Then add a second Codex instance in **Settings > Providers**:
+Then add a second Codex instance in **Settings > Agent connections**:
 
 | Instance       | CODEX_HOME path | Shadow home path    |
 | -------------- | --------------- | ------------------- |

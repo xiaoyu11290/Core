@@ -1,5 +1,12 @@
-import { CoreProjectTimeline } from "./coreProjectTimeline";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  CoreProjectTimeline,
+  ProjectWorkerTargets,
+  projectBriefItems,
+  workerTarget,
+} from "./coreProjectTimeline";
+import { useI18n } from "~/i18n/WebI18nContext";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { CoreTimelineMode, ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -19,7 +26,7 @@ import { MessagesTimeline } from "./MessagesTimeline";
  * assistant text reaches only its own row, through useAssistantMessageText.
  */
 export function ThreadTimeline({
-  hideCoreDelivery = false,
+  projectMode = null,
   threadDetailRef,
   entriesInput,
   draftEntries,
@@ -28,8 +35,8 @@ export function ThreadTimeline({
   detailLoading,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+  projectMode?: CoreTimelineMode | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
-  hideCoreDelivery?: boolean;
   threadDetailRef: ScopedThreadRef | null;
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
   /** A local draft's optimistic rows; null for a server thread. */
@@ -39,36 +46,46 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const { locale } = useI18n();
+  const environmentId = timelineProps.activeThreadEnvironmentId;
+  const displayItems =
+    projectMode === "brief"
+      ? projectBriefItems(visibleTurnItems, timelineProps.runningRunId, environmentId, locale)
+      : visibleTurnItems;
+  const workers = new Map(
+    projectMode !== "brief"
+      ? []
+      : visibleTurnItems.flatMap(({ item }) => {
+          if (item.type !== "subagent" || item.origin !== "app_owned") return [];
+          const ref = workerTarget(item, environmentId);
+          return ref ? [[scopedThreadKey(ref), item] as const] : [];
+        }),
+  );
   const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
     ...entriesInput,
-    visibleTurnItems: hideCoreDelivery
-      ? visibleTurnItems.filter(
-          ({ item }) =>
-            !(
-              item.type === "notification" &&
-              item.source.kind === "delegated_task" &&
-              item.outcome === "completed"
-            ),
-        )
-      : visibleTurnItems,
+    visibleTurnItems: displayItems,
   });
   const entries = draftEntries ?? serverEntries;
+  const cacheKey =
+    activeThreadKey && projectMode ? `${activeThreadKey}\0${projectMode}` : activeThreadKey;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
-    activeThreadKey,
+    activeThreadKey: cacheKey,
     nextEntries: entries,
-    rememberedForActive: peekRememberedThreadTimeline<typeof entries>(activeThreadKey),
+    rememberedForActive: peekRememberedThreadTimeline<typeof entries>(cacheKey),
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
       return;
     }
-    rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
-  }, [activeThreadKey, detailLoading, entries]);
+    rememberReadyThreadTimeline({ threadKey: cacheKey, entries });
+  }, [cacheKey, detailLoading, entries]);
   return (
-    <CoreProjectTimeline value={hideCoreDelivery}>
-      <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
+    <CoreProjectTimeline value={projectMode}>
+      <ProjectWorkerTargets value={workers}>
+        <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
+      </ProjectWorkerTargets>
     </CoreProjectTimeline>
   );
 }

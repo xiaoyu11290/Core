@@ -1,5 +1,4 @@
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -7,6 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
+import * as coreProject from "../hooks/useCoreProject";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 
 import { makeThreadFixture } from "../test-fixtures";
@@ -20,6 +20,7 @@ const entities = vi.hoisted(() => ({
   threads: [] as ReadonlyArray<Thread>,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
 }));
+vi.mock("../hooks/useCoreProject", { spy: true });
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
@@ -127,7 +128,7 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
   });
 
-  it("highlights the first project when New thread in... opens from the root list", async () => {
+  it("highlights the first choice when opening the explicit project picker", async () => {
     const environmentId = EnvironmentId.make("local");
     const project = (id: string, title: string): Project => ({
       id: ProjectId.make(id),
@@ -155,15 +156,7 @@ describe("CommandPalette open intents", () => {
       });
       await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
-      openCommandPalette({});
-      await expect
-        .element(page.getByPlaceholder("Search commands, projects, and threads..."))
-        .toHaveFocus();
-      await userEvent.keyboard("{ArrowDown}");
-      await expect
-        .element(page.getByRole("option", { name: /^New thread in\.\.\./ }))
-        .toHaveAttribute("data-highlighted");
-      await userEvent.keyboard("{Enter}");
+      openCommandPalette({ open: "new-thread-in" });
 
       await expect.element(page.getByPlaceholder("Search...")).toHaveFocus();
       await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
@@ -183,13 +176,18 @@ describe("CommandPalette open intents", () => {
     await expect.element(input).toHaveValue("acme");
   });
 
-  it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
+  it("opens a searched project at its main conversation even with newer chats", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");
     const parentId = ThreadId.make("parent");
-    const delegatedId = ThreadId.make("delegated");
+    using _openProject = vi
+      .spyOn(coreProject, "useCoreProject")
+      .mockImplementation((navigate) => async (targetEnvironment, targetProject) => {
+        if (targetProject !== projectId) return null;
+        await navigate({ environmentId: targetEnvironment, threadId: parentId });
+        return parentId;
+      });
     using _fixture = setup({
-      delegatedUnderParent: new Set([threadKey({ environmentId, threadId: delegatedId })]),
       projects: [
         {
           id: projectId,
@@ -222,7 +220,7 @@ describe("CommandPalette open intents", () => {
           },
         }),
         makeThreadFixture({
-          id: delegatedId,
+          id: ThreadId.make("ordinary-chat"),
           environmentId,
           projectId,
           latestUserMessageAt: "2026-03-04T00:00:00.000Z",
@@ -269,11 +267,11 @@ it("keeps the MCP action searchable as its displayed title follows the current l
   await using screen = await render(palette("zh-CN"));
   openCommandPalette({ query: "MCP" });
   await expect
-    .element(page.getByRole("option", { name: /在其他应用中使用 T3 Code（MCP）/ }))
+    .element(page.getByRole("option", { name: /在其他应用中使用 Core（MCP）/ }))
     .toBeVisible();
   await screen.rerender(palette("en"));
   await expect
-    .element(page.getByRole("option", { name: /Use T3 Code in another app \(MCP\)/ }))
+    .element(page.getByRole("option", { name: /Use Core in another app \(MCP\)/ }))
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
   expect(useCommandPaletteStore.getState().open).toBe(false);

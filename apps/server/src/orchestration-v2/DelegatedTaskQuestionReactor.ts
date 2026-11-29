@@ -14,6 +14,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { reportLabel } from "@t3tools/provider-core/server/notification";
+import { projectQuestionId } from "@t3tools/shared/coreProjectQuestions";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
@@ -48,7 +49,7 @@ const make = Effect.gen(function* () {
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
-      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
+      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; when the project needs more evidence, consult its owner. For a new user decision in a Core project main chat, use t3_pending_request action ask with the same threadId and requestId, then wait. The card returns the user’s answer to the worker. In other threads, ask the user and respond. If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",
@@ -143,7 +144,7 @@ const make = Effect.gen(function* () {
         ) {
           return;
         }
-        // A settled task can no longer use an answer to its still-pending questions.
+        // A Core decision card can resume a completed worker through a message.
         const { runtimeRequests } = yield* projections.getThreadRecords(task.childThreadId, [
           "runtimeRequests",
         ]);
@@ -169,7 +170,15 @@ const make = Effect.gen(function* () {
         yield* cancelQueuedWakes(
           task.threadId,
           questions
-            .filter((request) => taskNodeIds.has(request.nodeId))
+            .filter(
+              (request) =>
+                taskNodeIds.has(request.nodeId) &&
+                !(
+                  task.status === "completed" &&
+                  request.status === "pending" &&
+                  request.id.startsWith("core-question:")
+                ),
+            )
             .map((request) => request.id),
         );
         return;
@@ -183,6 +192,19 @@ const make = Effect.gen(function* () {
       const request = yield* projections.getRuntimeRequest(event.threadId, event.payload.id);
       if (event.payload.status !== "pending" || request?.status !== "pending") {
         yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
+        const cardId = projectQuestionId(parentThreadId, {
+          threadId: child.id,
+          requestId: event.payload.id,
+        });
+        const card = yield* projections.getRuntimeRequest(parentThreadId, cardId);
+        if (card?.status === "pending" && card.delegatedQuestion) {
+          yield* engine.dispatch({
+            type: "thread.user-input.dismiss",
+            commandId: CommandId.make("close:" + cardId),
+            threadId: parentThreadId,
+            requestId: cardId,
+          });
+        }
         return;
       }
       const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);

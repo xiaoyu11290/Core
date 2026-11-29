@@ -168,13 +168,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    the variables and Settings -> Appearance can override them at runtime. The
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 @theme inline {
+  --leading-chat-reply: 1.625;
 
   /* Two steps below Tailwind's text-xs (12px) for dense UI: metadata rows,
      badges, counters, keyboard hints and diagnostics tables. 2xs is 11px,
@@ -579,6 +579,41 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     animation: live-tool-shine 2.2s steps(30) infinite;
     animation-play-state: var(--visible-animation-state, paused);
   }
+}
+
+[data-project-chat-directory] + [data-project-chat-directory]:not(.mt-4) {
+  margin-block-start: 0.3rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-project-chat-directory] [data-slot="collapsible-panel"] {
+    transition: height 155ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  }
+}
+@utility core-directory-selected {
+  background-color: color-mix(in srgb, var(--sidebar-foreground) 7%, var(--sidebar-row-active));
+}
+
+@utility core-sidebar-title {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, black calc(100% - 0.65rem), transparent);
+  &:dir(rtl) {
+    mask-image: linear-gradient(to left, black calc(100% - 0.65rem), transparent);
+  }
+}
+
+@utility core-sidebar-working-ring {
+  display: inline-block;
+  width: 0.6875rem;
+  height: 0.6875rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: var(--sidebar-foreground);
+  background: conic-gradient(
+    from 45deg,
+    currentColor,
+    color-mix(in srgb, currentColor 23%, transparent) 80%
+  );
+  mask-image: radial-gradient(closest-side, transparent 63%, black 72%);
 }
 
 @utility visible-animate-spin {
@@ -1117,7 +1152,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 :root {
   color-scheme: light;
   --radius: 0.5rem;
-  --background: var(--color-zinc-25);
+  --background: #fff;
   --app-chrome-background: var(--background);
   --toolbar-background: var(--app-chrome-background);
   --toolbar-foreground: var(--foreground);
@@ -1126,7 +1161,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --toolbar-control-foreground: var(--foreground);
   --toolbar-control-hover: var(--accent);
   --surface-raised: color-mix(in srgb, var(--card) 20%, transparent);
-  --foreground: var(--color-zinc-900);
+  --foreground: #1a1c1f;
   --card: var(--color-white);
   --card-foreground: var(--color-zinc-900);
   --popover: var(--color-white);
@@ -1140,9 +1175,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --placeholder: var(--muted-foreground);
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
-  /* One step past the accent, so a user turn stands off the near-white canvas. */
-  --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
-  --message-foreground: var(--foreground);
+  --message-surface: light-dark(#def3e5, #25252c);
+  --message-foreground: light-dark(#14361a, #e9e9ed);
+  --chat-link-foreground: light-dark(#367d42, #83d593);
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
   --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
@@ -1194,31 +1229,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @variant dark {
     color-scheme: dark;
-    /* The canvas is true black, matching the sidebar. Raised surfaces keep the tone they had
-       over neutral-950, so cards, popovers, and the composer still lift. Borders and hover
-       states provide separation without milky gray fills. */
-    --background: #000;
-    --surface-raised: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --foreground: var(--color-neutral-100);
-    --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --card-foreground: var(--color-neutral-100);
-    --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --popover-foreground: var(--color-neutral-100);
+    --background: #070708;
+    --app-chrome-background: #111114;
+    --toolbar-control: #1a1a1f;
+    --toolbar-control-foreground: #d3d3db;
+    --toolbar-control-hover: #26262b;
+    --foreground: #e9e9ed;
+    --card: #15151a;
+    --surface-raised: var(--card);
+    --card-foreground: var(--foreground);
+    --popover: #1e1e24;
+    --popover-foreground: var(--foreground);
     --primary: oklch(0.571 0.21 264);
-    --secondary: --alpha(var(--color-white) / 3%);
-    --secondary-foreground: var(--color-neutral-100);
-    --muted: --alpha(var(--color-white) / 3%);
-    --muted-foreground: var(--color-neutral-400);
-    --accent: --alpha(var(--color-white) / 4%);
-    --accent-foreground: var(--color-neutral-100);
-    /* A user turn sits above the composer tone, level with the selected sidebar row. */
-    --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
+    --secondary: #1b1b20;
+    --secondary-foreground: var(--foreground);
+    --muted: #18181d;
+    --muted-foreground: #a2a2ae;
+    --placeholder: #9696a2;
+    --icon-muted: #ababb6;
+    --accent: #242429;
+    --accent-foreground: #efeff2;
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
     --tool-error-icon: #fca5a5;
     --error-surface: color-mix(in srgb, var(--error) 16%, transparent);
-    --border: --alpha(var(--color-white) / 8%);
-    --input: --alpha(var(--color-white) / 11%);
+    --border: #27272c;
+    --input: #37373e;
     --info-foreground: var(--color-blue-400);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
@@ -1227,12 +1263,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --approval-foreground: var(--color-violet-300);
     --approval-surface: color-mix(in srgb, var(--approval) 14%, transparent);
     --update-foreground: var(--color-blue-400);
-    --sidebar: var(--card);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: var(--accent);
-    --sidebar-row-active: var(--accent);
-    --sidebar-row-selected: var(--muted);
-    --sidebar-stage-fade: var(--card);
+    --sidebar: var(--app-chrome-background);
+    --sidebar-foreground: #c3c3cd;
+    --sidebar-muted-foreground: #9797a2;
+    --sidebar-control-surface: var(--secondary);
+    --sidebar-row-hover: #1d1d22;
+    --sidebar-row-active: #2a2a30;
+    --sidebar-row-selected: #262629;
+    --sidebar-border: #242429;
+    --sidebar-stage-fade: var(--sidebar);
+    --code-background: var(--card);
     --terminal-cursor: rgb(180 203 255);
     --terminal-selection-background: rgb(180 203 255 / 25%);
   }
@@ -1242,8 +1282,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
    surfaces. */
 [data-app-sidebar] {
-  --background: var(--color-zinc-25);
-  --foreground: var(--color-zinc-900);
+  --background: #fff;
+  --foreground: #1a1c1f;
   --card: var(--color-white);
   --card-foreground: var(--color-zinc-900);
   --accent: var(--color-zinc-100);
@@ -1263,27 +1303,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-stage-fade: var(--sidebar);
 
   @variant dark {
-    --background: #000;
-    --foreground: #f1f3f7;
-    --card: #000;
+    --background: var(--sidebar);
+    --foreground: var(--sidebar-foreground);
+    --card: var(--sidebar-control-surface);
     --card-foreground: var(--foreground);
-    --accent: #191a1d;
-    --accent-foreground: #f7f9ff;
-    --muted: #0a0a0a;
-    --muted-foreground: #a3a3a3;
-    --border: rgb(255 255 255 / 8%);
-    --input: rgb(255 255 255 / 18%);
-    --sidebar: var(--card);
-    --sidebar-foreground: var(--foreground);
-    --sidebar-muted-foreground: var(--muted-foreground);
-    --sidebar-control-surface: var(--muted);
-    --sidebar-row-hover: color-mix(in srgb, var(--contrast-foreground) 8%, transparent);
-    --sidebar-row-active: color-mix(in srgb, var(--contrast-foreground) 11%, transparent);
-    --sidebar-row-selected: color-mix(in srgb, var(--contrast-foreground) 7%, transparent);
-    --sidebar-border: var(--border);
-    --sidebar-stage-fade: var(--card);
-    /* Row metadata sits a step below read titles (75% white). */
-    --secondary-label: #8f8f8f;
+    --accent: var(--sidebar-row-hover);
+    --accent-foreground: #efeff2;
+    --muted: var(--sidebar-control-surface);
+    --muted-foreground: var(--sidebar-muted-foreground);
+    --border: var(--sidebar-border);
+    --input: #37373e;
+    --sidebar: inherit;
+    --sidebar-foreground: inherit;
+    --sidebar-muted-foreground: inherit;
+    --sidebar-control-surface: inherit;
+    --sidebar-row-hover: inherit;
+    --sidebar-row-active: inherit;
+    --sidebar-row-selected: inherit;
+    --sidebar-border: inherit;
+    --secondary-label: var(--sidebar-muted-foreground);
   }
 }
 
@@ -1362,8 +1400,8 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --icon-muted: var(--app-theme-icon-muted);
   --accent: var(--app-theme-accent-surface);
   --accent-foreground: var(--app-theme-accent-surface-foreground);
-  --message-surface: var(--app-theme-message-surface);
-  --message-foreground: var(--app-theme-message-foreground);
+  --message-surface: var(--chat-accent-surface, var(--app-theme-message-surface));
+  --message-foreground: var(--chat-accent-ink, var(--app-theme-message-foreground));
   --message-action: var(--app-theme-message-action);
   --message-action-foreground: var(--app-theme-message-action-foreground);
   --message-action-hover: var(--app-theme-message-action-hover);
@@ -1794,6 +1832,66 @@ body {
   background-size: var(--surface-grain-size);
 }
 
+html.dark:not([data-theme-id]) {
+  --surface-grain: none;
+
+  & .core-directory-selected {
+    background-color: var(--sidebar-row-selected);
+    box-shadow: inset 0 0 0 1px var(--contrast-sidebar-border);
+  }
+
+  & [data-project-role="main"] {
+    background-color: var(--sidebar-row-selected);
+    color: var(--contrast-foreground);
+  }
+
+  & [data-slot="composer-shell"] {
+    --chat-composer-outline: #303036;
+    --chat-composer-highlight: rgb(255 255 255 / 4%);
+  }
+
+  & [data-slot="composer-shell"]:focus-within {
+    --chat-composer-outline: #484850;
+  }
+
+  &
+    [data-slot="composer-shell"]:not(:has([data-composer-banner-surface="attached"]))
+    [data-slot="composer-host"],
+  &
+    [data-slot="composer-shell"]:has([data-composer-banner-surface="attached"])
+    [data-chat-composer-main-surface] {
+    box-shadow:
+      0 0 0 3px #0d0d11,
+      var(--shadow-composer-dark);
+  }
+
+  @media (min-width: 48rem) {
+    & [data-chat-workspace="main"],
+    & [data-chat-workspace="main"] > [data-chat-column] > [data-chat-header],
+    & [data-chat-workspace="main"] > [data-preview-panel-mode="inline"] {
+      background-color: var(--app-chrome-background);
+    }
+
+    & [data-app-sidebar][data-slot="sidebar-container"],
+    & [data-chat-workspace="main"] > [data-preview-panel-mode="inline"] {
+      border-color: transparent;
+    }
+
+    & [data-chat-workspace="main"] > [data-chat-column] > [data-chat-pane-body],
+    & [data-preview-panel-mode="inline"] [data-right-panel-surface-content] {
+      margin: 0 6px 7px;
+      overflow: clip;
+      border: 1px solid var(--contrast-border);
+      border-radius: 13px;
+      background-color: var(--background);
+    }
+
+    & [data-preview-panel-mode="inline"] [data-right-panel-surface-content] {
+      margin-inline-start: 0;
+    }
+  }
+}
+
 pre,
 code {
   font-family: var(--font-mono);
@@ -1896,6 +1994,9 @@ code {
   margin: 0.65rem 0;
 }
 
+.core-project-dispatch .chat-markdown > p:only-child {
+  margin-block: 0;
+}
 .chat-markdown-math-display .katex-display {
   margin: 0;
 }
@@ -2045,6 +2146,23 @@ code {
   display: inline-block;
 }
 
+:root[data-custom-chat-accent] {
+  --chat-accent-surface: light-dark(
+    oklch(from var(--custom-chat-accent) 0.94 min(c, 0.035) h),
+    oklch(from var(--custom-chat-accent) 0.29 min(c, 0.048) h)
+  );
+  --chat-accent-ink: light-dark(
+    oklch(from var(--custom-chat-accent) 0.3 min(c, 0.055) h),
+    oklch(from var(--custom-chat-accent) 0.94 min(c, 0.055) h)
+  );
+  --message-surface: var(--chat-accent-surface);
+  --message-foreground: var(--chat-accent-ink);
+  --chat-link-foreground: light-dark(
+    oklch(from var(--custom-chat-accent) 0.51 min(c, 0.16) h),
+    oklch(from var(--custom-chat-accent) 0.81 min(c, 0.16) h)
+  );
+}
+
 .chat-markdown a {
   text-decoration: none;
 }
@@ -2052,6 +2170,7 @@ code {
 /* Triple-click selection stops at block-level boxes, flex items included, so file chips in
    prose stay inline-level down to the icon and label. */
 .chat-markdown-file-link {
+  --context-chip-accent: var(--chat-link-foreground);
   display: inline-block;
   overflow-x: clip;
   text-overflow: ellipsis;
@@ -2068,9 +2187,25 @@ code {
   display: inline;
 }
 
+.chat-markdown [data-markdown-file-collection] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: 0.25rem 0.5rem;
+  margin-block: 0.25rem;
+}
+.chat-markdown [data-markdown-file-collection] .chat-markdown-file-link {
+  --context-chip-accent: var(--foreground);
+  max-width: 100%;
+  width: fit-content;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.375rem;
+  background: var(--muted);
+  font-size: 0.875em;
+}
+
 /* File links and context chips own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
-  color: var(--info-foreground);
+  color: var(--chat-link-foreground);
 }
 
 .chat-markdown
@@ -2091,7 +2226,8 @@ code {
   background-size: 4px 2px;
 }
 
-:is(.chat-markdown, .composer-tiptap) blockquote {
+:is(.chat-markdown, .composer-tiptap) blockquote,
+.core-project-dispatch {
   border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
   padding-inline-start: 0.8rem;
   color: inherit;
@@ -2172,8 +2308,97 @@ code {
   color: var(--contrast-message-foreground);
 }
 
+.chat-markdown:is(.assistant-reply, .user-message-markdown) {
+  font-size: var(--font-size-content, 0.9375rem);
+  line-height: var(--leading-chat-reply);
+}
+.core-project-dispatch .chat-markdown {
+  font-size: calc(var(--font-size-content, 0.9375rem) * 0.93);
+  line-height: 1.55;
+}
+.chat-markdown.assistant-reply,
+.core-project-dispatch .chat-markdown {
+  color: var(--contrast-foreground);
+}
 .chat-markdown strong {
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.assistant-reply > :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.05em 0.32em;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.assistant-reply > h1 {
+  font-size: 1.3em;
+}
+
+.assistant-reply > h2 {
+  font-size: 1.16em;
+}
+
+.assistant-reply > :is(h3, h4, h5, h6) {
+  font-size: 1.03em;
+  color: var(--contrast-foreground);
+}
+
+/* Set spacing on the arriving block. Adjacent margins otherwise separate a short heading
+   from its list as much as two independent paragraphs, particularly in a narrow worker pane. */
+.chat-markdown.assistant-reply > :where(p, ul, ol, blockquote) {
+  margin-block: 0.7em 0;
+}
+
+.chat-markdown.assistant-reply > :is(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol),
+.chat-markdown.assistant-reply > p:has(> strong:only-child) + :where(ul, ol) {
+  margin-block-start: 0.3em;
+}
+
+.assistant-reply li > :where(p, ul, ol) {
+  margin-block: 0.25em 0;
+}
+
+.chat-markdown.assistant-reply :where(blockquote, li) > :first-child,
+.chat-markdown.assistant-reply > :first-child {
+  margin-block-start: 0;
+}
+
+.chat-markdown.assistant-reply :where(blockquote, li) > :last-child,
+.chat-markdown.assistant-reply > :last-child {
+  margin-block-end: 0;
+}
+
+.assistant-reply > :is(ul, ol) > li + li {
+  margin-block-start: 0.3em;
+}
+
+.assistant-reply > :is(ul, ol) > li::marker {
+  color: var(--contrast-muted-foreground);
+  font-weight: 650;
+}
+
+.assistant-reply :is(p, li) strong,
+.assistant-reply [data-reply-label] {
+  color: var(--contrast-foreground);
+  font-weight: 600;
+}
+
+.assistant-reply [data-reply-break] {
+  display: block;
+  block-size: 0.55em;
+}
+
+.assistant-reply [data-reply-section] {
+  display: block;
+}
+
+.assistant-reply [data-reply-section]:not(:first-child) {
+  margin-block-start: 0.45em;
+}
+
+.assistant-reply [data-reply-section="detail"] > [data-reply-section="takeaway"] {
+  margin-block-end: 0.6em;
 }
 
 .chat-markdown pre {
@@ -2651,15 +2876,141 @@ code {
   outline: none;
 }
 
-/* The input retains native keyboard and pointer behavior above the visual track. */
-/* The native range owns pointer capture, keyboard steps and assistive values. */
-.core-effort-control { padding: .65rem .6rem .5rem; }
-.core-effort-track { position: relative; height: 1.5rem; margin: .65rem 0 .15rem; }
-.core-effort-rail { position: absolute; inset: 0; overflow: hidden; border-radius: 1rem; background: var(--muted); }
-.core-effort-fill { height: 100%; width: calc(.7rem + (100% - 1.4rem) * var(--effort-position)); border-radius: inherit; background: linear-gradient(100deg,#2454d9,#7463ef 66%,#aa75fa); }
-.core-effort-track input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 1rem; outline: none; appearance: none; background: transparent; cursor: pointer; }
-.core-effort-track input::-webkit-slider-thumb { appearance: none; width: 1.45rem; height: 1.45rem; border-radius: 50%; background: white; border: 1px solid #0002; box-shadow: 0 1px 3px #0003; }
-.core-effort-track input::-moz-range-thumb { width: 1.35rem; height: 1.35rem; border-radius: 50%; background: white; border: 1px solid #0002; }
-.core-effort-track input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.core-effort-track input:disabled { cursor: default; }
-@media (forced-colors: active) { .core-effort-rail { visibility: hidden; } .core-effort-track input { appearance: auto; } }
+/* The native range snaps to the same datalist options that draw the dots. */
+.core-effort-control {
+  padding: 0.65rem 0.6rem 0.5rem;
+}
+.core-effort-track {
+  --effort-thumb-size: 1.125rem;
+  position: relative;
+  height: 2rem;
+  margin: 0.5rem 0 0.15rem;
+}
+.core-effort-rail {
+  position: absolute;
+  inset: 0.625rem 0;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: var(--muted);
+}
+.core-effort-fill {
+  height: 100%;
+  width: calc(
+    var(--effort-thumb-size) / 2 + (100% - var(--effort-thumb-size)) * var(--effort-position)
+  );
+  border-radius: inherit;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(100deg, #3463d4, #6762e0 62%, #9971df);
+}
+.core-effort-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 18%, #ffffff70, transparent 82%);
+  transform: translateX(-105%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .core-effort-track[data-dragging] .core-effort-fill::after {
+    animation: core-effort-sweep 560ms ease-out both;
+  }
+  .core-effort-value {
+    animation: core-effort-reveal 140ms ease-out;
+  }
+  .core-effort-track input::-webkit-slider-thumb {
+    transition:
+      transform 160ms ease-out,
+      box-shadow 160ms ease-out;
+  }
+  .core-effort-track[data-dragging] input::-webkit-slider-thumb {
+    transform: scale(1.12);
+    box-shadow:
+      0 0 0 3px #8573da24,
+      0 2px 5px #23184435;
+  }
+}
+@keyframes core-effort-sweep {
+  to {
+    transform: translateX(105%);
+  }
+}
+@keyframes core-effort-reveal {
+  from {
+    opacity: 0.65;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.core-effort-stops {
+  --effort-dot-size: 0.25rem;
+  position: absolute;
+  inset: 0 calc((var(--effort-thumb-size) - var(--effort-dot-size)) / 2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.core-effort-stops option {
+  flex: none;
+  width: var(--effort-dot-size);
+  height: var(--effort-dot-size);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+  font-size: 0;
+}
+.core-effort-stops option[data-filled] {
+  background: rgb(255 255 255 / 72%);
+}
+.core-effort-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 1rem;
+  outline: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.core-effort-track input::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: 50%;
+  background: white;
+  border: 1px solid #0002;
+  box-shadow: 0 1px 3px #0003;
+}
+.core-effort-track input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: 50%;
+  background: white;
+  border: 1px solid #0002;
+}
+.core-effort-track input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.core-effort-track input:disabled {
+  cursor: default;
+}
+@media (forced-colors: active) {
+  .core-effort-rail {
+    visibility: hidden;
+  }
+  .core-effort-track input {
+    appearance: auto;
+  }
+}

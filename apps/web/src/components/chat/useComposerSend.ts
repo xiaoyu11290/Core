@@ -573,6 +573,17 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
+    if (
+      (goalMode && multipleModelSelections !== null) ||
+      ((sendCtx.selectedProvider !== "codex" || multipleModelSelections !== null) &&
+        collectCodexPluginMentions(promptAtSend).length > 0)
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: goalMode ? t("coreMenu.selectOne") : t("corePlugins.codexRequired"),
+      });
+      return;
+    }
     const approvalFeedbackTarget = pendingApprovalsRef.current.find(
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
@@ -817,11 +828,11 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    const draftInteractionMode = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.interactionMode;
     const interactionMode =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.interactionMode ===
-      "plan"
-        ? "plan"
-        : DEFAULT_INTERACTION_MODE;
+      draftInteractionMode ?? activeThread.interactionMode ?? DEFAULT_INTERACTION_MODE;
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend(
       {
@@ -1460,6 +1471,14 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        // A committed selection now belongs to the thread, including a plan the server just approved.
+        const drafts = useComposerDraftStore.getState();
+        if (
+          draftInteractionMode &&
+          drafts.getComposerDraft(composerDraftTarget)?.interactionMode === draftInteractionMode
+        ) {
+          drafts.setInteractionMode(composerDraftTarget, null);
+        }
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),

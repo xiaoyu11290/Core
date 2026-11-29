@@ -36,7 +36,7 @@ describe("chat route commands", () => {
   it("clears a selection made after install, reading the store at keypress time", () => {
     const { router } = routerAt(CHAT);
     using stack = new DisposableStack();
-    stack.defer(installChatRouteCommands(router));
+    stack.defer(installChatRouteCommands(router, () => {}));
     stack.defer(() => useThreadSelectionStore.getState().clearSelection());
 
     selectThread("env:thread-1");
@@ -51,7 +51,7 @@ describe("chat route commands", () => {
   it("stays out of the way off the chat route and under modal pages", () => {
     const { router, navigate } = routerAt([{ routeId: "__root__", pathname: "/pair" }]);
     using stack = new DisposableStack();
-    stack.defer(installChatRouteCommands(router));
+    stack.defer(installChatRouteCommands(router, () => {}));
     stack.defer(() => useThreadSelectionStore.getState().clearSelection());
     selectThread("env:thread-1");
 

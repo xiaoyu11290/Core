@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import { environmentThreadDetails } from "../../state/threads";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -111,6 +111,7 @@ function setup() {
 function Probe({
   absent = false,
   unavailable = false,
+  routeKeyRef,
   reconnectLabel,
   eligibility,
   attachmentCase,
@@ -120,6 +121,7 @@ function Probe({
 }: {
   absent?: boolean;
   unavailable?: boolean;
+  routeKeyRef?: { current: string };
   reconnectLabel?: string;
   eligibility?: "unsupported" | "running" | "sending";
   attachmentCase?: "owned" | "raw" | "empty";
@@ -146,7 +148,7 @@ function Probe({
     environmentId: ref.environmentId,
     routeThreadRef: ref,
     routeThreadKey: "fork",
-    currentRouteThreadKeyRef: routeRef,
+    currentRouteThreadKeyRef: routeKeyRef ?? routeRef,
     serverProjection: null,
     activeThread: absent ? undefined : activeThread,
     timelineMessages:
@@ -246,6 +248,7 @@ function surface(
   props: {
     absent?: boolean;
     unavailable?: boolean;
+    routeKeyRef?: { current: string };
     reconnectLabel?: string;
     eligibility?: "unsupported" | "running" | "sending";
     attachmentCase?: "owned" | "raw" | "empty";
@@ -380,27 +383,32 @@ it("keeps interrupted fork silent and does not wait for a shell", async () => {
   expect(fixture.wait).not.toHaveBeenCalled();
 });
 
-it("opens a successful fork only after its shell arrives", async () => {
-  setup();
-  fixture.fork.mockResolvedValue(AsyncResult.success(undefined));
-  let finish!: (ready: boolean) => void;
-  fixture.wait.mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
-  await using screen = await render(surface("en"));
-  await screen.getByRole("button", { name: "Fork", exact: true }).click();
-  await expect.poll(() => fixture.wait.mock.calls.length).toBe(1);
-  expect(screen.router?.state.location.pathname).toBe("/");
-  const target = fixture.fork.mock.calls[0]![0].input.targetThreadId;
-  finish(true);
-  await expect
-    .poll(() => screen.router?.state.location.pathname)
-    .toBe(`/${ref.environmentId}/${target}`);
-  expect(fixture.fork).toHaveBeenCalledTimes(1);
-  expect(fixture.wait).toHaveBeenCalledTimes(1);
-});
+it.each([false, true])(
+  "opens a completed fork only if the user stayed in its source chat (left=%s)",
+  async (left) => {
+    setup();
+    fixture.fork.mockResolvedValue(AsyncResult.success(undefined));
+    let finish!: (ready: boolean) => void;
+    fixture.wait.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const routeKeyRef = { current: "fork" };
+    await using screen = await render(surface("en", { routeKeyRef }));
+    await screen.getByRole("button", { name: "Fork", exact: true }).click();
+    await expect.poll(() => fixture.wait.mock.calls.length).toBe(1);
+    expect(screen.router?.state.location.pathname).toBe("/");
+    const target = fixture.fork.mock.calls[0]![0].input.targetThreadId;
+    if (left) routeKeyRef.current = "another-thread";
+    await act(async () => finish(true));
+    await expect
+      .poll(() => screen.router?.state.location.pathname)
+      .toBe(left ? "/" : `/${ref.environmentId}/${target}`);
+    expect(fixture.fork).toHaveBeenCalledTimes(1);
+    expect(fixture.wait).toHaveBeenCalledTimes(1);
+  },
+);
 
 it.each(["unsupported", "running", "sending"] as const)(
   "keeps owned rewind eligibility %s current without operations",

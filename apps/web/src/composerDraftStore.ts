@@ -3285,6 +3285,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
+          const current = get().draftsByThreadKey[threadKey];
+          if (
+            (current?.prompt ?? "") === prompt &&
+            (!options || (current?.goalMode ?? false) === options.goalMode)
+          )
+            return;
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const nextDraft: ComposerThreadDraftState = {
@@ -4737,12 +4743,9 @@ export function useComposerDraftModelState(
 
 /** Threads a sent draft is launching into: from their shell's arrival until the server owns the send. */
 export function usePromotingDraftThreadKeys(): ReadonlyArray<string> {
-  return useComposerDraftStore(
-    useShallow((state) =>
-      Object.values(state.draftThreadsByThreadKey).flatMap((draft) =>
-        draft.promotedTo ? [scopedThreadKey(draft.promotedTo)] : [],
-      ),
-    ),
+  const sessions = useComposerDraftStore((state) => state.draftThreadsByThreadKey);
+  return Object.values(sessions).flatMap((draft) =>
+    draft.promotedTo ? [scopedThreadKey(draft.promotedTo)] : [],
   );
 }
 

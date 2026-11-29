@@ -789,8 +789,14 @@ const make = Effect.gen(function* () {
   const discoverLocalAgents = yield* Effect.cached(
     Effect.gen(function* () {
       const home = yield* HostProcess.HomeDirectory;
-      const searchPath = yield* Config.String("PATH").pipe(Effect.orElseSucceed(() => ""));
-      return yield* Effect.promise(() => discoverCoreAgents(home, searchPath));
+      const platform = yield* HostProcess.Platform;
+      const env = yield* HostProcess.Environment;
+      const searchPath = yield* Config.String("PATH").pipe(
+        Effect.orElseSucceed(() => env.Path ?? ""),
+      );
+      return yield* Effect.promise(() =>
+        discoverCoreAgents(home, searchPath, platform, undefined, env.APPDATA),
+      );
     }),
   );
 
@@ -834,7 +840,7 @@ const make = Effect.gen(function* () {
     let discoveryChanged = false;
     if (
       mode === "desktop" &&
-      (yield* HostProcess.Platform) === "darwin" &&
+      ["darwin", "win32"].includes(yield* HostProcess.Platform) &&
       Option.isNone(parseFailure)
     ) {
       const result = addNewlyDiscoveredAgents(settings, yield* discoverLocalAgents);

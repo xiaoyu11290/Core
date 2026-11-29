@@ -4,7 +4,7 @@ import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFor
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 
 import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { UsageProviderIcon } from "./UsageProviderIcon";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -80,11 +80,7 @@ export function UsageModelDialog({
       <DialogPopup className="max-w-3xl">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <ProviderInstanceIcon
-              driverKind={presentation.driverKind}
-              displayName={presentation.label}
-              iconClassName="size-5"
-            />
+            <UsageProviderIcon provider={model.provider} className="size-5" />
             <DialogTitle>{model.model}</DialogTitle>
           </div>
           <DialogDescription>

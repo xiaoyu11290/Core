@@ -28,6 +28,7 @@ import {
   resolveSpeechPostProcessingModelSelection,
 } from "./serverSettings.ts";
 
+const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
@@ -941,6 +942,29 @@ describe("synchronized model preferences", () => {
     const removed = applyServerSettingsPatch(first, remove);
     expect(applyServerSettingsPatch(removed, remove).favorites).toEqual([]);
     expect(first.favorites).toEqual([{ provider, model: "sol" }]);
+  });
+
+  it("reloads a work profile independently of manual model and project notes", () => {
+    const instance = ProviderInstanceId.make("codex");
+    const settings = decodeServerSettings({
+      coreModelUsageNotes: {
+        [instance]: { "gpt-6.2-sol": null, "gpt-6.2-astra": "Security review" },
+      },
+      projectCoordinators: {
+        demo: { modelUsageNotes: { [instance]: { "gpt-6.2-sol": "Project owner" } } },
+      },
+    });
+    expect(settings.coreWorkProfile).toBeUndefined();
+    for (const profile of ["research", "engineering", "product", "general"] as const) {
+      const saved = applyServerSettingsPatch(
+        settings,
+        decodeServerSettingsPatch({ coreWorkProfile: profile }),
+      );
+      const loaded = decodeServerSettings(JSON.parse(JSON.stringify(encodeServerSettings(saved))));
+      expect(loaded.coreWorkProfile).toBe(profile);
+      expect(loaded.coreModelUsageNotes).toEqual(settings.coreModelUsageNotes);
+      expect(loaded.projectCoordinators).toEqual(settings.projectCoordinators);
+    }
   });
 
   it("preserves unrelated models and providers during bulk visibility and order edits", () => {

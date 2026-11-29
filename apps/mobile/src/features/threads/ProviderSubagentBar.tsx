@@ -15,7 +15,11 @@ import { NativeChildWorkSheet } from "./NativeChildWorkSheet";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export function ProviderSubagentBar(props: {
-  readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
+  readonly provider: {
+    readonly instanceId?: string | undefined;
+    readonly driver: string;
+    readonly iconUrl?: string | undefined;
+  } | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
   readonly status: ProviderSubagentStatus | null;
@@ -41,6 +45,7 @@ export function ProviderSubagentBar(props: {
         <View className="min-w-0 flex-row items-center gap-1.5">
           {props.provider ? (
             <ProviderIcon
+              instanceId={props.provider.instanceId}
               iconUrl={props.provider.iconUrl}
               provider={props.provider.driver}
               size={16}

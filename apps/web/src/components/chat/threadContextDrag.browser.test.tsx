@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 
 import { act, render } from "../../../test/render";
-import { THREAD_CONTEXT_DROP_EVENT, useThreadContextDrop } from "./threadContextDrag";
+import {
+  THREAD_CONTEXT_DROP_EVENT,
+  setThreadContextDragData,
+  useThreadContextDrop,
+} from "./threadContextDrag";
 
 const ENVIRONMENT_ID = "environment-local" as EnvironmentId;
 
@@ -78,7 +82,18 @@ describe("useThreadContextDrop", () => {
       );
     });
 
-    expect(latest).toEqual(["thread-dropped"]);
+    const transfer = new DataTransfer();
+    setThreadContextDragData(transfer, {
+      environmentId: ENVIRONMENT_ID,
+      id: "thread-native" as ThreadId,
+      title: "Native source",
+    });
+    await act(() => {
+      target!.dispatchEvent(
+        new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(latest).toEqual(["thread-dropped", "thread-native"]);
     expect(first).toEqual([]);
   });
 });

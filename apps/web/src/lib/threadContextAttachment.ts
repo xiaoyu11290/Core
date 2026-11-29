@@ -22,3 +22,18 @@ export function threadContextAttachment(
     { type: "application/x-ndjson" },
   );
 }
+
+export function compactTranscriptExcerpt(transcript: OrchestrationV2ThreadTranscript) {
+  const messages: string[] = [];
+  let remaining = 6000;
+  for (let i = transcript.items.length - 1; i >= 0 && remaining > 0; i--) {
+    const item = transcript.items[i]?.item;
+    if (item?.type !== "assistant_message" && item?.type !== "user_message") continue;
+    if (!item.text.trim()) continue;
+    const limit = Math.min(remaining, 900);
+    const excerpt = item.text.length > limit ? item.text.slice(0, limit - 1) + "…" : item.text;
+    messages.push(JSON.stringify([item.type === "user_message" ? "user" : "assistant", excerpt]));
+    remaining -= excerpt.length + 20;
+  }
+  return messages.reverse().join("\n");
+}

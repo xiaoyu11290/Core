@@ -1,4 +1,12 @@
-import { coreModelGuidance, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
+import { useI18n } from "~/i18n/WebI18nContext";
+import { translateWebSource } from "~/i18n/messages";
+import {
+  coreModelGuidance,
+  coreModelVisible,
+  coreReasoningDescriptor,
+  coreReasoningSelection,
+  coreWorkerReasoning,
+} from "@t3tools/shared/coreModelGuidance";
 import {
   CORE_CONFIRMATION_SECONDS,
   AuthSettingsWriteScope,
@@ -6,7 +14,9 @@ import {
   type ProjectCoordinator,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { harnessIcon, projectModelName, isHarnessConfig } from "../../deepSeekHarness";
+import { configuredProviderIcon } from "../../providerInstances";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { projectModelName, isHarnessConfig } from "../../deepSeekHarness";
 import { useState } from "react";
 import { useEnvironmentProviders } from "../../state/environments";
 import { Input } from "../ui/input";
@@ -17,6 +27,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { CoreWorkProfileSelect } from "../CoreWorkProfileSelect";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
@@ -67,6 +78,7 @@ function Choice({
 }
 
 function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
+  const { locale } = useI18n();
   const { settings, projectId, environmentId } = target;
   const project = projectId === null ? undefined : settings.projectCoordinators[projectId];
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
@@ -87,16 +99,13 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   async function save(patch: ServerSettingsPatch) {
     setSaving(true);
     setError("");
-    try {
-      const result = await update({ environmentId, input: { patch } });
-      if (result._tag === "Failure") throw new Error();
-      return true;
-    } catch {
-      setError("设置未保存，请检查环境连接和设置权限后重试。");
-      return false;
-    } finally {
-      setSaving(false);
-    }
+    const saved = await update({ environmentId, input: { patch } }).then(
+      (result) => result._tag !== "Failure",
+      () => false,
+    );
+    if (!saved) setError("设置未保存，请检查环境连接和设置权限后重试。");
+    setSaving(false);
+    return saved;
   }
   function forProject(patch: ProjectCoordinator) {
     return projectId !== null && save({ projectCoordinators: { [projectId]: patch } });
@@ -193,13 +202,13 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
           </div>
         </SettingsSection>
       )}
-      <SettingsSection title="子模型调用备注">
+      <SettingsSection title="子模型建议与备注">
         <div className="space-y-3 px-4 py-3">
           {projectId !== null && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">备注范围</span>
+              <span className="text-sm font-medium">设置范围</span>
               <Choice
-                label="备注范围"
+                label="设置范围"
                 value={noteScope}
                 disabled={saving}
                 items={[
@@ -210,10 +219,17 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
               />
             </div>
           )}
+          {!editingProjectNotes && (
+            <CoreWorkProfileSelect
+              value={settings.coreWorkProfile ?? "general"}
+              disabled={disabled}
+              onChange={(coreWorkProfile) => void save({ coreWorkProfile })}
+            />
+          )}
           <p className="text-sm text-muted-foreground">
             {editingProjectNotes
-              ? "主会话优先参考本项目的备注。未单独设置的模型跟随通用备注。"
-              : "此环境中的所有项目共用这些备注。主会话选择子模型时会参考它们。"}
+              ? "本项目可以单独设置建议强度和调用备注，默认跟随通用设置。"
+              : "此环境中的所有项目共用这些设置，主会话派单时会参考它们。"}
           </p>
           <Input
             aria-label="查找模型"
@@ -265,23 +281,55 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                   className="border-b pb-2"
                 >
                   <summary className="cursor-pointer py-1 text-sm font-medium">
-                    {nativeHarness && (
-                      <img
-                        src={harnessIcon}
-                        alt=""
-                        className="mr-1.5 inline-block size-4 align-text-bottom"
-                      />
-                    )}
+                    <ProviderInstanceIcon
+                      driverKind={provider.driver}
+                      instanceId={provider.instanceId}
+                      displayName={name}
+                      acpRegistryIconUrl={
+                        configuredProviderIcon(settings.providerInstances[provider.instanceId]) ??
+                        provider.iconUrl
+                      }
+                      className="mr-1.5 align-text-bottom"
+                      iconClassName="size-4"
+                    />
                     {name} · {models.length}
                   </summary>
                   {expanded[provider.instanceId] &&
                     models.map((model) => {
                       const key = JSON.stringify([noteScope, provider.instanceId, model.slug]);
-                      const guidance = coreModelGuidance(provider.driver, model, nativeHarness);
+                      const guidance = coreModelGuidance(
+                        provider.driver,
+                        model,
+                        nativeHarness,
+                        settings.coreWorkProfile,
+                      );
+                      const descriptor = coreReasoningDescriptor(model);
+                      const sharedEffort = coreReasoningSelection(
+                        model,
+                        settings.coreModelReasoning?.[provider.instanceId]?.[model.slug],
+                      );
+                      const ownEffort = coreReasoningSelection(
+                        model,
+                        project?.modelReasoning?.[provider.instanceId]?.[model.slug],
+                      );
+                      const effort = editingProjectNotes ? ownEffort : sharedEffort;
+                      const inherited =
+                        (editingProjectNotes && sharedEffort) || coreWorkerReasoning(model);
+                      const levels =
+                        descriptor?.type === "select"
+                          ? descriptor.options.map((option) => ({
+                              value: option.id,
+                              label: translateWebSource(locale, option.label),
+                            }))
+                          : [];
+                      const defaultLabel = editingProjectNotes ? "跟随通用" : "自动";
+                      const inheritedLabel = levels.find(
+                        (level) => level.value === inherited?.value,
+                      )?.label;
                       const configured =
                         settings.coreModelUsageNotes?.[provider.instanceId]?.[model.slug];
                       const shared =
-                        configured === undefined ? (guidance?.task ?? "") : (configured ?? "");
+                        configured === undefined ? (guidance ?? "") : (configured ?? "");
                       const own =
                         project?.modelUsageNotes?.[provider.instanceId]?.[model.slug] ?? "";
                       const saved = editingProjectNotes && own ? own : shared;
@@ -302,23 +350,46 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                       }
                       return (
                         <div key={key} className="grid gap-1 py-2">
-                          <label htmlFor={key} className="text-sm">
-                            {displayModel(model)}{" "}
-                            {guidance?.option && (
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <label htmlFor={key} className="min-w-0 text-sm">
+                              {displayModel(model)}{" "}
+                              {editingProjectNotes && (
+                                <small className="text-muted-foreground">
+                                  {own ? "项目专用" : "跟随通用"}
+                                </small>
+                              )}{" "}
                               <small className="text-muted-foreground">
-                                建议强度 ·{" "}
-                                {{ medium: "中", high: "高", xhigh: "极高" }[guidance.option.value]}
+                                {!nativeHarness && model.name !== model.slug && model.slug}
                               </small>
-                            )}{" "}
-                            {editingProjectNotes && (
-                              <small className="text-muted-foreground">
-                                {own ? "项目专用" : "跟随通用"}
-                              </small>
-                            )}{" "}
-                            <small className="text-muted-foreground">
-                              {!nativeHarness && model.name !== model.slug && model.slug}
-                            </small>
-                          </label>
+                            </label>
+                            {levels.length > 0 && (
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-muted-foreground">建议强度</span>
+                                <Choice
+                                  label={`${displayModel(model)} 建议强度`}
+                                  value={effort?.value ?? ""}
+                                  disabled={disabled}
+                                  items={[
+                                    {
+                                      value: "",
+                                      label: inheritedLabel
+                                        ? `${defaultLabel}（${inheritedLabel}）`
+                                        : defaultLabel,
+                                    },
+                                    ...levels,
+                                  ]}
+                                  onChange={(value) => {
+                                    const patch = {
+                                      [provider.instanceId]: { [model.slug]: value || null },
+                                    };
+                                    if (editingProjectNotes)
+                                      void forProject({ modelReasoning: patch });
+                                    else void save({ coreModelReasoning: patch });
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
                           <div className="flex items-center gap-2">
                             <Input
                               id={key}

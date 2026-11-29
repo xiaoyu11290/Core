@@ -1,12 +1,18 @@
 import { useI18n } from "~/i18n/WebI18nContext";
 import {
+  WrenchIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
 } from "lucide-react";
-import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { Button } from "../ui/button";
+import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { translateWebSource } from "~/i18n/messages";
+import { ProjectContextToolbarTarget } from "../files/projectContextToolbarTarget";
+import { memo, use, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -145,6 +151,48 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     </div>
   );
 });
+
+export function WorkerPanelMenu({ controls }: { controls: PanelLayoutControlsProps }) {
+  const target = use(ProjectContextToolbarTarget);
+  const { locale } = useI18n();
+  if (target === null) return null;
+  const label = translateWebSource(locale, "Worker tools");
+  const menu = (
+    <Menu>
+      <MenuTrigger
+        render={<Button variant="ghost-muted" size="icon-xs" title={label} aria-label={label} />}
+      >
+        <WrenchIcon aria-hidden />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        <MenuCheckboxItem
+          checked={controls.threadPanelOpen}
+          onCheckedChange={controls.onToggleThreadPanel}
+          closeOnClick
+        >
+          {translateWebSource(locale, "Thread details")}
+        </MenuCheckboxItem>
+        <MenuCheckboxItem
+          checked={controls.terminalOpen}
+          disabled={!controls.terminalAvailable}
+          onCheckedChange={controls.onToggleTerminal}
+          closeOnClick
+        >
+          {translateWebSource(locale, "Terminal")}
+        </MenuCheckboxItem>
+        <MenuCheckboxItem
+          checked={controls.rightPanelOpen}
+          disabled={!controls.rightPanelAvailable}
+          onCheckedChange={controls.onToggleRightPanel}
+          closeOnClick
+        >
+          {translateWebSource(locale, "Tools panel")}
+        </MenuCheckboxItem>
+      </MenuPopup>
+    </Menu>
+  );
+  return target ? createPortal(menu, target) : menu;
+}
 
 export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
   maximized,

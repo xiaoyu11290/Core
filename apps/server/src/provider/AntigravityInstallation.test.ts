@@ -194,6 +194,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
       ? Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner)
       : (effect) => effect,
     Effect.provideService(FileSystem.FileSystem, trackedFs),
+    Effect.provideService(HostProcess.HomeDirectory, baseDir),
     Effect.provideService(HostProcess.Platform, platform),
     Effect.provideService(HostProcess.Architecture, arch),
     Effect.provideService(HostProcess.Environment, { PATH: options.path ?? "" }),
@@ -1028,6 +1029,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           executablePath: alias,
           harnessPath: null,
         });
+        expect(yield* installation.resolve(undefined, { PATH: cliDirectory })).toMatchObject({
+          executablePath: alias,
+          harnessPath: null,
+          source: "path",
+        });
         expect(yield* installation.resolve("agy", { PATH: cliDirectory })).toMatchObject({
           executablePath: alias,
           harnessPath: null,
@@ -1205,6 +1211,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* restarted.installation.resolve().pipe(Effect.flip)).toMatchObject({
           operation: "resolve",
         });
+        const cliDir = path.join(baseDir, ".gemini", "bin");
+        yield* fs.makeDirectory(cliDir, { recursive: true });
+        const cli = path.join(cliDir, hostPlatform === "win32" ? "agy.exe" : "agy");
+        yield* fs.writeFileString(cli, "standalone CLI", { mode: 0o755 });
+        expect(yield* restarted.installation.resolve()).toMatchObject({
+          executablePath: cli,
+          harnessPath: null,
+          source: "path",
+          managedVersionDirectory: null,
+        });
+        expect((yield* restarted.installation.resolve("agy")).executablePath).toBe(cli);
         yield* restarted.installation.remove();
         expect(yield* restarted.installation.state).toMatchObject({
           phase: "idle",

@@ -1,22 +1,16 @@
 import { translateWebSource } from "~/i18n/messages";
-import { FolderPlusIcon, SearchIcon, XIcon } from "lucide-react";
-import {
-  type ComponentProps,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { FolderPlusIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
-import { cn } from "~/lib/utils";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { Button } from "../ui/button";
-import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SidebarInput } from "../ui/sidebar";
+
+const actionClassName =
+  "flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm font-normal text-sidebar-foreground/85 hover:bg-sidebar-row-hover focus-visible:outline-ring motion-safe:transition-colors";
 
 export interface SidebarThreadHeaderProps {
-  hasProjects: boolean;
-  projectScope: ReactNode;
-  projectActions?: ReactNode;
+  onNewChat: () => void;
   onNewProject: () => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
@@ -29,9 +23,7 @@ export interface SidebarThreadHeaderProps {
 }
 
 export function SidebarThreadHeader({
-  hasProjects,
-  projectScope,
-  projectActions,
+  onNewChat,
   onNewProject,
   searchInputRef,
   searchQuery,
@@ -47,19 +39,16 @@ export function SidebarThreadHeader({
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex min-w-0 items-center gap-1">
-        {hasProjects ? (
-          <>
-            {projectScope}
-            {projectActions}
-            <SidebarHeaderIconButton label={t("sidebar.addProject")} onClick={onNewProject}>
-              <FolderPlusIcon />
-            </SidebarHeaderIconButton>
-          </>
-        ) : null}
-      </div>
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+    <div className="flex flex-col gap-0.5">
+      <button type="button" className={actionClassName} onClick={onNewChat}>
+        <SquarePenIcon className="size-4 shrink-0" />
+        {translateWebSource(locale, "New chat")}
+      </button>
+      <button type="button" className={actionClassName} onClick={onNewProject}>
+        <FolderPlusIcon className="size-4 shrink-0" />
+        {t("sidebar.newProject")}
+      </button>
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-normal text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
           ref={searchInputRef}
@@ -98,44 +87,5 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
     </div>
-  );
-}
-
-export function SidebarHeaderIconButton({
-  label,
-  tooltip = label,
-  className,
-  children,
-  ...rest
-}: {
-  label: string;
-  tooltip?: ReactNode;
-  className?: string | undefined;
-  children?: ReactNode;
-} & Omit<
-  ComponentProps<typeof SidebarMenuButton>,
-  "children" | "className" | "tooltip" | "isActive" | "aria-label"
->) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <SidebarMenuButton
-            size="icon"
-            type="button"
-            aria-label={label}
-            {...rest}
-            className={cn("relative size-7 shrink-0", className)}
-          />
-        }
-      >
-        {children}
-        <span
-          aria-hidden
-          className="pointer-events-none absolute left-1/2 top-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
-        />
-      </TooltipTrigger>
-      <TooltipPopup side="top">{tooltip}</TooltipPopup>
-    </Tooltip>
   );
 }

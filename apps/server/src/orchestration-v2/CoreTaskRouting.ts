@@ -1,0 +1,203 @@
+import { MessageId, ThreadId, type OrchestrationV2Subagent, type RunId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+export interface CoreTaskOwner {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly waitingForQuotaChoice?: true;
+}
+
+export interface CoreTaskRouting {
+  readonly revision: MessageId;
+  readonly steering: boolean;
+  readonly continuingDispatch?: true;
+  readonly owners: ReadonlyArray<CoreTaskOwner>;
+}
+
+// A restart-style steer replaces the run's userMessageId. The first input still identifies
+// the report being reviewed even when another assignment has since run on the router.
+export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
+  threadId: ThreadId,
+  runId: RunId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    readonly steering: number;
+    readonly revision: string;
+    readonly quota_choice: number;
+    readonly continuing_dispatch: number | null;
+    readonly child_thread_id: string | null;
+    readonly title: string | null;
+  }>`
+    WITH current_request AS (
+      SELECT r.ordinal, json_extract(r.payload_json, '$.userMessageId') AS initial_message_id
+      FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id = ${threadId} AND r.run_id = ${runId}
+    ), direct_inputs AS (
+      SELECT m.message_id, m.created_at, m.rowid AS ordinal
+      FROM orchestration_v2_projection_messages m
+      WHERE m.thread_id = ${threadId} AND m.run_id = ${runId} AND m.role = 'user'
+        AND json_extract(m.payload_json, '$.createdBy') = 'user'
+        AND json_type(m.payload_json, '$.notification') IS NULL
+        AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
+    ), first_input AS (
+      SELECT m.payload_json FROM orchestration_v2_projection_messages m
+      WHERE m.thread_id = ${threadId} AND m.run_id = ${runId} AND m.role = 'user'
+      ORDER BY m.created_at, m.rowid LIMIT 1
+    ), reported_tasks AS (
+      SELECT task.value AS task_id
+      FROM first_input, json_each(first_input.payload_json, '$.delegatedCompletion.taskIds') task
+      WHERE json_extract(first_input.payload_json, '$.createdBy') = 'agent'
+        AND json_extract(first_input.payload_json, '$.creationSource') = 'server'
+    ), latest_input AS (
+      SELECT COALESCE(
+        (SELECT message_id FROM direct_inputs ORDER BY created_at DESC, ordinal DESC LIMIT 1),
+        (SELECT initial_message_id FROM current_request)
+      ) AS message_id
+    ), previous_user_request AS (
+      SELECT r.run_id
+      FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_projection_messages m
+        ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+      WHERE r.thread_id = ${threadId} AND r.ordinal < (SELECT ordinal FROM current_request)
+        AND m.role = 'user'
+        AND json_extract(m.payload_json, '$.createdBy') = 'user'
+        AND json_type(m.payload_json, '$.notification') IS NULL
+        AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
+      ORDER BY r.ordinal DESC
+      LIMIT 1
+    ), assignments AS NOT MATERIALIZED (
+      SELECT subagent_id, run_id, child_thread_id, updated_at
+      FROM orchestration_v2_projection_subagents
+      WHERE thread_id = ${threadId} AND origin = 'app_owned' AND status != 'cancelled'
+    ), candidates AS (
+      -- Drive the child lookups from assignments and report IDs even in a large project.
+      SELECT child_thread_id, updated_at, 2 AS priority FROM assignments WHERE run_id = ${runId}
+      UNION ALL
+      SELECT child_thread_id, updated_at, 1 FROM reported_tasks
+      CROSS JOIN assignments ON subagent_id = task_id
+      UNION ALL
+      SELECT child_thread_id, updated_at, 0 FROM assignments
+      WHERE run_id = (SELECT run_id FROM previous_user_request)
+        AND NOT EXISTS (SELECT 1 FROM reported_tasks) AND EXISTS (SELECT 1 FROM direct_inputs)
+    ), owners AS (
+      SELECT child.thread_id, child.title, MAX(task.priority) AS priority, MAX(task.updated_at) AS updated_at
+      FROM candidates task
+      CROSS JOIN orchestration_v2_projection_threads child ON child.thread_id = task.child_thread_id
+      JOIN orchestration_v2_projection_threads parent ON parent.thread_id = ${threadId}
+      WHERE child.project_id = parent.project_id AND child.archived_at IS NULL AND child.deleted_at IS NULL
+        AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        AND json_extract(child.payload_json, '$.lineage.parentThreadId') = ${threadId}
+      GROUP BY child.thread_id, child.title
+    )
+    SELECT (SELECT COUNT(*) FROM direct_inputs) + EXISTS (SELECT 1 FROM reported_tasks) > 1 AS steering,
+      latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title,
+      owners.priority = 2 AND (
+        SELECT s.status <> 'cancelled' AND json_extract(s.payload_json, '$.continueDispatch')
+        FROM orchestration_v2_projection_subagents s
+        WHERE s.thread_id = ${threadId} AND s.run_id = ${runId} AND s.origin = 'app_owned'
+        ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1
+      ) AS continuing_dispatch,
+      owners.priority > 0 AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs r
+        WHERE r.run_id = (
+          SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = owners.thread_id AND latest.status <> 'queued'
+            AND NOT (latest.status = 'cancelled' AND json_extract(latest.payload_json, '$.startedAt') IS NULL)
+          ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC, latest.ordinal DESC, latest.run_id DESC LIMIT 1
+        ) AND r.status = 'failed' AND (
+          SELECT json_extract(error.payload_json, '$.failure.class') FROM orchestration_v2_projection_turn_items error
+          WHERE error.thread_id = owners.thread_id AND error.run_id = r.run_id AND error.type = 'error' AND error.status = 'failed'
+            AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+          ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC LIMIT 1
+        ) = 'usage_limit'
+      ) AS quota_choice
+    FROM current_request CROSS JOIN latest_input
+    LEFT JOIN owners ON owners.priority = (SELECT MAX(priority) FROM owners)
+    ORDER BY owners.updated_at DESC, owners.thread_id
+  `;
+  const current = rows[0];
+  if (!current) return null;
+  return {
+    revision: MessageId.make(current.revision),
+    steering: current.steering === 1,
+    ...(current.continuing_dispatch === 1 ? { continuingDispatch: true as const } : {}),
+    owners: rows.flatMap((row) =>
+      row.child_thread_id && row.title
+        ? [
+            {
+              threadId: ThreadId.make(row.child_thread_id),
+              title: row.title,
+              ...(row.quota_choice === 1 ? { waitingForQuotaChoice: true as const } : {}),
+            },
+          ]
+        : [],
+    ),
+  } satisfies CoreTaskRouting;
+});
+
+function describeOwners(owners: ReadonlyArray<CoreTaskOwner>): string {
+  return owners
+    .slice(0, 5)
+    .map(({ title, threadId }) => `${title.replace(/\s+/g, " ").slice(0, 100)} (${threadId})`)
+    .join("、");
+}
+
+export function coreTaskRoutingBrief(context: CoreTaskRouting | null): string {
+  if (!context?.owners.length) return "";
+  const owners = describeOwners(context.owners);
+  return context.steering
+    ? `这是用户对当前工作的引导。把更新交回 ${owners}，用 t3_thread_send 保留原上下文。`
+    : `本轮或上轮的负责人：${owners}。对该成果的讲解、答疑和修订，使用 t3_thread_send 续办，由对应负责人直接向用户讲解；同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`;
+}
+
+export function newCoreTaskIssue(
+  context: CoreTaskRouting | null,
+  options: {
+    readonly independent: boolean;
+    readonly title?: string | undefined;
+    readonly revision?: MessageId;
+  },
+): string | undefined {
+  if (options.revision !== undefined && options.revision !== context?.revision)
+    return "派单等待期间收到更新的要求。请依据最新消息重新分派。";
+  if (!context?.owners.length) return;
+  if (context.owners.some((owner) => owner.waitingForQuotaChoice))
+    return "子任务已达到额度上限，正在等待用户选择恢复方式。";
+  if (context.steering)
+    return `这是当前工作的引导更新。请把新要求用 t3_thread_send 发给对应负责人：${describeOwners(context.owners)}。需要另起一项工作时，请让用户从主会话发送新任务。`;
+  const title = options.title?.trim();
+  if (context.continuingDispatch && title && context.owners.every((owner) => owner.title !== title))
+    return;
+  if (!options.independent)
+    return `本轮或上一条用户请求已有分工：${describeOwners(context.owners)}。同一交付物用 t3_thread_send 续办。确有独立交付或复核时，在 delegate_task 的 independentWork 中说明新产物和原因。`;
+}
+
+export function coreTaskSendIssue(context: CoreTaskRouting | null, target: ThreadId) {
+  if (
+    !context?.steering ||
+    context.owners.length === 0 ||
+    context.owners.some(({ threadId }) => threadId === target)
+  )
+    return;
+  return `当前引导的负责人是 ${describeOwners(context.owners)}。请将新增要求发给对应负责人。`;
+}
+
+export function latestCoreTaskForOwner(
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  owner: ThreadId,
+): OrchestrationV2Subagent | undefined {
+  const assignedAt = (task: OrchestrationV2Subagent) =>
+    (task.startedAt ?? task.updatedAt).epochMilliseconds;
+  return tasks
+    .filter(
+      (task) =>
+        task.origin === "app_owned" && task.childThreadId === owner && task.status !== "cancelled",
+    )
+    .toSorted(
+      (left, right) =>
+        assignedAt(right) - assignedAt(left) ||
+        right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds,
+    )[0];
+}

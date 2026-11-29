@@ -108,6 +108,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
  * or the overflow menu.
  */
 export function ComposerPermissionsSection(props: {
+  modelLabel?: string;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
@@ -122,8 +123,13 @@ export function ComposerPermissionsSection(props: {
     supervisedRuntimeModeOption;
   const descriptionId = useId();
   return (
-    <div data-composer-permissions className="grid w-72 gap-1.5 px-2 py-1.5">
-      <div className="font-medium text-muted-foreground text-xs">{tx("Permissions")}</div>
+    <div
+      data-composer-permissions
+      className="grid w-72 max-w-[calc(100vw-2rem)] gap-1.5 px-2 py-1.5"
+    >
+      <div className="font-medium text-muted-foreground text-xs">
+        {[tx("Permissions"), props.modelLabel].filter(Boolean).join(" · ")}
+      </div>
       <MenuPrimitive.RadioGroup
         aria-label={tx("Permissions")}
         value={props.runtimeMode}

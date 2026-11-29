@@ -226,10 +226,12 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
+    if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
     const route = projectTaskRoot
       ? scopeThreadRef(environmentId, projectTaskRoot)
       : targetThreadRef;
-    if (projectTaskRoot) useRightPanelStore.getState().openSideChat(route, targetThreadId);
+    if (projectTaskRoot)
+      useRightPanelStore.getState().openSideChat(route, targetThreadId, projectTaskRoot);
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(route),

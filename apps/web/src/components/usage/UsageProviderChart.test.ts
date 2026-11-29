@@ -9,9 +9,10 @@ describe("buildPeriodColumns", () => {
       "2026-08-01",
       {
         day: "2026-08-01",
-        costUsd: 42,
-        totalTokens: 420,
+        costUsd: 45,
+        totalTokens: 450,
         byProvider: new Map([
+          ["deepseek" as const, { costUsd: 3, totalTokens: 30 }],
           ["codex" as const, { costUsd: 10, totalTokens: 100 }],
           ["claude" as const, { costUsd: 20, totalTokens: 200 }],
           ["pi" as const, { costUsd: 5, totalTokens: 50 }],
@@ -34,6 +35,7 @@ describe("buildPeriodColumns", () => {
     const [first] = buildPeriodColumns(days, byDay, "cost");
 
     expect(first?.bands).toEqual([
+      { provider: "deepseek", value: 3 },
       { provider: "codex", value: 10 },
       { provider: "claude", value: 20 },
       { provider: "grok", value: 0 },

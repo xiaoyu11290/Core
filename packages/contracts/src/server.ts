@@ -84,6 +84,7 @@ export const ServerProviderModel = Schema.Struct({
   subProvider: Schema.optional(TrimmedNonEmptyString),
   aliases: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   badge: Schema.optional(Schema.Literal("new")),
+  creditMultiplier: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   isCustom: Schema.Boolean,
   isDefault: Schema.optional(Schema.Boolean),
   isLegacy: Schema.optional(Schema.Boolean),
@@ -230,6 +231,24 @@ export const ServerProviderUpdateState = Schema.Struct({
 });
 export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 
+export const ProviderAccountUsage = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("money"),
+    checkedAt: IsoDateTime,
+    amounts: Schema.Array(
+      Schema.Struct({ currency: TrimmedNonEmptyString, amount: Schema.Finite }),
+    ),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("credits"),
+    recordedAt: Schema.optionalKey(IsoDateTime),
+    amount: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+    balanceUrl: Schema.optionalKey(TrimmedNonEmptyString),
+    modelMultipliers: Schema.Record(TrimmedNonEmptyString, Schema.Finite),
+  }),
+]);
+export type ProviderAccountUsage = typeof ProviderAccountUsage.Type;
+
 export const ServerProvider = Schema.Struct({
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
@@ -293,6 +312,7 @@ export const ServerProvider = Schema.Struct({
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
+  accountUsage: ForwardCompatibleOptional(ProviderAccountUsage),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),
   updateState: Schema.optionalKey(ServerProviderUpdateState),

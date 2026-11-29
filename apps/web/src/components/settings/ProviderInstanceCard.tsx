@@ -1,6 +1,7 @@
 "use client";
 
-import { harnessIcon, isHarnessConfig } from "../../deepSeekHarness";
+import { configuredProviderIcon } from "../../providerInstances";
+import { providerConnectionMethod, readConfigString } from "./providerDriverMeta";
 
 import { clipboardErrorMessage } from "../../i18n/clipboardErrorMessages";
 import { readWebI18n } from "../../i18n/readWebI18n";
@@ -31,6 +32,7 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import {
+  codeBuddyDisplayName,
   isProviderDriverKind,
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
@@ -77,6 +79,8 @@ import {
 } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { formatProviderAccountUsage } from "../usage/providerAccountUsage";
+import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -170,12 +174,6 @@ function providerEnvironmentsEqual(
       );
     })
   );
-}
-
-function readConfigString(config: unknown, key: string): string | null {
-  if (config === null || typeof config !== "object") return null;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
 /** Preserve explicit empty arrays/objects; clearing a custom list differs from selecting driver defaults. */
@@ -820,11 +818,9 @@ function RefreshAntigravityModels({
   async function reload() {
     if (pending || !canRefresh) return;
     setPending(true);
-    try {
-      await refresh({ environmentId, input: { instanceId, refreshModels: true } });
-    } finally {
-      setPending(false);
-    }
+    await refresh({ environmentId, input: { instanceId, refreshModels: true } }).finally(() =>
+      setPending(false),
+    );
   }
   return (
     <Button
@@ -921,7 +917,14 @@ export function ProviderInstanceCard({
       : onRunUpdate;
   const urlAuthAction = liveProvider?.auth.action;
   const displayName =
-    instance.displayName?.trim() || driverOption?.label || String(instance.driver);
+    codeBuddyDisplayName(instance) ||
+    instance.displayName?.trim() ||
+    driverOption?.label ||
+    String(instance.driver);
+  const connectionMethod = translateWebSource(
+    locale,
+    providerConnectionMethod(instance, driverOption?.label ?? String(instance.driver)),
+  );
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, t);
@@ -1015,6 +1018,24 @@ export function ProviderInstanceCard({
         : (rest as ProviderInstanceConfig),
     );
   };
+  const accountUsage = liveProvider?.accountUsage;
+  const updateWorkBuddyCredits = (next: string) => {
+    const value = next.trim();
+    if (value && !/^\d+(?:\.\d{1,2})?$/.test(value)) return;
+    const config =
+      typeof instance.config === "object" && instance.config !== null ? instance.config : {};
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return;
+    const { workBuddyCreditSnapshot: _previous, ...rest } = config as Record<string, unknown>;
+    updateConfig(
+      value
+        ? {
+            ...rest,
+            workBuddyCreditSnapshot: { amount, recordedAt: new Date().toISOString() },
+          }
+        : rest,
+    );
+  };
 
   const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => {
     const cleaned = environment.filter((variable) => variable.name.trim().length > 0);
@@ -1054,6 +1075,7 @@ export function ProviderInstanceCard({
 
   const titleIconNode = (
     <ProviderInstanceIcon
+      instanceId={instanceId}
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
       accentColor={accentColor}
@@ -1063,11 +1085,10 @@ export function ProviderInstanceCard({
           : (readConfigString(instance.config, "agentId") ?? undefined)
       }
       acpRegistryIconUrl={
-        readConfigString(instance.config, "source") === "local"
-          ? isHarnessConfig(instance.config)
-            ? harnessIcon
-            : undefined
-          : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
+        configuredProviderIcon(instance) ??
+        (readConfigString(instance.config, "source") === "local"
+          ? undefined
+          : (readConfigString(instance.config, "registryIconUrl") ?? undefined))
       }
       showBadge={Boolean(accentColor)}
       className="size-5"
@@ -1262,12 +1283,9 @@ export function ProviderInstanceCard({
           {titleIconNode}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-medium text-foreground">{displayName}</span>
-              {versionLabel ? (
-                <code className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
-                  {versionLabel}
-                </code>
-              ) : null}
+              <span className="min-w-0 wrap-anywhere text-sm font-medium leading-snug text-foreground">
+                {displayName}
+              </span>
               {versionAdvisoryNode}
             </span>
             <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
@@ -1429,38 +1447,13 @@ export function ProviderInstanceCard({
       >
         <SettingsRow title={translateWebSource(locale, "Status")} status={statusContent} />
         <SettingsRow
-          title={translateWebSource(locale, "Display name")}
-          control={
-            <div
-              inert={readOnly}
-              aria-disabled={readOnly || undefined}
-              className={cn(
-                "flex w-full min-w-0 items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto",
-                readOnly && "opacity-50 select-none",
-              )}
-            >
-              <ProviderAccentColorPicker
-                layout="inline"
-                displayName={displayName}
-                value={accentColor}
-                onCommit={updateAccentColor}
-              />
-              <DraftInput
-                id={`provider-instance-${instanceId}-display-name`}
-                size="sm"
-                className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
-                value={instance.displayName ?? ""}
-                onCommit={updateDisplayName}
-                placeholder={driverOption?.label ?? t("providers.instance.placeholder")}
-                spellCheck={false}
-              />
-            </div>
-          }
+          title={translateWebSource(locale, "Connection method")}
+          description={connectionMethod}
         />
       </SettingsSection>
 
       {setup || environmentFields.length > 0 ? (
-        <SettingsSection title={translateWebSource(locale, "Setup")}>
+        <SettingsSection title={translateWebSource(locale, "Account and connection")}>
           {setup}
           {environmentFields.length > 0 ? (
             <div
@@ -1492,63 +1485,51 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      {instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
-        <div
-          inert={readOnly}
-          aria-disabled={readOnly || undefined}
-          className={readOnly ? "opacity-50 select-none" : undefined}
-        >
-          <FoldedSettingsSection
-            key={instanceId}
-            id={`provider-instance-${instanceId}-runtime`}
-            title={translateWebSource(locale, "Runtime")}
-            headerPlacement="outside"
-          >
-            {runtime ?? runtimeFields}
-          </FoldedSettingsSection>
-        </div>
-      ) : !driverOption || deriveProviderSettingsFields(driverOption).length > 0 ? (
-        <SettingsSection
-          title={translateWebSource(locale, "Runtime")}
-          inert={readOnly}
-          aria-disabled={readOnly || undefined}
-          className={readOnly ? "opacity-50 select-none" : undefined}
-        >
-          {runtimeFields}
-        </SettingsSection>
-      ) : null}
-
-      <SettingsSection
-        title={translateWebSource(locale, "Environment")}
-        inert={readOnly || instanceLocks?.wholeEnvironment}
-        aria-disabled={readOnly || instanceLocks?.wholeEnvironment || undefined}
-        className={readOnly ? "opacity-50 select-none" : undefined}
-      >
-        {instanceLocks?.wholeEnvironment ? (
-          <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
-        ) : null}
-        <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
-          <ProviderEnvironmentSection
-            environment={genericEnvironment}
-            onChange={updateGenericEnvironment}
-            secretSources={secretSources}
-            environmentId={environmentId}
-            managed={
-              instanceLocks && {
-                names: instanceLocks.environmentNames,
-                reason: instanceLocks.reason,
-              }
-            }
-          />
-        </div>
-      </SettingsSection>
-      {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
-        <AcpSessionManagementSection
-          environmentId={environmentId}
-          instanceId={instanceId}
-          provider={liveProvider}
-          projects={acpProjects}
-          readOnly={readOnly}
+      {accountUsage ? (
+        <SettingsRow
+          title={
+            accountUsage.kind === "credits"
+              ? locale === "zh-CN"
+                ? "剩余积分"
+                : "Remaining credits"
+              : locale === "zh-CN"
+                ? "账户余额"
+                : "Account balance"
+          }
+          description={
+            accountUsage.kind === "credits" && !accountUsage.balanceUrl
+              ? locale === "zh-CN"
+                ? "填写 CodeBuddy 账号中显示的余额"
+                : "Record the balance shown in your CodeBuddy account"
+              : undefined
+          }
+          status={
+            accountUsage.kind === "credits" && accountUsage.recordedAt
+              ? (locale === "zh-CN" ? "记录于 " : "Recorded ") +
+                new Date(accountUsage.recordedAt).toLocaleString(locale)
+              : undefined
+          }
+          control={
+            accountUsage.kind === "credits" ? (
+              accountUsage.balanceUrl ? (
+                <ProviderCreditsLink url={accountUsage.balanceUrl} />
+              ) : (
+                <DraftInput
+                  className="w-32"
+                  inputMode="decimal"
+                  value={accountUsage.amount?.toString() ?? ""}
+                  placeholder={locale === "zh-CN" ? "输入积分" : "Enter credits"}
+                  aria-label={locale === "zh-CN" ? "剩余积分" : "Remaining credits"}
+                  disabled={readOnly || instanceLocks?.configKeys.has("workBuddyCreditSnapshot")}
+                  onCommit={updateWorkBuddyCredits}
+                />
+              )
+            ) : (
+              <span className="text-sm tabular-nums">
+                {formatProviderAccountUsage(accountUsage, locale)}
+              </span>
+            )
+          }
         />
       ) : null}
 
@@ -1588,6 +1569,90 @@ export function ProviderInstanceCard({
           </div>
         </SettingsSection>
       ) : null}
+      <FoldedSettingsSection
+        key={instanceId}
+        id={`provider-instance-${instanceId}-runtime`}
+        title={translateWebSource(locale, "Advanced provider settings")}
+      >
+        <div className="space-y-4 p-3 sm:p-4">
+          <SettingsSection title={translateWebSource(locale, "Provider appearance")}>
+            <SettingsRow
+              title={translateWebSource(locale, "Display name")}
+              control={
+                <div
+                  inert={readOnly}
+                  aria-disabled={readOnly || undefined}
+                  className={cn(
+                    "flex w-full min-w-0 items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto",
+                    readOnly && "opacity-50 select-none",
+                  )}
+                >
+                  <ProviderAccentColorPicker
+                    layout="inline"
+                    displayName={displayName}
+                    value={accentColor}
+                    onCommit={updateAccentColor}
+                  />
+                  <DraftInput
+                    id={`provider-instance-${instanceId}-display-name`}
+                    size="sm"
+                    className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
+                    value={instance.displayName ?? ""}
+                    onCommit={updateDisplayName}
+                    placeholder={driverOption?.label ?? t("providers.instance.placeholder")}
+                    spellCheck={false}
+                  />
+                </div>
+              }
+            />
+          </SettingsSection>
+          {(instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed") ||
+          !driverOption ||
+          deriveProviderSettingsFields(driverOption).length > 0 ? (
+            <SettingsSection
+              title={translateWebSource(locale, "Runtime")}
+              inert={readOnly}
+              aria-disabled={readOnly || undefined}
+              className={readOnly ? "opacity-50 select-none" : undefined}
+            >
+              {runtime ?? runtimeFields}
+            </SettingsSection>
+          ) : null}
+          <SettingsSection
+            title={translateWebSource(locale, "Environment")}
+            inert={readOnly || instanceLocks?.wholeEnvironment}
+            aria-disabled={readOnly || instanceLocks?.wholeEnvironment || undefined}
+            className={readOnly ? "opacity-50 select-none" : undefined}
+          >
+            {instanceLocks?.wholeEnvironment ? (
+              <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
+            ) : null}
+            <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+              <ProviderEnvironmentSection
+                environment={genericEnvironment}
+                onChange={updateGenericEnvironment}
+                secretSources={secretSources}
+                environmentId={environmentId}
+                managed={
+                  instanceLocks && {
+                    names: instanceLocks.environmentNames,
+                    reason: instanceLocks.reason,
+                  }
+                }
+              />
+            </div>
+          </SettingsSection>
+          {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
+            <AcpSessionManagementSection
+              environmentId={environmentId}
+              instanceId={instanceId}
+              provider={liveProvider}
+              projects={acpProjects}
+              readOnly={readOnly}
+            />
+          ) : null}
+        </div>
+      </FoldedSettingsSection>
     </>
   );
 }

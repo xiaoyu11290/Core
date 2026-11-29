@@ -30,7 +30,7 @@ import {
   TerminalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
 import { Button, InlineButton } from "../ui/button";
@@ -97,6 +97,47 @@ export function childInputNowItem(input: {
 }
 
 /** The thread's goal, for the end of the timeline. */
+function EditGoal({
+  goal,
+  send,
+}: {
+  goal: string;
+  send: (text: string, failure: string) => Promise<void>;
+}) {
+  const { t } = readWebI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<InlineButton />}>{t("coreMenu.editGoal")}</PopoverTrigger>
+      <PopoverPopup side="top" width="md" padding="compact">
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = new FormData(event.currentTarget).get("objective")?.toString().trim();
+            if (!value) return;
+            void send("/goal set " + value, t("coreMenu.goalFailed"));
+            setOpen(false);
+          }}
+        >
+          <label className="flex flex-col gap-1">
+            {t("coreMenu.goalObjective")}
+            <textarea
+              name="objective"
+              required
+              defaultValue={goal}
+              className="rounded border px-2 py-1"
+            />
+          </label>
+          <Button size="sm" type="submit">
+            {t("coreMenu.saveGoal")}
+          </Button>
+        </form>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 export function goalNowItem(input: {
   readonly locale?: ResolvedAppLocale;
   readonly threadId: ThreadId;
@@ -128,14 +169,44 @@ export function goalNowItem(input: {
         </PopoverTrigger>
         <PopoverPopup side="top" width="md" padding="compact" aria-label="Goal objective">
           <p className="whitespace-pre-wrap wrap-anywhere text-sm">{presentation.objective}</p>
+          {input.goal.managed && input.goal.lastCheck && (
+            <p className="mt-2 text-sm">
+              {residualT("coreMenu.lastReview")} · {input.goal.lastCheck}
+            </p>
+          )}
         </PopoverPopup>
       </Popover>
     ),
-    description: presentation.objective,
+    description:
+      input.goal.managed && input.goal.lastCheck ? input.goal.lastCheck : presentation.objective,
     // Clear stops goal work; Resume would stop unrelated work, so it waits.
     actions: (
       <>
-        {presentation.canResume && !isWorking ? (
+        {input.goal.managed && (
+          <>
+            <EditGoal goal={input.goal.objective} send={onSendCommand} />
+            {input.goal.status === "active" && (
+              <>
+                <InlineButton
+                  onClick={() =>
+                    void onSendCommand("/goal pause", residualT("coreMenu.goalFailed"))
+                  }
+                >
+                  {residualT("coreMenu.pauseGoal")}
+                </InlineButton>
+                <InlineButton
+                  onClick={() =>
+                    void onSendCommand("/goal complete", residualT("coreMenu.goalFailed"))
+                  }
+                >
+                  {residualT("coreMenu.completeGoal")}
+                </InlineButton>
+              </>
+            )}
+          </>
+        )}
+        {(presentation.canResume || (input.goal.managed && input.goal.status === "complete")) &&
+        (!isWorking || input.goal.managed) ? (
           <>
             <InlineButton
               onClick={() =>

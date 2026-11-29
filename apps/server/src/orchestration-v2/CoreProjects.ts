@@ -1,10 +1,14 @@
 import { coreReasoningDescriptor, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
+import { newCoreTaskIssue, readCoreTaskRouting } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import {
   CommandId,
+  DEFAULT_MODEL,
+  ProviderInstanceId,
   CoreProjectError,
   NodeId,
-  ThreadId,
+  coreProjectMainThreadId,
+  type ThreadId,
   isProviderAvailable,
   resolveProjectProviderInstanceEnabled,
   ModelSelection,
@@ -29,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
@@ -137,6 +142,13 @@ const make = Effect.gen(function* () {
     const outcome = yield* Effect.result(
       Effect.gen(function* () {
         if (!(yield* threads.hasReceipt(id))) {
+          const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
+          const issue = newCoreTaskIssue(context, {
+            independent: cmd.coreRouting?.independent ?? false,
+            title: cmd.title,
+            ...(cmd.coreRouting ? { revision: cmd.coreRouting.revision } : {}),
+          });
+          if (issue) return yield* err(issue);
           const conf = yield* settings.getSettings;
           const c = conf.projectCoordinators[r.project_id];
           if (!c?.enabled || c.rootThreadId !== r.thread_id)
@@ -272,11 +284,20 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     cmd: Dispatch,
     choices: ReadonlyArray<ModelSelection>,
+    routing?: { readonly independent: boolean },
   ) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const sub = yield* PubSub.subscribe(changes);
         yield* Effect.gen(function* () {
+          if (yield* row(cmd.commandId)) return;
+          const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
+          const independent = routing?.independent ?? false;
+          const issue = newCoreTaskIssue(context, { independent, title: cmd.title });
+          if (issue) return yield* err(issue);
+          const checkedCommand = context
+            ? { ...cmd, coreRouting: { revision: context.revision, independent } }
+            : cmd;
           const config = yield* settings.getSettings;
           const seconds =
             config.projectCoordinators[projectId]?.confirmationSeconds ??
@@ -286,7 +307,7 @@ const make = Effect.gen(function* () {
           const rows = yield* sql<
             Pick<Row, "id" | "thread_id">
           >`INSERT OR IGNORE INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created,deadline)
-            VALUES(${cmd.commandId},${cmd.parentThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(cmd)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
+            VALUES(${cmd.commandId},${cmd.parentThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(checkedCommand)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
           if (rows[0]) {
             yield* schedule(rows[0], deadline);
             yield* notice(cmd.parentThreadId);
@@ -320,7 +341,11 @@ const make = Effect.gen(function* () {
         );
       }),
     );
-  const open = Effect.fn("core.open")(function* (id: ProjectId, fallback?: ModelSelection) {
+  const open = Effect.fn("core.open")(function* (
+    id: ProjectId,
+    fallback?: ModelSelection,
+    initializing = false,
+  ) {
     return yield* lock
       .withLock(
         "project:" + id,
@@ -330,6 +355,9 @@ const make = Effect.gen(function* () {
           if (!project) return yield* err("找不到项目。");
           if (project.archivedAt != null) return yield* err("请先从已归档项目中恢复此项目。");
           const existing = s.projectCoordinators[id];
+          if (initializing && (existing?.rootThreadId || existing?.enabled === false)) {
+            return existing.rootThreadId ?? coreProjectMainThreadId(id);
+          }
           if (existing?.rootThreadId) {
             const root = yield* threads.getThreadShell(existing.rootThreadId);
             if (!root || root.projectId !== id || root.deletedAt != null)
@@ -349,7 +377,7 @@ const make = Effect.gen(function* () {
             return existing.rootThreadId;
           }
           const pref = resolveProjectSettings(s, id, project).settings;
-          const rootId = ThreadId.make("core-main:" + id);
+          const rootId = coreProjectMainThreadId(id);
           const commandId = CommandId.make("core:create-main:" + id);
           if (!(yield* threads.hasReceipt(commandId))) {
             const availableModels = (snapshot: ReadonlyArray<ServerProvider>) =>
@@ -366,9 +394,10 @@ const make = Effect.gen(function* () {
                 .filter((p) => p.models.length > 0);
             const cached = availableModels(yield* providers.getProviders);
             // First launch can open a project before the local agent finishes its discovery.
-            const available = cached.some((p) => p.auth.status === "authenticated")
-              ? cached
-              : availableModels(yield* providers.refresh());
+            const available =
+              initializing || cached.some((p) => p.auth.status === "authenticated")
+                ? cached
+                : availableModels(yield* providers.refresh());
             const ready = available.filter((p) => p.auth.status === "authenticated");
             const preferred = ready.length ? ready : available;
             const supports = (list: typeof available, choice?: ModelSelection | null) =>
@@ -387,9 +416,11 @@ const make = Effect.gen(function* () {
               supports(preferred, fallback?.model === "default" ? undefined : fallback) ??
               (first && firstModel
                 ? { instanceId: first.instanceId, model: firstModel.slug }
-                : undefined);
-            if (!selection)
-              return yield* err("请先在服务提供方设置中配置可用模型，然后重新打开项目。");
+                : (pref.defaultModelSelection ??
+                  fallback ?? {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: DEFAULT_MODEL,
+                  }));
             yield* threads.dispatch({
               type: "thread.create",
               createdBy: "user",
@@ -417,6 +448,23 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(Effect.mapError(errorOf));
+  });
+  const initializeMissing = Effect.gen(function* () {
+    const folders = yield* ManagedProjectFolders;
+    const configs = (yield* settings.getSettings).projectCoordinators;
+    for (const project of yield* projects.listShells()) {
+      const config = configs[project.id];
+      if (project.archivedAt || config?.rootThreadId || config?.enabled === false) continue;
+      if (yield* folders.isScratchProject(project.id)) continue;
+      yield* open(project.id, undefined, true).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not initialize project main conversation", {
+            projectId: project.id,
+            cause,
+          }),
+        ),
+      );
+    }
   });
   const remember = Effect.fn("core.remember")(function* (
     projectId: ProjectId,
@@ -502,7 +550,24 @@ const make = Effect.gen(function* () {
         source.deletedAt === null,
     };
   });
-  return { open, watch, decide, request, restore, searchMemory, lookupMemory, remember };
+  const taskRouting = (threadId: ThreadId, runId: Dispatch["parentRunId"]) =>
+    readCoreTaskRouting(threadId, runId).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.mapError(errorOf),
+    );
+
+  return {
+    open,
+    watch,
+    decide,
+    request,
+    restore,
+    initializeMissing,
+    searchMemory,
+    lookupMemory,
+    remember,
+    taskRouting,
+  };
 });
 export class CoreProjects extends Context.Service<CoreProjects, Effect.Success<typeof make>>()(
   "t3/orchestration-v2/CoreProjects",

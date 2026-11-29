@@ -1,4 +1,4 @@
-import type { ServerProviderPlugin } from "@t3tools/contracts";
+import type { ServerProviderSlashCommand, ServerProviderPlugin } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 import {
   PlusIcon,
@@ -10,7 +10,14 @@ import {
   SplineIcon,
   SearchIcon,
   CheckIcon,
+  TerminalIcon,
+  ShieldCheckIcon,
+  BoxesIcon,
+  DownloadIcon,
+  Minimize2Icon,
+  MessageSquareIcon,
 } from "lucide-react";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -20,6 +27,9 @@ import {
   MenuGroup,
   MenuGroupLabel,
   MenuSearchInput,
+  MenuSub,
+  MenuSubTrigger,
+  MenuSubPopup,
 } from "../ui/menu";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { useComposerMenuProps } from "./composerEventScope";
@@ -31,10 +41,22 @@ import {
   type AppshotTarget,
 } from "./CoreDraftTools";
 export type DraftActions = {
+  commands: readonly ServerProviderSlashCommand[];
+  skills: readonly { name: string; description?: string | undefined }[];
+  skill: (name: string) => void;
+  command: (name: string) => void;
+  model: () => void;
+  permissions: React.ReactNode;
+  compactWithExcerpt: boolean;
+  compact: (() => void) | undefined;
+  exportLog: (() => void) | undefined;
+  feedback: () => void;
+  canEnterCommand: boolean;
   goal: () => void;
   composingGoal: boolean;
   plan: () => void;
   planning: boolean;
+  executePlan?: (() => void) | undefined;
   pickItems?: (() => void) | undefined;
   insert: (text: string) => void;
 };
@@ -43,8 +65,6 @@ function priority(id: string) {
   const n = order.indexOf(id.split("@")[0]!);
   return n < 0 ? order.length : n;
 }
-const row =
-  "min-h-[29px] gap-2 rounded-[13px] px-2.5 py-1 text-[14px] sm:min-h-[29px] sm:text-[14px] font-normal text-foreground/85 data-highlighted:bg-foreground/[.055] dark:data-highlighted:bg-white/10";
 const detail = "min-w-0 truncate text-foreground/45";
 export function CoreAddMenu({
   plugins,
@@ -59,7 +79,7 @@ export function CoreAddMenu({
   plugins: readonly ServerProviderPlugin[] | undefined;
   scanning: boolean;
   refresh: () => void;
-  choose: (p: ServerProviderPlugin) => void;
+  choose: ((p: ServerProviderPlugin) => void) | undefined;
   files: () => void;
   allowFiles: boolean;
   actions: DraftActions;
@@ -74,6 +94,7 @@ export function CoreAddMenu({
     [search, setSearch] = useState(false),
     [q, setQ] = useState(""),
     [tool, setTool] = useState<"record" | "sketch" | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel native capture results when this composer unmounts.
   useEffect(() => {
     live.current = true;
     return () => {
@@ -81,15 +102,16 @@ export function CoreAddMenu({
       seq.current++;
     };
   }, []);
-  const refreshTarget = (generation: number) => {
+  const refreshTarget = useStableCallback((generation: number) => {
     void window.desktopBridge
       ?.coreAppshotTarget?.()
       .then((val) => {
         if (seq.current === generation) setTarget(val);
       })
       .catch(() => {});
-  };
+  });
   const [openMenu, setOpenMenu] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the active native window when focus returns to the open menu.
   useEffect(() => {
     if (!openMenu) return;
     const onFocus = () => {
@@ -98,7 +120,7 @@ export function CoreAddMenu({
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [openMenu, refresh]);
+  }, [openMenu, refresh, refreshTarget]);
   const filter = q.trim().toLowerCase(),
     choices = (plugins ?? [])
       .filter((p) => (p.name + " " + (p.description ?? "")).toLowerCase().includes(filter))
@@ -112,7 +134,6 @@ export function CoreAddMenu({
       showCaptureError(e);
     }
   };
-  const label = "px-2.5 pt-1.5 pb-1 text-[13px] font-medium text-muted-foreground";
   return (
     <>
       <Menu
@@ -134,7 +155,6 @@ export function CoreAddMenu({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="rounded-full hover:bg-foreground/[.06] data-popup-open:bg-foreground/[.06]"
               aria-label={t("corePlugins.add")}
             />
           }
@@ -149,12 +169,15 @@ export function CoreAddMenu({
           side="top"
           sideOffset={4}
           align="start"
-          className="w-(--anchor-width) rounded-[19px] border border-border/75 bg-background bg-none shadow-[0_4px_18px_-15px_rgba(0,0,0,.14)] [&>div]:max-h-[min(320px,var(--available-height))] [&>div]:overscroll-contain [&>div]:p-1 [&>div]:[scrollbar-width:thin]"
+          appearance="panel"
+          className="w-(--anchor-width) [&>div]:max-h-[min(320px,var(--available-height))] [&>div]:overscroll-contain [&>div]:[scrollbar-width:thin]"
           {...popup}
         >
           {!search && (
             <div className="flex items-center justify-between">
-              <span className={label}>添加</span>
+              <span className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                {t("coreMenu.add")}
+              </span>
               <button
                 type="button"
                 className="me-1.5 rounded-md p-1 text-muted-foreground/60 hover:bg-accent"
@@ -176,76 +199,144 @@ export function CoreAddMenu({
           )}
           {!search && (
             <MenuGroup>
-              <MenuItem className={row} disabled={!allowFiles} onClick={actions.pickItems ?? files}>
+              <MenuItem disabled={!allowFiles} onClick={actions.pickItems ?? files}>
                 <PaperclipIcon />
-                文件和文件夹
+                {t("coreMenu.files")}
               </MenuItem>
-              <MenuItem
-                className={row}
-                disabled={!target || !allowFiles}
-                onClick={() => void capture()}
-              >
+              <MenuItem disabled={!target || !allowFiles} onClick={() => void capture()}>
                 {target?.icon ? (
                   <img alt="" src={target.icon} className="size-4 object-contain" />
                 ) : (
                   <MonitorIcon />
                 )}
-                附加 {target?.name ?? "应用窗口"}
+                {target?.name ?? t("coreMenu.window")}
               </MenuItem>
-              <MenuItem className={row} onClick={actions.goal}>
+              <MenuItem onClick={actions.goal}>
                 <GoalIcon />
-                目标 <span className={detail}>设置要持续追求的目标</span>
+                {t("coreMenu.goal")} <span className={detail}>goal</span>
                 {actions.composingGoal && <CheckIcon />}
               </MenuItem>
-              <MenuItem className={row} onClick={actions.plan}>
+              <MenuItem onClick={actions.plan}>
                 <LightbulbIcon />
-                计划模式{" "}
-                <span className={detail}>{actions.planning ? "关闭计划模式" : "开启计划模式"}</span>
+                {t("coreMenu.plan")} <span className={detail}>plan</span>
                 {actions.planning && <CheckIcon />}
               </MenuItem>
               <MenuItem
-                className={row}
                 disabled={!allowFiles || !window.desktopBridge?.coreAppshotTarget}
                 onClick={() => setTool("record")}
               >
                 <CircleDotIcon />
-                录制技能
+                {t("coreMenu.record")}
               </MenuItem>
-              <MenuItem className={row} disabled={!allowFiles} onClick={() => setTool("sketch")}>
-                <SplineIcon className="text-teal-500" />
-                绘图 <span className={detail}>绘制草图</span>
+              <MenuItem disabled={!allowFiles} onClick={() => setTool("sketch")}>
+                <SplineIcon />
+                {t("coreMenu.sketch")}
               </MenuItem>
             </MenuGroup>
           )}
-          <MenuGroup>
-            <MenuGroupLabel className={label}>{t("corePlugins.heading")}</MenuGroupLabel>
-            {choices.map((p) => (
-              <MenuItem className={row} key={p.id} onClick={() => choose(p)}>
-                <PluginIcon id={p.id} label={p.name} iconUrl={p.iconUrl} />
-                <span className="shrink-0">{p.name}</span>
-                <span className={detail}>{p.description}</span>
+          {!search && (
+            <MenuGroup>
+              <MenuGroupLabel>{t("coreMenu.commands")}</MenuGroupLabel>
+              <MenuItem onClick={actions.feedback} disabled={!actions.canEnterCommand}>
+                <MessageSquareIcon />
+                {t("coreMenu.feedback")}
+                <span className={detail}>feedback</span>
               </MenuItem>
-            ))}
-            {!choices.length && (
-              <p role="status" className="px-2.5 py-1.5 text-sm text-muted-foreground">
-                {t(
-                  scanning
-                    ? "corePlugins.loading"
-                    : filter
-                      ? "corePlugins.noMatch"
-                      : plugins
-                        ? "corePlugins.empty"
-                        : "corePlugins.unavailable",
-                )}
-              </p>
-            )}
-          </MenuGroup>
+              <MenuItem onClick={actions.compact} disabled={!actions.compact}>
+                <Minimize2Icon />
+                {t(actions.compactWithExcerpt ? "coreMenu.compactFallback" : "coreMenu.compact")}
+                <span className={detail}>compact</span>
+              </MenuItem>
+              <MenuSub>
+                <MenuSubTrigger>
+                  <ShieldCheckIcon />
+                  {t("coreMenu.permission")}
+                  <span className={detail}>permission</span>
+                </MenuSubTrigger>
+                <MenuSubPopup {...popup}>{actions.permissions}</MenuSubPopup>
+              </MenuSub>
+              <MenuItem onClick={actions.model}>
+                <BoxesIcon />
+                {t("coreMenu.model")}
+                <span className={detail}>model</span>
+              </MenuItem>
+              <MenuItem onClick={actions.exportLog} disabled={!actions.exportLog}>
+                <DownloadIcon />
+                {t("coreMenu.export")}
+                <span className={detail}>ZIP</span>
+              </MenuItem>
+            </MenuGroup>
+          )}
+          {(actions.commands.length > 0 || actions.skills.length > 0) && (
+            <MenuGroup>
+              <MenuGroupLabel>{t("coreMenu.agent")}</MenuGroupLabel>
+              {actions.commands
+                .filter((c) =>
+                  (c.name + " " + (c.description ?? "")).toLowerCase().includes(filter),
+                )
+                .map((c) => (
+                  <MenuItem
+                    key={c.name}
+                    disabled={!actions.canEnterCommand}
+                    onClick={() => actions.command(c.name)}
+                  >
+                    <TerminalIcon />/{c.name}
+                    <span className={detail}>{c.description}</span>
+                  </MenuItem>
+                ))}
+              {actions.skills
+                .filter((skill) =>
+                  (skill.name + " " + (skill.description ?? "")).toLowerCase().includes(filter),
+                )
+                .map((skill) => (
+                  <MenuItem key={"skill:" + skill.name} onClick={() => actions.skill(skill.name)}>
+                    <LightbulbIcon />${skill.name}
+                    <span className={detail}>{skill.description}</span>
+                  </MenuItem>
+                ))}
+            </MenuGroup>
+          )}
+          {choose && (
+            <MenuGroup>
+              <MenuGroupLabel>{t("corePlugins.heading")}</MenuGroupLabel>
+              {choices.map((p) => (
+                <MenuItem key={p.id} onClick={() => choose(p)}>
+                  <PluginIcon id={p.id} label={p.name} iconUrl={p.iconUrl} />
+                  <span className="shrink-0">{p.name}</span>
+                  <span className={detail}>{p.description}</span>
+                </MenuItem>
+              ))}
+              {!choices.length && (
+                <p role="status" className="px-2.5 py-1.5 text-sm text-muted-foreground">
+                  {t(
+                    scanning
+                      ? "corePlugins.loading"
+                      : filter
+                        ? "corePlugins.noMatch"
+                        : plugins
+                          ? "corePlugins.empty"
+                          : "corePlugins.unavailable",
+                  )}
+                </p>
+              )}
+            </MenuGroup>
+          )}
         </MenuPopup>
       </Menu>
       {actions.planning && (
-        <Button variant="ghost" size="xs" aria-label="关闭计划模式" onClick={actions.plan}>
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-label={t("coreMenu.exitPlan")}
+          onClick={actions.plan}
+        >
           <LightbulbIcon />
-          计划模式 ×
+          {t("coreMenu.plan")} ×
+        </Button>
+      )}
+      {actions.executePlan && (
+        <Button type="button" size="xs" variant="outline" onClick={actions.executePlan}>
+          {t("coreMenu.executePlan")}
         </Button>
       )}
       {tool && (

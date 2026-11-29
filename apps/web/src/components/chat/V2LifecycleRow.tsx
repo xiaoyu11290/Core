@@ -1,4 +1,12 @@
+import ChatMarkdown from "../ChatMarkdown";
+import {
+  formatComposerContextReference,
+  toComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { useContext } from "react";
+import { publicDispatchCopy } from "./coreProjectTimeline";
+import { ProjectWorkerLink } from "./ProjectWorkerLink";
 import { CoreProjectTimeline } from "./coreProjectTimeline";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -7,7 +15,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ReactNode } from "react";
-import { useThreadShell, useProject } from "../../state/entities";
+import { useThreadShell, useQuietThreadShell, useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useNavigate } from "@tanstack/react-router";
@@ -61,13 +69,16 @@ import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
-  hasInstanceBadge,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
-import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
+import {
+  localAgentIconForInstance,
+  ProviderInstanceIcon,
+  providerTextColor,
+} from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
@@ -182,6 +193,7 @@ export function V2LifecycleRow(props: {
         status={item.status}
         driver={item.driver}
         title={formatSubagentDisplayTitle(item.title ?? translateChatSource(locale, "Subagent"))}
+        prompt={item.prompt}
         result={item.result}
         progress={item.progress}
         startedAt={item.startedAt}
@@ -233,8 +245,8 @@ function SubagentAvatar({
   displayName,
   iconUrl,
   accentColor,
-  showBadge,
-  anyInstanceBadge,
+  instanceId,
+  agentId,
   status,
   className,
 }: {
@@ -242,8 +254,8 @@ function SubagentAvatar({
   displayName?: string | undefined;
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
-  showBadge: boolean;
-  anyInstanceBadge: boolean;
+  instanceId: string;
+  agentId?: string | undefined;
   status?: OrchestrationV2TurnItem["status"] | undefined;
   className?: string;
 }) {
@@ -255,13 +267,14 @@ function SubagentAvatar({
         className,
       )}
     >
-      {driver ? (
+      {driver || localAgentIconForInstance(instanceId) ? (
         <ProviderInstanceIcon
-          driverKind={driver}
-          displayName={displayName ?? driver}
+          driverKind={driver ?? ProviderDriverKind.make(instanceId)}
+          displayName={displayName ?? driver ?? instanceId}
           accentColor={accentColor}
           acpRegistryIconUrl={iconUrl}
-          showBadge={showBadge}
+          instanceId={instanceId}
+          acpRegistryAgentId={agentId}
           size="compact"
           className="z-auto"
           iconClassName="size-3.5"
@@ -273,7 +286,7 @@ function SubagentAvatar({
         <span
           className={cn(
             "absolute -right-px size-2 rounded-full ring-2 ring-background",
-            anyInstanceBadge ? "-top-px" : "-bottom-px",
+            "-top-px",
             subagentStatusVisual(status).dotClass,
           )}
         />
@@ -319,18 +332,17 @@ export function EnvironmentSubagentAvatar({
     (providers) =>
       entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.accentColor,
   );
-  const showBadge = useAtomValue(providersAtom, (providers) => {
-    const all = entries(providers);
-    const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
-    return entry !== undefined && shouldShowInstanceBadge(entry, all);
-  });
-  const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
-    hasInstanceBadge(entries(providers)),
-  );
   const iconUrl = useAtomValue(
     providersAtom,
     (providers) =>
-      providers?.find((provider) => provider.instanceId === providerInstanceId)?.iconUrl,
+      entries(providers).find((entry) => entry.instanceId === providerInstanceId)
+        ?.acpRegistryIconUrl,
+  );
+  const agentId = useAtomValue(
+    providersAtom,
+    (providers) =>
+      entries(providers).find((entry) => entry.instanceId === providerInstanceId)
+        ?.acpRegistryAgentId,
   );
   return (
     <SubagentAvatar
@@ -339,8 +351,8 @@ export function EnvironmentSubagentAvatar({
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}
-      showBadge={showBadge}
-      anyInstanceBadge={anyInstanceBadge}
+      instanceId={providerInstanceId}
+      agentId={agentId}
     />
   );
 }
@@ -398,6 +410,7 @@ export function SubagentNotificationLink(props: {
       status={agent.status}
       driver={agent.driver}
       title={formatSubagentDisplayTitle(agent.title ?? translateChatSource(locale, "Subagent"))}
+      prompt={agent.prompt}
       result={agent.result}
       progress={agent.progress}
       startedAt={agent.startedAt}
@@ -424,6 +437,7 @@ function SubagentTimelineLink(props: {
   readonly origin: OrchestrationV2Subagent["origin"];
   readonly driver: ProviderDriverKind;
   readonly title: string;
+  readonly prompt: string;
   readonly result: string | null;
   readonly progress: string | undefined;
   readonly status: OrchestrationV2TurnItem["status"];
@@ -445,11 +459,15 @@ function SubagentTimelineLink(props: {
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
   const projectTimeline = useContext(CoreProjectTimeline);
-  const compact = projectTimeline && props.origin === "app_owned" && props.threadId !== null;
+  const compact = projectTimeline === "brief" && props.origin === "app_owned";
   const remote = props.remote ?? agent?.remoteChild;
   const remoteEnvironment = useEnvironment(remote?.environmentId ?? null);
   const navigate = useNavigate();
   const threadId = props.threadId;
+  const target = threadId
+    ? scopeThreadRef(props.parentRef.environmentId, threadId)
+    : (remote ?? null);
+  const child = useQuietThreadShell(compact ? target : null);
   // A task in a linked environment opens there, if this client is connected to it.
   const open =
     threadId !== null
@@ -470,9 +488,56 @@ function SubagentTimelineLink(props: {
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
-  const rawDetail = settled ? result || progress : progress || result;
-  const detail = subagentCardDetail(rawDetail);
   const failed = status === "failed";
+  if (compact) {
+    const owner = formatSubagentDisplayTitle(
+      child?.title || (threadId === null && remote?.title) || props.title,
+    );
+    const workerLink = (
+      <ProjectWorkerLink
+        host={props.parentRef}
+        target={open ? target : null}
+        title={owner}
+        shell={child}
+        status={status ?? liveStatus}
+        driver={props.driver}
+        providerInstanceId={agent?.modelSelection?.instanceId ?? props.providerInstanceId}
+        model={agent?.executedModel ?? agent?.modelSelection?.model ?? agent?.model ?? undefined}
+        {...(target ? { copyMarkdown: formatThreadLink(target, owner) } : {})}
+      />
+    );
+    const copy = props.event ? null : publicDispatchCopy(props.prompt);
+    if (copy) {
+      const contextId = toComposerContextId(props.subagentId);
+      const slot = formatComposerContextReference({ kind: "thread", contextId, label: owner });
+      return (
+        <blockquote
+          data-v2-item-type="subagent"
+          className="core-project-dispatch ms-1 min-w-0 py-1 pe-1"
+        >
+          <ChatMarkdown
+            text={copy.before + slot + copy.after}
+            threadRef={props.parentRef}
+            environmentId={props.parentRef.environmentId}
+            cwd={undefined}
+            parseRawHtml={false}
+            renderContextReference={(ref) =>
+              ref.kind === "thread" && ref.contextId === contextId ? workerLink : ref.label
+            }
+          />
+        </blockquote>
+      );
+    }
+    return (
+      <p
+        data-v2-item-type="subagent"
+        className="min-w-0 break-words px-1 py-1 text-sm leading-chat-reply"
+      >
+        {workerLink}
+      </p>
+    );
+  }
+  const detail = subagentCardDetail(settled ? result || progress : progress || result);
   const timing = {
     status: liveStatus,
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
@@ -498,24 +563,22 @@ function SubagentTimelineLink(props: {
             </span>
           ) : null}
         </span>
-        {!compact && (
-          <span
-            className={cn(
-              "block text-2xs leading-relaxed",
-              failed ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {detail === null ? (
-              statusLabel
-            ) : detail.includes("/") && !detail.includes(" ") ? (
-              <MiddleTruncate value={detail} showTitle={false} className="flex" />
-            ) : (
-              <span className="block truncate">{detail}</span>
-            )}
-          </span>
-        )}
+        <span
+          className={cn(
+            "block text-2xs leading-relaxed",
+            failed ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {detail === null ? (
+            statusLabel
+          ) : detail.includes("/") && !detail.includes(" ") ? (
+            <MiddleTruncate value={detail} showTitle={false} className="flex" />
+          ) : (
+            <span className="block truncate">{detail}</span>
+          )}
+        </span>
       </span>
-      {compact || (detail !== null && (props.event !== undefined || status !== "completed")) ? (
+      {detail !== null && (props.event !== undefined || status !== "completed") ? (
         <span
           className={cn("shrink-0 text-xs", failed ? "text-destructive" : "text-muted-foreground")}
         >
@@ -750,6 +813,7 @@ function HandoffEndpoint(props: {
               accentColor={entry?.accentColor}
               acpRegistryAgentId={entry?.acpRegistryAgentId}
               acpRegistryIconUrl={entry?.acpRegistryIconUrl}
+              instanceId={props.instanceId}
               showBadge={showBadge}
               size="compact"
               iconClassName={cn(showBadge && "opacity-60")}

@@ -98,3 +98,29 @@ it("keeps changes typed while an earlier save succeeds", async () => {
   await act(() => saves[1]!(true));
   await expect.element(displayName).not.toBeInTheDocument();
 });
+
+it("finds hidden models without changing their picker visibility", async () => {
+  const models = Array.from({ length: 10 }, (_, i) => ({
+    slug: `model-${i}`,
+    name: `Model ${i}`,
+    isCustom: false,
+    capabilities: null,
+  }));
+  const changeHidden = vi.fn();
+  await using screen = await render(
+    section({
+      models,
+      hiddenModels: ["model-9"],
+      onHiddenModelsChange: changeHidden,
+    }),
+  );
+  const hiddenName = screen.getByText("Model 9", { exact: true });
+  const disclosure = screen.getByRole("button", { name: /Hidden from picker/ });
+  await expect.element(hiddenName).not.toBeInTheDocument();
+  await disclosure.click();
+  await expect.element(hiddenName).toBeVisible();
+  await disclosure.click();
+  await userEvent.fill(screen.getByRole("textbox", { name: "Filter models" }), "model-9");
+  await expect.element(hiddenName).toBeVisible();
+  expect(changeHidden).not.toHaveBeenCalled();
+});

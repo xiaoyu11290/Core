@@ -6,6 +6,9 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
+import { ProjectWorkerLink } from "./ProjectWorkerLink";
+import { OpenAI } from "../Icons";
+import { makeThreadFixture } from "../../test-fixtures";
 
 const state = vi.hoisted(() => ({
   reply: null as unknown,
@@ -155,4 +158,53 @@ it("names a thread on a machine this client has no connection to, without waitin
     .element(screen.getByText("Thread on another machine", { exact: true }))
     .toBeVisible();
   await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
+});
+
+it("updates an inline worker link when the worker needs an answer and when it finishes", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("worker"),
+  };
+  const shell = makeThreadFixture({ id: target.threadId, title: "Model studio" });
+  await using screen = await render(
+    <>
+      <span data-testid="picker-logo">
+        <OpenAI />
+      </span>
+      <ProjectWorkerLink target={target} title={shell.title} status="running" shell={shell} />
+    </>,
+  );
+  await expect
+    .element(screen.getByRole("link", { name: /Model studio.*In progress/ }))
+    .toHaveAttribute("href", "/environment/worker");
+  expect(
+    screen.getByRole("link").element().querySelector('[data-worker-status="running"] svg'),
+  ).toBeTruthy();
+  expect(screen.getByRole("link").element().querySelector("svg path")?.getAttribute("d")).toBe(
+    screen.getByTestId("picker-logo").element().querySelector("path")!.getAttribute("d"),
+  );
+  await screen.rerender(
+    <ProjectWorkerLink
+      target={target}
+      title={shell.title}
+      status="waiting"
+      shell={{ ...shell, hasPendingUserInput: true }}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("link", { name: /Model studio.*Waiting for you/ }))
+    .toBeVisible();
+  await screen.rerender(
+    <ProjectWorkerLink target={target} title={shell.title} status="completed" shell={shell} />,
+  );
+  await expect
+    .element(screen.getByRole("link", { name: /Model studio.*Completed/ }))
+    .toHaveAttribute("href", "/environment/worker");
+  await screen.rerender(
+    <ProjectWorkerLink target={target} title={shell.title} status="failed" shell={shell} />,
+  );
+  await expect.element(screen.getByRole("link", { name: /Model studio.*Failed/ })).toBeVisible();
+  expect(
+    screen.getByRole("link").element().querySelector('[data-worker-status="failed"] svg'),
+  ).toBeTruthy();
 });

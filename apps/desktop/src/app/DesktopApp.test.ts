@@ -30,7 +30,6 @@ import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
@@ -163,9 +162,6 @@ it.effect.each([false, true])(
           Effect.provideService(ElectronProtocol.ElectronProtocol, {
             registerDesktopProtocol: () => Effect.void,
           } as unknown as ElectronProtocol.ElectronProtocol["Service"]),
-          Effect.provideService(DesktopLegacyLocalStorage.DesktopLegacyLocalStorage, {
-            load: () => Effect.void,
-          } as unknown as DesktopLegacyLocalStorage.DesktopLegacyLocalStorage["Service"]),
           Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
             initialize: Effect.void,
           } as DesktopSnapShot.DesktopSnapShot["Service"]),
@@ -314,7 +310,7 @@ it.effect.each([
         yield* DesktopApp.handleFatalStartupError("bootstrap", error);
         yield* DesktopApp.handleFatalStartupError("whenReady", error);
         assert.equal(boxes.length, 1);
-        assert.equal(boxes[0]?.title, chinese ? "T3 Code 启动失败" : "T3 Code failed to start");
+        assert.equal(boxes[0]?.title, chinese ? "Core 启动失败" : "Core failed to start");
         assert.equal(
           boxes[0]?.content,
           `${chinese ? "阶段：" : "Stage: "}bootstrap\n${error.message}\n${error.stack}`,

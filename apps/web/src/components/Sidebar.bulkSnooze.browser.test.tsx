@@ -118,12 +118,10 @@ it.each(["unknown", "unsupported", "raw", "empty", "interrupted"] as const)(
     using toast = vi.spyOn(toastManager, "add").mockImplementation(() => "sidebar-copy-toast");
     await using _app = await render(<AppRoot router={router} />, { router: false });
     await expect
-      .element(page.getByRole("combobox", { name: "Filter threads by project", exact: true }), {
+      .element(page.getByRole("button", { name: "New chat", exact: true }), {
         timeout: 5000,
       })
       .toBeVisible();
-    await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-    await page.getByRole("option", { name: "All projects", exact: true }).click();
     const row = page.getByRole("button", { name: /^Literal \$& \{sidebar\} title(?:,|$)/ });
     await expect.element(row, { timeout: 5000 }).toBeVisible();
     await expect
@@ -179,8 +177,12 @@ it.each(["unknown", "unsupported", "raw", "empty", "interrupted"] as const)(
           });
         },
       };
-      await userEvent.click(row, { modifiers: ["Control"] });
-      await userEvent.click(secondRow, { modifiers: ["Control"] });
+      await userEvent.click(row, {
+        modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+      });
+      await userEvent.click(secondRow, {
+        modifiers: [/Mac/i.test(navigator.platform) ? "Meta" : "Control"],
+      });
       expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual(selectedKeys);
       await userEvent.click(row, { button: "right" });
       const snooze = page.getByRole("menuitem", { name: "Snooze (2)", exact: true });

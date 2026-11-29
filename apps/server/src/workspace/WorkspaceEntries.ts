@@ -121,8 +121,7 @@ const IGNORED_FILES_LIMIT = 200;
 /** Paths sent to one `git check-ignore` call when labelling a folder's children. */
 const IGNORE_CHECK_CHUNK_SIZE = 1000;
 
-/** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
-const SYMLINK_RESOLVE_BATCH_SIZE = 64;
+const ENTRY_STAT_CONCURRENCY = 64;
 
 const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(function* (
   input: FilesystemBrowseInput,
@@ -260,7 +259,13 @@ export const make = Effect.gen(function* () {
       });
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
+        return yield* searchIndex.search(
+          normalizedQuery,
+          input.limit,
+          input.kind,
+          input.imageOnly,
+          input.includeModifiedAt,
+        );
       }).pipe(
         Effect.provide(
           workspaceSearchIndexes.get(
@@ -273,6 +278,7 @@ export const make = Effect.gen(function* () {
         normalizedCwd,
         input.query,
         result.entries,
+        input.includeModifiedAt,
       );
       if (worktreeFiles.length === 0) return result;
       const entries = [...worktreeFiles, ...result.entries];
@@ -289,6 +295,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     query: string,
     indexed: ReadonlyArray<ProjectEntry>,
+    includeModifiedAt?: boolean,
   ) {
     const relativePath = query.trim().replaceAll("\\", "/");
     if (
@@ -338,18 +345,26 @@ export const make = Effect.gen(function* () {
         ? []
         : [relativeRoot.split(path.sep).join("/")];
     });
-    const matches = yield* Effect.promise(() =>
-      Promise.all(
-        worktreeRoots.map(async (relativeRoot) => {
+    const matches = yield* Effect.forEach(
+      worktreeRoots,
+      (relativeRoot) =>
+        Effect.promise(async (): Promise<ProjectEntry | undefined> => {
           const candidate = `${relativeRoot}/${relativePath}`;
-          const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
-          return stat?.isFile() ? candidate : null;
+          const target = await WorkspacePaths.statEntryWithinRoot(
+            path,
+            realCwd,
+            path.join(realCwd, candidate),
+          );
+          if (!target?.stat.isFile()) return undefined;
+          return {
+            path: candidate,
+            kind: "file",
+            ...(includeModifiedAt ? { modifiedAt: target.stat.mtime.getTime() } : {}),
+          };
         }),
-      ),
+      { concurrency: ENTRY_STAT_CONCURRENCY },
     );
-    return matches
-      .filter((candidate) => candidate !== null)
-      .map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
+    return matches.filter((entry) => entry !== undefined);
   });
 
   const searchContents: WorkspaceEntries["Service"]["searchContents"] = Effect.fn(
@@ -424,42 +439,49 @@ export const make = Effect.gen(function* () {
                 }
                 return folders;
               })());
-            const resolveSymlinkKind = async (
-              name: string,
-            ): Promise<ProjectEntry["kind"] | undefined> => {
-              const resolved = await NodeFSP.realpath(path.join(directory, name)).catch(
-                () => undefined,
+            const statSymlinkTarget = async (name: string) => {
+              const child = await WorkspacePaths.statEntryWithinRoot(
+                path,
+                root,
+                path.join(directory, name),
               );
-              if (
-                resolved === undefined ||
-                !isSameOrInside(root, resolved) ||
-                path.relative(root, resolved).split(path.sep).includes(".git")
-              ) {
-                return undefined;
-              }
-              const stat = await NodeFSP.stat(resolved).catch(() => undefined);
-              if (stat?.isFile()) return "file";
-              if (!stat?.isDirectory()) return undefined;
+              if (!child) return undefined;
+              if (child.stat.isFile()) return child.stat;
+              if (!child.stat.isDirectory()) return undefined;
               const folders = await loadVisitedFolders();
-              return folders.some((folder) => isSameOrInside(resolved, folder))
+              return folders.some((folder) => isSameOrInside(child.realPath, folder))
                 ? undefined
-                : "directory";
+                : child.stat;
             };
             // Bound filesystem work for directories such as pnpm node_modules.
-            const kinds: Array<ProjectEntry["kind"] | undefined> = [];
-            for (let offset = 0; offset < children.length; offset += SYMLINK_RESOLVE_BATCH_SIZE) {
-              kinds.push(
-                ...(await Promise.all(
-                  children
-                    .slice(offset, offset + SYMLINK_RESOLVE_BATCH_SIZE)
-                    .map(async (child): Promise<ProjectEntry["kind"] | undefined> => {
-                      if (child.name === ".git") return undefined;
-                      if (child.isDirectory()) return "directory";
-                      if (child.isFile()) return "file";
-                      return child.isSymbolicLink() ? resolveSymlinkKind(child.name) : undefined;
-                    }),
-                )),
+            const entries: ProjectEntry[] = [];
+            for (let offset = 0; offset < children.length; offset += ENTRY_STAT_CONCURRENCY) {
+              const batch = await Promise.all(
+                children
+                  .slice(offset, offset + ENTRY_STAT_CONCURRENCY)
+                  .map(async (child): Promise<ProjectEntry | undefined> => {
+                    if (child.name === ".git") return undefined;
+                    const stat = child.isSymbolicLink()
+                      ? await statSymlinkTarget(child.name)
+                      : input.includeModifiedAt
+                        ? await NodeFSP.lstat(path.join(directory, child.name)).catch(
+                            () => undefined,
+                          )
+                        : undefined;
+                    const info = stat ?? child;
+                    if (!info.isDirectory() && !info.isFile()) return undefined;
+                    return {
+                      path: target.relativePath
+                        ? `${target.relativePath}/${child.name}`
+                        : child.name,
+                      kind: info.isDirectory() ? "directory" : "file",
+                      ...(input.includeModifiedAt && stat
+                        ? { modifiedAt: stat.mtime.getTime() }
+                        : {}),
+                    };
+                  }),
               );
+              for (const entry of batch) if (entry) entries.push(entry);
             }
             const nestedGitRoots: Array<string> = [];
             const segments = target.relativePath.split("/").filter(Boolean);
@@ -472,16 +494,7 @@ export const make = Effect.gen(function* () {
             }
             return {
               nestedGitRoots,
-              entries: children.flatMap((child, index): ProjectEntry[] => {
-                const kind = kinds[index];
-                if (kind === undefined) return [];
-                return [
-                  {
-                    path: target.relativePath ? `${target.relativePath}/${child.name}` : child.name,
-                    kind,
-                  },
-                ];
-              }),
+              entries,
               // Git refuses to classify paths beyond a symbolic link.
               throughSymlink: relative !== target.relativePath.split("/").join(path.sep),
             };
@@ -542,7 +555,7 @@ export const make = Effect.gen(function* () {
       }
       return yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.list();
+        return yield* searchIndex.list(input.includeModifiedAt);
       }).pipe(
         Effect.provide(
           workspaceSearchIndexes.get(

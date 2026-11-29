@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./coreDistribution": "./src/coreDistribution.ts",
     "./deepSeekHarness": "./src/deepSeekHarness.ts",
     "./coreRoutingQuota": "./src/coreRoutingQuota.ts",
     "./coreModelGuidance": "./src/coreModelGuidance.ts",
+    "./chatChart": "./src/chatChart.ts",
+    "./coreProjectQuestions": "./src/coreProjectQuestions.ts",
     "./coreProjectRole": "./src/coreProjectRole.ts",
     "./coreProjectMemory": "./src/coreProjectMemory.ts",
     "./codexPluginMentions": "./src/codexPluginMentions.ts",

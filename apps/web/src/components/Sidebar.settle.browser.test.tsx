@@ -92,12 +92,10 @@ it("uses settlement locale for sidebar settle failures", async () => {
   using toast = vi.spyOn(toastManager, "add").mockImplementation(() => "sidebar-copy-toast");
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect
-    .element(page.getByRole("combobox", { name: "Filter threads by project", exact: true }), {
+    .element(page.getByRole("button", { name: "New chat", exact: true }), {
       timeout: 5000,
     })
     .toBeVisible();
-  await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-  await page.getByRole("option", { name: "All projects", exact: true }).click();
   const row = page.getByRole("button", { name: /^Literal \$& \{sidebar\} title(?:,|$)/ });
   await expect.element(row, { timeout: 5000 }).toBeVisible();
   await expect
@@ -142,6 +140,7 @@ it("uses settlement locale for sidebar settle failures", async () => {
       },
     };
     await userEvent.click(row, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
     const settle = page.getByRole("menuitem", { name: "Settle thread", exact: true });
     await expect.element(settle).toBeEnabled();
     await settle.click();
@@ -151,6 +150,7 @@ it("uses settlement locale for sidebar settle failures", async () => {
       input: { threadId: thread.id },
     });
     await userEvent.click(row, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
     await page.getByRole("menuitem", { name: "Settle thread", exact: true }).click();
     expect(commands.settle).toHaveBeenCalledTimes(index + 1);
     expect(toast).toHaveBeenCalledTimes(notices);

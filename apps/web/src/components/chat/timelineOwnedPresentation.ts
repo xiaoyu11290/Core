@@ -16,7 +16,7 @@ const owned: Readonly<Record<string, string>> = {
   "Usage limit reached. Retry after {0}.": "已达到用量限制。请在 {0} 后重试。",
   "You stopped after {0}": "你在 {0} 后停止了响应",
   "You stopped this response": "你停止了此响应",
-  "Worked for {0}": "已工作 {0}",
+  "Worked for {0}": "用时 {0}",
   Worked: "已完成工作",
   "Continued for {0}": "已继续 {0}",
   Continued: "已继续",

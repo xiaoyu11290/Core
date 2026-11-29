@@ -1,5 +1,10 @@
+import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
-import { coreModelGuidance, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
+import {
+  coreModelGuidance,
+  coreModelVisible,
+  coreWorkerReasoning,
+} from "@t3tools/shared/coreModelGuidance";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import {
   projectMemoryEntries,
@@ -13,7 +18,8 @@ import { projectDispatchIssue } from "../orchestration-v2/projectCoordinator.ts"
 import {
   CommandId,
   type RunId,
-  isAdoptedProjectConversation,
+  type ProjectChildState,
+  isProjectWorker,
   isProjectTaskBranch,
   isProviderAvailable,
   MessageId,
@@ -75,6 +81,7 @@ import {
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
+  type ServerSettings as Settings,
   ThreadId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -192,11 +199,17 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<{ recorded: boolean }, OrchestratorMcpFailure>;
   readonly setProjectChildState: (
     scope: McpInvocationScope,
-    input: { threadId: ThreadId; state: "sleeping" | "resting" },
-  ) => Effect.Effect<{ state: "sleeping" | "resting" }, OrchestratorMcpFailure>;
+    input: { threadId: ThreadId; state: ProjectChildState; objective?: string | undefined },
+  ) => Effect.Effect<{ state: ProjectChildState }, OrchestratorMcpFailure>;
   readonly reviewProjectReport: (
     scope: McpInvocationScope,
-    input: { entryId: string; revision: string; outcome: "accepted" | "needs_work"; note: string },
+    input: {
+      entryId: string;
+      revision: string;
+      outcome: "accepted" | "needs_work";
+      note: string;
+      completeGoal?: boolean | undefined;
+    },
   ) => Effect.Effect<{ recorded: boolean }, OrchestratorMcpFailure>;
   readonly projectMemory: (
     scope: McpInvocationScope,
@@ -409,6 +422,19 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
   return `Advertised models: ${listed.map((model) => model.slug).join(", ")}${
     omitted > 0 ? ` and ${omitted} more; orchestrator_capabilities with search finds them` : ""
   }.`;
+}
+
+function projectWorkerReasoning(
+  settings: Settings,
+  projectId: ProjectId,
+  instanceId: ServerProvider["instanceId"],
+  model: ServerProviderModel,
+) {
+  return coreWorkerReasoning(
+    model,
+    settings.projectCoordinators[projectId]?.modelReasoning?.[instanceId]?.[model.slug],
+    settings.coreModelReasoning?.[instanceId]?.[model.slug],
+  );
 }
 
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
@@ -1448,24 +1474,23 @@ const make = Effect.gen(function* () {
       scope.coreProjectMain &&
       (!caller.parent ||
         target.thread.projectId !== caller.parent.thread.projectId ||
-        (!(
-          target.thread.lineage.relationshipToParent === "subagent" &&
-          target.thread.lineage.parentThreadId === caller.parent.thread.id
-        ) &&
-          !isAdoptedProjectConversation(caller.parent.thread.id, {
-            ...target.thread,
-            archivedAt: null,
-          })))
+        !isProjectWorker(caller.parent.thread.id, target.thread))
     ) {
       return yield* failure("capability_denied", "项目负责人只能调度当前项目的子对话。");
     }
     if (scope.coreProjectMain && target.thread.archivedAt !== null) {
       return yield* failure(
         "capability_denied",
-        "该子对话已归档。后续相关任务请用 delegate_task 新建子对话。",
+        "该子对话已归档。请先查找其他能够接手这项交付的子对话。",
       );
     }
-    return { ...caller, target } as const;
+    return {
+      ...caller,
+      limits: scope.coreProjectMain
+        ? { ...caller.limits, interactionMode: "default" as const }
+        : caller.limits,
+      target,
+    } as const;
   });
 
   /** Cross-thread writes require a live caller run; stale session credentials cannot authorize them. */
@@ -1591,6 +1616,7 @@ const make = Effect.gen(function* () {
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
+    readonly projectWorkerSettings?: Settings;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -1703,14 +1729,24 @@ const make = Effect.gen(function* () {
           descriptors,
         )
       : undefined;
-    if (requestedOptions !== undefined) {
+    const workerEffort =
+      input.projectWorkerSettings && advertised && requestedOptions?.length !== 0
+        ? projectWorkerReasoning(
+            input.projectWorkerSettings,
+            input.parent.thread.projectId,
+            instanceId,
+            advertised,
+          )
+        : undefined;
+    if (requestedOptions !== undefined || workerEffort) {
       const selections = new Map(
-        (requestedOptions.length === 0 ? [] : (options ?? [])).map((selection) => [
+        (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
           selection.id,
           selection,
         ]),
       );
-      for (const selection of requestedOptions) {
+      if (workerEffort) selections.set(workerEffort.id, workerEffort);
+      for (const selection of requestedOptions ?? []) {
         selections.set(selection.id, selection);
       }
       options = [...selections.values()];
@@ -2662,6 +2698,48 @@ const make = Effect.gen(function* () {
           )
         )
           return yield* failure("invalid_request", "子对话仍在执行或等待处理。");
+        const commandId = stableCommandId({
+          scope,
+          requestKey: yield* requestKey(undefined),
+          operation: "project-child-state",
+        });
+        if (input.state === "plan" || input.state === "execute") {
+          yield* threadManagement
+            .dispatch({
+              type: "thread.interaction-mode.set",
+              threadId: input.threadId,
+              commandId,
+              expectedIdle: true,
+              interactionMode: input.state === "plan" ? "plan" : "default",
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          return { state: input.state };
+        }
+        if (input.state !== "sleeping" && input.state !== "resting") {
+          const goal = target.thread.managedGoal;
+          if (input.state === "goal" && !input.objective?.trim())
+            return yield* failure("invalid_request", "请给出子任务的验收目标。");
+          if ((input.state === "resume_goal" || input.state === "pause_goal") && !goal)
+            return yield* failure("invalid_request", "这个子对话尚未设置目标。");
+          const managedGoal =
+            input.state === "clear_goal"
+              ? null
+              : {
+                  managed: true as const,
+                  objective: input.state === "goal" ? input.objective!.trim() : goal!.objective,
+                  status: input.state === "pause_goal" ? ("paused" as const) : ("active" as const),
+                };
+          yield* threadManagement
+            .dispatch({
+              type: "thread.metadata.update",
+              threadId: input.threadId,
+              commandId,
+              expectedIdle: true,
+              managedGoal,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          return { state: input.state };
+        }
         yield* threadManagement
           .dispatch({
             threadId: input.threadId,
@@ -2671,11 +2749,7 @@ const make = Effect.gen(function* () {
                   ...(child.latestRunId ? { expectedLatestRunId: child.latestRunId } : {}),
                 }
               : { type: "thread.unsettle" as const, reason: "user" as const }),
-            commandId: stableCommandId({
-              scope,
-              requestKey: yield* requestKey(undefined),
-              operation: "project-child-state",
-            }),
+            commandId,
           })
           .pipe(Effect.mapError(threadManagementFailure));
         return { state: input.state };
@@ -2685,7 +2759,9 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         yield* requireCapability(scope);
         const caller = yield* requireThreadScope(scope, "t3_project_review");
-        const records = yield* loadThreadRecords(caller.thread.threadId, ["subagents"]);
+        const records = yield* loadThreadRecords(caller.thread.threadId, ["subagents", "runs"], {
+          runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+        });
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.mapError(() => failure("orchestration_error", "无法读取项目设置。")),
         );
@@ -2698,6 +2774,9 @@ const make = Effect.gen(function* () {
         );
         if (!entry || reportRevision(entry) !== input.revision)
           return yield* failure("invalid_request", "成果已更新或不属于本项目。请重新读取该条目。");
+        const latest = latestCoreTaskForOwner(records.subagents, entry.source);
+        if (latest && !projectMemoryEntries(config, [latest]).some((item) => item.id === entry.id))
+          return yield* failure("invalid_request", "该负责人有更新的任务版本。请按最新要求验收。");
         yield* serverSettings
           .updateSettings({
             projectCoordinators: {
@@ -2713,6 +2792,39 @@ const make = Effect.gen(function* () {
             },
           })
           .pipe(Effect.mapError(() => failure("orchestration_error", "无法保存验收结论。")));
+        const activeGoal = records.thread.managedGoal;
+        if (
+          input.completeGoal &&
+          (input.outcome !== "accepted" ||
+            activeGoal?.status !== "active" ||
+            ThreadManagementService.latestActiveRun(records)?.projectGoalAtStart !==
+              activeGoal.objective ||
+            records.subagents.some(
+              (task) =>
+                task.origin === "app_owned" &&
+                ["pending", "running", "waiting"].includes(task.status),
+            ))
+        )
+          return yield* failure("invalid_request", "验收已记录。目标已更新或仍有未完成的分工。");
+        if (activeGoal?.status === "active") {
+          yield* threadManagement
+            .dispatch({
+              type: "thread.metadata.update",
+              threadId: records.thread.id,
+              commandId: stableCommandId({
+                scope,
+                requestKey: yield* requestKey(undefined),
+                operation: "review-project-goal",
+              }),
+              expectedManagedGoal: activeGoal.objective,
+              managedGoal: {
+                ...activeGoal,
+                lastCheck: input.note,
+                status: input.completeGoal ? "complete" : "active",
+              },
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+        }
         return { recorded: true };
       },
     ),
@@ -2732,11 +2844,7 @@ const make = Effect.gen(function* () {
       );
       if (!root) return yield* denied;
       const lineage = thread.lineage;
-      if (
-        thread.id !== root &&
-        !isAdoptedProjectConversation(root, thread) &&
-        !(lineage.relationshipToParent === "subagent" && lineage.parentThreadId === root)
-      ) {
+      if (thread.id !== root && !isProjectWorker(root, thread)) {
         if (
           lineage.relationshipToParent !== "fork" ||
           lineage.rootThreadId !== root ||
@@ -2798,18 +2906,19 @@ const make = Effect.gen(function* () {
           const nativeHarness = isHarnessConfig(
             settings.providerInstances[provider.instanceId]?.config,
           );
-          const guidance = new Map(
-            parent && scope.coreProjectMain
-              ? provider.models.map(
-                  (m) => [m.slug, coreModelGuidance(provider.driver, m, nativeHarness)] as const,
-                )
-              : [],
-          );
           const notes =
             parent && scope.coreProjectMain
               ? {
                   ...Object.fromEntries(
-                    [...guidance].flatMap(([id, preset]) => (preset ? [[id, preset.task]] : [])),
+                    provider.models.flatMap((m) => {
+                      const note = coreModelGuidance(
+                        provider.driver,
+                        m,
+                        nativeHarness,
+                        settings.coreWorkProfile,
+                      );
+                      return note ? [[m.slug, note]] : [];
+                    }),
                   ),
                   ...settings.coreModelUsageNotes?.[provider.instanceId],
                   ...Object.fromEntries(
@@ -2841,7 +2950,15 @@ const make = Effect.gen(function* () {
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
-              const recommendedReasoning = guidance.get(model.slug)?.option;
+              const recommendedReasoning =
+                parent && scope.coreProjectMain
+                  ? projectWorkerReasoning(
+                      settings,
+                      parent.thread.projectId,
+                      provider.instanceId,
+                      model,
+                    )
+                  : undefined;
               const quota = scope.coreProjectMain
                 ? coreRoutingQuota(provider, model.slug, now)
                 : undefined;
@@ -2946,6 +3063,20 @@ const make = Effect.gen(function* () {
       const coordinator = coordinatorSettings.projectCoordinators?.[parent.thread.projectId];
       const isProjectManager =
         coordinator?.enabled === true && coordinator.rootThreadId === parent.thread.id;
+      if (
+        isProjectManager &&
+        !isRetryOfAcceptedDelegation &&
+        parent.thread.managedGoal?.status === "paused"
+      )
+        return yield* failure("invalid_request", "当前项目目标已暂停，请等待用户恢复或更换目标。");
+      if (
+        isProjectManager &&
+        !isRetryOfAcceptedDelegation &&
+        parentRun.projectGoalAtStart &&
+        (parentRun.projectGoalAtStart !== parent.thread.managedGoal?.objective ||
+          parent.thread.managedGoal.status !== "active")
+      )
+        return yield* failure("invalid_request", "本轮目标已更换或清除，等待新一轮的项目安排。");
       let handoff = "";
       if (input.afterTaskId && !isRetryOfAcceptedDelegation) {
         if (!isProjectManager || input.isolation === "worktree")
@@ -3020,6 +3151,9 @@ const make = Effect.gen(function* () {
         target: input.target,
         providers,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+        ...(isProjectManager && !isRetryOfAcceptedDelegation
+          ? { projectWorkerSettings: coordinatorSettings }
+          : {}),
       });
       if (isProjectManager && !isRetryOfAcceptedDelegation) {
         const p = providers.find(
@@ -3039,9 +3173,13 @@ const make = Effect.gen(function* () {
         input.runtimeMode,
         target,
       );
+      if (!isProjectManager && input.goal !== undefined)
+        return yield* failure("invalid_request", "只有项目负责人可给执行者设置持续目标。");
       const interactionMode = yield* resolveInteractionMode(
-        parent.thread.interactionMode,
-        input.interactionMode,
+        isProjectManager ? "default" : parent.thread.interactionMode,
+        isProjectManager && input.interactionMode === "inherit"
+          ? parent.thread.interactionMode
+          : input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
@@ -3096,6 +3234,15 @@ const make = Effect.gen(function* () {
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId,
         ...(isProjectManager && input.continueDispatch ? { continueDispatch: true } : {}),
+        ...(isProjectManager
+          ? {
+              expectedProjectGoal:
+                parent.thread.managedGoal?.status === "active"
+                  ? parent.thread.managedGoal.objective
+                  : null,
+            }
+          : {}),
+        ...(input.goal ? { goal: input.goal } : {}),
         task: [taskPrompt(input), handoff].filter(Boolean).join("\n\n"),
         ...(input.title === undefined ? {} : { title: input.title }),
         modelSelection: target.modelSelection,
@@ -3126,7 +3273,9 @@ const make = Effect.gen(function* () {
           target.modelSelection,
         );
         const taskId = yield* gate.value
-          .request(parent.thread.projectId, dispatch, choices)
+          .request(parent.thread.projectId, dispatch, choices, {
+            independent: input.independentWork !== undefined || input.afterTaskId !== undefined,
+          })
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         // Returning a terminal result as observed here would swallow the wake if the child finished during handoff.
         if (!input.continueDispatch) yield* waitForManagerYield(parent.thread, parentRun.id);
@@ -3219,7 +3368,11 @@ const make = Effect.gen(function* () {
         if (shell !== null && shell.deletedAt === null) {
           yield* resolveRuntimeMode(parentProjection.thread.runtimeMode, shell.runtimeMode);
           yield* resolveInteractionMode(
-            parentProjection.thread.interactionMode,
+            scope.coreProjectMain &&
+              shell.projectId === parentProjection.thread.projectId &&
+              isProjectWorker(parentProjection.thread.id, shell)
+              ? "default"
+              : parentProjection.thread.interactionMode,
             shell.interactionMode,
           );
         }
@@ -3628,9 +3781,7 @@ const make = Effect.gen(function* () {
             (parent &&
               t.projectId === parent.thread.projectId &&
               !t.lineage.sideChat &&
-              (isAdoptedProjectConversation(parent.thread.id, t) ||
-                (t.lineage.relationshipToParent === "subagent" &&
-                  t.lineage.parentThreadId === parent.thread.id))),
+              isProjectWorker(parent.thread.id, t)),
         )
         .filter(
           (thread) =>
@@ -3818,14 +3969,40 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
+      const ownerRun = parent && ThreadManagementService.latestActiveRun(parent);
+      if (
+        scope.coreProjectMain &&
+        parent &&
+        ownerRun &&
+        !(yield* threadManagement.hasReceipt(commandId))
+      ) {
+        if (
+          ownerRun.projectGoalAtStart &&
+          (ownerRun.projectGoalAtStart !== parent.thread.managedGoal?.objective ||
+            parent.thread.managedGoal.status !== "active")
+        )
+          return yield* failure("invalid_request", "本轮目标已更换或清除。");
+        if (parent.thread.managedGoal?.status === "paused")
+          return yield* failure("invalid_request", "项目目标已暂停，请等待用户恢复或更换目标。");
+        const gate = yield* Effect.serviceOption(CoreProjects);
+        if (Option.isSome(gate)) {
+          const context = yield* gate.value
+            .taskRouting(parent.thread.id, ownerRun.id)
+            .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+          const issue = coreTaskSendIssue(context, input.threadId);
+          if (issue) return yield* failure("invalid_request", issue);
+          if (context?.steering && context.owners.length && input.freshContext)
+            return yield* failure(
+              "invalid_request",
+              "引导续办需要保留负责人已有的上下文。请省略 freshContext。",
+            );
+        }
+      }
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           ...(input.continueDispatch ? { continueDispatch: true } : {}),
@@ -3863,8 +4040,7 @@ const make = Effect.gen(function* () {
         manager &&
         manager.enabled &&
         manager.rootThreadId === parent?.thread.id;
-      const owner = parent && ThreadManagementService.latestActiveRun(parent);
-      if (handingOff && parent && owner) yield* waitForManagerYield(parent.thread, owner.id);
+      if (handingOff && parent && ownerRun) yield* waitForManagerYield(parent.thread, ownerRun.id);
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

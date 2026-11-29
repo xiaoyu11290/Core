@@ -4,8 +4,9 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
-import { NoProjectsHero } from "../components/NoProjectsHero";
+import { HostedEmptyState } from "../components/HostedEmptyState";
 import { CoreWelcomePage } from "../components/onboarding/CoreWelcomePage";
+import { useOpenProjectMain } from "../hooks/useCoreProject";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
@@ -22,6 +23,8 @@ export const Route = createFileRoute("/welcome")({
 
 function WelcomeRouteView() {
   const navigate = useNavigate();
+  const openProject = useOpenProjectMain(true);
+  const { authGateState } = Route.useRouteContext();
   const hash = useLocation({ select: (location) => location.hash });
   // A ChatGPT sign-in returns here with the computer it set up.
   const resumeEnvironmentId = hash.startsWith("agents:")
@@ -35,19 +38,23 @@ function WelcomeRouteView() {
   const resumeKnown =
     resumeEnvironmentId !== undefined &&
     environments.some((environment) => environment.environmentId === resumeEnvironmentId);
-  const environmentId = (resumeKnown ? resumeEnvironmentId : undefined) ?? primaryEnvironmentId;
+  const hosted = authGateState.status === "hosted-static";
+  const environmentId =
+    (resumeKnown ? resumeEnvironmentId : undefined) ??
+    primaryEnvironmentId ??
+    (hosted ? environments[0]?.environmentId : undefined);
   // The root can remount this pending outlet after navigation; do not reopen setup.
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
-  if (waitingForCatalog) return null;
-  if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
+  if (waitingForCatalog || !isWelcomeRoute || dismissed) return null;
+  if (environmentId == null) return hosted ? <HostedEmptyState /> : null;
   return (
     <CoreWelcomePage
       key={environmentId}
       environmentId={environmentId}
-      onDone={async () => {
+      onDone={async (project) => {
+        if (!project || !(await openProject(project))) await navigate({ to: "/", replace: true });
         setDismissed(true);
-        await navigate({ to: "/", replace: true });
       }}
     />
   );

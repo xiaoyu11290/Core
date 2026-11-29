@@ -49,6 +49,14 @@ vi.mock(import("~/state/server"), async (original) => {
 });
 
 it("uses the current language each time a sidebar context menu opens", async () => {
+  const savedOpen = window.localStorage.getItem("chat_thread_sidebar_open");
+  using _sidebar = {
+    [Symbol.dispose]() {
+      if (savedOpen === null) window.localStorage.removeItem("chat_thread_sidebar_open");
+      else window.localStorage.setItem("chat_thread_sidebar_open", savedOpen);
+    },
+  };
+  window.localStorage.setItem("chat_thread_sidebar_open", "true");
   const thread = threadWithHistory("locale-menu", 1);
   using _environment = installFakeEnvironment([thread]);
   const previousSettings = getClientSettings();
@@ -71,9 +79,8 @@ it("uses the current language each time a sidebar context menu opens", async () 
     // AppRoot brings its own router.
     router: false,
   });
-  await page.getByRole("combobox", { name: "按项目筛选任务", exact: true }).click();
-  await expect.element(page.getByRole("option", { name: "全部项目", exact: true })).toBeVisible();
-  await page.getByRole("option", { name: "全部项目", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "新聊天", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   // The title also has an sr-only duplicate. Click the actual context-menu owner.
   const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
   const row = page.getByRole("button", { name: /^Thread locale-menu(?:,|$)/ });
@@ -81,26 +88,25 @@ it("uses the current language each time a sidebar context menu opens", async () 
   await expect.element(row).toHaveAttribute("data-sidebar-row", threadKey);
   await userEvent.click(row, { button: "right" });
   await expect
-    .element(page.getByRole("menuitem", { name: "在 main 分支新建任务", exact: true }))
+    .element(page.getByRole("menuitem", { name: "重命名任务", exact: true }))
     .toBeVisible();
   await expect.element(page.getByRole("menuitem", { name: "置顶任务", exact: true })).toBeVisible();
+  await userEvent.hover(page.getByRole("menuitem", { name: "更多操作", exact: true }));
   await expect.element(page.getByRole("menuitem", { name: "项目设置", exact: true })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}{Escape}");
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   // Mounted subscribers must observe the same update path as the language setting.
   await act(() => updateClientSettings({ appLocale: "en" }));
-  await page.getByRole("combobox", { name: "Filter threads by project", exact: true }).click();
-  await expect
-    .element(page.getByRole("option", { name: "All projects", exact: true }))
-    .toBeVisible();
-  await page.getByRole("option", { name: "All projects", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "New chat", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   await userEvent.click(row, { button: "right" });
   await expect
-    .element(page.getByRole("menuitem", { name: "New thread on main", exact: true }))
+    .element(page.getByRole("menuitem", { name: "Rename thread", exact: true }))
     .toBeVisible();
+  await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
   await expect
     .element(page.getByRole("menuitem", { name: "Project settings", exact: true }))
     .toBeVisible();
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Escape}{Escape}");
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
 });

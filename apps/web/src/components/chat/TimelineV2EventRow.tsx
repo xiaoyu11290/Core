@@ -1,3 +1,4 @@
+import { CoreProjectTimeline } from "./coreProjectTimeline";
 import { WorkLogBlock } from "./WorkLog";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
@@ -18,8 +19,27 @@ import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
+  const brief = use(CoreProjectTimeline) === "brief";
   const { item, visibility } = row.projectedItem;
   if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1) {
+    if (
+      brief &&
+      row.subagents?.every(({ item }) => item.type === "subagent" && item.origin === "app_owned")
+    ) {
+      return (
+        <div>
+          {row.subagents.map(({ item: task }) => (
+            <V2LifecycleRow
+              key={task.id}
+              item={task}
+              environmentId={ctx.activeThreadEnvironmentId}
+              runs={ctx.runs}
+              onOpenThread={ctx.onOpenThread}
+            />
+          ))}
+        </div>
+      );
+    }
     return <V2SubagentGroup key={row.id} row={row} />;
   }
   if (item.type === "secret_request") {

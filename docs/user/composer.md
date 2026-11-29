@@ -12,6 +12,12 @@ becomes an attachment when inserting it would exceed the message limit. On a
 hardware keyboard, use `Cmd+Shift+V` on Apple devices or `Ctrl+Shift+V` elsewhere
 to keep a large paste editable in the composer instead.
 
+## Interactive replies
+
+Ask for a comparison chart or an architecture diagram directly in a message. Agents with the Core page tools can display interactive HTML in the conversation. Text-based replies can also contain a Core bar chart or a Mermaid diagram. Select a bar with additional details to read its explanation.
+
+In a Core project, the main chat answers worker questions from the requirements it already has. When a decision needs your input, answer the card in the main chat. Core returns that answer to the worker that asked.
+
 ## Formatting
 
 The composer writes Markdown and shows it styled as you type. When your cursor
@@ -99,7 +105,7 @@ device until you sign back into the same account.
 
 ## Custom models
 
-On web and desktop, use Settings → Providers → **Models** to add an unlisted model with a custom
+On web and desktop, use Settings → Agent connections → **Models** to add an unlisted model with a custom
 name and options. Only options supported by the provider integration affect turns. Antigravity
 uses its account catalog and does not support custom models.
 
@@ -165,7 +171,7 @@ empty composer shows a predicted next message. Press `Tab` to fill it in, then e
 press `Escape` to dismiss it. Each suggestion is one extra request that reuses the turn's prompt
 cache, so it uses a little of your plan's usage. Claude skips suggestions on the first turn of a
 thread and near usage limits. Codex needs version 0.165 or later; if T3 Code manages
-Codex, update it in Settings > Providers. Codex follows a change to the setting at once; open Claude
+Codex, update it in Settings > Agent connections. Codex follows a change to the setting at once; open Claude
 threads follow it after they restart. Suggestions show on web and desktop.
 
 ## Edit an earlier prompt
@@ -306,6 +312,14 @@ once the provider reports usage.
 Claude instances can also compact idle threads for you. See
 [compact long conversations](./providers-claude.md#compact-long-conversations).
 
+## Planning with a project team
+
+In a project's main chat, choose **Plan mode** to keep the director working from a plan. Ask for investigation to get a read-only assignment. When you are ready, choose **Execute the plan** or send an implementation request. The director stays in Plan, assigns execution to workers, and reviews their results. Give feedback in the same chat to change the plan.
+
+For an ongoing project objective, choose **Goal** and describe what counts as done. The main chat keeps the objective when workers report or the model changes. Open the objective to see the latest review. Use the goal actions to edit, pause, resume, complete or clear it. Pausing holds new assignments while work already accepted can finish. A completed objective can be reopened.
+
+Workers can have their own planning mode or ongoing objective. The director can change an idle worker's assignment and continue in the same child chat. A worker's completion wakes the director for review. It can mark the project goal complete after checking the overall result.
+
 ## Goals
 
 With Codex, Claude, and OpenCode 2.2.5 or later, send `/goal` followed by what "done" means, for example
@@ -323,6 +337,8 @@ its progress.
   turn and starts the goal, unless you queue it. `/goal clear` and `/goal pause`
   stop the turn only when it is working on the goal. Other goal commands wait for
   the turn to end.
+
+In a project main chat using a provider without native goals, Core carries your active goal into later turns, including reviews triggered by worker reports. Use `/goal pause` or `/goal clear` to stop carrying the objective forward. Running workers keep their existing assignments.
 
 ## Context in your message
 

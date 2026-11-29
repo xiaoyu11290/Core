@@ -28,14 +28,30 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 export function formatUsageWindowLabel(
-  window: { readonly label: string; readonly labelDescriptor?: unknown },
+  window: {
+    readonly label: string;
+    readonly labelDescriptor?: unknown;
+    readonly windowDurationMins?: number | undefined;
+  },
   locale: ResolvedAppLocale = "en",
 ): string {
-  if (locale !== "zh-CN") return window.label;
   const descriptor = window.labelDescriptor;
   if (typeof descriptor !== "object" || descriptor === null || !("code" in descriptor)) {
     return window.label;
   }
+  const minutes = window.windowDurationMins;
+  if (
+    descriptor.code === "session" &&
+    window.label === "Session" &&
+    minutes &&
+    minutes > 0 &&
+    Number.isInteger(minutes)
+  ) {
+    if (minutes % 60 === 0)
+      return locale === "zh-CN" ? `${minutes / 60} 小时` : `${minutes / 60} h`;
+    return locale === "zh-CN" ? `${minutes} 分钟` : `${minutes} min`;
+  }
+  if (locale !== "zh-CN") return window.label;
   let english: string;
   let chinese: string;
   switch (descriptor.code) {
@@ -614,6 +630,7 @@ export interface LimitPoolWindow {
   readonly kind: ServerProviderUsageWindow["kind"];
   readonly label: string;
   readonly labelDescriptor?: ServerProviderUsageWindow["labelDescriptor"];
+  readonly windowDurationMins?: number;
   readonly members: readonly LimitPoolMember[];
   readonly columns: ReadonlyArray<
     LimitPoolMember | { readonly account: LimitAccount; readonly window: null }
@@ -848,6 +865,10 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       kind: first.kind,
       label: first.label,
       ...(first.labelDescriptor ? { labelDescriptor: first.labelDescriptor } : {}),
+      ...(first.windowDurationMins &&
+      members.every(({ window }) => window.windowDurationMins === first.windowDurationMins)
+        ? { windowDurationMins: first.windowDurationMins }
+        : {}),
       members,
       columns: accounts.map(
         (account) => memberByAccount.get(account.key) ?? { account, window: null },

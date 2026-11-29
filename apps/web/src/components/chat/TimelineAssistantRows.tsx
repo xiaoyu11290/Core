@@ -1,6 +1,7 @@
 import { resolveDiffPathForWorkspace } from "../../diffFileActions";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useI18n } from "~/i18n/WebI18nContext";
+import { translateWebSource } from "~/i18n/messages";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/markdownPipeline";
 import { MessageId, type RunId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -8,7 +9,7 @@ import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basen
 import { memo, use, useState } from "react";
 import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, ListChecksIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -42,7 +43,7 @@ import { vcsEnvironment } from "../../state/vcs";
 const NO_VCS_STATUS = Atom.make(AsyncResult.initial());
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const { t: controlsT } = useI18n();
+  const { locale, t: controlsT } = useI18n();
   const ctx = use(TimelineRowCtx);
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
@@ -53,11 +54,50 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const messageText =
     text ||
     (row.message.streaming || row.suppressEmptyResponse ? "" : controlsT("chatControls.copy79"));
+  const item = row.projectedItem?.item;
+  const phase = item?.type === "assistant_message" ? item.phase : undefined;
+  const interim = phase === "commentary" || phase === "partial_answer";
+  const itemId = row.projectedItem?.sourceItemId;
+  const threadRef = ctx.threadRef;
+  const canBeReviewing = interim || (phase === undefined && row.message.streaming);
+  const reviewing =
+    canBeReviewing &&
+    threadRef !== null &&
+    itemId !== undefined &&
+    readResponseSubagents(threadRef, itemId).length > 0;
+  const showStage = interim || reviewing;
+  const stage = reviewing
+    ? "review"
+    : phase === "commentary"
+      ? "progress"
+      : phase === "partial_answer"
+        ? "partial"
+        : "reply";
+  const stageLabel =
+    stage === "review"
+      ? "Consolidating agent results"
+      : stage === "progress"
+        ? "Progress update"
+        : "Interim reply";
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div
+        data-assistant-stage={stage}
+        className={cn("relative min-w-0 px-1 py-1", showStage && "border-s border-border/80 ps-3")}
+      >
         <MessageAuthorHeading>Core</MessageAuthorHeading>
+        {row.projectElapsedLabel && (
+          <p className="mb-3 text-sm font-normal text-muted-foreground tabular-nums">
+            {row.projectElapsedLabel}
+          </p>
+        )}
+        {showStage && messageText && (
+          <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            {reviewing && <ListChecksIcon aria-hidden className="size-3.5" />}
+            {translateWebSource(locale, stageLabel)}
+          </div>
+        )}
         <div data-thread-find-text="true">
           <AssistantCitationSource
             messageId={row.message.id}
@@ -68,6 +108,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
+              assistantReply={stage === "reply" || stage === "partial"}
+              className={showStage ? "text-muted-foreground" : "leading-chat-reply"}
               renderInsights
               cwd={ctx.markdownCwd}
               agentDirectories={() =>
@@ -134,6 +176,8 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
+          assistantReply
+          className="leading-chat-reply"
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}

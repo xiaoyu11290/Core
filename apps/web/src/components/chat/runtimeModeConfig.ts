@@ -30,7 +30,8 @@ export const runtimeModeConfig: Record<
   },
   "full-access": {
     label: "Full access",
-    description: "Allow commands and edits without prompts.",
+    description:
+      "Automatically approve supported actions within the agent’s account and system permissions.",
     // An open lock reads like a closed one at small sizes; a crossed shield does not.
     icon: ShieldOffIcon,
   },

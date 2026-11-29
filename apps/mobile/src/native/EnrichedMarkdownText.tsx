@@ -22,6 +22,8 @@ import {
 } from "react-native-enriched-markdown";
 import { codeFenceRenderer } from "./codeBlockMarkdown";
 import { HighlightedCodeBlock } from "./HighlightedCodeBlock";
+import { readChatChart } from "@t3tools/shared/chatChart";
+import { MarkdownChart } from "./MarkdownChart";
 import { MermaidCodeBlock } from "./MermaidCodeBlock";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
@@ -180,6 +182,10 @@ function codeBlockElement(
   mathRenderingEnabled: boolean,
   scheme: HighlightScheme,
 ): ReactElement | undefined {
+  if (block.language === "core-chart" && block.isComplete) {
+    const chart = readChatChart(block.code);
+    if (chart) return <MarkdownChart chart={chart} textStyle={textStyle} />;
+  }
   const renderer = codeFenceRenderer(block.language, mathRenderingEnabled);
   if (renderer.kind === "mermaid") {
     return block.isComplete ? (

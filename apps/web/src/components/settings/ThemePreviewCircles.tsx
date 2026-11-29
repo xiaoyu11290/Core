@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  getStandardPaintedThemeColors,
   getThemeColorsForMode,
   getThemeModes,
   type ThemeAppearance,
@@ -44,14 +45,14 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
     sidebar: "#fafafa",
     surface: "#ffffff",
     accentSurface: "#f4f4f5",
-    messageSurface: "#e4e4e7",
+    messageSurface: getStandardPaintedThemeColors("light").messageSurface,
     ...SHARED_STANDARD_THEME_PREVIEW_COLORS.light,
   },
   dark: {
     sidebar: "#0f0f10",
     surface: "#121212",
     accentSurface: "#27272a",
-    messageSurface: "#27272a",
+    messageSurface: getStandardPaintedThemeColors("dark").messageSurface,
     ...SHARED_STANDARD_THEME_PREVIEW_COLORS.dark,
   },
 };

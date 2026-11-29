@@ -330,8 +330,10 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   };
 
   if (configuredBaseDir !== undefined) {
+    output.CORE_HOME = resolvedBaseDir;
     output.T3CODE_HOME = resolvedBaseDir;
   } else {
+    delete output.CORE_HOME;
     delete output.T3CODE_HOME;
   }
 
@@ -780,7 +782,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   const resolvedT3Home =
     (input.t3Home?.trim() || undefined) ??
     worktreeHome ??
-    (hostEnvironment.T3CODE_HOME?.trim() || undefined);
+    (hostEnvironment.CORE_HOME?.trim() || hostEnvironment.T3CODE_HOME?.trim() || undefined);
   const env = yield* createDevRunnerEnv({
     mode: input.mode,
     baseEnv: hostEnvironment,

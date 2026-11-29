@@ -3,9 +3,12 @@ import { translateWebMessage } from "../i18n/messages";
 
 import {
   buildDraftActionMenuItems,
-  buildThreadActionMenuItems,
+  buildThreadActionMenuItems as buildMenu,
   type ThreadActionMenuState,
 } from "./threadActionMenu.logic";
+
+const buildThreadActionMenuItems = (...args: Parameters<typeof buildMenu>) =>
+  buildMenu(...args).flatMap((item) => (item.id === "more" ? (item.children ?? []) : [item]));
 
 const english: Parameters<typeof buildThreadActionMenuItems>[1] = (key, values) =>
   translateWebMessage("en", key, values);
@@ -126,7 +129,12 @@ describe("buildThreadActionMenuItems", () => {
             "archive",
             "delete",
           ];
-      expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
+      expect(
+        items
+          .filter((item) => item.disabled)
+          .map((item) => item.id)
+          .sort(),
+      ).toEqual(expected.sort());
       expect(
         items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
           true,
@@ -163,7 +171,7 @@ it.each([false, true])(
     };
     const en = buildThreadActionMenuItems(state, english);
     const zh = buildThreadActionMenuItems(state, chinese);
-    const withoutLabels = (items: typeof en): unknown =>
+    const withoutLabels = (items: ReturnType<typeof buildMenu>): unknown =>
       items.map(({ label: _label, children, ...item }) => ({
         ...item,
         ...(children ? { children: withoutLabels(children) } : {}),

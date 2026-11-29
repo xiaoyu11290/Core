@@ -163,6 +163,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly recoverCatalog?: Effect.Effect<void>;
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
   readonly clearUsage?: Effect.Effect<void>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
@@ -232,6 +233,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read runs at a time; sign-in and sign-out interrupt it so a stale account never lands.
   const usageRead = yield* FiberHandle.make();
+  const catalogRead = yield* FiberHandle.make();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const scope = yield* Effect.scope;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* () {
@@ -337,7 +339,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         },
       } satisfies AntigravityProviderState;
     });
-    if (initialized !== undefined) yield* refreshUsage();
+    if (initialized !== undefined) {
+      if (
+        next.draft.auth.status === "unknown" &&
+        options.recoverCatalog &&
+        !(yield* PublishingUsage)
+      ) {
+        yield* FiberHandle.run(catalogRead, options.recoverCatalog, { onlyIfMissing: true });
+      }
+      yield* refreshUsage();
+    }
     return yield* options.stampIdentity(next.draft);
   });
 

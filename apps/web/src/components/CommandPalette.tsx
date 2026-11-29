@@ -1,3 +1,4 @@
+import { reportCommandFailure } from "../lib/commandFailure";
 import { useCoreProject } from "../hooks/useCoreProject";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import type { ResolvedAppLocale } from "@t3tools/shared/appLocale";
@@ -67,6 +68,7 @@ import {
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
+  SquarePenIcon,
   FolderPlusIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -100,6 +102,7 @@ import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useI18n } from "../i18n/WebI18nContext";
 import { translateWebSource } from "../i18n/messages";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
+import { useOpenNewChat } from "../hooks/useOpenNewChat";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -284,6 +287,7 @@ function openIntentView(
   uiLocale: ResolvedAppLocale,
 ): CommandPaletteView | null {
   switch (intent?.kind) {
+    case "new-project":
     case "add-project":
       return {
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
@@ -464,7 +468,8 @@ function OpenCommandPaletteDialog(props: {
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-  const { scratchWorkspaceRootFor } = useScratchProject();
+  const openNewChat = useOpenNewChat();
+  const { scratchWorkspaceRootFor, scratchEnvironmentId, startScratchThread } = useScratchProject();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
   });
@@ -527,15 +532,8 @@ function OpenCommandPaletteDialog(props: {
   const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
-  const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
-    null,
-  );
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
-  const [newProjectFlow, setNewProjectFlow] = useState<{
-    readonly environmentId: EnvironmentId;
-    readonly sourcesEnvironmentId: EnvironmentId | null;
-  } | null>(null);
   const [newProjectPublishes, setNewProjectPublishes] = useState(false);
   const [newProjectPublishKind, setNewProjectPublishKind] =
     useState<SourceControlProviderKind | null>(null);
@@ -613,6 +611,27 @@ function OpenCommandPaletteDialog(props: {
 
     return options;
   })();
+  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
+    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
+      ?.newProjectsRoot ?? null;
+
+  const newProjectEnvironmentOptions = addProjectEnvironmentOptions.filter(
+    (option) => option.isConnected && newProjectsRootFor(option.environmentId) !== null,
+  );
+
+  const initialNewProjectHost =
+    props.openIntent?.kind === "new-project"
+      ? (newProjectEnvironmentOptions[0]?.environmentId ?? null)
+      : null;
+  const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState(initialNewProjectHost);
+  const [newProjectFlow, setNewProjectFlow] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly sourcesEnvironmentId: EnvironmentId | null;
+  } | null>(
+    initialNewProjectHost
+      ? { environmentId: initialNewProjectHost, sourcesEnvironmentId: null }
+      : null,
+  );
   const defaultAddProjectEnvironmentId =
     addProjectEnvironmentOptions.find((option) => option.isConnected)?.environmentId ?? null;
   const wslAddProjectEnvironmentOption =
@@ -819,7 +838,9 @@ function OpenCommandPaletteDialog(props: {
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
         pin: projectPin,
-        runProject: openProjectFromSearch,
+        runProject: async (project) => {
+          await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+        },
       });
       return projectItems;
     })(),
@@ -935,10 +956,6 @@ function OpenCommandPaletteDialog(props: {
       initialQuery: "",
     });
   };
-
-  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.newProjectsRoot ?? null;
 
   const offeredProvidersFor = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -1140,10 +1157,6 @@ function OpenCommandPaletteDialog(props: {
       startAddProjectSourceSelection,
     ),
   );
-  const newProjectEnvironmentOptions = addProjectEnvironmentOptions.filter(
-    (option) => option.isConnected && newProjectsRootFor(option.environmentId) !== null,
-  );
-
   const addProjectEnvironmentGroups = [
     {
       value: "environments",
@@ -1200,21 +1213,15 @@ function OpenCommandPaletteDialog(props: {
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
-  if (projectThreadItems.length > 0) {
+  if (projectThreadItems.length > 0 || addProjectEnvironmentOptions.length > 0) {
     actionItems.push({
-      kind: "submenu",
-      value: "action:open-project",
-      searchTerms: ["project", "项目", "打开项目"],
-      title: "打开项目主会话",
-      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-      addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
-      groups: [
-        {
-          value: NEW_THREAD_IN_GROUP,
-          label: t("projectSettings.projects"),
-          items: projectThreadItems,
-        },
-      ],
+      kind: "action",
+      value: "action:new-chat",
+      searchTerms: ["chat", "conversation", "新聊天"],
+      title: translateWebSource(uiLocale, "New chat"),
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.new",
+      run: () => openNewChat(),
     });
   }
 
@@ -1420,19 +1427,18 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (newProjectEnvironmentOptions.length > 0) {
-    actionItems.push({
-      kind: "action",
-      value: "action:new-project",
-      searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
-      title: t("sidebar.newProject"),
-      icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
-      keepOpen: true,
-      run: async () => {
-        openNewProjectFlow();
-      },
-    });
-  }
+  const newProjectAction: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:new-project",
+    searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
+    title: t("sidebar.newProject"),
+    icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+    keepOpen: true,
+    run: async () => {
+      openNewProjectFlow();
+    },
+  };
+  if (newProjectEnvironmentOptions.length) actionItems.push(newProjectAction);
 
   const addProjectAction: CommandPaletteActionItem = {
     kind: "action",
@@ -1676,6 +1682,22 @@ function OpenCommandPaletteDialog(props: {
   }));
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
+  const scratchHost = scratchEnvironmentId(activeThread?.environmentId ?? primaryEnvironmentId);
+  const newChatActions: CommandPaletteActionItem[] = [
+    ...(scratchHost
+      ? [
+          {
+            kind: "action" as const,
+            value: "action:standalone-chat",
+            searchTerms: ["scratch", "独立", "无项目"],
+            title: translateWebSource(uiLocale, "Chat without a project"),
+            icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+            run: () => startScratchThread(scratchHost),
+          },
+        ]
+      : []),
+    newProjectEnvironmentOptions.length ? newProjectAction : addProjectAction,
+  ];
   const activeGroups =
     addProjectEnvironmentId !== null &&
     currentView !== null &&
@@ -1689,10 +1711,14 @@ function OpenCommandPaletteDialog(props: {
         : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
           ? [
               {
+                value: "new-chat-actions",
+                label: translateWebSource(uiLocale, "New chat"),
+                items: newChatActions,
+              },
+              {
                 value: NEW_THREAD_IN_GROUP,
                 label: translateWebSource(uiLocale, "Projects"),
-                // Every project archived and no "No project" home leaves only adding one.
-                items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                items: projectThreadItems,
               },
             ]
           : currentView?.groups[0]?.value === "themes"
@@ -2622,15 +2648,7 @@ function OpenCommandPaletteDialog(props: {
       setOpen(false);
     }
 
-    void item.run().catch((error: unknown) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: translateWebSource(uiLocale, "Unable to run command"),
-          description: error instanceof Error ? error.message : t("chat.unexpectedError"),
-        }),
-      );
-    });
+    void item.run().catch(reportCommandFailure);
   }
 
   const handleOpenProjectFromFileManager = async () => {

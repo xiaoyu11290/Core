@@ -34,6 +34,7 @@ describe("standard painted theme colors", () => {
           ["--card", "surface"],
           ["--surface-raised", "surfaceRaised"],
           ["--message-surface", "messageSurface"],
+          ["--message-foreground", "messageForeground"],
         ] as const) {
           const expected = toRgb(colors[role])!;
           const painted = paintedChannels(variable, canvas);
@@ -45,6 +46,33 @@ describe("standard painted theme colors", () => {
         }
       }
     } finally {
+      root.classList.remove("dark");
+    }
+  });
+
+  it("applies a custom chat color in both appearances and restores the standard palette", () => {
+    const root = document.documentElement;
+    try {
+      root.style.setProperty("--custom-chat-accent", "#7c3aed");
+      for (const appearance of ["light", "dark"] as const) {
+        root.classList.toggle("dark", appearance === "dark");
+        delete root.dataset.customChatAccent;
+        const standardSurface = paintedChannels("--message-surface");
+        const standardLink = paintedChannels("--chat-link-foreground");
+
+        root.dataset.customChatAccent = "";
+        const [red, green, blue] = paintedChannels("--chat-link-foreground");
+        expect(blue!).toBeGreaterThan(green!);
+        expect([red, green, blue]).not.toEqual(standardLink);
+        expect(paintedChannels("--message-surface")).not.toEqual(standardSurface);
+
+        delete root.dataset.customChatAccent;
+        expect(paintedChannels("--message-surface")).toEqual(standardSurface);
+        expect(paintedChannels("--chat-link-foreground")).toEqual(standardLink);
+      }
+    } finally {
+      delete root.dataset.customChatAccent;
+      root.style.removeProperty("--custom-chat-accent");
       root.classList.remove("dark");
     }
   });

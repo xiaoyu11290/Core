@@ -1,4 +1,4 @@
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { UsageProviderIcon } from "./UsageProviderIcon";
 import type { UsageProviderKind } from "@t3tools/contracts";
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -255,15 +255,11 @@ function UsageChartTooltip({
     >
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
-        const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
+        const { label: providerLabel } = PROVIDER_PRESENTATION[provider];
         return (
           <div key={provider} className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-muted-foreground">
-              <ProviderInstanceIcon
-                driverKind={driverKind}
-                displayName={providerLabel}
-                iconClassName="size-3"
-              />
+              <UsageProviderIcon provider={provider} className="size-3" />
               {providerLabel}
             </span>
             <span

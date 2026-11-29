@@ -6,7 +6,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { ChartNoAxesCombinedIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { useRef, useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
@@ -15,7 +15,6 @@ import { mergeAnsweredUsage, useUsage } from "../../state/usage";
 import { projectModelName } from "../../deepSeekHarness";
 import { sortModelsByTokens } from "../usage/usageBreakdown";
 import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
 interface UsageProject {
   readonly id: ProjectId;
@@ -139,6 +138,19 @@ export function ProjectUsageSummary({ project }: { project: UsageProject }) {
   ];
 
   const reading = useRef(false);
+  const refresh = async (automatic = false) => {
+    if (reading.current) return;
+    reading.current = true;
+    const next = projectUsageWindow(range);
+    if (next.window.untilDay !== window.untilDay) setPeriod({ range, ...next });
+    if (!automatic) setDay(null);
+    setRefreshing(true);
+    await usage.refresh({ ...next.window, projectId: project.id }, !automatic).finally(() => {
+      reading.current = false;
+      setRefreshing(false);
+    });
+  };
+
   useLiveRefresh(
     () => {
       if (!status?.isPending) void refresh(true);
@@ -149,20 +161,6 @@ export function ProjectUsageSummary({ project }: { project: UsageProject }) {
       intervalMs: 30_000,
     },
   );
-  async function refresh(automatic = false) {
-    if (reading.current) return;
-    reading.current = true;
-    const next = projectUsageWindow(range);
-    if (next.window.untilDay !== window.untilDay) setPeriod({ range, ...next });
-    if (!automatic) setDay(null);
-    setRefreshing(true);
-    try {
-      await usage.refresh({ ...next.window, projectId: project.id }, !automatic);
-    } finally {
-      reading.current = false;
-      setRefreshing(false);
-    }
-  }
 
   return (
     <section
@@ -344,28 +342,5 @@ export function ProjectUsageSummary({ project }: { project: UsageProject }) {
         </>
       )}
     </section>
-  );
-}
-
-export function ProjectUsageButton({ project }: { project: UsageProject }) {
-  const { locale } = useI18n();
-  const [open, setOpen] = useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={<Button size="icon-xs" variant="ghost" aria-label={copy[locale].title} />}
-      >
-        <ChartNoAxesCombinedIcon aria-hidden />
-      </PopoverTrigger>
-      <PopoverPopup
-        width="lg"
-        align="end"
-        side="top"
-        padding="none"
-        aria-label={copy[locale].title}
-      >
-        {open && <ProjectUsageSummary key={project.id} project={project} />}
-      </PopoverPopup>
-    </Popover>
   );
 }

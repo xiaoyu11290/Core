@@ -74,8 +74,9 @@ test(
     const thread = await t3.thread({ project, title: "Notes", messages: ["first"] });
     await t3.open(thread);
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible();
-    await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByText("Files").tap();
+    const panel = screen.getByRole("button", "Toggle right panel");
+    if ((await panel.getAttribute("aria-pressed")) !== "true") await panel.tap();
+    await screen.getByRole("button", /^Files(?: F)?$/).tap();
     await expect.poll(() => openTreeRow("notes.txt")).toBe(true);
     await expect.poll(editorText).toContain("before save");
 

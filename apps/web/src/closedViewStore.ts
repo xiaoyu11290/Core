@@ -11,6 +11,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
+import { hasValidProjectWorkspaceView } from "./rightPanelProjectView";
 import { type RightPanelSurface } from "./rightPanelStore";
 
 export type ClosedView =
@@ -60,6 +61,8 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   const surface = view.surface;
   if (!surface || typeof surface.id !== "string") return false;
   switch (surface.kind) {
+    case "project":
+      return hasValidProjectWorkspaceView(surface);
     case "diff":
     case "files":
     case "pull-requests":
@@ -84,7 +87,12 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
             (surface.target.platform === "ios" || surface.target.platform === "android")))
       );
     case "side-chat":
-      return typeof surface.threadId === "string" && surface.id === `side-chat:${surface.threadId}`;
+      return (
+        typeof surface.threadId === "string" &&
+        (surface.environmentId === undefined || typeof surface.environmentId === "string") &&
+        surface.id ===
+          `side-chat:${surface.environmentId ? scopedThreadKey({ environmentId: surface.environmentId, threadId: surface.threadId }) : surface.threadId}`
+      );
     case "pull-request":
       return (
         typeof surface.projectId === "string" &&
@@ -99,6 +107,15 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
       return false;
   }
 };
+
+function restoreClosedViewHistory(persisted: unknown): Pick<ClosedViewStoreState, "entries"> {
+  const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)?.entries;
+  return {
+    entries: Array.isArray(entries)
+      ? entries.filter(isClosedViewEntry).filter(isPersistentView)
+      : [],
+  };
+}
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
@@ -129,16 +146,10 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      version: 2,
-      migrate: (persisted) => {
-        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
-          ?.entries;
-        return {
-          entries: Array.isArray(entries)
-            ? entries.filter(isClosedViewEntry).filter(isPersistentView)
-            : [],
-        };
-      },
+      version: 3,
+      migrate: restoreClosedViewHistory,
+      merge: (persisted, current) =>
+        persisted ? { ...current, ...restoreClosedViewHistory(persisted) } : current,
       partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
     },
   ),

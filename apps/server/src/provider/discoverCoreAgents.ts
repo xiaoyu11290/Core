@@ -3,7 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
+  codeBuddyConnectionKind,
+  codeBuddyDisplayName,
+  isMiMoCodeCli,
   ProviderDriverKind,
+  ProviderInstanceEnvironmentVariableName,
   type ProviderInstanceConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -14,23 +18,43 @@ import {
   harnessModels,
 } from "@t3tools/shared/deepSeekHarness";
 
+const WORKBUDDY_ID = "workbuddy";
+const WORKBUDDY_CLI = "Resources/app.asar.unpacked/cli";
+const CODEBUDDY_ID = "codebuddy";
+
 export async function discoverCoreAgents(
   home: string,
   pathEnv: string,
-  applications = [NodePath.join(home, "Applications"), "/Applications"],
+  platform: NodeJS.Platform,
+  applications?: string[],
+  roamingAppData = NodePath.join(home, "AppData", "Roaming"),
 ) {
+  const windows = platform === "win32";
+  const bundleRoots =
+    applications ?? (windows ? [] : [NodePath.join(home, "Applications"), "/Applications"]);
+  const nvmRoot = NodePath.join(home, ".nvm", "versions", "node");
+  const nvmVersions = (windows ? [] : await NodeFSP.readdir(nvmRoot).catch((): string[] => []))
+    .filter((v) => /^v\d+\.\d+\.\d+$/.test(v))
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
   const dirs = [
     ...new Set([
-      ...pathEnv.split(NodePath.delimiter).filter(NodePath.isAbsolute),
+      ...pathEnv
+        .split(windows ? ";" : NodePath.delimiter)
+        .map((dir) => dir.replace(/^"(.*)"$/, "$1"))
+        .filter(NodePath.isAbsolute),
       NodePath.join(home, ".local", "bin"),
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
+      ...[".npm-global", ".bun", ".volta"].map((dir) => NodePath.join(home, dir, "bin")),
+      ...nvmVersions.map((v) => NodePath.join(nvmRoot, v, "bin")),
+      ...(windows
+        ? [NodePath.join(roamingAppData, "npm")]
+        : ["/opt/homebrew/bin", "/usr/local/bin"]),
     ]),
   ];
-  const search = (name: string, bundles: string[], extra: string[] = []) => [
-    ...dirs.map((dir) => NodePath.join(dir, name)),
-    ...extra,
-    ...applications.flatMap((root) => bundles.map((bundle) => NodePath.join(root, bundle))),
+  const search = (name: string, bundles: string[], extraDirs: string[] = []) => [
+    ...[...dirs, ...extraDirs].flatMap((dir) =>
+      (windows ? [name + ".exe", name + ".cmd"] : [name]).map((file) => NodePath.join(dir, file)),
+    ),
+    ...bundleRoots.flatMap((root) => bundles.map((bundle) => NodePath.join(root, bundle))),
   ];
   const firstExecutable = async (paths: string[]) => {
     for (const path of paths) {
@@ -44,7 +68,7 @@ export async function discoverCoreAgents(
     }
     return undefined;
   };
-  const [codex, claude, agy, dsh] = await Promise.all([
+  const [codex, claude, pi, agy, dsh, codeBuddy, mimo, workBuddyBundles] = await Promise.all([
     firstExecutable(
       search("codex", [
         "Codex.app/Contents/Resources/codex",
@@ -52,13 +76,34 @@ export async function discoverCoreAgents(
       ]),
     ),
     firstExecutable(search("claude", [])),
-    firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin", "agy")])),
+    firstExecutable(search("pi", [])),
+    firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin")])),
     firstExecutable(search("dsh", ["DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"])),
+    firstExecutable([...search("codebuddy", []), ...search("cbc", [])]),
+    firstExecutable(search("mimo", [], [NodePath.join(home, ".mimocode", "bin")])),
+    Promise.all(
+      bundleRoots.map(async (root) => {
+        const bundle = NodePath.join(root, "WorkBuddy.app", "Contents");
+        const executable = NodePath.join(bundle, "MacOS", "Electron");
+        const launcher = NodePath.join(bundle, WORKBUDDY_CLI, "bin", "codebuddy");
+        const product = NodePath.join(bundle, WORKBUDDY_CLI, "product.json");
+        if (!(await firstExecutable([executable])) || !(await firstExecutable([launcher]))) {
+          return undefined;
+        }
+        try {
+          await NodeFSP.access(product, NodeFS.constants.R_OK);
+          return { executable, launcher, product };
+        } catch {
+          return undefined;
+        }
+      }),
+    ),
   ]);
   const instances: Record<string, ProviderInstanceConfig> = {};
   for (const [kind, executable] of [
     ["codex", codex],
     ["claudeAgent", claude],
+    ["pi", pi],
     ["antigravity", agy],
   ] as const) {
     if (executable)
@@ -68,6 +113,13 @@ export async function discoverCoreAgents(
         config: { binaryPath: executable, ...(kind === "codex" ? { setupMode: "existing" } : {}) },
       };
   }
+  if (mimo)
+    instances["mimo-code"] = {
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "MiMo Code",
+      enabled: true,
+      config: { source: "local", commandPath: mimo, commandArgs: ["acp"] },
+    };
   if (dsh)
     instances[harnessInstanceId] = {
       driver: ProviderDriverKind.make("acpRegistry"),
@@ -80,6 +132,51 @@ export async function discoverCoreAgents(
         customModels: harnessModels,
       },
     };
+  if (codeBuddy)
+    instances[CODEBUDDY_ID] = {
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "CodeBuddy",
+      enabled: true,
+      config: { source: "local", commandPath: codeBuddy, commandArgs: ["--acp"] },
+    };
+  const workBuddy = workBuddyBundles.find((bundle) => bundle !== undefined);
+  if (!codeBuddy && workBuddy) {
+    const configDir = NodePath.join(home, ".workbuddy");
+    instances[CODEBUDDY_ID] = {
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "CodeBuddy",
+      enabled: true,
+      config: {
+        source: "local",
+        commandPath: workBuddy.executable,
+        commandArgs: [
+          workBuddy.launcher,
+          "--serve",
+          "--acp",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "0",
+          "--auth",
+          "password",
+        ],
+      },
+      environment: Object.entries({
+        ELECTRON_RUN_AS_NODE: "1",
+        CODEBUDDY_FORCE_LITE_WB_BUNDLE: "1",
+        CODEBUDDY_HOST: "workbuddy-desktop",
+        CODEBUDDY_CONFIG_DIR: configDir,
+        WORKBUDDY_CONFIG_DIR: configDir,
+        ACC_PRODUCT_CONFIG_PATH: workBuddy.product,
+        CODEBUDDY_DISABLE_CRON: "1",
+        DISABLE_AUTOUPDATER: "1",
+      }).map(([name, value]) => ({
+        name: ProviderInstanceEnvironmentVariableName.make(name),
+        value,
+        sensitive: false,
+      })),
+    };
+  }
   return instances;
 }
 
@@ -90,16 +187,30 @@ export function addNewlyDiscoveredAgents(
 ): ServerSettings {
   const seen = new Set(settings.coreDiscoveredAgentIds ?? []);
   const additions = Object.entries(found).filter(([id]) => !seen.has(id));
-  if (!additions.length) return settings;
-  const instances = { ...settings.providerInstances };
+  const instances: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
+  let renamed = false;
+  for (const [id, instance] of Object.entries(instances)) {
+    const displayName = codeBuddyDisplayName(instance);
+    if (instance.displayName && displayName && instance.displayName !== displayName) {
+      instances[id] = { ...instance, displayName };
+      renamed = true;
+    }
+  }
+  if (!additions.length && !renamed) return settings;
   for (const [id, instance] of additions) {
     seen.add(id);
-    const alreadyConfigured = Object.values(instances).some(
-      (existing) =>
-        existing.driver === instance.driver &&
-        (id !== harnessInstanceId || isHarnessConfig(existing.config)),
-    );
-    if (!Object.hasOwn(instances, id) && !alreadyConfigured)
+    const alreadyConfigured = Object.values(instances).some((existing) => {
+      if (existing.driver !== instance.driver) return false;
+      if (id === harnessInstanceId) return isHarnessConfig(existing.config);
+      if (id === "mimo-code") return isMiMoCodeCli(existing);
+      if (id === CODEBUDDY_ID) return Boolean(codeBuddyConnectionKind(existing));
+      return true;
+    });
+    const deletedDesktopCli =
+      id === CODEBUDDY_ID &&
+      seen.has(WORKBUDDY_ID) &&
+      codeBuddyConnectionKind(instance) === "desktop-cli";
+    if (!deletedDesktopCli && !Object.hasOwn(instances, id) && !alreadyConfigured)
       Object.assign(instances, { [id]: instance });
   }
   return { ...settings, coreDiscoveredAgentIds: [...seen], providerInstances: instances };
