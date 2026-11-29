@@ -138,6 +138,11 @@ it.each(cases)("requires coherent explicit metadata for $message.code", ({ messa
 });
 
 it("requires the exact disabled-channel suffix and rejects malformed or future descriptors", () => {
+  const legacy = { code: "managed-updates", organization: "Core Labs" };
+  expect(matchingUpdateFailureReason("Core Labs manages T3 Code updates.", legacy)).toEqual(legacy);
+  expect(
+    matchingUpdateFailureReason("T3 Code Labs manages T3 Code updates.", legacy),
+  ).toBeUndefined();
   const base = { code: "managed-updates" as const, organization: "Acme $& {path}" };
   const reason = `${base.organization} manages Core updates.`;
   const suffix = " Switch to the stable channel to keep getting updates.";

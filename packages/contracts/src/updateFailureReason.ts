@@ -113,6 +113,13 @@ export function matchingUpdateFailureReason(
   const decoded = decodeUpdateFailureReasonMessage(descriptor);
   if (Option.isNone(decoded)) return undefined;
   const message = decoded.value;
+  if (renderUpdateFailureReason(message, "Core") === reason) return message;
+  return reason.includes("T3 Code") && renderUpdateFailureReason(message, "T3 Code") === reason
+    ? message
+    : undefined;
+}
+
+function renderUpdateFailureReason(message: UpdateFailureReasonMessage, brand: string): string {
   let source: string;
   switch (message.code) {
     case "update-not-applied":
@@ -122,19 +129,19 @@ export function matchingUpdateFailureReason(
       source = `The desktop app found no build of ${message.version}.`;
       break;
     case "already-current":
-      source = `The Core desktop app on this machine is already up to date on ${message.version}.`;
+      source = `The ${brand} desktop app on this machine is already up to date on ${message.version}.`;
       break;
     case "managed-updates":
-      source = `${message.organization} manages Core updates.`;
+      source = `${message.organization} manages ${brand} updates.`;
       break;
     case "policy-file-unavailable":
-      source = `Updates are off because Core cannot use the managed policy at ${message.path}. Contact your administrator.`;
+      source = `Updates are off because ${brand} cannot use the managed policy at ${message.path}. Contact your administrator.`;
       break;
     default:
-      source = UPDATE_FAILURE_REASON_SOURCE[message.code];
+      source = UPDATE_FAILURE_REASON_SOURCE[message.code].replace("Core", brand);
   }
   if ("switchToStable" in message && message.switchToStable === true) {
     source += " Switch to the stable channel to keep getting updates.";
   }
-  return source === reason ? message : undefined;
+  return source;
 }
