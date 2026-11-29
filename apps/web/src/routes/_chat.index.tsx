@@ -1,0 +1,149 @@
+import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { useAtomValue } from "@effect/atom-react";
+import { useEnvironmentSessionState } from "../state/session";
+import { environmentServerConfigsAtom } from "../state/server";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+
+import { isElectron } from "../env";
+import { NoProjectsHero } from "../components/NoProjectsHero";
+import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
+import { Button } from "../components/ui/button";
+import { HostedEmptyState } from "../components/HostedEmptyState";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+import { SidebarInset } from "../components/ui/sidebar";
+import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { readLastUsedProjectKey } from "../hooks/useHandleNewThread";
+import { useCoreProject } from "../hooks/useCoreProject";
+import { useI18n } from "../i18n/WebI18nContext";
+import { useProjects, useVisibleThreadShells } from "../state/entities";
+import { allReachableShellsLiveAtom } from "../state/shell";
+import { useEnvironments } from "../state/environments";
+
+function ChatIndexRouteView() {
+  const { authGateState } = Route.useRouteContext();
+  const { environments, isReady } = useEnvironments();
+
+  if (authGateState.status === "hosted-static") {
+    if (!isReady) return null;
+    if (environments.length === 0) return <HostedEmptyState />;
+  }
+
+  return <ProjectLanding />;
+}
+
+function ProjectLanding() {
+  const projects = useProjects();
+  const threads = useVisibleThreadShells();
+  const bootstrapped = useAtomValue(allReachableShellsLiveAtom);
+  const router = useRouter();
+  const hosts = useAtomValue(environmentServerConfigsAtom);
+  const last = readLastUsedProjectKey();
+  const eligible = projects.filter(
+    (p) =>
+      p.archivedAt == null &&
+      hosts.has(p.environmentId) &&
+      !isScratchProject(p, hosts.get(p.environmentId)?.scratchWorkspaceRoot),
+  );
+  const mostRecentProject =
+    eligible.find(
+      (p) => scopedProjectKey({ environmentId: p.environmentId, projectId: p.id }) === last,
+    ) ??
+    sortScopedProjectsForSidebar(eligible, threads, "updated_at")[0] ??
+    null;
+  const session = useEnvironmentSessionState(mostRecentProject?.environmentId ?? null);
+  const config =
+    mostRecentProject &&
+    hosts.get(mostRecentProject.environmentId)?.settings.projectCoordinators?.[
+      mostRecentProject.id
+    ];
+  const ready =
+    Boolean(config?.enabled && config.rootThreadId) || session.data !== null || session.hasError;
+  const [error, setError] = useState("");
+  const open = useCoreProject(async (ref) => {
+    if (router.state.location.pathname !== "/") return;
+    await router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(ref),
+      replace: true,
+    });
+  }, setError);
+  const [attempt, setAttempt] = useState(0);
+  const started = useRef<string | null>(null);
+  const enter = useEffectEvent(async () => {
+    if (!mostRecentProject || router.state.location.pathname !== "/") return;
+    const key = JSON.stringify([mostRecentProject.environmentId, mostRecentProject.id, attempt]);
+    if (started.current === key) return;
+    started.current = key;
+    try {
+      await open(mostRecentProject.environmentId, mostRecentProject.id);
+    } catch (cause) {
+      if (started.current === key)
+        setError(cause instanceof Error ? cause.message : "请重新打开项目。");
+    }
+  });
+  // Wait for project and provider settings before resolving the project's persistent main thread.
+  useEffect(() => {
+    if (bootstrapped && ready && mostRecentProject) void enter();
+  }, [bootstrapped, ready, mostRecentProject?.environmentId, mostRecentProject?.id, attempt]);
+
+  if (mostRecentProject !== null) {
+    return error ? (
+      <ProjectStartError
+        error={error}
+        onRetry={() => {
+          setError("");
+          setAttempt((value) => value + 1);
+        }}
+      />
+    ) : null;
+  }
+  if (!bootstrapped) return null;
+  if (projects.some((p) => p.archivedAt == null && !hosts.has(p.environmentId))) {
+    return (
+      <ProjectStartError error="项目所在环境尚未连接。" onRetry={() => window.location.reload()} />
+    );
+  }
+  return <NoProjectsHero />;
+}
+
+function ProjectStartError({
+  error,
+  onRetry,
+}: {
+  readonly error: string;
+  readonly onRetry: () => void;
+}) {
+  const { t } = useI18n();
+
+  const contentArea = workspaceAreaProps("home", 1, t("common.home"));
+  return (
+    <SidebarInset
+      {...contentArea}
+      role="main"
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <Empty className="flex-1">
+        <EmptyHeader className="max-w-md">
+          <EmptyTitle>无法打开项目主会话</EmptyTitle>
+          <EmptyDescription>{error}</EmptyDescription>
+          <div className="mt-5 flex justify-center">
+            <Button size="sm" onClick={onRetry}>
+              <RefreshIcon size="md" />
+              {t("common.retry")}{" "}
+            </Button>
+          </div>
+        </EmptyHeader>
+      </Empty>
+    </SidebarInset>
+  );
+}
+
+export const Route = createFileRoute("/_chat/")({
+  component: ChatIndexRouteView,
+});

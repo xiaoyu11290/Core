@@ -1,0 +1,75 @@
+import { useI18n } from "~/i18n/WebI18nContext";
+import { formatLocalThreadError, type LocalThreadErrorEntry } from "../ChatView.logic";
+import type {
+  EnvironmentId,
+  OrchestrationV2ProviderFailureClass,
+  ProviderInstanceId,
+  ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { Dispatch, SetStateAction } from "react";
+import {
+  dismissProviderStatusBannerForSession,
+  ProviderStatusBanner,
+} from "./ProviderStatusBanner";
+import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadErrorBanner";
+
+/**
+ * The banners pinned above the timeline. The dismiss handlers are built here from plain
+ * values, so a ChatView render that changes neither banner leaves both cached.
+ */
+export function ChatBannerLane(props: {
+  reserveSpace?: boolean;
+  environmentId: EnvironmentId;
+  providerStatus: ServerProvider | null;
+  providerStatusDismissalKey: string | null;
+  onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
+  threadId: ThreadId;
+  threadError: string | null;
+  localThreadErrorEntry?: LocalThreadErrorEntry | undefined;
+  threadErrorClass: OrchestrationV2ProviderFailureClass | null;
+  threadErrorCode: string | null;
+  threadErrorBannerKey: string | null;
+  setThreadError: (threadId: ThreadId | null, error: string | null) => void;
+  setThreadErrorBannerDismissTick: Dispatch<SetStateAction<number>>;
+}) {
+  const { locale } = useI18n();
+  const {
+    providerStatus,
+    providerStatusDismissalKey,
+    onOpenProviderSetup,
+    threadId,
+    threadError,
+    threadErrorClass,
+    threadErrorCode,
+    threadErrorBannerKey,
+    setThreadError,
+    setThreadErrorBannerDismissTick,
+  } = props;
+  return (
+    <div
+      className={
+        props.reserveSpace
+          ? "pointer-events-none relative z-30 ms-(--chat-lane-inset-start) me-(--chat-lane-inset-end) flex shrink-0 flex-col"
+          : "chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col"
+      }
+    >
+      <ProviderStatusBanner
+        environmentId={props.environmentId}
+        status={providerStatus}
+        onDismiss={() => dismissProviderStatusBannerForSession(providerStatusDismissalKey)}
+        onOpenProviderSetup={onOpenProviderSetup}
+      />
+      <ThreadErrorBanner
+        error={formatLocalThreadError(threadError, props.localThreadErrorEntry, locale)}
+        errorClass={threadErrorClass}
+        errorCode={threadErrorCode}
+        onDismiss={() => {
+          setThreadError(threadId, null);
+          dismissThreadErrorBannerForSession(threadErrorBannerKey);
+          setThreadErrorBannerDismissTick((tick) => tick + 1);
+        }}
+      />
+    </div>
+  );
+}

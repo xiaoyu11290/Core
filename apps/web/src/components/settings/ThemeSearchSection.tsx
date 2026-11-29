@@ -1,0 +1,528 @@
+import { translateWebSource } from "../../i18n/messages";
+import { useI18n } from "../../i18n/WebI18nContext";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { ExternalLinkIcon, PackagePlusIcon, PaletteIcon, SearchIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import {
+  importOpenVsxThemeExtension,
+  searchOpenVsxThemes,
+  type OpenVsxThemeExtension,
+  type OpenVsxThemeSort,
+} from "../../openVsxThemes";
+import {
+  getCustomThemes,
+  getStoredCustomThemeCollection,
+  replaceCustomThemeCollection,
+  type ThemeDefinition,
+} from "../../themePalette";
+import { sourceControlIcon } from "../../sourceControlPresentation";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
+import { Alert, AlertDescription } from "../ui/alert";
+import { Button } from "../ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Spinner } from "../ui/spinner";
+
+const DOWNLOAD_FORMAT = new Intl.NumberFormat(undefined, {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
+const SORT_OPTION_MESSAGE_KEYS = {
+  downloadCount: "appearance.theme.search.sort.downloaded",
+  rating: "appearance.theme.search.sort.rated",
+  timestamp: "appearance.theme.search.sort.newest",
+  relevance: "appearance.theme.search.sort.relevant",
+} as const;
+const SEARCH_DEBOUNCE_MS = 350;
+
+function sourceHost(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function sourceLinkIcon(url: string): ReactNode {
+  const host = sourceHost(url);
+  const definition = host === null ? undefined : sourceControlClients.findByPublicDomain(host);
+  const Icon = definition ? sourceControlIcon(definition) : ExternalLinkIcon;
+  return <Icon className="size-3.5" />;
+}
+
+function ThemeExtensionIcon({ extension }: { extension: OpenVsxThemeExtension }) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground">
+      {extension.iconUrl && !failed ? (
+        <img
+          alt=""
+          className="size-full object-cover"
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          src={extension.iconUrl}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <PaletteIcon className="size-4" />
+      )}
+    </div>
+  );
+}
+
+const THEME_SEARCH_ERRORS = {
+  searchFailed: ["Open VSX search failed.", "Open VSX 搜索失败。"],
+  readFailed: ["Installed themes could not be read.", "无法读取已安装的主题。"],
+  addFailed: ["That theme could not be added.", "无法添加该主题。"],
+} as const;
+type ThemeSearchError = string | { readonly code: keyof typeof THEME_SEARCH_ERRORS };
+
+export interface ThemeSearchView {
+  readonly setResults: (results: ReadonlyArray<OpenVsxThemeExtension> | null) => void;
+  readonly setError: (error: ThemeSearchError | null) => void;
+  readonly setIsSearching: (isSearching: boolean) => void;
+}
+
+type SearchThemes = typeof searchOpenVsxThemes;
+
+/**
+ * Owns one dialog session's Open VSX traffic: the input debounce, the request in
+ * flight, and which key the shown results belong to. Aborting `signal` (the
+ * dialog closing) cancels all of it, including an install.
+ */
+export function createThemeSearch(
+  view: ThemeSearchView,
+  signal: AbortSignal,
+  search: SearchThemes = searchOpenVsxThemes,
+) {
+  let query = "";
+  let sortBy: OpenVsxThemeSort = "downloadCount";
+  let debounce: ReturnType<typeof setTimeout> | null = null;
+  let request: AbortController | null = null;
+  let install: AbortController | null = null;
+  // Record successful searches only; rerun after install only for changed query/sort to preserve install
+  // errors.
+  let shownKey: string | null = null;
+  let handledKey: string | null = null;
+  let interrupted = false;
+
+  const keyOf = () => `${query}\u0000${sortBy}`;
+  const abortRequest = () => {
+    request?.abort();
+    request = null;
+  };
+  const cancelDebounce = () => {
+    if (debounce !== null) clearTimeout(debounce);
+    debounce = null;
+  };
+
+  const fetchResults = () => {
+    abortRequest();
+    const controller = new AbortController();
+    request = controller;
+    const key = keyOf();
+    void search(query, { signal: controller.signal, sortBy })
+      .then(
+        (results) => {
+          if (controller.signal.aborted) return;
+          view.setResults(results);
+          shownKey = key;
+        },
+        (cause: unknown) => {
+          if (controller.signal.aborted) return;
+          view.setResults(null);
+          shownKey = null;
+          view.setError(cause instanceof Error ? cause.message : { code: "searchFailed" });
+        },
+      )
+      .then(() => {
+        if (request !== controller) return;
+        request = null;
+        view.setIsSearching(false);
+      });
+  };
+
+  const clear = () => {
+    cancelDebounce();
+    abortRequest();
+    shownKey = null;
+    handledKey = null;
+    view.setResults(null);
+    view.setError(null);
+    view.setIsSearching(false);
+  };
+
+  const settle = () => {
+    if (install !== null || signal.aborted || query === "") return;
+    const key = keyOf();
+    const keyChanged = handledKey !== key;
+    if (!keyChanged && !interrupted) return;
+    handledKey = key;
+    interrupted = false;
+    const shouldFetch = shownKey !== key;
+    if (shouldFetch || keyChanged) view.setError(null);
+    view.setIsSearching(shouldFetch);
+    if (shouldFetch) fetchResults();
+    else abortRequest();
+  };
+
+  signal.addEventListener(
+    "abort",
+    () => {
+      cancelDebounce();
+      abortRequest();
+      install?.abort();
+    },
+    { once: true },
+  );
+
+  return {
+    /** An unsettled query would hit Open VSX for text that is no longer visible, so typing waits. */
+    setQuery(nextQuery: string) {
+      const trimmed = nextQuery.trim();
+      if (trimmed === query) return;
+      query = trimmed;
+      cancelDebounce();
+      if (trimmed === "") {
+        if (install === null) clear();
+        return;
+      }
+      debounce = setTimeout(() => {
+        debounce = null;
+        settle();
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    setSortBy(nextSort: OpenVsxThemeSort) {
+      sortBy = nextSort;
+      if (debounce === null) settle();
+    },
+    /** Enter or re-picking the current suggestion searches again even for the shown key. */
+    searchNow() {
+      if (install !== null || signal.aborted || query === "") return;
+      // A pending debounce for the same key would otherwise restart this search.
+      cancelDebounce();
+      handledKey = keyOf();
+      interrupted = false;
+      view.setError(null);
+      view.setIsSearching(true);
+      fetchResults();
+    },
+    beginInstall(): AbortSignal {
+      abortRequest();
+      install?.abort();
+      install = new AbortController();
+      interrupted = true;
+      view.setIsSearching(false);
+      return install.signal;
+    },
+    endInstall(installSignal: AbortSignal): boolean {
+      if (install?.signal !== installSignal) return false;
+      install = null;
+      if (query === "") clear();
+      else if (debounce === null) settle();
+      return true;
+    },
+  };
+}
+
+export function ThemeSearchSection({
+  signal,
+  onInstalled,
+}: {
+  signal: AbortSignal;
+  onInstalled: (themes: ReadonlyArray<ThemeDefinition>, context: { updated: boolean }) => void;
+}) {
+  const { t, locale } = useI18n();
+  const [query, setQuery] = useState("");
+  const [sortBy, setSortBy] = useState<OpenVsxThemeSort>("downloadCount");
+  const [results, setResults] = useState<ReadonlyArray<OpenVsxThemeExtension> | null>(null);
+  const [error, setError] = useState<ThemeSearchError | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [pendingUpdate, setPendingUpdate] = useState<OpenVsxThemeExtension | null>(null);
+  const [themeSearch] = useState(() =>
+    createThemeSearch({ setResults, setError, setIsSearching }, signal),
+  );
+
+  const changeQuery = (nextQuery: string) => {
+    setQuery(nextQuery);
+    themeSearch.setQuery(nextQuery);
+  };
+
+  const handleSortChange = (value: OpenVsxThemeSort | null) => {
+    const nextSort =
+      value !== null && value in SORT_OPTION_MESSAGE_KEYS ? (value as OpenVsxThemeSort) : undefined;
+    if (!nextSort) return;
+    setSortBy(nextSort);
+    themeSearch.setSortBy(nextSort);
+  };
+
+  const handleInstall = async (extension: OpenVsxThemeExtension, allowUpdate: boolean) => {
+    setError(null);
+    let installedCollection: ReadonlyArray<ThemeDefinition>;
+    try {
+      installedCollection = getStoredCustomThemeCollection(extension.collectionId);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : { code: "readFailed" });
+      return;
+    }
+    const updated = installedCollection.length > 0;
+    if (updated && !allowUpdate) {
+      setPendingUpdate(extension);
+      return;
+    }
+
+    const installSignal = themeSearch.beginInstall();
+    setInstallingId(extension.id);
+    try {
+      const themes = await importOpenVsxThemeExtension(extension, installSignal);
+      if (!installSignal.aborted) {
+        const imported = replaceCustomThemeCollection(extension.collectionId, themes, {
+          expectedCollection: installedCollection,
+        });
+        onInstalled(imported, { updated });
+      }
+    } catch (cause) {
+      if (!installSignal.aborted) {
+        setError(cause instanceof Error ? cause.message : { code: "addFailed" });
+      }
+    }
+    if (themeSearch.endInstall(installSignal)) setInstallingId(null);
+  };
+
+  return (
+    <section className="space-y-3" aria-labelledby="theme-search-heading">
+      <div>
+        <h3 className="text-sm font-medium" id="theme-search-heading">
+          {t("appearance.theme.search.title")}
+        </h3>
+        <p className="mt-0.5 text-muted-foreground text-xs">
+          {t("appearance.theme.search.description")}
+        </p>
+      </div>
+      <InputGroup>
+        <InputGroupAddon>
+          {isSearching ? <Spinner aria-hidden /> : <SearchIcon aria-hidden />}
+        </InputGroupAddon>
+        <InputGroupInput
+          aria-label={t("appearance.theme.search.label")}
+          autoFocus
+          onChange={(event) => changeQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter" && !isSearching && installingId === null)
+              themeSearch.searchNow();
+          }}
+          placeholder={t("appearance.theme.search.placeholder")}
+          size="lg"
+          type="search"
+          value={query}
+        />
+      </InputGroup>
+
+      {!isSearching || results !== null ? (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <p className="text-muted-foreground text-xs">{t("appearance.theme.search.popular")}</p>
+            {SUGGESTED_SEARCHES.map((suggestion) => (
+              <Button
+                key={suggestion}
+                disabled={installingId !== null}
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  if (query.trim() === suggestion) {
+                    themeSearch.searchNow();
+                  } else {
+                    changeQuery(suggestion);
+                  }
+                }}
+              >
+                {suggestion}
+              </Button>
+            ))}
+          </div>
+          {results && results.length > 0 ? (
+            <div className="flex shrink-0 items-center justify-end gap-2">
+              <p className="text-muted-foreground text-xs">{t("appearance.theme.search.sort")}</p>
+              <Select
+                disabled={installingId !== null}
+                value={sortBy}
+                onValueChange={handleSortChange}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-40"
+                  aria-label={t("appearance.theme.search.sortLabel")}
+                >
+                  <SelectValue>{t(SORT_OPTION_MESSAGE_KEYS[sortBy])}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {(
+                    Object.entries(SORT_OPTION_MESSAGE_KEYS) as Array<
+                      [OpenVsxThemeSort, (typeof SORT_OPTION_MESSAGE_KEYS)[OpenVsxThemeSort]]
+                    >
+                  ).map(([value, messageKey]) => (
+                    <SelectItem key={value} hideIndicator value={value}>
+                      {t(messageKey)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="sr-only" role="status">
+        {isSearching
+          ? translateWebSource(locale, "Searching themes...")
+          : results
+            ? t(
+                results.length === 1
+                  ? "audit19.settings.themeResultOne"
+                  : "audit19.settings.themeResultMany",
+                { count: results.length },
+              )
+            : ""}
+      </div>
+
+      {error ? (
+        <Alert variant="error" role="status" aria-live="polite">
+          <AlertDescription>
+            {typeof error === "string"
+              ? error
+              : THEME_SEARCH_ERRORS[error.code][locale === "zh-CN" ? 1 : 0]}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {isSearching && results === null ? (
+        <div className="flex min-h-20 items-center justify-center gap-2 text-muted-foreground text-sm">
+          <Spinner /> {t("appearance.theme.search.finding")}
+        </div>
+      ) : null}
+
+      {results ? (
+        results.length === 0 ? (
+          <div className="flex min-h-40 flex-col items-center justify-center rounded-2xl border border-dashed text-center">
+            <p className="text-sm font-medium">{t("appearance.theme.search.empty")}</p>
+            <p className="mt-1 text-muted-foreground text-xs">
+              {t("appearance.theme.search.tryBroader")}
+            </p>
+          </div>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {results.map((extension) => {
+              const isInstalling = installingId === extension.id;
+              const isInstalled = getCustomThemes().some(
+                (theme) => theme.collection?.id === extension.collectionId,
+              );
+              const action = isInstalled
+                ? t("appearance.theme.search.update")
+                : t("appearance.theme.search.add");
+              const progressAction = isInstalled
+                ? t("appearance.theme.search.updating")
+                : t("appearance.theme.search.adding");
+              return (
+                <article
+                  className="group flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/60 p-3 transition-colors hover:bg-accent/20"
+                  key={extension.id}
+                >
+                  <div className="flex min-w-0 gap-3">
+                    <ThemeExtensionIcon key={extension.iconUrl} extension={extension} />
+                    <div className="min-w-0 flex-1">
+                      <h4 className="truncate text-sm font-medium">{extension.name}</h4>
+                      <p className="truncate text-muted-foreground text-xs">
+                        {extension.publisher} ·{" "}
+                        {t("appearance.theme.search.downloads", {
+                          count: DOWNLOAD_FORMAT.format(extension.downloadCount),
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4">
+                    {extension.description || t("appearance.theme.search.fallbackDescription")}
+                  </p>
+                  <div className="mt-auto flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {extension.sourceUrl ? (
+                        <Button
+                          aria-label={`${t("appearance.theme.search.source")}: ${extension.name}`}
+                          render={<a href={extension.sourceUrl} rel="noreferrer" target="_blank" />}
+                          size="icon-micro"
+                          variant="ghost-muted"
+                        >
+                          {sourceLinkIcon(extension.sourceUrl)}
+                        </Button>
+                      ) : null}
+                    </div>
+                    <Button
+                      aria-label={`${isInstalling ? progressAction : action} ${extension.name}`}
+                      disabled={installingId !== null}
+                      size="xs"
+                      variant="outline"
+                      onClick={() => void handleInstall(extension, false)}
+                    >
+                      {isInstalling ? (
+                        <Spinner />
+                      ) : isInstalled ? (
+                        <RefreshIcon />
+                      ) : (
+                        <PackagePlusIcon />
+                      )}
+                      {isInstalling ? `${progressAction}...` : action}
+                    </Button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
+      ) : null}
+
+      <AlertDialog
+        open={pendingUpdate !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setPendingUpdate(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("appearance.theme.search.updateTitle", { theme: pendingUpdate?.name ?? "" })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("appearance.theme.search.updateDescription")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              {t("appearance.theme.cancel")}
+            </AlertDialogClose>
+            <Button
+              onClick={() => {
+                const extension = pendingUpdate;
+                setPendingUpdate(null);
+                if (extension) void handleInstall(extension, true);
+              }}
+            >
+              {t("appearance.theme.search.updateAction")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </section>
+  );
+}

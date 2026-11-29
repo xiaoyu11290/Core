@@ -1,0 +1,83 @@
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useRouter } from "@tanstack/react-router";
+import { buildThreadRouteParams } from "../threadRoutes";
+
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useUiStateStore } from "../uiStateStore";
+
+import { readEnvironmentScope } from "../state/session";
+import { environmentThreadShells } from "../state/threads";
+
+let latestProjectOpen = 0;
+export function useCoreProject(
+  navigate: (ref: ScopedThreadRef) => Promise<unknown>,
+  onError?: (message: string) => void,
+) {
+  const open = useOrchestrationCommand(serverEnvironment.coreOpenProject, {
+    reportFailure: true,
+    label: "打开项目主会话",
+  });
+  return async (environmentId: EnvironmentId, projectId: ProjectId, groupKey?: string) => {
+    const request = ++latestProjectOpen;
+    const host = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+    const saved = host?.settings.projectCoordinators?.[projectId];
+
+    const fallback =
+      host && resolveProjectDefaultProviderModelSelection(host.providers, host.settings, projectId);
+    const root = saved?.enabled && saved.rootThreadId;
+    const shell = root
+      ? appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, root)),
+        )
+      : null;
+    // A missing shell can be an older settled thread. Let the owner verify its binding.
+    // Read-only clients can still navigate an established binding without an operate RPC.
+    const useSaved =
+      root &&
+      ((shell?.projectId === projectId && !shell.archivedAt && !shell.deletedAt) ||
+        (!shell && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)));
+    const result = useSaved
+      ? null
+      : await open({ environmentId, input: { projectId, ...(fallback ? { fallback } : {}) } });
+    if (result?._tag === "Failure") {
+      if (request === latestProjectOpen && onError) {
+        const failure = squashAtomCommandFailure(result);
+        onError(failure instanceof Error ? failure.message : "无法打开项目主会话。");
+      }
+      return null;
+    }
+    const threadId = result?.value ?? root;
+    if (threadId && request === latestProjectOpen) {
+      if (groupKey) useUiStateStore.getState().setSidebarProjectScopeKeys([groupKey]);
+      await navigate(scopeThreadRef(environmentId, threadId));
+      return threadId;
+    }
+    return null;
+  };
+}
+
+export function useOpenProjectMain(replace = false) {
+  const router = useRouter();
+  const open = useCoreProject((ref) =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(ref),
+      replace,
+    }),
+  );
+  return async (projectRef: ScopedProjectRef) => {
+    const threadId = await open(projectRef.environmentId, projectRef.projectId);
+    return threadId ? { threadId } : null;
+  };
+}

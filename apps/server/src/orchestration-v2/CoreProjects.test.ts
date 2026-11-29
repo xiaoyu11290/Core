@@ -1,0 +1,397 @@
+import { assert, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  CommandId,
+  NodeId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadShell,
+  type Project,
+  type ModelSelection,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
+import { layerMemory } from "../persistence/Sqlite.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ServerSettingsService, layerTest as settingsLayer } from "../serverSettings.ts";
+import { CoreProjects, layer } from "./CoreProjects.ts";
+import { ThreadLaunchService } from "./ThreadLaunchService.ts";
+import { ThreadManagementService } from "./ThreadManagementService.ts";
+
+const projectId = ProjectId.make("project:core");
+const threadId = ThreadId.make("thread:root");
+const taskId = NodeId.make("core:task");
+const instanceId = ProviderInstanceId.make("codex");
+const recommendation = { instanceId, model: "standard" };
+const alternate = { instanceId, model: "quick" };
+const provider: ServerProvider = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: "fixture",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-09-13T00:00:00.000Z",
+  models: [recommendation, alternate].map(({ model }) => ({
+    slug: model,
+    name: model,
+    isCustom: false,
+    capabilities: null,
+  })),
+  slashCommands: [],
+  skills: [],
+};
+function command(key: string) {
+  return {
+    type: "delegated_task.request",
+    createdBy: "agent",
+    creationSource: "mcp",
+    commandId: CommandId.make(key),
+    parentThreadId: threadId,
+    parentRunId: RunId.make("run:root"),
+    parentNodeId: NodeId.make("node:root"),
+    task: "Read only the project entry point",
+    title: "Read entry point",
+    modelSelection: recommendation,
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+  } as const;
+}
+const choices = [recommendation, alternate];
+function testLayer(
+  dispatched: ModelSelection[],
+  defaultSeconds: 10 | 20 | 30 = 10,
+  projectSeconds?: 10 | 20 | 30,
+  saved?: {
+    project: Pick<Project, "id" | "archivedAt">;
+    root: Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "archivedAt" | "deletedAt"> | null;
+    restores: ThreadId[];
+  },
+) {
+  const event = {
+    event: {
+      type: "subagent.updated",
+      payload: { origin: "app_owned", id: taskId, childThreadId: null },
+    },
+  } as OrchestrationV2StoredEvent;
+  return layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerMemory,
+        settingsLayer({
+          coreConfirmationSeconds: defaultSeconds,
+          projectCoordinators: {
+            [projectId]: {
+              enabled: true,
+              rootThreadId: threadId,
+              ...(projectSeconds ? { confirmationSeconds: projectSeconds } : {}),
+            },
+          },
+        }),
+        Layer.mock(ProjectService)({
+          getById: () =>
+            Effect.succeed(saved ? Option.some(saved.project as Project) : Option.none()),
+        }),
+        Layer.mock(ThreadLaunchService)({}),
+        Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: () =>
+            Effect.succeed((saved?.root ?? null) as OrchestrationV2ThreadShell | null),
+          hasReceipt: () => Effect.succeed(false),
+          dispatch: (cmd) =>
+            Effect.sync(() => {
+              if (cmd.type === "thread.unarchive" && saved?.root) {
+                saved.restores.push(cmd.threadId);
+                saved.root = { ...saved.root, archivedAt: null };
+                return { storedEvents: [], sequence: 1 };
+              }
+              if (cmd.type === "thread.create") {
+                dispatched.push(cmd.modelSelection);
+                return { storedEvents: [], sequence: 1 };
+              }
+              assert.equal(cmd.type, "delegated_task.request");
+              if (cmd.type === "delegated_task.request") dispatched.push(cmd.modelSelection);
+              return { storedEvents: [event], sequence: 1 };
+            }),
+        }),
+      ),
+    ),
+    Layer.provide(NodeServices.layer),
+  );
+}
+const waiting = (gate: CoreProjects["Service"], root = threadId) =>
+  gate.watch(root).pipe(
+    Stream.filter((rows) => rows.length > 0),
+    Stream.runHead,
+  );
+it.effect("dispatches two projects independently while neither is open", () => {
+  const dispatched: ModelSelection[] = [];
+  return Effect.gen(function* () {
+    const gate = yield* CoreProjects;
+    const otherProject = ProjectId.make("project:two"),
+      otherRoot = ThreadId.make("thread:two");
+    yield* (yield* ServerSettingsService).updateSettings({
+      projectCoordinators: {
+        [otherProject]: { enabled: true, rootThreadId: otherRoot, confirmationSeconds: 20 },
+      },
+    });
+    const first = yield* gate.request(projectId, command("first"), choices).pipe(Effect.forkScoped);
+    const second = yield* gate
+      .request(
+        otherProject,
+        {
+          ...command("second"),
+          parentThreadId: otherRoot,
+          parentRunId: RunId.make("run:two"),
+          modelSelection: alternate,
+        },
+        choices,
+      )
+      .pipe(Effect.forkScoped);
+    yield* waiting(gate);
+    yield* waiting(gate, otherRoot);
+    yield* TestClock.adjust(10_000);
+    assert.equal(yield* Fiber.join(first), taskId);
+    assert.deepStrictEqual(dispatched, [recommendation]);
+    yield* TestClock.adjust(10_000);
+    assert.equal(yield* Fiber.join(second), taskId);
+    assert.deepStrictEqual(dispatched, [recommendation, alternate]);
+  }).pipe(Effect.provide(testLayer(dispatched, 10)));
+});
+
+it.effect.each([
+  { defaultSeconds: 10, projectSeconds: undefined },
+  { defaultSeconds: 20, projectSeconds: undefined },
+  { defaultSeconds: 20, projectSeconds: 30 },
+] as const)(
+  "starts the configured timer without opening a project and dispatches only once ($defaultSeconds / $projectSeconds)",
+  ({ defaultSeconds, projectSeconds }) => {
+    const dispatched: ModelSelection[] = [];
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects,
+        cmd = command("timeout");
+      const result = yield* gate.request(projectId, cmd, choices).pipe(Effect.forkScoped);
+      yield* waiting(gate);
+      assert.equal(dispatched.length, 0);
+      const shown = { threadId, id: cmd.commandId, action: "shown" } as const;
+      yield* TestClock.adjust((projectSeconds ?? defaultSeconds) * 1000 - 1);
+      assert.equal(dispatched.length, 0);
+      yield* TestClock.adjust(1);
+      assert.equal(yield* Fiber.join(result), taskId);
+      yield* gate.decide({ ...shown, action: "choose", selection: alternate });
+      assert.equal(yield* gate.request(projectId, cmd, choices), taskId);
+      assert.deepStrictEqual(dispatched, [recommendation]);
+    }).pipe(Effect.provide(testLayer(dispatched, defaultSeconds, projectSeconds)));
+  },
+);
+it.effect(
+  "rejects a forged model and gives the first valid override precedence over a late cancellation",
+  () => {
+    const dispatched: ModelSelection[] = [];
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects,
+        cmd = command("choose");
+      const response = yield* gate.request(projectId, cmd, choices).pipe(Effect.forkScoped);
+      yield* waiting(gate);
+      const target = { threadId, id: cmd.commandId };
+      assert.equal(
+        (yield* gate
+          .decide({ ...target, action: "choose", selection: { instanceId, model: "unavailable" } })
+          .pipe(Effect.result))._tag,
+        "Failure",
+      );
+      yield* gate.decide({ ...target, action: "choose", selection: alternate });
+      yield* gate.decide({ ...target, action: "cancel" });
+      assert.equal(yield* Fiber.join(response), taskId);
+      assert.deepStrictEqual(dispatched, [alternate]);
+    }).pipe(Effect.provide(testLayer(dispatched)));
+  },
+);
+it.effect("retains a cancellation across retries and never launches a cancelled child", () => {
+  const dispatched: ModelSelection[] = [];
+  return Effect.gen(function* () {
+    const gate = yield* CoreProjects,
+      cmd = command("cancel");
+    const response = yield* gate
+      .request(projectId, cmd, choices)
+      .pipe(Effect.result, Effect.forkScoped);
+    yield* waiting(gate);
+    yield* gate.decide({ threadId, id: cmd.commandId, action: "shown" });
+    yield* gate.decide({ threadId, id: cmd.commandId, action: "cancel" });
+    yield* TestClock.adjust(12_000);
+    assert.equal((yield* Fiber.join(response))._tag, "Failure");
+    assert.equal((yield* Effect.result(gate.request(projectId, cmd, choices)))._tag, "Failure");
+    assert.deepStrictEqual(dispatched, []);
+  }).pipe(Effect.provide(testLayer(dispatched)));
+});
+it.effect("restores a persisted accepted choice and releases a retried caller", () => {
+  const dispatched: ModelSelection[] = [];
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient,
+      gate = yield* CoreProjects,
+      cmd = command("restore");
+    yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${cmd.commandId},${threadId},${projectId},${JSON.stringify(cmd)},${JSON.stringify(choices)},'accepted',${JSON.stringify(alternate)},0)`;
+    yield* gate.restore;
+    yield* gate.restore;
+    assert.equal(yield* gate.request(projectId, cmd, choices), taskId);
+    assert.deepStrictEqual(dispatched, [alternate]);
+  }).pipe(Effect.provide(testLayer(dispatched)));
+});
+
+it.effect.each(["hidden", "reasoning-removed"] as const)(
+  "rechecks a saved choice before executing (%s)",
+  (change) => {
+    const dispatched: ModelSelection[] = [];
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient,
+        gate = yield* CoreProjects,
+        settings = yield* ServerSettingsService;
+      const cmd = command("changed-catalog");
+      const selection =
+        change === "hidden"
+          ? alternate
+          : { ...alternate, options: [{ id: "reasoningEffort", value: "high" }] };
+      if (change === "hidden")
+        yield* settings.updateSettings({
+          providerModelPreferences: {
+            [instanceId]: { hiddenModels: [alternate.model], modelOrder: [] },
+          },
+        });
+      yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${cmd.commandId},${threadId},${projectId},${JSON.stringify(cmd)},${JSON.stringify([selection])},'accepted',${JSON.stringify(selection)},0)`;
+      yield* gate.restore;
+      const [row] = yield* sql<{
+        state: string;
+      }>`SELECT state FROM core_dispatch WHERE id=${cmd.commandId}`;
+      assert.equal(row?.state, "failed");
+      assert.deepStrictEqual(dispatched, []);
+    }).pipe(Effect.provide(testLayer(dispatched)));
+  },
+);
+it.effect("opens a new project with a visible available model when its default is stale", () => {
+  const dispatched: ModelSelection[] = [];
+  const fresh = ProjectId.make("project:fresh");
+  return Effect.gen(function* () {
+    const gate = yield* CoreProjects,
+      settings = yield* ServerSettingsService;
+    yield* settings.updateSettings({
+      defaultModelSelection: recommendation,
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: [recommendation.model], modelOrder: [] },
+      },
+    });
+    yield* gate.open(fresh, { instanceId, model: "removed" });
+    assert.deepStrictEqual(dispatched, [alternate]);
+  }).pipe(
+    Effect.provide(
+      testLayer(dispatched, 10, undefined, {
+        project: { id: fresh, archivedAt: null },
+        root: null,
+        restores: [],
+      }),
+    ),
+  );
+});
+it.effect.each(["active", "archived-root", "archived-project", "missing", "moved"] as const)(
+  "opens only the saved project's own live conversation (%s)",
+  (scenario) => {
+    const restores: ThreadId[] = [];
+    return Effect.gen(function* () {
+      const service = yield* CoreProjects;
+      const result = yield* Effect.result(service.open(projectId));
+      if (scenario === "active" || scenario === "archived-root") {
+        assert.equal(result._tag, "Success");
+        assert.equal(yield* service.open(projectId), threadId);
+        assert.deepStrictEqual(restores, scenario === "archived-root" ? [threadId] : []);
+      } else {
+        assert.equal(result._tag, "Failure");
+        assert.deepStrictEqual(restores, []);
+      }
+    }).pipe(
+      Effect.provide(
+        testLayer([], 10, undefined, {
+          project: {
+            id: projectId,
+            archivedAt: scenario === "archived-project" ? "2026-11-20T00:00:00.000Z" : null,
+          },
+          root:
+            scenario === "missing"
+              ? null
+              : {
+                  id: threadId,
+                  projectId: scenario === "moved" ? ProjectId.make("other") : projectId,
+                  archivedAt: scenario === "archived-root" ? DateTime.makeUnsafe(1000) : null,
+                  deletedAt: null,
+                },
+          restores,
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("refuses a memory listing or lookup for another project's binding", () =>
+  Effect.gen(function* () {
+    const core = yield* CoreProjects;
+    const otherRoot = ThreadId.make("thread:other-root");
+    for (const target of [
+      { projectId, rootThreadId: otherRoot },
+      { projectId: ProjectId.make("other-project"), rootThreadId: threadId },
+    ]) {
+      const list = yield* Effect.result(
+        core.searchMemory({ ...target, query: "", filter: "all", offset: 0 }),
+      );
+      const detail = yield* Effect.result(
+        core.lookupMemory({ ...target, source: threadId, id: "r/other" }),
+      );
+      assert.equal(list._tag, "Failure");
+      assert.equal(detail._tag, "Failure");
+    }
+  }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect("remembers only exact project decisions from the latest human message, once", () =>
+  Effect.gen(function* () {
+    const gate = yield* CoreProjects;
+    const sql = yield* SqlClient.SqlClient;
+    const current = yield* ServerSettingsService;
+    const t = "2026-01-10T00:00:00Z";
+    yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES(${projectId},'test','/work','[]',${t},${t})`;
+    yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES(${threadId},${projectId},'main','codex','full-access','default',${t},${t},'{}')`;
+    for (const [id, actor, text] of [
+      ["old", "user", "旧要求"],
+      ["recent", "user", "导出文件一律使用 PDF。"],
+      ["worker", "agent", "worker-only text"],
+    ]) {
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES(${id!},${threadId},'user',0,${t},${t},${JSON.stringify({ text, createdBy: actor, creationSource: actor === "user" ? "web" : "mcp" })})`;
+    }
+    yield* gate.remember(projectId, threadId, "导出文件一律使用 PDF");
+    yield* gate.remember(projectId, threadId, "导出文件一律使用 PDF");
+    assert.equal(
+      Object.keys((yield* current.getSettings).projectCoordinators[projectId]!.decisions!).length,
+      1,
+    );
+    for (const q of ["旧要求", "worker-only text", "推测出来的要求"])
+      assert.isTrue(yield* Effect.isFailure(gate.remember(projectId, threadId, q)));
+    assert.isTrue(
+      yield* Effect.isFailure(
+        gate.remember(ProjectId.make("unrelated"), threadId, "导出文件一律使用 PDF"),
+      ),
+    );
+  }).pipe(Effect.provide(testLayer([]))),
+);

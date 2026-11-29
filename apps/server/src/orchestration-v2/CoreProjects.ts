@@ -1,0 +1,510 @@
+import { coreReasoningDescriptor, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
+import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
+import {
+  CommandId,
+  CoreProjectError,
+  NodeId,
+  ThreadId,
+  isProviderAvailable,
+  resolveProjectProviderInstanceEnabled,
+  ModelSelection,
+  type CoreDecision,
+  type CoreMemorySearch,
+  type CoreMemoryLookup,
+  type CoreProposal,
+  OrchestrationV2Command,
+  type ProjectId,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { projectMemoryEntries, searchProjectMemoryPage } from "@t3tools/shared/coreProjectMemory";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ThreadManagementService } from "./ThreadManagementService.ts";
+import { ThreadLaunchService } from "./ThreadLaunchService.ts";
+
+type Dispatch = Extract<OrchestrationV2Command, { type: "delegated_task.request" }>;
+type Row = {
+  id: CommandId;
+  thread_id: ThreadId;
+  project_id: ProjectId;
+  command_json: string;
+  choices_json: string;
+  state: "pending" | "accepted" | "done" | "cancelled" | "failed";
+  picked_json: string | null;
+  deadline: number | null;
+  error: string | null;
+  task_id: string | null;
+};
+const err = (message: string) => new CoreProjectError({ message });
+const isCoreProjectError = Schema.is(CoreProjectError);
+const errorOf = (e: unknown) =>
+  isCoreProjectError(e) ? e : err(e instanceof Error ? e.message : String(e));
+function canLaunch(provider: ServerProvider) {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    isProviderAvailable(provider) &&
+    provider.status !== "error" &&
+    provider.status !== "disabled" &&
+    provider.auth.status !== "unauthenticated"
+  );
+}
+
+export function dispatchChoices(
+  providers: ReadonlyArray<ServerProvider>,
+  recommended: ModelSelection,
+) {
+  const choices: ModelSelection[] = [recommended];
+  for (const provider of providers)
+    for (const model of provider.models) {
+      const effort = coreReasoningDescriptor(model);
+      const variants =
+        effort?.type === "select" && effort.options.length
+          ? effort.options.map((o) => [{ id: effort.id, value: o.id }])
+          : [undefined];
+      for (const options of variants) {
+        if (
+          provider.instanceId === recommended.instanceId &&
+          model.slug === recommended.model &&
+          (options === undefined ||
+            recommended.options?.some(
+              (o) => o.id === options[0]?.id && o.value === options[0]?.value,
+            ))
+        )
+          continue;
+        choices.push({
+          instanceId: provider.instanceId,
+          model: model.slug,
+          ...(options ? { options } : {}),
+        });
+      }
+    }
+  return choices;
+}
+const commandJson = Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2Command));
+const selectionJson = Schema.fromJsonString(ModelSelection);
+const choicesJson = Schema.fromJsonString(Schema.Array(ModelSelection));
+const readCommand = Effect.fnUntraced(function* (r: Row) {
+  const cmd = yield* Schema.decodeEffect(commandJson)(r.command_json);
+  if (cmd.type !== "delegated_task.request") return yield* err("派单记录无效。");
+  return cmd;
+});
+const card = Effect.fnUntraced(function* (r: Row) {
+  const cmd = yield* readCommand(r);
+  const choices = yield* Schema.decodeEffect(choicesJson)(r.choices_json);
+  return {
+    id: r.id,
+    threadId: r.thread_id,
+    title: cmd.title ?? "执行项目任务",
+    recommendation: cmd.modelSelection,
+    choices,
+    deadline: r.deadline,
+  } satisfies CoreProposal;
+});
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient,
+    settings = yield* ServerSettingsService,
+    threads = yield* ThreadManagementService;
+  const providers = yield* ProviderRegistry,
+    projects = yield* ProjectService,
+    launch = yield* ThreadLaunchService;
+  const changes = yield* PubSub.unbounded<ThreadId>(),
+    scope = yield* Effect.scope;
+  const lock = yield* KeyedLock.make<string>();
+  const row = (id: CommandId) =>
+    sql<Row>`SELECT * FROM core_dispatch WHERE id=${id}`.pipe(
+      Effect.map((xs) => xs[0]),
+      Effect.mapError(errorOf),
+    );
+  const notice = (id: ThreadId) => PubSub.publish(changes, id);
+  const execute = Effect.fn("core.execute")(function* (id: CommandId) {
+    const r = yield* row(id);
+    if (!r || r.state !== "accepted") return;
+    const cmd = yield* readCommand(r);
+    const choice = yield* Schema.decodeUnknownEffect(selectionJson)(r.picked_json);
+    const outcome = yield* Effect.result(
+      Effect.gen(function* () {
+        if (!(yield* threads.hasReceipt(id))) {
+          const conf = yield* settings.getSettings;
+          const c = conf.projectCoordinators[r.project_id];
+          if (!c?.enabled || c.rootThreadId !== r.thread_id)
+            return yield* err("项目已关闭协作，请重新派单。");
+          const provider = (yield* providers.getProviders).find(
+            (p) => p.instanceId === choice.instanceId,
+          );
+          const model = provider?.models.find((m) => m.slug === choice.model);
+          if (
+            !provider ||
+            !model ||
+            !canLaunch(provider) ||
+            !coreModelVisible(
+              model,
+              conf.providerModelPreferences?.[choice.instanceId]?.hiddenModels,
+            ) ||
+            !resolveProjectProviderInstanceEnabled(conf, r.project_id, choice.instanceId)
+          )
+            return yield* err("所选模型当前不可用，请在主会话重新选择。");
+          for (const opt of choice.options ?? []) {
+            const ds = model.capabilities?.optionDescriptors;
+            const d = ds?.find((i) => i.id === opt.id);
+            if (
+              !d ||
+              (d.type === "select"
+                ? !d.options.some((v) => v.id === opt.value)
+                : typeof opt.value !== "boolean")
+            )
+              return yield* err("模型已更改支持的选项，请重新选择。");
+          }
+          if (
+            provider.supportedRuntimeModes?.length &&
+            !provider.supportedRuntimeModes.includes(cmd.runtimeMode)
+          )
+            return yield* err("该模型不支持当前权限模式。");
+        }
+        const result = yield* threads
+          .dispatch({ ...cmd, modelSelection: choice })
+          .pipe(Effect.provideService(ConfirmedProjectDispatch, id));
+        const task = result.storedEvents.find(
+          (s) => s.event.type === "subagent.updated" && s.event.payload.origin === "app_owned",
+        )?.event;
+        if (task?.type !== "subagent.updated") return yield* err("无法恢复子任务记录。");
+        const run = result.storedEvents.find(
+          (s) => s.event.type === "run.created" && s.event.threadId === task.payload.childThreadId,
+        )?.event;
+        if (
+          run?.type === "run.created" &&
+          run.payload.workspacePreparation &&
+          task.payload.childThreadId
+        )
+          yield* launch.prepareRun({
+            commandId: id,
+            threadId: task.payload.childThreadId,
+            runId: run.payload.id,
+          });
+        return task.payload.id;
+      }),
+    );
+    if (outcome._tag === "Success")
+      yield* sql`UPDATE core_dispatch SET state='done', task_id=${outcome.success}, command_json='{}', choices_json='[]' WHERE id=${id}`;
+    else
+      yield* sql`UPDATE core_dispatch SET state='failed', error=${errorOf(outcome.failure).message}, command_json='{}', choices_json='[]' WHERE id=${id}`;
+    yield* notice(r.thread_id);
+  });
+  const decide = Effect.fn("core.decide")(function* (input: CoreDecision) {
+    yield* lock
+      .withLock(
+        input.id,
+        Effect.gen(function* () {
+          const r = yield* row(input.id);
+          if (!r || r.thread_id !== input.threadId) return yield* err("找不到这个派单。");
+          if (r.state !== "pending") return;
+          const now = yield* Clock.currentTimeMillis;
+          if (input.action === "shown" && r.deadline === null) {
+            const conf = yield* settings.getSettings;
+            const seconds =
+              conf.projectCoordinators[r.project_id]?.confirmationSeconds ??
+              conf.coreConfirmationSeconds;
+            const deadline = now + seconds * 1000;
+            yield* sql`UPDATE core_dispatch SET deadline=${deadline} WHERE id=${r.id}`;
+            yield* notice(r.thread_id);
+            yield* schedule(r, deadline);
+            return;
+          }
+          const expired = r.deadline !== null && now >= r.deadline;
+          if (!expired && input.action === "shown") return;
+          if (!expired && input.action === "cancel") {
+            yield* sql`UPDATE core_dispatch SET state='cancelled', command_json='{}', choices_json='[]' WHERE id=${r.id}`;
+            yield* notice(r.thread_id);
+            return;
+          }
+          const proposal = yield* card(r);
+          const pick =
+            !expired && input.action === "choose"
+              ? proposal.choices.find(
+                  (c) =>
+                    c.instanceId === input.selection?.instanceId &&
+                    c.model === input.selection.model &&
+                    (c.options?.length ?? 0) === (input.selection.options?.length ?? 0) &&
+                    (c.options ?? []).every((o) =>
+                      input.selection?.options?.some((v) => v.id === o.id && v.value === o.value),
+                    ),
+                )
+              : proposal.recommendation;
+          if (!pick) return yield* err("请选择这次任务可用的模型和思考强度。");
+          yield* sql`UPDATE core_dispatch SET state='accepted', picked_json=${yield* Schema.encodeEffect(selectionJson)(pick)} WHERE id=${r.id}`;
+          yield* execute(r.id);
+        }).pipe(Effect.uninterruptible),
+      )
+      .pipe(Effect.mapError(errorOf));
+  });
+  const schedule = Effect.fn("core.schedule")(function* (
+    r: Pick<Row, "id" | "thread_id">,
+    deadline: number,
+  ): Effect.fn.Return<void> {
+    const now = yield* Clock.currentTimeMillis;
+    yield* Effect.sleep(Math.max(0, deadline - now)).pipe(
+      Effect.andThen(() => decide({ id: r.id, threadId: r.thread_id, action: "accept" })),
+      Effect.catchCause(Effect.logError),
+      Effect.forkIn(scope),
+    );
+  });
+  const restore = Effect.gen(function* () {
+    const pending =
+      yield* sql<Row>`SELECT * FROM core_dispatch WHERE state='accepted' OR (state='pending' AND deadline IS NOT NULL)`;
+    for (const r of pending) {
+      if (r.state === "accepted") yield* lock.withLock(r.id, execute(r.id));
+      else yield* schedule(r, r.deadline!);
+    }
+  });
+  const request = Effect.fn("core.request")(function* (
+    projectId: ProjectId,
+    cmd: Dispatch,
+    choices: ReadonlyArray<ModelSelection>,
+  ) {
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const sub = yield* PubSub.subscribe(changes);
+        yield* Effect.gen(function* () {
+          const config = yield* settings.getSettings;
+          const seconds =
+            config.projectCoordinators[projectId]?.confirmationSeconds ??
+            config.coreConfirmationSeconds;
+          const now = yield* Clock.currentTimeMillis;
+          const deadline = now + seconds * 1000;
+          const rows = yield* sql<
+            Pick<Row, "id" | "thread_id">
+          >`INSERT OR IGNORE INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created,deadline)
+            VALUES(${cmd.commandId},${cmd.parentThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(cmd)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
+          if (rows[0]) {
+            yield* schedule(rows[0], deadline);
+            yield* notice(cmd.parentThreadId);
+          }
+        }).pipe(Effect.uninterruptible);
+        for (;;) {
+          const r = yield* row(cmd.commandId);
+          if (!r || r.state === "cancelled") return yield* err("用户已取消这次派单。");
+          if (r.state === "failed") return yield* err(r.error ?? "派单失败。");
+          if (r.state === "done") return NodeId.make(r.task_id!);
+          yield* PubSub.take(sub);
+        }
+      }),
+    ).pipe(Effect.mapError(errorOf));
+  });
+  const list = (id: ThreadId) =>
+    sql<Row>`SELECT * FROM core_dispatch WHERE thread_id=${id} AND state='pending' ORDER BY created,id`.pipe(
+      Effect.flatMap((xs) => Effect.forEach(xs, card)),
+      Effect.mapError(errorOf),
+    );
+  const watch = (id: ThreadId) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const sub = yield* PubSub.subscribe(changes);
+        return Stream.concat(
+          Stream.fromEffect(list(id)),
+          Stream.fromSubscription(sub).pipe(
+            Stream.filter((t) => t === id),
+            Stream.mapEffect(() => list(id)),
+          ),
+        );
+      }),
+    );
+  const open = Effect.fn("core.open")(function* (id: ProjectId, fallback?: ModelSelection) {
+    return yield* lock
+      .withLock(
+        "project:" + id,
+        Effect.gen(function* () {
+          const s = yield* settings.getSettings;
+          const project = Option.getOrUndefined(yield* projects.getById(id));
+          if (!project) return yield* err("找不到项目。");
+          if (project.archivedAt != null) return yield* err("请先从已归档项目中恢复此项目。");
+          const existing = s.projectCoordinators[id];
+          if (existing?.rootThreadId) {
+            const root = yield* threads.getThreadShell(existing.rootThreadId);
+            if (!root || root.projectId !== id || root.deletedAt != null)
+              return yield* err("找不到此项目绑定的主会话。请检查项目历史或恢复备份。");
+            if (root.archivedAt != null) {
+              yield* threads.dispatch({
+                type: "thread.unarchive",
+                threadId: root.id,
+                commandId: CommandId.make(
+                  "core:restore-main:" + root.id + ":" + root.archivedAt.epochMilliseconds,
+                ),
+              });
+            }
+            if (!existing.enabled) {
+              yield* settings.updateSettings({ projectCoordinators: { [id]: { enabled: true } } });
+            }
+            return existing.rootThreadId;
+          }
+          const pref = resolveProjectSettings(s, id, project).settings;
+          const rootId = ThreadId.make("core-main:" + id);
+          const commandId = CommandId.make("core:create-main:" + id);
+          if (!(yield* threads.hasReceipt(commandId))) {
+            const availableModels = (snapshot: ReadonlyArray<ServerProvider>) =>
+              snapshot
+                .filter(
+                  (p) => canLaunch(p) && resolveProjectProviderInstanceEnabled(s, id, p.instanceId),
+                )
+                .map((p) => ({
+                  ...p,
+                  models: p.models.filter((m) =>
+                    coreModelVisible(m, s.providerModelPreferences?.[p.instanceId]?.hiddenModels),
+                  ),
+                }))
+                .filter((p) => p.models.length > 0);
+            const cached = availableModels(yield* providers.getProviders);
+            // First launch can open a project before the local agent finishes its discovery.
+            const available = cached.some((p) => p.auth.status === "authenticated")
+              ? cached
+              : availableModels(yield* providers.refresh());
+            const ready = available.filter((p) => p.auth.status === "authenticated");
+            const preferred = ready.length ? ready : available;
+            const supports = (list: typeof available, choice?: ModelSelection | null) =>
+              choice &&
+              list.some(
+                (p) =>
+                  p.instanceId === choice.instanceId &&
+                  p.models.some((m) => m.slug === choice.model),
+              )
+                ? choice
+                : undefined;
+            const first = preferred.find((p) => p.driver === "codex") ?? preferred[0];
+            const firstModel = first?.models.find((m) => m.slug !== "default") ?? first?.models[0];
+            const selection =
+              supports(available, pref.defaultModelSelection) ??
+              supports(preferred, fallback?.model === "default" ? undefined : fallback) ??
+              (first && firstModel
+                ? { instanceId: first.instanceId, model: firstModel.slug }
+                : undefined);
+            if (!selection)
+              return yield* err("请先在服务提供方设置中配置可用模型，然后重新打开项目。");
+            yield* threads.dispatch({
+              type: "thread.create",
+              createdBy: "user",
+              creationSource: "web",
+              commandId,
+              threadId: rootId,
+              projectId: id,
+              title: "项目主会话",
+              modelSelection: selection,
+              runtimeMode: pref.defaultRuntimeMode,
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+          }
+          yield* settings.updateSettings({
+            projectCoordinators: {
+              [id]: {
+                enabled: true,
+                rootThreadId: rootId,
+              },
+            },
+          });
+          return rootId;
+        }),
+      )
+      .pipe(Effect.mapError(errorOf));
+  });
+  const remember = Effect.fn("core.remember")(function* (
+    projectId: ProjectId,
+    rootThreadId: ThreadId,
+    quote: string,
+  ) {
+    const config = (yield* settings.getSettings).projectCoordinators[projectId];
+    if (
+      !config?.enabled ||
+      config.rootThreadId !== rootThreadId ||
+      !quote.trim() ||
+      quote.length > 240
+    )
+      return yield* err("此决定只能由当前项目主会话记录。");
+    const [row] = yield* sql<{ id: string; at: string; position: number }>`
+      SELECT m.message_id AS id, m.created_at AS at, instr(json_extract(m.payload_json,'$.text'), ${quote}) AS position
+      FROM orchestration_v2_projection_messages m
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+      WHERE m.thread_id = ${rootThreadId} AND t.project_id = ${projectId} AND t.deleted_at IS NULL
+        AND m.role = 'user' AND json_extract(m.payload_json,'$.createdBy') = 'user'
+        AND json_extract(m.payload_json,'$.creationSource') IN ('web', 'server')
+      ORDER BY m.created_at DESC, m.message_id DESC LIMIT 1`;
+    if (!row?.position) return yield* err("请使用最近一条用户消息中已确认的项目要求原文。");
+    const key = row.at + "-" + row.id + "-" + row.position;
+    if (
+      Object.hasOwn(config.decisions ?? {}, key) ||
+      Object.values(config.decisions ?? {}).some((d) => d?.text === quote)
+    )
+      return;
+    yield* settings.updateSettings({
+      projectCoordinators: {
+        [projectId]: { decisions: { [key]: { text: quote, sourceThreadId: rootThreadId } } },
+      },
+    });
+  }, Effect.mapError(errorOf));
+  const memoryEntries = Effect.fn("core.memoryEntries")(function* (
+    projectId: ProjectId,
+    rootThreadId: ThreadId,
+    source?: ThreadId,
+    decisionsOnly = false,
+  ) {
+    const config = (yield* settings.getSettings).projectCoordinators[projectId];
+    if (!config?.enabled || config.rootThreadId !== rootThreadId)
+      return yield* err("项目主会话已变更，请重新打开项目记忆。");
+    const records = yield* threads.getProjectThreadRecords(
+      { projectId, threadId: rootThreadId },
+      decisionsOnly ? [] : ["subagents"],
+      {
+        completedAppOwnedReportsOnly: true,
+        ...(source ? { subagentChildThreadIds: [source] } : {}),
+      },
+    );
+    return projectMemoryEntries(config, records.subagents ?? []);
+  }, Effect.mapError(errorOf));
+  const searchMemory = Effect.fn("core.memorySearch")(function* (input: CoreMemorySearch) {
+    const entries = yield* memoryEntries(
+      input.projectId,
+      input.rootThreadId,
+      undefined,
+      input.filter === "decision",
+    );
+    return searchProjectMemoryPage(entries, input.query, input.filter, input.offset);
+  });
+  const lookupMemory = Effect.fn("core.memoryLookup")(function* (input: CoreMemoryLookup) {
+    const entries = yield* memoryEntries(
+      input.projectId,
+      input.rootThreadId,
+      input.source,
+      input.id.startsWith("d/"),
+    );
+    const entry = entries.find((e) => e.id === input.id && e.source === input.source);
+    if (!entry) return null;
+    const source = yield* threads.getThreadShell(entry.source).pipe(Effect.mapError(errorOf));
+    return {
+      text: entry.text,
+      files: entry.files,
+      ...(entry.review ? { reviewNote: entry.review.note } : {}),
+      ...(entry.decisionKey !== undefined ? { decisionKey: entry.decisionKey } : {}),
+      worktreePath: source?.projectId === input.projectId ? source.worktreePath : null,
+      sourceAvailable:
+        source?.projectId === input.projectId &&
+        source.archivedAt === null &&
+        source.deletedAt === null,
+    };
+  });
+  return { open, watch, decide, request, restore, searchMemory, lookupMemory, remember };
+});
+export class CoreProjects extends Context.Service<CoreProjects, Effect.Success<typeof make>>()(
+  "t3/orchestration-v2/CoreProjects",
+) {}
+export const layer = Layer.effect(CoreProjects, make);

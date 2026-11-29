@@ -1,0 +1,399 @@
+import { readWebI18n } from "../i18n/readWebI18n";
+import type { ResolvedAppLocale } from "@t3tools/shared/appLocale";
+import { translateWebSource } from "../i18n/messages";
+import { useI18n } from "../i18n/WebI18nContext";
+import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  AuthOrchestrationOperateScope,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { useRouter } from "@tanstack/react-router";
+
+import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
+import {
+  buildThreadActionMenuItems,
+  threadActionRequiresOperate,
+  type ThreadActionMenuId,
+} from "../components/threadActionMenu.logic";
+import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { copyThreadReference } from "../lib/copyThreadReference";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { threadEnvironment } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { readEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentServerConfigLoaded,
+  readEnvironmentSupportsAutoSettleOptOut,
+  readThreadShell,
+  useProjects,
+} from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { readLocalApi } from "../localApi";
+import { configuredHostedAppUrl } from "../hostedPairing";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKey,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { useCopyToClipboard } from "./useCopyToClipboard";
+import { useClientSettings } from "./useSettings";
+import {
+  canTurnThreadIntoProject,
+  formatThreadActionError,
+  useThreadActions,
+} from "./useThreadActions";
+
+function localThreadPermissionMessage(locale: ResolvedAppLocale): string {
+  return locale === "zh-CN" ? "此连接无权修改会话。" : "This connection cannot change threads.";
+}
+
+function showFailureToast(
+  title: string,
+  error: unknown,
+  fallback: string,
+  locale: ResolvedAppLocale,
+) {
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description: formatThreadActionError(error, locale, fallback),
+    }),
+  );
+}
+
+export function useThreadActionMenu(input: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly projectCwd: string | null;
+  readonly onStartRename: () => void;
+  readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  readonly canShareWithGuest: boolean;
+}) {
+  const { t } = useI18n();
+  const failureToast = (title: string, error: unknown) => {
+    const { locale, t } = readWebI18n();
+    showFailureToast(translateWebSource(locale, title), error, t("common.error"), locale);
+  };
+  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
+  const router = useRouter();
+  const projects = useProjects();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const logicalProjectKeyByPhysicalKey = buildPhysicalToLogicalProjectKeyMap({
+    projects,
+    settings: projectGroupingSettings,
+    primaryEnvironmentId,
+  });
+  const {
+    settleThread,
+    unsettleThread,
+    snoozeThread,
+    unsnoozeThread,
+    pinThread,
+    confirmAndUnpinThread,
+    setThreadAutoSettle,
+    archiveThread,
+    deleteThread,
+    markThreadUnread,
+    turnThreadIntoProject,
+  } = useThreadActions();
+  const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
+    reportFailure: false,
+  });
+  const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
+  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{
+    path: string;
+  }>({
+    onCopy: ({ path }) => {
+      toastManager.add({
+        type: "success",
+        title: readWebI18n().t("sidebar.pathCopied"),
+        description: path,
+      });
+    },
+
+    onError: (error) => failureToast("Failed to copy path", error),
+  });
+  const { copyToClipboard: copyBranchToClipboard } = useCopyToClipboard<{
+    branch: string;
+  }>({
+    onCopy: ({ branch }) => {
+      toastManager.add({
+        type: "success",
+        title: readWebI18n().t("sidebar.branchCopied"),
+        description: branch,
+      });
+    },
+
+    target: "branch name",
+    onError: (error) => failureToast("Failed to copy branch", error),
+  });
+  const { copyToClipboard: copyThreadIdToClipboard } = useCopyToClipboard<{
+    threadId: ThreadId;
+  }>({
+    onCopy: ({ threadId }) => {
+      toastManager.add({
+        type: "success",
+        title: readWebI18n().t("sidebar.threadIdCopied"),
+        description: threadId,
+      });
+    },
+
+    onError: (error) => failureToast("Failed to copy thread ID", error),
+  });
+
+  const openMenu = (position: { x: number; y: number }) => {
+    if (threadRef === null) return;
+    void (async () => {
+      const api = readLocalApi();
+      if (!api) return;
+      const thread = readThreadShell(threadRef);
+      if (!thread) {
+        failureToast("Thread actions unavailable", new Error(t("audit10.threadNotLoaded")));
+        return;
+      }
+      const now = new Date();
+      const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+      const supports = {
+        settlement: configLoaded,
+        autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+        snooze: configLoaded,
+        pinning: configLoaded,
+        titleRegeneration: configLoaded,
+      };
+      const isRegeneratingTitle = thread.titleRegeneration != null;
+      const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+      const items = buildThreadActionMenuItems(
+        {
+          canFind: onFind !== undefined,
+          canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+          branch: thread.branch ?? null,
+          projectFilter: null,
+          isPinned: thread.pinnedAt != null,
+          isSettled: supports.settlement && thread.settledOverride === "settled",
+          autoSettleEnabled: thread.autoSettleDisabledAt == null,
+          isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
+          canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+          isRegeneratingTitle,
+          isRunning: !threadRuntimeCanArchive(thread.runtime),
+          supports,
+          snoozePresets,
+          canShareWithGuest,
+          canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        },
+        t,
+      );
+      const clicked = await settlePromise(() => api.contextMenu.show(items, position));
+      if (clicked._tag === "Failure" || clicked.value === null) return;
+      const action: ThreadActionMenuId = clicked.value;
+      if (
+        threadActionRequiresOperate(action) &&
+        !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        failureToast(
+          "Thread action unavailable",
+          new Error(localThreadPermissionMessage(readWebI18n().locale)),
+        );
+        return;
+      }
+      if (action.startsWith("snooze:")) {
+        const preset =
+          action === "snooze:custom"
+            ? await requestCustomSnooze()
+            : pickSnoozePreset(
+                snoozePresets,
+                action.slice("snooze:".length),
+                timestampFormat,
+                threadRef.environmentId,
+              );
+        if (!preset) return;
+        const result = await snoozeThread(threadRef, preset.snoozedUntil);
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          failureToast("Failed to snooze thread", squashAtomCommandFailure(result));
+        }
+        return;
+      }
+      const reportFailure = async (
+        title: string,
+        run: () => Promise<AtomCommandResult<unknown, unknown>>,
+      ) => {
+        const result = await run();
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          failureToast(title, squashAtomCommandFailure(result));
+        }
+      };
+      switch (action) {
+        case "find":
+          onFind?.(threadRef);
+          return;
+        case "project-settings": {
+          const project = projects.find(
+            (candidate) =>
+              candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+          );
+          if (!project) return;
+          const projectKey =
+            logicalProjectKeyByPhysicalKey.get(derivePhysicalProjectKey(project)) ??
+            deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings);
+          void router.navigate({
+            to: "/settings/projects",
+            search: { machine: undefined, checkout: undefined, project: projectKey },
+          });
+          return;
+        }
+        case "settle":
+          await reportFailure("Failed to settle thread", () => settleThread(threadRef));
+          return;
+        case "unsettle":
+          await reportFailure("Failed to un-settle thread", () => unsettleThread(threadRef));
+          return;
+        case "unsnooze":
+          await reportFailure("Failed to wake thread", () => unsnoozeThread(threadRef));
+          return;
+        case "pin":
+          await reportFailure("Failed to pin thread", () => pinThread(threadRef));
+          return;
+        case "unpin": {
+          await reportFailure("Failed to unpin thread", () => confirmAndUnpinThread(threadRef));
+          return;
+        }
+        case "auto-settle:enabled":
+        case "auto-settle:disabled":
+          await reportFailure("Failed to update auto-settle", () =>
+            setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "rename":
+          onStartRename();
+          return;
+        case "regenerate-title": {
+          if (isRegeneratingTitle) return;
+          const toast = titleRegenerationToast([
+            await regenerateThreadTitle({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId },
+            }),
+          ]);
+          if (toast) toastManager.add(toast);
+          return;
+        }
+        case "mark-unread":
+          markThreadUnread(threadRef);
+          return;
+        case "share-guest":
+          openGuestShareDialog(threadRef);
+          return;
+        case "turn-into-project": {
+          const result = await turnThreadIntoProject(threadRef);
+          if (result._tag === "Success") {
+            toastManager.add({
+              type: "success",
+              title: translateWebSource(readWebI18n().locale, "Project created"),
+              description: thread.title,
+            });
+          } else if (!isAtomCommandInterrupted(result)) {
+            failureToast("Could not turn thread into a project", squashAtomCommandFailure(result));
+          }
+          return;
+        }
+        case "copy-path": {
+          const workspacePath = thread.worktreePath ?? projectCwd;
+          if (!workspacePath) {
+            const { t } = readWebI18n();
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: t("sidebar.pathUnavailable"),
+                description: t("sidebar.pathUnavailableDescription"),
+              }),
+            );
+            return;
+          }
+          copyPathToClipboard(workspacePath, { path: workspacePath });
+          return;
+        }
+        case "copy-branch":
+          if (thread.branch) {
+            copyBranchToClipboard(thread.branch, { branch: thread.branch });
+          }
+          return;
+        case "copy-thread":
+          void copyThreadReference(
+            threadChipCopyTarget(threadRef, thread.title, configuredHostedAppUrl()),
+            () => readWebI18n().locale,
+          );
+          return;
+        case "copy-thread-id":
+          copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+          return;
+        case "archive": {
+          if (confirmThreadArchive) {
+            const confirmed = await settlePromise(() =>
+              api.dialogs.confirm(t("sidebar.confirmArchiveThread", { title: thread.title })),
+            );
+            if (confirmed._tag === "Failure" || !confirmed.value) return;
+          }
+          let didArchive = false;
+          const result = await archiveThread(threadRef, {
+            onArchived: () => {
+              didArchive = true;
+            },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            failureToast(
+              didArchive ? "Thread archived, but navigation failed" : "Failed to archive thread",
+              squashAtomCommandFailure(result),
+            );
+          }
+          return;
+        }
+        case "delete": {
+          if (confirmThreadDelete) {
+            const confirmed = await settlePromise(() =>
+              api.dialogs.confirm(
+                [
+                  t("sidebar.confirmDeleteThread", { title: thread.title }),
+                  t("sidebar.confirmDeleteThreadDescription"),
+                ].join("\n"),
+                { variant: "destructive" },
+              ),
+            );
+            if (confirmed._tag === "Failure" || !confirmed.value) return;
+          }
+          const deleted = await deleteThread(threadRef);
+          if (
+            deleted._tag === "Failure" &&
+            !isAtomCommandInterrupted(deleted) &&
+            // A missing thread means cleanup failed after deletion; deleteThread already toasted that failure.
+            readThreadShell(threadRef) !== null
+          ) {
+            failureToast("Failed to delete thread", squashAtomCommandFailure(deleted));
+          }
+          return;
+        }
+        default:
+          return;
+      }
+    })();
+  };
+
+  const closeMenu = () => {
+    void readLocalApi()?.contextMenu.close();
+  };
+
+  return { openMenu, closeMenu };
+}
