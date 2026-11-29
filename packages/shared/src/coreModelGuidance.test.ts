@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { coreModelGuidance, coreWorkerReasoning } from "./coreModelGuidance.ts";
+import {
+  coreModelAssignment,
+  coreModelGuidance,
+  coreWorkerReasoning,
+} from "./coreModelGuidance.ts";
 
 describe("work-specific model guidance", () => {
   const accountPro = JSON.stringify(["deepseek-account", "deepseek-v4-pro"]);
@@ -61,7 +65,33 @@ describe("work-specific model guidance", () => {
         true,
       ),
     ).toBe(flash);
-    expect(coreModelGuidance("claudeAgent", { slug: "claude-fable-5-2" }, false)).toBeTruthy();
+    for (const [driver, nativeId, relayId] of [
+      ["claudeAgent", "claude-fable-5-2", "anthropic/claude-fable-5.2"],
+      ["codex", "gpt-6.2-sol", "openai/gpt-6.2-sol"],
+      ["antigravity", "gemini-4-neon", "google/gemini-4-neon"],
+    ] as const) {
+      const original = coreModelGuidance(driver, { slug: nativeId }, false);
+      expect(original).toBeTruthy();
+      for (const relay of ["acpRegistry", "opencode"]) {
+        expect(coreModelGuidance(relay, { slug: relayId }, false)).toBe(original);
+      }
+    }
+  });
+
+  it("recognizes HY chat aliases without downgrading specialist or unknown tools", () => {
+    for (const slug of [
+      "hy4std",
+      "hy4flash-free",
+      "opencode-go/hy3",
+      "tencent/hy4-preview",
+      "opencode/hy4-flash-free",
+    ]) {
+      expect(coreModelAssignment(slug)).toBe("bounded");
+      expect(coreModelGuidance("acpRegistry", { slug }, false)).toContain("素材清单");
+    }
+    expect(coreModelAssignment("hunyuan3d-2")).toBeUndefined();
+    expect(coreModelAssignment("custom/gpt-6-luna")).toBeUndefined();
+    expect(coreModelAssignment("opencode/gpt-6.2-sol")).toBe("delivery");
   });
 
   it("requires the native DeepSeek harness and a known route", () => {

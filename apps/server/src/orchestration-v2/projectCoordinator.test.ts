@@ -378,12 +378,67 @@ describe("native project coordination", () => {
     expect(older.text).not.toContain("最新条目");
     expect(prepareProjectIndex(cfg, [], "谢谢", older.receipt).text).toBe("");
   });
+  it("reserves lightweight models for bounded work when a production model is available", () => {
+    const studio = { ...gpt, models: [model("gpt-6.2-sol")] };
+    const task = "制作可旋转的三维人物模型，完成网格、材质和灯光。";
+    for (const slug of [
+      "hy4std",
+      "opencode-go/hy4",
+      "hy4flash-free",
+      "gemini-4-hydrogen",
+      "gpt-6-luna",
+      '["deepseek-account","deepseek-flash"]',
+    ]) {
+      const light = { ...google, models: [model(slug)] };
+      const target = { providerInstanceId: light.instanceId, model: slug };
+      expect(projectDispatchIssue({ task, target }, [light, studio], 0)).toContain("gpt-6.2-sol");
+      expect(
+        projectDispatchIssue(
+          { task: "列出参考图文件名与尺寸", target, lightweightUse: "bounded_task" },
+          [light, studio],
+          0,
+        ),
+      ).toBeUndefined();
+      expect(
+        projectDispatchIssue(
+          { task, target, lightweightUse: "user_requested" },
+          [light, studio],
+          0,
+        ),
+      ).toBeUndefined();
+      expect(projectDispatchIssue({ task, target }, [light], 0)).toBeUndefined();
+    }
+    const light = { ...google, models: [model("hy4std")] };
+    const checkedAt = "2026-11-28T12:00:00.000Z";
+    const unavailable = {
+      ...studio,
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "weekly", label: "Weekly", kind: "weekly" as const, usedPercent: 100 }],
+      },
+    };
+    expect(
+      projectDispatchIssue(
+        { task, target: { providerInstanceId: light.instanceId, model: "hy4std" } },
+        [light, unavailable],
+        Date.parse(checkedAt),
+      ),
+    ).toBeUndefined();
+    expect(
+      projectDispatchIssue(
+        { task, target: { providerInstanceId: studio.instanceId, model: "gpt-6.2-sol" } },
+        [studio],
+        0,
+      ),
+    ).toBeUndefined();
+  });
+
   it("requires a choice from the main conversation and preserves its model options", () => {
     const task = "整理资料";
     const target = { providerInstanceId: google.instanceId, model: "gemini-flash" };
-    expect(projectDispatchIssue({ task }, [google])).toBeDefined();
-    expect(projectDispatchIssue({ task, target }, [gpt])).toBeDefined();
-    expect(projectDispatchIssue({ task, target }, [google])).toBeUndefined();
+    expect(projectDispatchIssue({ task }, [google], 0)).toBeDefined();
+    expect(projectDispatchIssue({ task, target }, [gpt], 0)).toBeDefined();
+    expect(projectDispatchIssue({ task, target }, [google], 0)).toBeUndefined();
     const provider = {
       ...google,
       models: [
@@ -402,11 +457,12 @@ describe("native project coordination", () => {
         },
       ],
     };
-    expect(projectDispatchIssue({ task, target }, [provider])).toContain("effort");
+    expect(projectDispatchIssue({ task, target }, [provider], 0)).toContain("effort");
     expect(
       projectDispatchIssue(
         { task, target: { ...target, options: [{ id: "effort", value: "low" }] } },
         [provider],
+        0,
       ),
     ).toBeUndefined();
   });

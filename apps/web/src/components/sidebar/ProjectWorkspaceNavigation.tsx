@@ -37,6 +37,7 @@ export function ProjectWorkspaceNavigation({
   mainBound,
   mainThread,
   pinned,
+  onUnpin,
   rowId,
   active,
   activityLabel,
@@ -60,6 +61,7 @@ export function ProjectWorkspaceNavigation({
   mainBound: boolean;
   mainThread?: EnvironmentThreadShell | undefined;
   pinned?: boolean;
+  onUnpin?: (() => void) | undefined;
   rowId: string;
   active: boolean;
   activityLabel: ReturnType<typeof projectActivityLabel>;
@@ -214,12 +216,6 @@ export function ProjectWorkspaceNavigation({
               </span>
             )}
             <span className="min-w-0 flex-1 truncate">{label}</span>
-            {pinned && (
-              <PinIcon
-                aria-label={copy("Pinned")}
-                className="size-3 shrink-0 text-muted-foreground"
-              />
-            )}
             {activityLabel && (
               <Tooltip>
                 <TooltipTrigger render={<span className="inline-flex" />}>
@@ -251,6 +247,20 @@ export function ProjectWorkspaceNavigation({
             )}
             {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
           </button>
+        )}
+        {!project.isScratch && pinned && (
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            type="button"
+            data-sidebar-action-for={rowId}
+            aria-label={onUnpin ? t("project.unpinAction", { name: label }) : copy("Pinned")}
+            title={onUnpin ? t("project.unpinAction", { name: label }) : copy("Pinned")}
+            disabled={!onUnpin}
+            onClick={onUnpin}
+          >
+            <PinIcon aria-hidden className="size-3" />
+          </Button>
         )}
         <div className="relative flex shrink-0 items-center">
           <div className="flex items-center opacity-0 group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity">

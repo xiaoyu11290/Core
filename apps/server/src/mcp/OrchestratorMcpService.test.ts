@@ -2130,6 +2130,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                     [codexInstanceId]: { "gpt-6.2-sol": "high", "sol-fast": "low" },
                   },
                   coreModelUsageNotes: {
+                    [codexInstanceId]: { "gpt-6.2-sol": "项目首选开发者" },
                     [opencodeInstanceId]: { "oc/m11": "被覆盖的通用备注", "oc/m07": "通用核验" },
                   },
                   projectCoordinators: {
@@ -2205,6 +2206,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           const lead = yield* capabilitiesWith("补测试", true, providers);
           const item = lead.providers[0]?.models[0];
           assert.include(item?.usageNote ?? "", "实现功能并补测试");
+          assert.include(item?.usageNote ?? "", "项目首选开发者");
+          assert.equal(item?.assignmentFit, "delivery");
           const research = yield* capabilitiesWith("数据处理", true, providers, "research");
           assert.equal(research.providers[0]?.models[0]?.id, "gpt-6.2-sol");
           assert.deepEqual(item?.recommendedReasoning, { id: "effort", value: "low" });

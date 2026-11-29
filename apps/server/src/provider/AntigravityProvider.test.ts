@@ -700,29 +700,27 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           ],
         };
         const usage = yield* Ref.make(limits);
-        const harness = yield* makeHarness({ probeUsage: Ref.get(usage) });
+        const failedRead = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          probeUsage: Ref.get(usage).pipe(
+            Effect.tap((value) =>
+              value.unavailable?.reason === "probeFailed"
+                ? Deferred.succeed(failedRead, undefined)
+                : Effect.void,
+            ),
+          ),
+        });
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
         expect((yield* published)?.usageLimits).toEqual(limits);
-        // The second health check is the one the failed background read triggers.
-        const checks = yield* Ref.make(0);
-        const failedReadApplied = yield* Deferred.make<void>();
-        yield* Ref.set(
-          harness.probe,
-          Ref.updateAndGet(checks, (count) => count + 1).pipe(
-            Effect.tap((count) =>
-              count === 2 ? Deferred.succeed(failedReadApplied, undefined) : Effect.void,
-            ),
-            Effect.as(initializeResult),
-          ),
-        );
+        expect(yield* Ref.get(harness.probeCalls)).toBe(1);
         yield* Ref.set(usage, {
           checkedAt: "2026-10-09T12:01:00.000Z",
           windows: [],
           unavailable: { reason: "probeFailed" },
         });
         yield* harness.provider.snapshot.refresh;
-        yield* Deferred.await(failedReadApplied);
+        yield* Deferred.await(failedRead);
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
         yield* harness.provider.onSignedOut;
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();

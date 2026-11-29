@@ -1,6 +1,7 @@
 import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import {
+  coreModelAssignment,
   coreModelGuidance,
   coreModelVisible,
   coreWorkerReasoning,
@@ -2906,29 +2907,33 @@ const make = Effect.gen(function* () {
           const nativeHarness = isHarnessConfig(
             settings.providerInstances[provider.instanceId]?.config,
           );
+          const projectNotes =
+            parent &&
+            settings.projectCoordinators[parent.thread.projectId]?.modelUsageNotes?.[
+              provider.instanceId
+            ];
+          const environmentNotes = settings.coreModelUsageNotes?.[provider.instanceId];
           const notes =
             parent && scope.coreProjectMain
-              ? {
-                  ...Object.fromEntries(
-                    provider.models.flatMap((m) => {
-                      const note = coreModelGuidance(
-                        provider.driver,
-                        m,
-                        nativeHarness,
-                        settings.coreWorkProfile,
-                      );
-                      return note ? [[m.slug, note]] : [];
-                    }),
-                  ),
-                  ...settings.coreModelUsageNotes?.[provider.instanceId],
-                  ...Object.fromEntries(
-                    Object.entries(
-                      settings.projectCoordinators[parent.thread.projectId]?.modelUsageNotes?.[
-                        provider.instanceId
-                      ] ?? {},
-                    ).filter(([, note]) => note?.trim()),
-                  ),
-                }
+              ? Object.fromEntries(
+                  provider.models.map((model) => {
+                    const defaults = coreModelGuidance(
+                      provider.driver,
+                      model,
+                      nativeHarness,
+                      settings.coreWorkProfile,
+                    );
+                    const custom =
+                      projectNotes?.[model.slug]?.trim() || environmentNotes?.[model.slug];
+                    const note =
+                      custom && defaults && !custom.includes(defaults)
+                        ? `${custom}（内置能力参考：${defaults}）`
+                        : custom === undefined
+                          ? defaults
+                          : custom;
+                    return [model.slug, note ?? null];
+                  }),
+                )
               : undefined;
           const { listed, omitted } = listCapabilityModels({
             notes,
@@ -2962,8 +2967,12 @@ const make = Effect.gen(function* () {
               const quota = scope.coreProjectMain
                 ? coreRoutingQuota(provider, model.slug, now)
                 : undefined;
+              const assignmentFit = scope.coreProjectMain
+                ? coreModelAssignment(model.slug)
+                : undefined;
               return {
                 id: model.slug,
+                ...(assignmentFit ? { assignmentFit } : {}),
                 ...(quota ? { quota } : {}),
                 ...(recommendedReasoning ? { recommendedReasoning } : {}),
                 ...(notes?.[model.slug] ? { usageNote: notes[model.slug]! } : {}),
@@ -3142,7 +3151,7 @@ const make = Effect.gen(function* () {
               provider.instanceId,
             ) && providerConstraints(provider, capable.has(provider.instanceId)).length === 0,
         );
-        const issue = projectDispatchIssue(input, candidates);
+        const issue = projectDispatchIssue(input, candidates, yield* Clock.currentTimeMillis);
         if (issue) return yield* failure("invalid_request", issue);
       }
 

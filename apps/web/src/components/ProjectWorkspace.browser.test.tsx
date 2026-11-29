@@ -98,10 +98,11 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     [main, child, second, running, notes, other, scratch, discard, newMain],
     {
       acceptCommands: true,
+      projectOrganization: true,
       projectRoots: { [PROJECT_ID]: main.id, [otherId]: other.id },
       newProjectsRoot: "/workspace/projects",
       extraProjects: [
-        { id: otherId, title: "Field notes" },
+        { id: otherId, title: "Field notes", pinnedAt: "2026-01-01T00:00:00.000Z" },
         { id: scratch.projectId, title: "scratch" },
         { id: newMain.projectId, title: "New workspace" },
       ],
@@ -209,6 +210,19 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await expect.element(left.getByText(second.title)).not.toBeInTheDocument();
   await expect.element(mainEditor).toHaveTextContent("Keep this draft");
   const otherProject = screen.getByRole("navigation", { name: "Field notes" });
+  const mutate = vi.fn(() => Effect.never);
+  using _unpin = answerRpc("projects.mutate", mutate);
+  await left.getByRole("button", { name: "Project actions" }).click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Pin project", exact: true }))
+    .toBeEnabled();
+  await userEvent.keyboard("{Escape}");
+  await otherProject.getByRole("button", { name: "Unpin Field notes", exact: true }).click();
+  await expect.poll(() => mutate.mock.calls.length).toBe(1);
+  expect(mutate).toHaveBeenCalledWith(
+    expect.objectContaining({ projectId: otherId, pinned: false }),
+  );
+  expect(router.state.location.pathname).toBe(path);
   const otherHeader = otherProject.getByRole("button", { name: "Field notes", exact: true });
   otherHeader.element().focus();
   await userEvent.keyboard("{Enter}");

@@ -46,9 +46,9 @@ Choose **Customize setup** to choose the main chat model and its reasoning effor
 
 ## Model notes for your work
 
-Choose **Type of work** on the welcome screen or in collaboration settings. Model notes describe the strengths of recognized GPT, Claude, Gemini and DeepSeek models. For common models, choosing software development, research, or product work adds relevant example assignments. For example, Gemini Neon can polish an existing draft while preserving the author’s meaning, terminology, numbers and qualifications. Your own notes and project overrides take priority.
+Choose **Type of work** on the welcome screen or in collaboration settings. Model notes describe the strengths of recognized GPT, Claude, Gemini, DeepSeek and HY chat models. For common models, choosing software development, research, or product work adds relevant example assignments. For example, Gemini Neon can polish an existing draft while preserving the author’s meaning, terminology, numbers and qualifications. Your own notes and project overrides take priority. In mixed-model projects, the lead chooses each worker for its deliverable. For example, it can assign 3D geometry and lighting to a production model and give reference checks to a lightweight model. You can request a specific model for either task.
 
-The suggestions draw on [WebDev Arena](https://arena.ai/leaderboard/code/webdev) for interface preferences, [FrontierCode](https://cognition.com/frontiercode) for repository work and [Search Arena](https://arena.ai/leaderboard/chat/search) for answers produced with search tools. Available tools and prices depend on the provider connection.
+The browser 3D examples draw on the [Arena human-vote analysis](https://arena.ai/blog/introducing-the-arena-3d-leaderboard) and [Design Arena’s 3D comparisons](https://www.designarena.ai/leaderboard/3d-design). For equally suitable workers, the lead favors lower cost and moderate effort. The other suggestions draw on [WebDev Arena](https://arena.ai/leaderboard/code/webdev) for interface preferences, [FrontierCode](https://cognition.com/frontiercode) for repository work and [Search Arena](https://arena.ai/leaderboard/chat/search) for answers produced with search tools. Available tools and prices depend on the provider connection.
 
 ## Projects
 

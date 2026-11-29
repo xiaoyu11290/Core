@@ -1,5 +1,6 @@
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
-import { coreReasoningDescriptor } from "@t3tools/shared/coreModelGuidance";
+import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
+import { coreModelAssignment, coreReasoningDescriptor } from "@t3tools/shared/coreModelGuidance";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import {
   indexLine,
@@ -191,7 +192,7 @@ export function projectTurnText(
     "title 用用户语言概括任务。task 或续办 message 的首行用“派单说明：”或“Dispatch:”写一句自然的公开说明，恰好一个 [[worker]] 放在负责人名字的位置。详细要求另起一行。图片预览也交给有生图能力的执行者，原样保留描述和参考图。",
     "按当前任务单独选择每个子对话的模式：只调研或出方案用 plan，实施用 default；需要跨轮持续推进时用 goal 写明可核验的结束条件。已有子对话用 t3_project_child_state 管理 plan、execute、goal、clear_goal；获准实施后先切 execute 再写文件，目标结束或被替换时清除旧目标。只用 t3_project_remember 记用户确认且以后仍适用的要求，单次偏好限本任务。",
     (config.workerPolicy ?? defaultPolicy) !== "inherit"
-      ? "确需新建时调用 orchestrator_capabilities。优先遵守用户对各分工的模型指定，再按 usageNote 和所需能力选人；同等胜任时比较可用额度及重置时间，共享额度只计一次，缺读数为未知。"
+      ? "确需新建时调用 orchestrator_capabilities。先按每项的验收要求和 usageNote 选人，优先遵从用户备注：三维场景看造型、材质与交互，界面看视觉和可用性，后端看实现与回归，研究看推理和证据。轻量型号可整理素材、核对字段、做局部改动。选择能稳妥达标的较低消耗组合，只为影响验收的收益升档；再比较可用额度与重置时间，共享额度只计一次，缺读数为未知。额度充足不能代替专业能力。用户为本项指定的模型优先。原负责人只做过准备工作而新交付需要另一专长时，把素材交给合适的制作者。"
       : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
     "同一模型可负责多个独立子对话。按分工难度在 target.options 填模型实际支持的强度：用户为该项指定的档位优先；其余机械操作用低档，常规实现、核验和说明用中档，具体难点或高风险才升档。模型没有强度选项就省略，点名的档位不可用则说明。",
     "子对话提问时，用 t3_pending_request 的 read 查看原问题。已有项目决定用 respond 回答；缺执行证据找原负责人。只有用户才能决定时，用 ask 传原 threadId 和 requestId，让用户在主对话答卡，答案回到原子对话。主对话自己的问题用 ask 传 questions。出卡后结束本轮等待。",
@@ -269,7 +270,10 @@ export function projectTurnText(
 
 export function projectDispatchIssue(
   input: OrchestratorMcpDelegateTaskInput,
-  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "models">>,
+  providers: ReadonlyArray<
+    Pick<ServerProvider, "instanceId" | "models" | "driver" | "usageLimits">
+  >,
+  now: number,
 ): string | undefined {
   const target = input.target;
   if (!target?.providerInstanceId || !target.model) {
@@ -279,6 +283,21 @@ export function projectDispatchIssue(
     .find((p) => p.instanceId === target.providerInstanceId)
     ?.models.find((m) => m.slug === target.model);
   if (!model) return "选定的模型当前不可用，请查看项目可用模型后重新选择。";
+  if (!input.lightweightUse && coreModelAssignment(model.slug) === "bounded") {
+    const alternatives = providers.flatMap((provider) =>
+      provider.models
+        .filter(
+          (candidate) =>
+            !candidate.isLegacy &&
+            coreModelAssignment(candidate.slug) === "delivery" &&
+            coreRoutingQuota(provider, candidate.slug, now)?.remainingPercent !== 0,
+        )
+        .map((candidate) => candidate.slug),
+    );
+    if (alternatives.length) {
+      return `${model.slug} 默认承担小改动和辅助核对。制作成品请根据 usageNote 重选，例如 ${[...new Set(alternatives)].slice(0, 5).join("、")}。确属小任务、用户指定或需要此模型独有工具时，填写对应的 lightweightUse。`;
+    }
+  }
   const effort = coreReasoningDescriptor(model);
   if (effort && !target.options?.some((o) => o.id === effort.id)) {
     return "请依据任务难度选择推理强度，通过 target.options 设置 " + effort.id + "。";

@@ -382,8 +382,8 @@ export function CoreWelcomePage({
                   />
                   <p className="text-xs text-muted-foreground">
                     {zh
-                      ? "按工作类型推荐模型分工。选「自定义初始化」可调整模型、思考强度和备注。"
-                      : "Suggests model assignments for your work. Choose Customize setup to adjust models, reasoning effort, and notes."}
+                      ? "建议按你平时的工作给常用模型写备注，主对话派单时会参考。现在可选「自定义初始化」，也可稍后在「设置 → 项目协作」中填写。"
+                      : "Add a note about the work you trust each model with. The main chat uses these notes when assigning tasks. Choose Customize setup now, or add notes later in Settings → Project collaboration."}
                   </p>
                 </div>
               </div>
@@ -488,8 +488,8 @@ export function CoreWelcomePage({
                     value={edits[current.key]?.text ?? current.saved}
                     placeholder={
                       zh
-                        ? "例如：写长文时先用它梳理提纲"
-                        : "For example, use this model to outline long documents"
+                        ? "例如：润色论文摘要时保留术语和数据"
+                        : "For example, polish research abstracts while keeping terminology and numbers intact"
                     }
                     onChange={(e) => {
                       const text = e.target.value;

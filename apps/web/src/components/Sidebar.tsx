@@ -3374,6 +3374,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   label={label}
                   mainThread={mainThread ?? undefined}
                   pinned={group.pinned}
+                  onUnpin={
+                    group.pinned && canPinProject(group)
+                      ? () => setProjectGroupPinned(group, false)
+                      : undefined
+                  }
                   mainBound={!!config?.enabled && !!config.rootThreadId}
                   rowId={rootKey ?? sidebarFolderRowId(member.physicalProjectKey)}
                   active={rootKey !== null && rootKey === routeThreadKey}
