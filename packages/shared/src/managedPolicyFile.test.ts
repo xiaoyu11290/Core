@@ -187,7 +187,7 @@ describe("readManagedPolicy", () => {
         }
         assert.include(
           yield* win32({}, new WindowsRegistryError({})),
-          "cannot load its registry reader; reinstall T3 Code",
+          "cannot load its registry reader; reinstall Core",
         );
         assert.include(
           yield* win32({}, policyKey([{ name: "Policy", type: "other" }])),

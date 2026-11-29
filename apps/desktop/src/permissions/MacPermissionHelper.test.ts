@@ -126,9 +126,7 @@ it("does not reopen a superseded helper when its initial probe completes", async
     "zh-CN",
   );
   expect(decodeURIComponent(mocks.loadURL.mock.calls[0]![0])).toContain('<html lang="zh-CN">');
-  expect(decodeURIComponent(mocks.loadURL.mock.calls[0]![0])).toContain(
-    "将 T3 Code 拖到上方列表中",
-  );
+  expect(decodeURIComponent(mocks.loadURL.mock.calls[0]![0])).toContain("将 Core 拖到上方列表中");
   pending.resolve(false);
   await first;
   expect(windows).toHaveLength(1);
@@ -136,6 +134,6 @@ it("does not reopen a superseded helper when its initial probe completes", async
   await open();
   expect(decodeURIComponent(mocks.loadURL.mock.calls[1]![0])).toContain('<html lang="en">');
   expect(decodeURIComponent(mocks.loadURL.mock.calls[1]![0])).toContain(
-    "Drag T3 Code into the list above",
+    "Drag Core into the list above",
   );
 });

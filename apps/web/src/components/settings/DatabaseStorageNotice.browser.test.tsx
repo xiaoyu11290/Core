@@ -262,8 +262,8 @@ it.each(["zh-CN", "en"] as const)(
           : `Reclaiming 2.0 GiB on ${label}`,
       description:
         locale === "zh-CN"
-          ? "该设备上的 T3 Code 正在重启，预计约 1 分钟后恢复。"
-          : "T3 Code there restarts and is back in about 1 min.",
+          ? "该设备上的 Core 正在重启，预计约 1 分钟后恢复。"
+          : "Core there restarts and is back in about 1 min.",
     });
     const restarting = screen.getByRole("button", {
       name: locale === "zh-CN" ? "正在重启…" : "Restarting…",

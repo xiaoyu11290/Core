@@ -116,7 +116,7 @@ describe("WSL preflight display provenance", () => {
     {
       name: "missing packaged binary",
       results: [{ stdout: nodeProbe, exitCode: 4 }],
-      fragment: "此 T3 Code 构建缺少 WSL 支持",
+      fragment: "此 Core 构建缺少 WSL 支持",
       retained: "node-pty",
       allowBuild: false,
     },

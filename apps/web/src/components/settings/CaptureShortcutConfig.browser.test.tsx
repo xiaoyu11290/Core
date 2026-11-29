@@ -195,10 +195,9 @@ it("updates capture setup copy with locale and helper state without changing the
   await expect.element(page.getByRole("heading", { name: "更新捕获助手" })).toBeVisible();
   await expect
     .element(
-      page.getByText(
-        "T3 Code 捕获助手可让你截取其他应用的画面并返回草稿。它随 T3 Code 一同提供。",
-        { exact: true },
-      ),
+      page.getByText("Core 捕获助手可让你截取其他应用的画面并返回草稿。它随 Core 一同提供。", {
+        exact: true,
+      }),
     )
     .toBeVisible();
   await screen.rerender(localized("en", state));
