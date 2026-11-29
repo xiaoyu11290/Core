@@ -87,7 +87,7 @@ it.each(["zh-CN", "en"] as const)(
     };
     await screen.getByRole("button", { name: "Copy diagnostics", exact: true }).click();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(
-      "T3 Code connection to Literal $& {host}: Literal $& {headline}\n\n\nFixture: Literal $& {fact}",
+      "Core connection to Literal $& {host}: Literal $& {headline}\n\n\nFixture: Literal $& {fact}",
     );
     expect(write).not.toHaveBeenCalled();
     expect(fixture.toast).not.toHaveBeenCalled();
@@ -172,7 +172,7 @@ it.each(["owned", "raw", "empty", "English"] as const)(
     };
     await screen.getByRole("button", { name: "Copy diagnostics", exact: true }).click();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(
-      "T3 Code connection to Literal $& {host}: Literal $& {headline}\n\n\nFixture: Literal $& {fact}",
+      "Core connection to Literal $& {host}: Literal $& {headline}\n\n\nFixture: Literal $& {fact}",
     );
     expect(write).not.toHaveBeenCalled();
     expect(fixture.toast).not.toHaveBeenCalled();

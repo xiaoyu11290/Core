@@ -73,7 +73,7 @@ export function ChatGptWelcomeCoordinator() {
           <DialogDescription>
             {translateWebSource(
               translationLocale,
-              "Eligible usage in T3 Code uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
+              "Eligible usage in Core uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
             )}
           </DialogDescription>
           <p className="text-xs text-muted-foreground">

@@ -36,8 +36,8 @@ const WEB_EXTRA_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Could not save scheduled task": "无法保存定时任务",
 
   "Triage an issue": "排查问题",
-  "An agent investigates a T3 Code problem and helps file an issue":
-    "由 Agent 调查 T3 Code 问题并协助提交问题报告",
+  "An agent investigates a Core problem and helps file an issue":
+    "由 Agent 调查 Core 问题并协助提交问题报告",
   "This PDF page could not render.": "无法呈现此 PDF 页面。",
   "This PDF took too long to load. Try again.": "此 PDF 加载时间过长，请重试。",
   "Preview limited to 2,000 pages. Save this PDF to read it in full.":

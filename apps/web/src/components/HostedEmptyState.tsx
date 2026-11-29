@@ -50,7 +50,7 @@ export function HostedEmptyState() {
                 ? tx("Turn it back on, or connect a different computer.")
                 : cloudEnabled
                   ? tx("Your agents run on your computer.")
-                  : tx("Your agents run on your computer. Start T3 Code there first.")}
+                  : tx("Your agents run on your computer. Start Core there first.")}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>

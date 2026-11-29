@@ -240,7 +240,7 @@ export function CaptureShortcutConfig({
           <p className="text-muted-foreground">
             {translateWebSource(
               locale,
-              "Allow T3 Code to read your desktop settings. You'll review any changes here before saving.",
+              "Allow Core to read your desktop settings. You'll review any changes here before saving.",
             )}
           </p>
           <Button
@@ -265,7 +265,7 @@ export function CaptureShortcutConfig({
         <p role="status" className="text-muted-foreground">
           {state.shortcutPending
             ? translateWebSource(locale, "Connecting to your desktop…")
-            : translateWebSource(locale, "Restart T3 Code to finish connecting your shortcut.")}
+            : translateWebSource(locale, "Restart Core to finish connecting your shortcut.")}
         </p>
       ) : null}
       <details className="text-xs text-muted-foreground">
@@ -290,7 +290,7 @@ export function CaptureShortcutConfig({
             </p>
             {niri ? (
               <p>
-                {translateWebSource(locale, "T3 Code also reads any files included by this file.")}
+                {translateWebSource(locale, "Core also reads any files included by this file.")}
               </p>
             ) : null}
             {preview && preview.resolvedPath !== preview.path ? (

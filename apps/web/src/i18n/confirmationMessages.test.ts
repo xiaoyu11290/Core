@@ -53,7 +53,7 @@ describe("localized confirmation boundaries", () => {
     );
     expect(translated).toContain(`移除检出目录“${opaque}”并删除其中的 7 个会话？`);
     expect(translated.split(opaque)).toHaveLength(4);
-    expect(translated).toContain("这些会话及所有已归档会话将从 T3 Code 中删除。提供方会话将保留。");
+    expect(translated).toContain("这些会话及所有已归档会话将从 Core 中删除。提供方会话将保留。");
     expect(projectRemovalMessage("en", plan, [], false)).toBe("original");
   });
   it("preserves the singular and plural browser interruption warnings", () => {

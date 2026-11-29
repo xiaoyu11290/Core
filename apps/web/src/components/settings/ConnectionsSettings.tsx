@@ -1509,11 +1509,11 @@ function ConnectionsSettingsContent({
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? translateWebSource(
                         locale,
-                        "Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.",
+                        "Let your other devices connect to Core over the network. Pair devices to give them access. Core will restart.",
                       )
                     : translateWebSource(
                         locale,
-                        "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.",
+                        "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. Core will restart.",
                       )}
                 </AlertDialogDescription>
               </AlertDialogHeader>

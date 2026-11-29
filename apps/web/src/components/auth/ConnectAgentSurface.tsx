@@ -284,7 +284,7 @@ export function McpConsent({
   const { details } = loaded;
   const [beforeCommand, afterCommand] = translateConnectAgentSource(
     locale,
-    "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or {command} on this machine.",
+    "Get one from Use Core in another app (MCP), Settings → Sharing & access, or {command} on this machine.",
     { command: "\u0000" },
   ).split("\u0000");
   const [beforeHost, afterHost] = splitWebTranslation(t, "connectAgent.requestDescription", "host");

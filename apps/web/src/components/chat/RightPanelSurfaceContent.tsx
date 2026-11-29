@@ -204,7 +204,7 @@ export function RightPanelSurfaceContent(props: {
             title={translateWebSource(locale, "Pull requests unavailable")}
             error={translateWebSource(
               locale,
-              "Update this environment's T3 Code server to browse pull requests.",
+              "Update this environment's Core server to browse pull requests.",
             )}
           />
         );

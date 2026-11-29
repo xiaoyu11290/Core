@@ -16,6 +16,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
+import { translateProviderMessage } from "../settings/providerStatus";
 
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
@@ -96,6 +97,7 @@ export function useProviderStatusBannerDismissed(bannerKey: string | null): bool
 export function hasProviderSetup(status: ServerProvider): boolean {
   return (
     status.driver === "antigravity" ||
+    getIncompatibleVersion(status) !== null ||
     status.setup?.canAuthenticate === true ||
     status.setup?.canInstall === true
   );
@@ -105,13 +107,8 @@ export function getProviderStatusMessage(
   status: ServerProvider,
   controlsT: WebTranslate = (key, values) => translateWebMessage("en", key, values),
 ): string {
-  if (
-    status.auth.status !== "unauthenticated" &&
-    status.compatibilityAdvisory?.status === "broken" &&
-    status.compatibilityAdvisory.message
-  ) {
-    return status.compatibilityAdvisory.message;
-  }
+  const incompatible = getIncompatibleVersion(status);
+  if (incompatible?.message) return translateProviderMessage(incompatible.message, controlsT);
   if (status.message) return status.message;
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
@@ -184,7 +181,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
               : controlsT("chatControls.unsupported"),
         })
       : controlsT("chatControls.providerStatus", { provider: providerName });
-  const message = incompatible?.message ?? getProviderStatusMessage(status, controlsT);
+  const message = getProviderStatusMessage(status, controlsT);
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
 

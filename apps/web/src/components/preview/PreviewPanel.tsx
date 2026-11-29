@@ -44,7 +44,7 @@ export function PreviewPanel({
             {canOperatePreview
               ? translateWebSource(
                   devicePreviewLocale,
-                  "Preview is only available in the T3 Code desktop app.",
+                  "Preview is only available in the Core desktop app.",
                 )
               : translateWebSource(
                   devicePreviewLocale,

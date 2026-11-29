@@ -26,7 +26,7 @@ export function NotificationSettings() {
       {...searchableSetting("thread-notifications", locale)}
       description={
         permissionMessage ??
-        "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open."
+        "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Core is open."
       }
       control={
         <Select

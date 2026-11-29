@@ -233,7 +233,7 @@ export function WelcomePage({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              {tx("Welcome to T3 Code")}
+              {tx("Welcome to Core")}
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
               {locale === "zh-CN" ? "正在设置 " : "Setting up "}

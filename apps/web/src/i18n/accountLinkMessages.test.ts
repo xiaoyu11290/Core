@@ -27,13 +27,13 @@ describe("guest and account link copy", () => {
   });
   it("keeps the singular and plural hidden-character warnings", () => {
     expect(translateWebMessage("en", "promptLink.hiddenOne", { count: 1 })).toBe(
-      "T3 Code removed 1 hidden character. Read the prompt before you send it.",
+      "Core removed 1 hidden character. Read the prompt before you send it.",
     );
     expect(translateWebMessage("en", "promptLink.hiddenMany", { count: 2 })).toBe(
-      "T3 Code removed 2 hidden characters. Read the prompt before you send it.",
+      "Core removed 2 hidden characters. Read the prompt before you send it.",
     );
     expect(translateWebMessage("zh-CN", "promptLink.hiddenMany", { count: 2 })).toBe(
-      "T3 Code 已移除 2 个隐藏字符。发送前请先检查提示词。",
+      "Core 已移除 2 个隐藏字符。发送前请先检查提示词。",
     );
   });
   it("preserves inline account confirmation and upgrade links in both locales", () => {

@@ -3009,7 +3009,7 @@ export default function ChatView(props: ChatViewProps) {
             : serverConfig.environment.capabilities.sideChats !== true
               ? translateWebSource(
                   uiLocale,
-                  "Update this environment's T3 Code server to use side chats.",
+                  "Update this environment's Core server to use side chats.",
                 )
               : sideChatsOffered && !isServerThread
                 ? translateWebSource(uiLocale, "Side chats start after the first message.")

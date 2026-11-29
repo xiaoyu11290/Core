@@ -248,7 +248,7 @@ it.effect("keeps update reason metadata optional across the actual telemetry NDJ
       requestId: "request-1",
       outcome: "failed" as const,
       reason:
-        "Acme $& {path} 中文 manages T3 Code updates. Switch to the stable channel to keep getting updates.",
+        "Acme $& {path} 中文 manages Core updates. Switch to the stable channel to keep getting updates.",
       reasonMessage,
       state,
     };

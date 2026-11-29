@@ -224,7 +224,7 @@ function SwitchPlan({
           ? [tx("This app's updates are off here, so reinstall it yourself to switch.")]
           : []),
         ...(switchesLocal && isMacPlatform(navigator.platform)
-          ? [tx("If T3 Code does not reopen after it restarts, open it again.")]
+          ? [tx("If Core does not reopen after it restarts, open it again.")]
           : []),
       ]}
       restarts={everything.restarts}

@@ -139,7 +139,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
         return { targetVersion: report.state.currentVersion, method: "desktop-app" as const };
       }
       return yield* failWith(
-        `The T3 Code desktop app on this machine is already up to date on ${report.state.currentVersion}.`,
+        `The Core desktop app on this machine is already up to date on ${report.state.currentVersion}.`,
         { code: "already-current", version: report.state.currentVersion },
       );
     }
@@ -157,7 +157,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     function* (reportProgress, trackSwitch) {
       if (!available) {
         return yield* failWith(
-          "This server was not started by the T3 Code desktop app, so it cannot drive a desktop update.",
+          "This server was not started by the Core desktop app, so it cannot drive a desktop update.",
           { code: "not-desktop-launched" },
         );
       }
@@ -187,7 +187,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
             .pipe(
               Effect.mapError((error) =>
                 failWith(
-                  "Could not reach the T3 Code desktop app on this machine.",
+                  "Could not reach the Core desktop app on this machine.",
                   { code: "app-unreachable-on-machine" },
                   error,
                 ),
@@ -233,11 +233,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
         yield* Effect.uninterruptible(
           receiver.commitDesktopUpdate(requestId).pipe(
             Effect.mapError((error) =>
-              failWith(
-                "Could not reach the T3 Code desktop app.",
-                { code: "app-unreachable" },
-                error,
-              ),
+              failWith("Could not reach the Core desktop app.", { code: "app-unreachable" }, error),
             ),
             Effect.tap(() => onHandoffAccepted()),
           ),

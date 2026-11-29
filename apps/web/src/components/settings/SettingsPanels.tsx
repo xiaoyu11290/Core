@@ -2532,7 +2532,7 @@ export function AboutSettingsPanel() {
           {...searchableSetting("open-source-licenses", translationLocale)}
           description={translateWebExtraSource(
             translationLocale,
-            "Notices for dependencies, assets, and optional tools used by T3 Code.",
+            "Notices for dependencies, assets, and optional tools used by Core.",
           )}
           control={
             <Button

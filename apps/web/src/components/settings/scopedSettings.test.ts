@@ -288,7 +288,7 @@ describe("scoped settings writes", () => {
     const unsupported = [
       {
         label: server.label,
-        message: "This environment does not support this setting. Update T3 Code on it.",
+        message: "This environment does not support this setting. Update Core on it.",
         sourceMessage: true,
       },
     ];
@@ -582,7 +582,7 @@ describe("scoped settings writes", () => {
       .mockResolvedValueOnce({ _tag: "Failure" })
       .mockRejectedValueOnce(new Error("The save failed. Try reconnecting and saving again."))
       .mockRejectedValueOnce(
-        new Error("This environment does not support this setting. Update T3 Code on it."),
+        new Error("This environment does not support this setting. Update Core on it."),
       )
       .mockResolvedValueOnce({
         _tag: "Failure",
@@ -615,7 +615,7 @@ describe("scoped settings writes", () => {
       "Disconnected during save",
       "The save failed. Try reconnecting and saving again.",
       "The save failed. Try reconnecting and saving again.",
-      "This environment does not support this setting. Update T3 Code on it.",
+      "This environment does not support this setting. Update Core on it.",
       "This connection lacks permission to change these settings.",
       "This connection lacks permission to change these settings.",
     ]);

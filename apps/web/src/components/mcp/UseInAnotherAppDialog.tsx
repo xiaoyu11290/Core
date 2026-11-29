@@ -81,7 +81,7 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
   const tx = (source: string, values?: WebMessageValues) =>
     translateConnectAgentSource(locale, source, values);
   const { environment, label } = useAccessEnvironment(requested);
-  const title = tx("Use T3 Code in another app (MCP) · {name}", {
+  const title = tx("Use Core in another app (MCP) · {name}", {
     name: label ?? "Core",
   });
   return (
@@ -439,7 +439,7 @@ function GateScreen({
         </GateMessage>
       );
     case "update":
-      return <GateMessage title={tx("Update T3 Code on {name}", { name })} />;
+      return <GateMessage title={tx("Update Core on {name}", { name })} />;
     case "no-relay-read":
       return (
         <GateMessage
@@ -511,7 +511,7 @@ function GateScreen({
           ) : (
             <div className="space-y-2 text-sm">
               <CommandBlock command="t3 connect link" />
-              <p>{tx("Restart T3 Code on {name}.", { name })}</p>
+              <p>{tx("Restart Core on {name}.", { name })}</p>
               {checkAgain}
             </div>
           )}

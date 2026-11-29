@@ -38,14 +38,14 @@ export function orchestrationProtocolCompatibilityError(
         })
       : new ConnectionBlockedError({
           reason: "unsupported",
-          detail: `This client requires a newer server. Update T3 Code on ${descriptor.label} to connect.`,
+          detail: `This client requires a newer server. Update Core on ${descriptor.label} to connect.`,
           ...(canSelfUpdate(descriptor) ? { serverUpdateRequired: true } : {}),
         });
   compatibilityMessages.set(error, {
     template:
       serverProtocolVersion > ORCHESTRATION_PROTOCOL_VERSION
         ? "This client is not supported by this server. Update your app or use a compatible release to connect to {0}."
-        : "This client requires a newer server. Update T3 Code on {0} to connect.",
+        : "This client requires a newer server. Update Core on {0} to connect.",
     label: descriptor.label,
   });
   return error;

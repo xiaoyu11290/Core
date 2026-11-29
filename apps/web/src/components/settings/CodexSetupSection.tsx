@@ -656,12 +656,9 @@ function ManagedCodexSetup({
         : installation?.phase === "verifying"
           ? translateWebSource(translationLocale, "Checking Codex.")
           : installed
-            ? `${installation?.source === "local" ? translateWebSource(translationLocale, "Using your installed Codex") : translateWebSource(translationLocale, "Managed by T3 Code")}${installation?.installedVersion ? ` · v${installation.installedVersion}` : ""}.`
+            ? `${installation?.source === "local" ? translateWebSource(translationLocale, "Using your installed Codex") : translateWebSource(translationLocale, "Managed by Core")}${installation?.installedVersion ? ` · v${installation.installedVersion}` : ""}.`
             : (installation?.message ??
-              translateWebSource(
-                translationLocale,
-                "T3 Code downloads and manages Codex for you.",
-              ));
+              translateWebSource(translationLocale, "Core downloads and manages Codex for you."));
   const accountDescription = finishingSignIn ? (
     translateWebSource(translationLocale, "Finishing sign-in...")
   ) : installActive ? (
@@ -742,7 +739,7 @@ function ManagedCodexSetup({
         <p>
           {translateWebSource(
             translationLocale,
-            "If sign-in doesn't return to T3 Code, paste the URL from the final localhost page.",
+            "If sign-in doesn't return to Core, paste the URL from the final localhost page.",
           )}
         </p>
         <form
@@ -1180,7 +1177,7 @@ export function CodexManagedRuntimeFields({
     <>
       <SettingsRow
         title={translateWebSource(translationLocale, "Binary path")}
-        description={translateWebSource(translationLocale, "Selected by T3 Code.")}
+        description={translateWebSource(translationLocale, "Selected by Core.")}
         control={
           <div className="w-full sm:w-80">
             <Input

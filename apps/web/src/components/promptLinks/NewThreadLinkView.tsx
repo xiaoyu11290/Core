@@ -153,7 +153,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (opened === null) {
       setState({
         status: "failed",
-        message: translateWebSource(locale, "T3 Code could not open a new thread."),
+        message: translateWebSource(locale, "Core could not open a new thread."),
       });
       return;
     }
@@ -230,7 +230,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
         status: "failed",
         message: translateWebSource(
           locale,
-          "This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.",
+          "This machine cannot clone from a link. Update Core on it, or clone the repository from the command palette.",
         ),
       });
       return;

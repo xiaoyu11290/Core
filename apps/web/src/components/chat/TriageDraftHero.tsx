@@ -37,7 +37,7 @@ export function TriageDraftHero(props: {
           <TooltipPopup side="bottom">
             {translateWebSource(
               copyLocale,
-              "The agent reads T3 Code's logs and source here, and asks before it applies a fix or posts anything.",
+              "The agent reads Core's logs and source here, and asks before it applies a fix or posts anything.",
             )}
           </TooltipPopup>
         </Tooltip>

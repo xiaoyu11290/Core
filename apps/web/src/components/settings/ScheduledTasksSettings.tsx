@@ -1677,7 +1677,7 @@ function ScheduledTaskEditorForm({
         translateWebSource(sourceLocale, "Once is not available here"),
         translateWebSource(
           sourceLocale,
-          "This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.",
+          "This environment runs an older Core. Update it to schedule a one-time task, or pick another schedule.",
         ),
       );
       return;
