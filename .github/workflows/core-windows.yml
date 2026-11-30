@@ -30,6 +30,15 @@ jobs:
           packages/shared/src/coreModelGuidance.test.ts
           apps/server/src/provider/antigravityUsageLimits.test.ts
           apps/desktop/src/updates/DesktopUpdates.test.ts
+      - name: Install Chromium for UI verification
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+      - name: Verify onboarding, context usage and sidebar interactions
+        run: >-
+          vp test run
+          apps/web/src/components/onboarding/WelcomePage.import.browser.test.tsx
+          apps/web/src/components/chat/ContextUsagePanel.browser.test.tsx
+          apps/web/src/components/Sidebar.drag.browser.test.tsx
+          apps/web/src/components/Sidebar.locale.browser.test.tsx
       - name: Install MSVC Spectre libraries
         shell: pwsh
         run: |

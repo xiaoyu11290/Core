@@ -13,6 +13,7 @@ import {
   updateClientSettings,
   getClientSettings,
 } from "~/hooks/useSettings";
+import { startI18n } from "~/i18n/runtime";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -70,6 +71,7 @@ it("uses the current language each time a sidebar context menu opens", async () 
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   };
   __setClientSettingsForTests({ ...settings, appLocale: "zh-CN" });
+  startI18n();
   await page.viewport(1400, 900);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
