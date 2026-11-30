@@ -17,6 +17,16 @@ _Counterform website example. Codex builds the type specimen and Claude Code che
 - **Give feedback where it belongs.** Change a project requirement in the main chat, or open the assignee’s conversation for a specific fix. The assignee’s report comes back to the main chat for review.
 - **Keep track of what still needs work.** Project memory links reports, files, and review decisions to their source conversations. Reopen the relevant conversation to finish an outstanding item.
 
+## How the agents work together
+
+You give the main chat a goal. It assigns each worker a task with inputs and acceptance criteria. Core’s server runs the selected coding agents through provider adapters and tracks each assignment in its own conversation. Workers report back with results and file references. The main chat checks the deliverables and can send a specific change back to the original worker.
+
+## What goes into project memory?
+
+Project memory keeps decisions you’ve confirmed, completed task reports, and the review attached to each report version. If you come back to the snow globe a week later, you can search for the snowfall task, see which file the worker reported, check what passed review, and reopen the original conversation.
+
+**How much reaches the model?** On a normal project turn, Core can add up to six matching memory index entries. These carry a title, status, and file references. Workers’ automatic matches cover project decisions and their own reports. An agent can search the wider project memory and read a specific entry in chunks of up to 3,200 characters. This keeps the automatic memory brief small as the project grows. The conversation itself, tool output, and any details the agent reads still use context, so long tasks can still reach the model’s limit.
+
 ## Working with your models
 
 On first launch, choose **Customize setup**. In the **Models** step, select the model you want to annotate and enter a task in **My note**.
