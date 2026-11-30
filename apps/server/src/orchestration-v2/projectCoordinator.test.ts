@@ -67,6 +67,10 @@ describe("native project coordination", () => {
       a: { layout: "Slide layout and rendering", writer: "学术润色、初稿逻辑重组" },
     };
     const request = "请用已交付的幻灯片另外写一份逐页演讲稿，语言口语化，术语准确。";
+    expect(editorialWorker("还需要一份逐页演讲稿。已有的幻灯片作为素材。", shared)?.model).toBe(
+      "writer",
+    );
+    expect(editorialWorker("不需要讲稿，只想改版式", shared)).toBeUndefined();
     expect(editorialWorker(request, shared)).toEqual({ instanceId: "a", model: "writer" });
     expect(
       editorialWorker(request, shared, { a: { writer: "只做排版", layout: "负责文稿润色" } }),

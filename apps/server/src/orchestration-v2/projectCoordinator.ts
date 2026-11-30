@@ -170,13 +170,13 @@ function workerNoteDirectory(shared: WorkerNotes, project: WorkerNotes) {
 
 export function isEditorialAssignment(text: string) {
   const action =
-    /(?:写|撰写|起草|拟[一份篇]|提供|准备|生成|整理成|改成|改为|做|交付).{0,32}(?:演讲稿|讲稿|发言稿|口播稿|逐字稿)|(?:润色|改写|重写).{0,16}(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿)|(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿).{0,10}(?:润色|口语化|改写)|\b(?:write|draft|prepare|provide|create|produce|deliver)\b.{0,45}\b(?:speech|speaker notes|speaking script|talk script)\b|\b(?:polish|rewrite|copyedit|edit the prose of)\b.{0,24}\b(?:draft|prose|speech|manuscript|paper|abstract|document)\b/iu;
+    /(?:需要|要|另加|补)(?:一份|一篇|一段)?(?:逐页|口语化|学术|汇报|配套|自然的|的)*(?:演讲稿|讲稿|发言稿|口播稿|逐字稿)(?=$|[，,、\s])|(?:写|撰写|起草|拟[一份篇]|提供|准备|生成|整理成|改成|改为|做|交付).{0,32}(?:演讲稿|讲稿|发言稿|口播稿|逐字稿)|(?:润色|改写|重写).{0,16}(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿)|(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿).{0,10}(?:润色|口语化|改写)|\b(?:write|draft|prepare|provide|create|produce|deliver)\b.{0,45}\b(?:speech|speaker notes|speaking script|talk script)\b|\b(?:polish|rewrite|copyedit|edit the prose of)\b.{0,24}\b(?:draft|prose|speech|manuscript|paper|abstract|document)\b/iu;
   return text
     .split(/[。；;！？!?\n]/u)
     .some(
       (clause) =>
         action.test(clause) &&
-        !/(?:不用|不要|无需|不需要|禁止|不负责|do not|don't|no need to).{0,12}(?:写|润色|改写|提供|生成|write|draft|polish|rewrite)/iu.test(
+        !/(?:不用|不要|无需|不需要|禁止|不负责|do not|don't|no need to).{0,12}(?:写|润色|改写|提供|生成|讲稿|发言稿|口播稿|逐字稿|write|draft|polish|rewrite)/iu.test(
           clause,
         ),
     );
