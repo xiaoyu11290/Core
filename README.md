@@ -29,11 +29,16 @@ Project memory keeps decisions you’ve confirmed, completed task reports, and t
 
 ## Working with your models
 
+> [!IMPORTANT]
+> **Before your first assignment, add a note to each model you use regularly.** The main chat prioritizes your notes when choosing an agent. Who builds the interface and who tests it can make a real difference to what you get back.
+>
+> For example, give your preferred design model the note “Build page layouts, typography, and motion.” For a model you trust with testing, try “Check mobile layouts and keyboard navigation. Include steps to reproduce any issues.”
+
 On first launch, choose **Customize setup**. In the **Models** step, select the model you want to annotate and enter a task in **My note**.
 
 <p align="center"><img src="assets/core/model-notes-en.png" width="520" alt="Core’s Models setup page with a note assigning keyboard navigation and mobile layout checks to Claude Sonnet 4.6."></p>
 
-After setup, open **Settings → Project coordination** and give each model a short note about the work you like it to do. For example, give your preferred UI model the note “Use for page layouts and typography.” For a second model, try “Use for keyboard navigation and mobile layout checks.” The main chat consults these notes when assigning work. You can also name a model directly in your brief.
+You can edit these notes later in **Settings → Project coordination** or name a model directly in a particular request.
 
 Keep preferences you use everywhere as defaults. Override them for an individual project when needed. You can also set a preferred reasoning effort for a model.
 
