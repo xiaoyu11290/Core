@@ -11,6 +11,7 @@ export interface CoreTaskOwner {
 export interface CoreTaskRouting {
   readonly revision: MessageId;
   readonly steering: boolean;
+  readonly continuingDispatch?: true;
   readonly owners: ReadonlyArray<CoreTaskOwner>;
 }
 
@@ -25,6 +26,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
     readonly steering: number;
     readonly revision: string;
     readonly quota_choice: number;
+    readonly continuing_dispatch: number | null;
     readonly child_thread_id: string | null;
     readonly title: string | null;
   }>`
@@ -91,6 +93,12 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
     )
     SELECT (SELECT COUNT(*) FROM direct_inputs) + EXISTS (SELECT 1 FROM reported_tasks) > 1 AS steering,
       latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title,
+      owners.priority = 2 AND (
+        SELECT s.status <> 'cancelled' AND json_extract(s.payload_json, '$.continueDispatch')
+        FROM orchestration_v2_projection_subagents s
+        WHERE s.thread_id = ${threadId} AND s.run_id = ${runId} AND s.origin = 'app_owned'
+        ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1
+      ) AS continuing_dispatch,
       owners.priority > 0 AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs r
         WHERE r.run_id = (
@@ -114,6 +122,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   return {
     revision: MessageId.make(current.revision),
     steering: current.steering === 1,
+    ...(current.continuing_dispatch === 1 ? { continuingDispatch: true as const } : {}),
     owners: rows.flatMap((row) =>
       row.child_thread_id && row.title
         ? [
@@ -145,7 +154,11 @@ export function coreTaskRoutingBrief(context: CoreTaskRouting | null): string {
 
 export function newCoreTaskIssue(
   context: CoreTaskRouting | null,
-  options: { readonly independent: boolean; readonly revision?: MessageId },
+  options: {
+    readonly independent: boolean;
+    readonly title?: string | undefined;
+    readonly revision?: MessageId;
+  },
 ): string | undefined {
   if (options.revision !== undefined && options.revision !== context?.revision)
     return "派单等待期间收到更新的要求。请依据最新消息重新分派。";
@@ -154,6 +167,9 @@ export function newCoreTaskIssue(
     return "子任务已达到额度上限，正在等待用户选择恢复方式。";
   if (context.steering)
     return `这是当前工作的引导更新。请把新要求用 t3_thread_send 发给对应负责人：${describeOwners(context.owners)}。需要另起一项工作时，请让用户从主会话发送新任务。`;
+  const title = options.title?.trim();
+  if (context.continuingDispatch && title && context.owners.every((owner) => owner.title !== title))
+    return;
   if (!options.independent)
     return `本轮或上一条用户请求已有分工：${describeOwners(context.owners)}。同一交付物用 t3_thread_send 续办。确有独立交付或复核时，在 delegate_task 的 independentWork 中说明新产物和原因。`;
 }

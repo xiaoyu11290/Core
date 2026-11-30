@@ -3,7 +3,7 @@ import { useI18n } from "../../i18n/WebI18nContext";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
 import { TriangleAlertIcon } from "lucide-react";
-import { type ComponentProps, useId, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
@@ -20,13 +20,19 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
+  getDesktopUpdateReleaseHistoryUrl,
+  usesManualReleaseDownloads,
   getDesktopUpdateInstallConfirmationMessage,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
-import { showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
+import {
+  announceDesktopUpdate,
+  openDesktopUpdateReleaseNotes,
+  showDesktopUpdateDownloadedToast,
+} from "../desktopUpdate.toast";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -227,6 +233,21 @@ function SidebarUpdateControl() {
   const state = useDesktopUpdateState();
   // The desktop updates this machine, whose policy the primary environment reports.
   const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), t);
+  const manualRelease = usesManualReleaseDownloads(state, updatesDenial);
+  const channel = state?.channel;
+  const offeredVersion =
+    isElectron &&
+    state?.enabled &&
+    !updatesDenial &&
+    state.status === "available" &&
+    !state.errorContext &&
+    !state.notAppliedVersion
+      ? state.availableVersion
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the desktop updater's available version to the toast manager.
+  useEffect(() => {
+    if (channel && offeredVersion) announceDesktopUpdate(channel, offeredVersion);
+  }, [channel, offeredVersion]);
   const [isActionPending, setIsActionPending] = useState(false);
   const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);
   const isCheckingProviders = providerCheck === "button";
@@ -291,14 +312,16 @@ function SidebarUpdateControl() {
         : t("desktopUpdate.availableTitle")
       : showCheckIcon
         ? t("desktopUpdate.checking")
-        : (idleTooltip?.title ?? t("desktopUpdate.check"));
+        : manualRelease
+          ? t("desktopUpdate.viewReleases")
+          : (idleTooltip?.title ?? t("desktopUpdate.check"));
   const disabled = showCheckIcon
     ? true
     : runsEverything
       ? false
       : showUpdateDetails
         ? isDesktopUpdateButtonDisabled(state)
-        : !canCheckForUpdate(state);
+        : !manualRelease && !canCheckForUpdate(state);
   const isInteractionDisabled = disabled || isActionPending || isRunningEverything;
   const showReleaseNotesPopover =
     !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);
@@ -326,6 +349,10 @@ function SidebarUpdateControl() {
     }
 
     if (!bridge || !state) return;
+    if (manualRelease) {
+      await openDesktopUpdateReleaseNotes(bridge, getDesktopUpdateReleaseHistoryUrl());
+      return;
+    }
     setIsActionPending(true);
 
     if (action === "download") {

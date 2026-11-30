@@ -47,7 +47,7 @@ export function LocalEnvironmentSetting() {
           enabled
             ? translateWebSource(
                 locale,
-                "Run agents on this computer. Turn off to use T3 Code only with remote environments.",
+                "Run agents on this computer. Turn off to use Core only with remote environments.",
               )
             : translateWebSource(locale, "Turned off. Agents only run in remote environments.")
         }
@@ -79,11 +79,11 @@ export function LocalEnvironmentSetting() {
               {enabled
                 ? translateWebSource(
                     locale,
-                    "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+                    "Core will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
                   )
                 : translateWebSource(
                     locale,
-                    "T3 Code will restart and start running a server on this computer again.",
+                    "Core will restart and start running a server on this computer again.",
                   )}
             </AlertDialogDescription>
           </AlertDialogHeader>

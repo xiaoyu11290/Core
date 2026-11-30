@@ -143,7 +143,7 @@ describe("project removal confirmation", () => {
     expect(chinese).toContain("移除检出目录“Repo”并删除其中的 1 个会话？");
     expect(chinese).toContain("提供方会话将保留。");
     expect(plan.confirmationMessage).toBe(
-      'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
+      'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from Core. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
   });
 
@@ -165,7 +165,7 @@ describe("project removal confirmation", () => {
       "Other entries in this grouped project are unaffected.",
     );
     expect(plan.confirmationMessage).toContain(
-      "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
+      "Any archived threads are deleted from Core. Provider sessions are kept.",
     );
   });
 

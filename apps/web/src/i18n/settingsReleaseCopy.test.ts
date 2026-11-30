@@ -75,8 +75,8 @@ describe("verified 0.1.9 settings copy", () => {
   });
   it.each([
     [
-      "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
-      "会话完成、失败或需要输入或批准时发出系统提醒。仅在本设备打开 T3 Code 时生效。",
+      "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Core is open.",
+      "会话完成、失败或需要输入或批准时发出系统提醒。仅在本设备打开 Core 时生效。",
     ],
     ["Your default browser", "系统默认浏览器"],
     ["Repositories", "仓库"],

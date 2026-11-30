@@ -1,6 +1,14 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { ChevronRightIcon, FolderOpenIcon, SquarePenIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  HourglassIcon,
+  MessageCircleQuestionMarkIcon,
+  ChevronRightIcon,
+  FolderOpenIcon,
+  PinIcon,
+  SquarePenIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -11,11 +19,13 @@ import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/ol
 import { useEnvironmentScope } from "../../state/session";
 import { resolveProjectExpanded, useUiStateStore } from "../../uiStateStore";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Kbd } from "../ui/kbd";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { taskPageSize } from "./projectTaskState";
+import { type projectActivityLabel, taskPageSize } from "./projectTaskState";
 
 export function ProjectWorkspaceNavigation({
   project,
@@ -25,9 +35,12 @@ export function ProjectWorkspaceNavigation({
   projectThreads,
   label,
   mainBound,
+  mainThread,
+  pinned,
+  onUnpin,
   rowId,
   active,
-  working,
+  activityLabel,
   jumpHint,
   openMain,
   newConversation,
@@ -46,9 +59,12 @@ export function ProjectWorkspaceNavigation({
   projectThreads: readonly EnvironmentThreadShell[];
   label: string;
   mainBound: boolean;
+  mainThread?: EnvironmentThreadShell | undefined;
+  pinned?: boolean;
+  onUnpin?: (() => void) | undefined;
   rowId: string;
   active: boolean;
-  working: boolean;
+  activityLabel: ReturnType<typeof projectActivityLabel>;
   jumpHint: string | undefined;
   openMain: () => void;
   newConversation: () => void;
@@ -60,6 +76,9 @@ export function ProjectWorkspaceNavigation({
   onDrop: () => void;
   renderRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
+  const referenceDrop = useThreadReferenceRowDrop(
+    mainThread ? { environmentId: mainThread.environmentId, threadId: mainThread.id } : null,
+  );
   const [dropTarget, setDropTarget] = useState(false);
   const { locale, t } = useI18n();
   const copy = (source: string) => translateWebSource(locale, source);
@@ -101,10 +120,12 @@ export function ProjectWorkspaceNavigation({
           active && "core-directory-selected",
           dropTarget && "ring-1 ring-inset ring-primary/50 bg-sidebar-row-hover",
         )}
+        {...referenceDrop}
         draggable={!!onDragStart}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
+          if (mainThread) setThreadContextDragData(event.dataTransfer, mainThread);
           onDragStart?.();
         }}
         onDragOver={(event) => {
@@ -181,6 +202,12 @@ export function ProjectWorkspaceNavigation({
                 ? "font-medium text-sidebar-foreground"
                 : "font-normal text-sidebar-foreground/80",
             )}
+            draggable={!!mainThread}
+            onDragStart={(event) => {
+              if (!mainThread) return;
+              event.stopPropagation();
+              setThreadContextDragData(event.dataTransfer, mainThread);
+            }}
             onClick={openMain}
           >
             {!hasChildren && (
@@ -189,15 +216,53 @@ export function ProjectWorkspaceNavigation({
               </span>
             )}
             <span className="min-w-0 flex-1 truncate">{label}</span>
+            {activityLabel && (
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  {activityLabel === "sidebar.status.approval" ? (
+                    <CircleAlertIcon
+                      role="img"
+                      aria-label={t(activityLabel)}
+                      className="size-3.5 text-approval-foreground"
+                    />
+                  ) : activityLabel === "sidebar.status.projectQuestion" ||
+                    activityLabel === "sidebar.status.projectChildQuestion" ? (
+                    <MessageCircleQuestionMarkIcon
+                      role="img"
+                      aria-label={t(activityLabel)}
+                      className="size-3.5 text-warning-foreground"
+                    />
+                  ) : activityLabel === "sidebar.status.projectWaiting" ? (
+                    <HourglassIcon
+                      role="img"
+                      aria-label={t(activityLabel)}
+                      className="size-3.5 text-sidebar-muted-foreground"
+                    />
+                  ) : (
+                    <SidebarWorkingRing label={t(activityLabel)} />
+                  )}
+                </TooltipTrigger>
+                <TooltipPopup side="top">{t(activityLabel)}</TooltipPopup>
+              </Tooltip>
+            )}
             {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
           </button>
         )}
+        {!project.isScratch && pinned && (
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            type="button"
+            data-sidebar-action-for={rowId}
+            aria-label={onUnpin ? t("project.unpinAction", { name: label }) : copy("Pinned")}
+            title={onUnpin ? t("project.unpinAction", { name: label }) : copy("Pinned")}
+            disabled={!onUnpin}
+            onClick={onUnpin}
+          >
+            <PinIcon aria-hidden className="size-3" />
+          </Button>
+        )}
         <div className="relative flex shrink-0 items-center">
-          {working && (
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center group-hover/project:invisible group-has-[:focus-visible]/project:invisible pointer-coarse:static pointer-coarse:visible pointer-coarse:me-1">
-              <SidebarWorkingRing label={t("sidebar.status.working")} />
-            </span>
-          )}
           <div className="flex items-center opacity-0 group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity">
             {actions}
             {!project.isScratch && canOpenNew && (

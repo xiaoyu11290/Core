@@ -38,6 +38,18 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           CLAUDE_CONFIG_DIR: homePath,
         });
         expect(env.CLAUDE_CODE_USE_BEDROCK).toBeUndefined();
+        const ark = yield* mergeClaudeProcessEnvironment(
+          { homePath, gateway: "doubao" },
+          [{ name: "ANTHROPIC_AUTH_TOKEN", value: "ark-fixture", sensitive: true }],
+          { ANTHROPIC_API_KEY: "other-account", ANTHROPIC_AUTH_TOKEN: "other-token" },
+        );
+        expect(ark).toMatchObject({
+          ANTHROPIC_AUTH_TOKEN: "ark-fixture",
+          ANTHROPIC_API_KEY: "",
+          ANTHROPIC_BASE_URL: "https://ark.cn-beijing.volces.com/api/coding",
+          ANTHROPIC_MODEL: "doubao-seed-evolving",
+          ANTHROPIC_DEFAULT_OPUS_MODEL: "doubao-seed-evolving",
+        });
       }),
     );
     it.effect("resolves configured Claude HOME and stamps continuation/cache keys with it", () =>

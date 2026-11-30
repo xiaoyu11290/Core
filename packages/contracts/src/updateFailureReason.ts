@@ -75,13 +75,13 @@ const UPDATE_FAILURE_REASON_SOURCE = {
   "install-not-started": "The desktop app could not start the install.",
   "update-report-stopped": "The desktop app stopped reporting its update.",
   "not-desktop-launched":
-    "This server was not started by the T3 Code desktop app, so it cannot drive a desktop update.",
+    "This server was not started by the Core desktop app, so it cannot drive a desktop update.",
   "update-in-progress": "A desktop app update is already in progress.",
   "request-id-failed": "Could not generate a desktop update request id.",
-  "app-unreachable-on-machine": "Could not reach the T3 Code desktop app on this machine.",
+  "app-unreachable-on-machine": "Could not reach the Core desktop app on this machine.",
   "update-timeout": "The desktop app did not finish the update in time.",
   "commit-unavailable": "This server cannot commit a desktop app update.",
-  "app-unreachable": "Could not reach the T3 Code desktop app.",
+  "app-unreachable": "Could not reach the Core desktop app.",
   "install-result-timeout": "The desktop app did not report an install result in time.",
   "install-report-stopped": "The desktop app stopped reporting the install.",
   "updates-off": "Updates are turned off on this machine.",
@@ -113,6 +113,13 @@ export function matchingUpdateFailureReason(
   const decoded = decodeUpdateFailureReasonMessage(descriptor);
   if (Option.isNone(decoded)) return undefined;
   const message = decoded.value;
+  if (renderUpdateFailureReason(message, "Core") === reason) return message;
+  return reason.includes("T3 Code") && renderUpdateFailureReason(message, "T3 Code") === reason
+    ? message
+    : undefined;
+}
+
+function renderUpdateFailureReason(message: UpdateFailureReasonMessage, brand: string): string {
   let source: string;
   switch (message.code) {
     case "update-not-applied":
@@ -122,19 +129,19 @@ export function matchingUpdateFailureReason(
       source = `The desktop app found no build of ${message.version}.`;
       break;
     case "already-current":
-      source = `The T3 Code desktop app on this machine is already up to date on ${message.version}.`;
+      source = `The ${brand} desktop app on this machine is already up to date on ${message.version}.`;
       break;
     case "managed-updates":
-      source = `${message.organization} manages T3 Code updates.`;
+      source = `${message.organization} manages ${brand} updates.`;
       break;
     case "policy-file-unavailable":
-      source = `Updates are off because T3 Code cannot use the managed policy at ${message.path}. Contact your administrator.`;
+      source = `Updates are off because ${brand} cannot use the managed policy at ${message.path}. Contact your administrator.`;
       break;
     default:
-      source = UPDATE_FAILURE_REASON_SOURCE[message.code];
+      source = UPDATE_FAILURE_REASON_SOURCE[message.code].replace("Core", brand);
   }
   if ("switchToStable" in message && message.switchToStable === true) {
     source += " Switch to the stable channel to keep getting updates.";
   }
-  return source === reason ? message : undefined;
+  return source;
 }

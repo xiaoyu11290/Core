@@ -44,16 +44,16 @@ const EN_MESSAGES = {
   "updateFailure.install-not-started": "The desktop app could not start the install.",
   "updateFailure.update-report-stopped": "The desktop app stopped reporting its update.",
   "updateFailure.already-current":
-    "The T3 Code desktop app on this machine is already up to date on {version}.",
+    "The Core desktop app on this machine is already up to date on {version}.",
   "updateFailure.not-desktop-launched":
-    "This server was not started by the T3 Code desktop app, so it cannot drive a desktop update.",
+    "This server was not started by the Core desktop app, so it cannot drive a desktop update.",
   "updateFailure.update-in-progress": "A desktop app update is already in progress.",
   "updateFailure.request-id-failed": "Could not generate a desktop update request id.",
   "updateFailure.app-unreachable-on-machine":
-    "Could not reach the T3 Code desktop app on this machine.",
+    "Could not reach the Core desktop app on this machine.",
   "updateFailure.update-timeout": "The desktop app did not finish the update in time.",
   "updateFailure.commit-unavailable": "This server cannot commit a desktop app update.",
-  "updateFailure.app-unreachable": "Could not reach the T3 Code desktop app.",
+  "updateFailure.app-unreachable": "Could not reach the Core desktop app.",
   "updateFailure.install-result-timeout":
     "The desktop app did not report an install result in time.",
   "updateFailure.install-report-stopped": "The desktop app stopped reporting the install.",
@@ -67,9 +67,9 @@ const EN_MESSAGES = {
   "updateFailure.linux-package":
     "Automatic updates on Linux require the AppImage or the .deb package.",
   "updateFailure.nightly-off": "Nightly updates are turned off on this machine.",
-  "updateFailure.managed-updates": "{organization} manages T3 Code updates.",
+  "updateFailure.managed-updates": "{organization} manages Core updates.",
   "updateFailure.policy-file-unavailable":
-    "Updates are off because T3 Code cannot use the managed policy at {path}. Contact your administrator.",
+    "Updates are off because Core cannot use the managed policy at {path}. Contact your administrator.",
   "updateFailure.switch-stable": " Switch to the stable channel to keep getting updates.",
   "updateFailure.resume-timeout":
     "Could not confirm that the server resumed on t3@{version}. Reconnect to check the update outcome.",
@@ -343,9 +343,9 @@ const EN_MESSAGES = {
   "audit5.removeProject": 'Remove {kind} "{name}"?',
   "audit5.removeProjectThreads": 'Remove {kind} "{name}" and delete its {count} threads?',
   "audit5.projectThreadsKeptSessions":
-    "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept.",
+    "Those threads and any archived threads are deleted from Core. Provider sessions are kept.",
   "audit5.projectArchivedKeptSessions":
-    "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
+    "Any archived threads are deleted from Core. Provider sessions are kept.",
   "audit4.selectedEnvironment": "The selected environment",
   "audit4.retryUpload": "Retry upload for {name}",
   "audit4.play": "Play {name}",
@@ -360,7 +360,7 @@ const EN_MESSAGES = {
     "On another machine, so this machine's agent can't read it. Remove it or switch back to send.",
   "audit4.openThread": "Open thread",
   "audit4.machine": "Machine, {label}",
-  "audit4.environment": "T3 Code environment",
+  "audit4.environment": "Core environment",
   "audit4.machineMissing": "Machine not in this app",
   "audit4.zoom": "Zoom {name}",
   "audit4.fileOptions": "File options for {name}",
@@ -450,12 +450,12 @@ const EN_MESSAGES = {
   "audit3.projectCreated": "Project created",
   "audit3.repositoryIncomplete": "Repository name incomplete",
   "audit3.previewDesktop": "Preview is desktop-only",
-  "audit3.openDesktop": "Open T3 Code in the desktop app to use the in-app preview.",
+  "audit3.openDesktop": "Open Core in the desktop app to use the in-app preview.",
   "audit3.copied": "Copied!",
   "audit3.copyFailed": "Failed to copy",
   "audit3.triageFailed": "Could not start triage",
   "audit3.copyCommand": "Copy command",
-  "audit3.newThreadFailed": "T3 Code could not open a new thread.",
+  "audit3.newThreadFailed": "Core could not open a new thread.",
   "audit3.triageProject": "This machine cannot start threads without a project.",
   "audit3.triageStarting": "Starting triage…",
   "audit3.copyCommandFailed": "Could not copy. Type {command} instead.",
@@ -667,15 +667,14 @@ const EN_MESSAGES = {
     "{setting} is not available for the selected target. Choose its owning scope to continue.",
   "storage.database.amountOn": "{amount} on {environment}",
   "storage.database.reclaiming": "Reclaiming {amount} on {environment}",
-  "storage.database.restartingMinutes":
-    "T3 Code there restarts and is back in about {minutes} min.",
+  "storage.database.restartingMinutes": "Core there restarts and is back in about {minutes} min.",
   "storage.database.reclaimFailed": "Could not reclaim space on {environment}",
   "storage.database.offlineMinutes":
-    "Restarts T3 Code there. It will be offline for about {minutes} min.",
+    "Restarts Core there. It will be offline for about {minutes} min.",
   "storage.database.lastFailure": "The last attempt failed: {error}",
   "storage.database.confirmTitle": "Reclaim {amount} on {environment}?",
   "storage.database.confirmDescription":
-    "T3 Code on {environment} stops, rebuilds its database, and starts again. It will be offline for about {minutes} min. Running agents stop when it restarts.",
+    "Core on {environment} stops, rebuilds its database, and starts again. It will be offline for about {minutes} min. Running agents stop when it restarts.",
 
   "sidebar.snoozeFailedOne": "Failed to snooze {count} thread",
   "sidebar.snoozeFailedMany": "Failed to snooze {count} threads",
@@ -906,7 +905,7 @@ const EN_MESSAGES = {
   "composer.traits.fastModeOn": "Fast mode on",
   "composer.traits.ultrafast": "Ultrafast",
   "mobileClients.emptyDescription":
-    "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
+    "Install Core on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "mobileClients.description": "Mobile devices that get notifications from your environments.",
   "appearance.fontPreview.prompt": "Prompt font preview",
   "settings.workingShelf.name": "Working section",
@@ -1041,7 +1040,7 @@ const EN_MESSAGES = {
   "settings.search.results": "Settings search results",
   "settings.language.title": "Language",
   "settings.language.description":
-    "Choose the language used by T3 Code. Follow system uses your browser or operating system language.",
+    "Choose the language used by Core. Follow system uses your browser or operating system language.",
   "settings.language.label": "App language",
   "settings.language.system": "Follow system",
   "settings.language.english": "English",
@@ -1523,7 +1522,7 @@ const EN_MESSAGES = {
   "settings.legacy.sidebarDescription":
     "Brings back the original sidebar with per-project thread trees. The default sidebar shows one flat list: active work as rich cards, settled threads as compact rows.",
 
-  "appearance.description": "Choose how T3 Code looks. Use a built-in theme or make your own.",
+  "appearance.description": "Choose how Core looks. Use a built-in theme or make your own.",
   "appearance.colorScheme": "Color scheme",
   "appearance.mode.group": "Appearance mode",
   "appearance.mode.system": "System",
@@ -1613,7 +1612,7 @@ const EN_MESSAGES = {
   "appearance.theme.import.keepBoth": "Keep both",
   "appearance.theme.import.back": "Back",
   "appearance.theme.import.file": "Theme file",
-  "appearance.theme.import.dropFiles": "Drop T3 Code or VS Code .json files",
+  "appearance.theme.import.dropFiles": "Drop Core or VS Code .json files",
   "appearance.theme.import.add": "Add theme",
   "appearance.theme.search.title": "Search community themes",
   "appearance.theme.search.description": "Find open-source themes from Open VSX.",
@@ -1806,8 +1805,7 @@ const EN_MESSAGES = {
   "providers.config.apiEndpoint": "API endpoint",
   "providers.config.apiEndpointDescription": "Override the Cursor API endpoint for this instance.",
   "providers.config.serverUrl": "Server URL",
-  "providers.config.serverUrlDescription":
-    "Leave blank to let T3 Code spawn the server when needed.",
+  "providers.config.serverUrlDescription": "Leave blank to let Core spawn the server when needed.",
   "providers.config.serverPassword": "Server password",
   "providers.config.serverPasswordDescription": "Stored in plain text on disk.",
   "providers.config.autoCompactWindow": "Auto-compact after",
@@ -1829,7 +1827,7 @@ const EN_MESSAGES = {
     "Waiting for the server to report installation and authentication details.",
   "providers.status.disabled": "Disabled",
   "providers.status.disabledDetail":
-    "This provider is installed but disabled for new sessions in T3 Code.",
+    "This provider is installed but disabled for new sessions in Core.",
   "providers.status.notFound": "Not found",
   "providers.status.cliNotDetected": "CLI not detected on PATH.",
   "providers.status.authenticated": "Authenticated",
@@ -1844,7 +1842,7 @@ const EN_MESSAGES = {
   "providers.status.available": "Available",
   "providers.status.availableDetail":
     "Installed and ready, but authentication could not be verified.",
-  "providers.status.disabledMessage": "{provider} is disabled in T3 Code settings.",
+  "providers.status.disabledMessage": "{provider} is disabled in Core settings.",
   "providers.status.cliMissing": "{provider} CLI ({command}) is not installed or not on PATH.",
   "providers.status.versionTooOld":
     "{provider} {current} is too old for {model}. Upgrade to {required} or newer to access it.",
@@ -1902,7 +1900,8 @@ const EN_MESSAGES = {
   "providers.models.available.one": "{count} model available.",
   "providers.models.available.many": "{count} models available.",
   "providers.models.details": "Details for {model}",
-  "providers.models.fastMode": "Fast mode",
+  "providers.models.fastMode": "Supports fast mode",
+  "providers.models.noReasoning": "No reasoning",
   "providers.models.thinking": "Thinking",
   "providers.models.reasoning": "Reasoning",
   "providers.models.addFavorite": "Add to favorites",
@@ -1992,6 +1991,9 @@ const EN_MESSAGES = {
   "providers.setup.pending.startingInstall": "Starting installation",
   "providers.setup.install.update": "Update Antigravity",
   "providers.setup.install.reinstall": "Reinstall Antigravity",
+  "providers.setup.install.repair": "Repair downloaded runtime",
+  "providers.setup.install.repairConfirm":
+    "Remove the damaged Antigravity runtime on {environment} and download a fresh copy? Your Google sign-in and thread history are kept.",
   "providers.setup.install.retry": "Retry installation",
   "providers.setup.install.managed": "Install managed runtime",
   "providers.setup.install.install": "Install Antigravity",
@@ -2094,9 +2096,9 @@ const EN_MESSAGES = {
   "connections.networkAccess.enableTitle": "Enable network access?",
   "connections.networkAccess.disableTitle": "Disable network access?",
   "connections.networkAccess.enableDescription":
-    "T3 Code will restart to expose this environment over the network.",
+    "Core will restart to expose this environment over the network.",
   "connections.networkAccess.disableDescription":
-    "T3 Code will restart and limit this environment back to this machine.",
+    "Core will restart and limit this environment back to this machine.",
   "connections.networkAccess.restarting": "Restarting...",
   "connections.networkAccess.restartEnable": "Restart and enable",
   "connections.networkAccess.restartDisable": "Restart and disable",
@@ -2107,17 +2109,17 @@ const EN_MESSAGES = {
   "connections.wsl.confirm.onlyTitle": "Run only the WSL backend?",
   "connections.wsl.confirm.windowsTitle": "Re-enable the Windows backend?",
   "connections.wsl.confirm.disableOnlyDescription":
-    "T3 Code will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+    "Core will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
   "connections.wsl.confirm.disableDescription":
-    "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in T3 Code until you re-enable WSL.",
+    "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Core until you re-enable WSL.",
   "connections.wsl.confirm.distroDescription":
-    "T3 Code will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
+    "Core will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
   "connections.wsl.confirm.enableDescription":
     "Run the WSL backend alongside the Windows one, or stop the Windows backend and use only WSL? You can change this later from Settings.",
   "connections.wsl.confirm.onlyDescription":
-    "T3 Code will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+    "Core will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
   "connections.wsl.confirm.windowsDescription":
-    "T3 Code will restart and bring the Windows backend back up alongside WSL.",
+    "Core will restart and bring the Windows backend back up alongside WSL.",
   "connections.wsl.confirm.applying": "Applying...",
   "connections.wsl.confirm.onlyAction": "Use only WSL",
   "connections.wsl.confirm.bothAction": "Run both backends",
@@ -2222,7 +2224,7 @@ const EN_MESSAGES = {
   "connections.wsl.defaultSuffix": "default",
   "connections.wsl.onlyTitle": "WSL only",
   "connections.wsl.onlyDescription":
-    "Stop the Windows backend and run only the WSL backend. Useful if you develop entirely inside WSL and don't want a second backend process. T3 Code restarts when you change this.",
+    "Stop the Windows backend and run only the WSL backend. Useful if you develop entirely inside WSL and don't want a second backend process. Core restarts when you change this.",
   "connections.wsl.onlyLabel": "Run WSL only",
   "connections.tailscale.title": "Tailscale HTTPS",
   "connections.tailscale.enable": "Enable Tailscale HTTPS",
@@ -2236,10 +2238,10 @@ const EN_MESSAGES = {
   "connections.tailscale.pendingEndpoint": "Pending MagicDNS endpoint",
   "connections.tailscale.disableTitle": "Disable Tailscale HTTPS?",
   "connections.tailscale.disableDescription":
-    "T3 Code will restart the local backend without Tailscale Serve.",
+    "Core will restart the local backend without Tailscale Serve.",
   "connections.tailscale.setupTitle": "Set up Tailscale HTTPS?",
   "connections.tailscale.setupDescription":
-    "T3 Code will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
+    "Core will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
   "connections.tailscale.restartDisable": "Restart and disable",
   "connections.admin.title": "Administrative access",
   "connections.admin.description":
@@ -2318,7 +2320,7 @@ const EN_MESSAGES = {
   "sourceControl.empty.scan": "Scan",
 
   "keybindings.browserWarning":
-    "Some shortcuts may be claimed by the browser before T3 Code sees them. Use the desktop app for better keybinding support.",
+    "Some shortcuts may be claimed by the browser before Core sees them. Use the desktop app for better keybinding support.",
   "keybindings.column.command": "Command",
   "keybindings.column.keybinding": "Keybinding",
   "keybindings.column.when": "When",
@@ -2366,7 +2368,7 @@ const EN_MESSAGES = {
   "keybindings.when.unknownOne": "Unknown condition: {condition}",
   "keybindings.when.unknownMany": "Unknown conditions: {conditions}",
   "keybindings.when.unknownDescription":
-    "T3 Code does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
+    "Core does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "keybindings.conflict.one": "Conflicts with {binding}.",
   "keybindings.conflict.many": "Conflicts with {bindings}{more}.",
   "keybindings.conflict.more": ", and more",
@@ -2446,6 +2448,10 @@ const EN_MESSAGES = {
   "pairing.authenticationFailed": "Authentication failed.",
 
   "sidebar.status.working": "Working",
+  "sidebar.status.projectWaiting": "Waiting for tasks",
+  "sidebar.status.projectChildWorking": "Child task in progress",
+  "sidebar.status.projectChildQuestion": "Child task waiting for a reply",
+  "sidebar.status.projectQuestion": "Project chat needs your answer",
   "sidebar.status.monitoring": "Monitoring",
   "sidebar.status.approval": "Approval",
   "sidebar.status.input": "Input",
@@ -2481,6 +2487,7 @@ const EN_MESSAGES = {
   "sidebar.collapseChats": "Collapse {name}",
   "sidebar.expandChats": "Expand {name}",
   "sidebar.openProjectChat": "Open the main conversation for {name}",
+  "sidebar.additionalActions": "More actions",
   "sidebar.showMore": "Show {count} more",
   "sidebar.noProjects": "No projects yet",
   "sidebar.addProject": "Add project",
@@ -2815,9 +2822,9 @@ const EN_MESSAGES = {
     "Add a reachable backend manually to start working from this browser.",
   "home.openConnections": "Open Connections",
   "home.addEnvironment": "Add environment",
-  "home.connectComputer": "Connect to a computer running T3 Code",
+  "home.connectComputer": "Connect to a computer running Core",
   "home.connectComputerDescription":
-    "This browser connects to T3 Code running on your computer or a server. Start the T3 Code desktop app or command-line server on that machine and keep it running.",
+    "This browser connects to Core running on your computer or a server. Start the Core desktop app or command-line server on that machine and keep it running.",
   "home.connectComputerCloud":
     "Enable T3 Connect on that machine, then open Connections here to sign in with the same account. You can also add the machine using a pairing link.",
   "home.connectComputerManual":
@@ -2924,7 +2931,7 @@ const EN_MESSAGES = {
   "pullRequests.empty.loading": "Loading...",
   "pullRequests.empty.loadMore": "Load more pull requests",
   "pullRequests.unavailable.title": "Pull requests unavailable",
-  "pullRequests.unavailable.upgrade": "Update your T3 Code servers to browse pull requests.",
+  "pullRequests.unavailable.upgrade": "Update your Core servers to browse pull requests.",
   "pullRequests.unavailable.host": "This host could not be read.",
   "pullRequests.latestFailed": "The latest request failed. Showing the last pull requests loaded.",
   "pullRequests.latestLoaded": "Showing the last pull requests loaded.",
@@ -3478,19 +3485,19 @@ const EN_MESSAGES = {
   "relayInstall.title.installing": "Installing relay client",
   "relayInstall.title.confirm": "Install relay client?",
   "relayInstall.description.installing":
-    "T3 Code is preparing this environment for secure access through T3 Connect.",
+    "Core is preparing this environment for secure access through T3 Connect.",
   "relayInstall.description.confirm":
-    "T3 Code needs the relay client to make this environment available through T3 Connect.",
+    "Core needs the relay client to make this environment available through T3 Connect.",
   "relayInstall.progress": "{current} of {total}",
   "relayInstall.progressLabel": "Relay client installation progress",
-  "relayInstall.keepOpen": "Keep T3 Code open while the relay client is installed.",
+  "relayInstall.keepOpen": "Keep Core open while the relay client is installed.",
   "relayInstall.managedClient": "Managed relay client",
-  "relayInstall.versionDescription": "T3 Code will download and install version {version} locally.",
+  "relayInstall.versionDescription": "Core will download and install version {version} locally.",
   "relayInstall.downloadAndInstall": "Download and install",
 
   "sshPassword.title": "SSH verification required",
   "sshPassword.description":
-    "Enter the password or verification code required by {target}. T3 Code passes your response to the local SSH process and keeps it in memory to reuse for this host. T3 Code does not write it to disk.",
+    "Enter the password or verification code required by {target}. Core passes your response to the local SSH process and keeps it in memory to reuse for this host. Core does not write it to disk.",
   "sshPassword.password": "Password",
   "sshPassword.expired": "Expired",
   "sshPassword.expiredDescription": "This SSH verification prompt expired. Try connecting again.",
@@ -3937,8 +3944,7 @@ const EN_MESSAGES = {
   "chat.implementationStartFailed": "Could not start implementation thread",
   "chat.implementationCreateError": "An error occurred while creating the new thread.",
   "chat.pullRequestsUnavailable": "Pull requests unavailable",
-  "chat.pullRequestsUpdateServer":
-    "Update this environment's T3 Code server to browse pull requests.",
+  "chat.pullRequestsUpdateServer": "Update this environment's Core server to browse pull requests.",
   "chat.scrollToEnd": "Scroll to end",
   "chat.connectingTo": "Connecting to {environment}",
   "chat.reconnectingTo": "Reconnecting to {environment}",
@@ -4087,7 +4093,9 @@ const EN_MESSAGES = {
   "chatControls.providerLimited": "{provider} provider has limited availability.",
   "chatControls.unauthenticated": "{provider} is unauthenticated",
   "chatControls.versionStatus": "{provider} {version} is {status}",
-  "chatControls.knownBroken": "known to be broken",
+  "chatControls.knownBroken": "incompatible with Core",
+  "providers.status.incompatibleCliUpgrade":
+    "Core cannot start a session with this CLI version. Use version {version} or later, then refresh the provider status.",
   "chatControls.unsupported": "unsupported",
   "chatControls.providerStatus": "{provider} provider status",
   "chatControls.refreshNamedProviderStatus": "Refresh {provider} provider status",
@@ -4166,6 +4174,14 @@ const EN_MESSAGES = {
   "coreMenu.goal": "Goal",
   "coreMenu.plan": "Plan mode",
   "coreMenu.exitPlan": "Exit plan mode",
+  "coreMenu.executePlan": "Execute the plan",
+  "coreMenu.lastReview": "Latest review",
+  "coreMenu.editGoal": "Edit",
+  "coreMenu.goalObjective": "Objective",
+  "coreMenu.saveGoal": "Save",
+  "coreMenu.pauseGoal": "Pause",
+  "coreMenu.completeGoal": "Mark complete",
+  "coreMenu.goalFailed": "Could not update the goal.",
   "coreMenu.record": "Record a skill",
   "coreMenu.sketch": "Sketch",
   "coreMenu.commands": "Commands",
@@ -4303,11 +4319,13 @@ const EN_MESSAGES = {
   "chatResidual.copy48": "Open automation",
   "chatResidual.copy49": "Copy prompt link",
   "chatResidual.copy50": "Open thread",
-  "chatResidual.copy51": "Sent by T3 Code",
+  "chatResidual.copy51": "Sent by Core",
   "chatResidual.copy52": "You",
   "chatResidual.copy53": "Steer",
   "chatResidual.copy54": "Edit from here",
   "chatResidual.copy55": "Retry",
+  "chat.projectReportQueued": "Waiting to review child results",
+  "chat.projectReportReviewing": "Reviewing results from child chats",
   "chatResidual.copy56": "Thinking",
   "chatResidual.copy57": "Thought",
   "chatResidual.copy58": "Tool call failed",
@@ -4555,7 +4573,7 @@ const EN_MESSAGES = {
   "settingsResidual.linkedFile": "Linked to {path}. The link will be kept.",
   "settingsResidual.backupFile": "Backup: {path}",
   "settingsResidual.removeDesktopShortcut":
-    "Turn capture off in T3 Code to stop it. Remove the shortcut from {desktop} to free up the keys.",
+    "Turn capture off in Core to stop it. Remove the shortcut from {desktop} to free up the keys.",
   "settingsControls.viewSource": "View project source for {name}",
   "settingsControls.noticeCount": "{count} notices",
   "settingsControls.filteredCount": "{count} of {total}",
@@ -4573,9 +4591,9 @@ const EN_MESSAGES = {
   "settingsResidual.unknownConditions": "Unknown conditions: {conditions}",
   "settingsResidual.bindingConflict": "Conflicts with {labels}.",
   "settingsResidual.bindingConflictMore": "Conflicts with {labels}, and more.",
-  "settingsResidual.readCookiesTitle": "Let T3 Code read {browser}’s cookies",
+  "settingsResidual.readCookiesTitle": "Let Core read {browser}’s cookies",
   "settingsResidual.readCookiesDescription":
-    "To import cookies from {browser}, T3 Code needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done.",
+    "To import cookies from {browser}, Core needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done.",
   "settingsResidual.readCookies": "Read {browser}'s cookies for this import.",
   "settingsResidual.checkingBrowser": "Checking {name}",
   "settingsControls.databaseSize": "{size} GiB on {environment}",
@@ -4630,7 +4648,7 @@ const EN_MESSAGES = {
   "settings.v017.organizationLabel": "Organization",
   "settings.v017.organizationDescription":
     "This environment is managed by {organization}. Some settings and features follow its policy.",
-  "settingsResidual.shortcutConflict": 'T3 Code already uses this for "{command}".',
+  "settingsResidual.shortcutConflict": 'Core already uses this for "{command}".',
   "settingsResidual.setupCapture": "Set up {desktop} capture",
   "settingsResidual.setupDesktop": "Set up snapshots for {desktop}",
   "sourceControl.accounts.signInBefore": "Sign in with",
@@ -4666,12 +4684,15 @@ const EN_MESSAGES = {
   "appearance.themeEditor.color.showWhereUsed": "Show where {label} is used",
   "appearance.themeEditor.color.hex": "{label} hex value",
   "providers.add.accountDescription": "Connection environment: {environment}",
+  "providers.config.antigravityAgentQuota":
+    "Google applies a higher Gemini quota rate when the selected agent is a custom Antigravity agent.",
+  "providers.config.useDefaultAgent": "Use default agent",
   "providers.add.localAcpDescription": "Run an installed ACP executable on {environment}.",
   "providers.add.openDocumentation": "Open documentation for {name} ({id})",
   "providers.add.openSource": "Open source for {name} ({id})",
   "chatGpt.connectedOn": "{provider} on {environment}",
   "webExtra.cli.shadowed":
-    "Another t3 at {path} runs first in a new terminal. Remove it to use T3 Code's.",
+    "Another t3 at {path} runs first in a new terminal. Remove it to use Core's.",
   "webExtra.cli.installed": "Installed at {path}. Open a new terminal to use it.",
   "webExtra.cli.notOnPath":
     "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `t3`.",
@@ -4717,6 +4738,7 @@ const EN_MESSAGES = {
   "desktopUpdate.unexpectedError": "An unexpected error occurred.",
   "desktopUpdate.installError": "Could not install update",
   "desktopUpdate.availableTitle": "Update available",
+  "desktopUpdate.viewReleases": "View Core releases",
   "desktopUpdate.checking": "Checking for updates…",
   "desktopUpdate.confirmError": "Could not confirm update",
   "desktopUpdate.confirmFailed": "Update confirmation failed.",
@@ -4727,7 +4749,7 @@ const EN_MESSAGES = {
   "desktopUpdate.today": "today",
   "desktopUpdate.notAppliedTitle": "Update did not apply",
   "desktopUpdate.notAppliedDescription":
-    "T3 Code is still on {currentVersion}. Install {version} again from the update button.",
+    "Core is still on {currentVersion}. Install {version} again from the update button.",
   "diff.commentLines": "Comment on lines {range}",
   "updateEverything.alreadyUpdating": "already updating",
   "updateEverything.channel": "on the {channel} channel",
@@ -4864,11 +4886,11 @@ const EN_MESSAGES = {
   "gitActions.openFileInEditor": "Open {path} in editor",
   "desktopUpdate.correctArchitecture": "This install is using the correct architecture.",
   "desktopUpdate.architectureDownload":
-    "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+    "This Mac has Apple Silicon, but Core is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
   "desktopUpdate.architectureInstall":
-    "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+    "This Mac has Apple Silicon, but Core is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
   "desktopUpdate.architectureNext":
-    "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+    "This Mac has Apple Silicon, but Core is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
   "desktopUpdate.notApplied": "Update {version} did not apply. Click to retry.",
   "desktopUpdate.readyDownload": "Update {version} ready to download",
   "desktopUpdate.available": "available",
@@ -4880,7 +4902,7 @@ const EN_MESSAGES = {
   "desktopUpdate.failed": "Update failed",
   "desktopUpdate.current": "Up to date",
   "desktopUpdate.confirmInstall":
-    "Install update{version} and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+    "Install update{version} and restart Core?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "desktopUpdate.unavailableDescription": "Automatic updates are not available in this build.",
   "desktopUpdate.unavailable": "Updates unavailable",
   "desktopUpdate.check": "Check for updates",
@@ -4896,9 +4918,9 @@ const EN_MESSAGES = {
   "promptLink.modelUnavailable":
     "The link asked for {model}, which {provider} does not offer here, so its default model is used.",
   "promptLink.hiddenOne":
-    "T3 Code removed {count} hidden character. Read the prompt before you send it.",
+    "Core removed {count} hidden character. Read the prompt before you send it.",
   "promptLink.hiddenMany":
-    "T3 Code removed {count} hidden characters. Read the prompt before you send it.",
+    "Core removed {count} hidden characters. Read the prompt before you send it.",
   "tunnels.inUse": "{used} of {limit} tunnels in use",
   "tunnels.upgrade.pro":
     "Upgrade to T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.",
@@ -4930,12 +4952,12 @@ const EN_MESSAGES = {
   "coreResidual.relaunched": "Desktop app relaunched on {version}.",
   "coreResidual.reconnected": "Reconnected on t3@{version}.",
   "coreResidual.confirmAll":
-    "Update the T3 Code desktop apps on {servers}? They will close and relaunch on those machines.",
+    "Update the Core desktop apps on {servers}? They will close and relaunch on those machines.",
   "coreResidual.runUpdate": "Run `{command}` on {server}, then restart t3 with your usual options.",
   "coreResidual.runRelaunch":
     "Stop t3 on {server}, then relaunch with `{command}` using the same subcommand and options. This does not update an installed t3 command.",
   "coreResidual.confirmUpdate":
-    "Update the T3 Code desktop app that runs the {server}? It will close and relaunch on that machine.",
+    "Update the Core desktop app that runs the {server}? It will close and relaunch on that machine.",
   "managedPolicy.denied.remoteClients":
     "{organization}'s policy does not allow connecting from other devices.",
   "managedPolicy.denied.connect": "{organization}'s policy does not allow T3 Connect.",
@@ -4943,9 +4965,9 @@ const EN_MESSAGES = {
   "managedPolicy.denied.browserCookieImport":
     "{organization}'s policy does not allow importing browser cookies.",
   "managedPolicy.runtimeModeCeiling": "{organization} limits threads to {mode}.",
-  "managedPolicy.updates": "{organization} manages T3 Code updates.",
+  "managedPolicy.updates": "{organization} manages Core updates.",
   "managedPolicy.nightlyDenied":
-    "{organization} manages T3 Code updates. Only stable releases can be installed.",
+    "{organization} manages Core updates. Only stable releases can be installed.",
   "coreResidual.enableCursor": "Enable Cursor usage from {name}",
   "coreResidual.enableOn": "Enable on {name}",
 } as const;
@@ -4997,15 +5019,15 @@ const ZH_CN_MESSAGES = {
   "updateFailure.no-longer-prepared": "此桌面应用更新已不再处于准备就绪状态。",
   "updateFailure.install-not-started": "桌面应用无法开始安装。",
   "updateFailure.update-report-stopped": "桌面应用已停止报告更新进度。",
-  "updateFailure.already-current": "此电脑上的 T3 Code 桌面应用已是最新版本 {version}。",
+  "updateFailure.already-current": "此电脑上的 Core 桌面应用已是最新版本 {version}。",
   "updateFailure.not-desktop-launched":
-    "此服务器并非由 T3 Code 桌面应用启动，因此无法执行桌面应用更新。",
+    "此服务器并非由 Core 桌面应用启动，因此无法执行桌面应用更新。",
   "updateFailure.update-in-progress": "桌面应用更新已在进行中。",
   "updateFailure.request-id-failed": "无法生成桌面应用更新请求 ID。",
-  "updateFailure.app-unreachable-on-machine": "无法连接此电脑上的 T3 Code 桌面应用。",
+  "updateFailure.app-unreachable-on-machine": "无法连接此电脑上的 Core 桌面应用。",
   "updateFailure.update-timeout": "桌面应用未在规定时间内完成更新。",
   "updateFailure.commit-unavailable": "此服务器无法提交桌面应用更新。",
-  "updateFailure.app-unreachable": "无法连接 T3 Code 桌面应用。",
+  "updateFailure.app-unreachable": "无法连接 Core 桌面应用。",
   "updateFailure.install-result-timeout": "桌面应用未在规定时间内报告安装结果。",
   "updateFailure.install-report-stopped": "桌面应用已停止报告安装进度。",
   "updateFailure.updates-off": "此电脑已关闭更新。",
@@ -5014,9 +5036,9 @@ const ZH_CN_MESSAGES = {
   "updateFailure.disabled-environment": "T3CODE_DISABLE_AUTO_UPDATE 设置已禁用自动更新。",
   "updateFailure.linux-package": "Linux 上的自动更新需要使用 AppImage 或 .deb 安装包。",
   "updateFailure.nightly-off": "此电脑已关闭每日构建版更新。",
-  "updateFailure.managed-updates": "{organization} 负责管理 T3 Code 更新。",
+  "updateFailure.managed-updates": "{organization} 负责管理 Core 更新。",
   "updateFailure.policy-file-unavailable":
-    "T3 Code 无法使用位于 {path} 的受管策略，因此已关闭更新。请联系管理员。",
+    "Core 无法使用位于 {path} 的受管策略，因此已关闭更新。请联系管理员。",
   "updateFailure.switch-stable": "请切换到稳定版通道，以继续获取更新。",
   "updateFailure.resume-timeout":
     "无法确认服务器已恢复运行 t3@{version}。请重新连接以检查更新结果。",
@@ -5274,8 +5296,8 @@ const ZH_CN_MESSAGES = {
   "audit5.removeProject": "移除{kind}“{name}”？",
   "audit5.removeProjectThreads": "移除{kind}“{name}”并删除其中的 {count} 个会话？",
   "audit5.projectThreadsKeptSessions":
-    "这些会话及所有已归档会话将从 T3 Code 中删除。提供方会话将保留。",
-  "audit5.projectArchivedKeptSessions": "所有已归档会话将从 T3 Code 中删除。提供方会话将保留。",
+    "这些会话及所有已归档会话将从 Core 中删除。提供方会话将保留。",
+  "audit5.projectArchivedKeptSessions": "所有已归档会话将从 Core 中删除。提供方会话将保留。",
   "audit4.selectedEnvironment": "所选环境",
   "audit4.retryUpload": "重试上传 {name}",
   "audit4.play": "播放 {name}",
@@ -5290,7 +5312,7 @@ const ZH_CN_MESSAGES = {
     "位于另一台机器上，此机器的 Agent 无法读取。请移除它或切回原机器后发送。",
   "audit4.openThread": "打开会话",
   "audit4.machine": "机器，{label}",
-  "audit4.environment": "T3 Code 环境",
+  "audit4.environment": "Core 环境",
   "audit4.machineMissing": "此机器不在当前应用中",
   "audit4.zoom": "放大 {name}",
   "audit4.fileOptions": "{name} 的文件选项",
@@ -5379,12 +5401,12 @@ const ZH_CN_MESSAGES = {
   "audit3.projectCreated": "项目已创建",
   "audit3.repositoryIncomplete": "仓库名称不完整",
   "audit3.previewDesktop": "预览仅支持桌面端",
-  "audit3.openDesktop": "请打开 T3 Code 桌面应用以使用内置预览。",
+  "audit3.openDesktop": "请打开 Core 桌面应用以使用内置预览。",
   "audit3.copied": "已复制！",
   "audit3.copyFailed": "复制失败",
   "audit3.triageFailed": "无法启动问题排查",
   "audit3.copyCommand": "复制命令",
-  "audit3.newThreadFailed": "T3 Code 无法打开新会话。",
+  "audit3.newThreadFailed": "Core 无法打开新会话。",
   "audit3.triageProject": "此机器无法在没有项目的情况下启动会话。",
   "audit3.triageStarting": "正在启动问题排查…",
   "audit3.copyCommandFailed": "无法复制。请改为输入 {command}。",
@@ -5582,14 +5604,13 @@ const ZH_CN_MESSAGES = {
   "settings.scope.chooseOwner": "“{setting}”不适用于所选目标。请选择该设置所属的范围以继续。",
   "storage.database.amountOn": "{environment} 上的 {amount}",
   "storage.database.reclaiming": "正在回收 {environment} 上的 {amount} 空间",
-  "storage.database.restartingMinutes":
-    "该设备上的 T3 Code 正在重启，预计约 {minutes} 分钟后恢复。",
+  "storage.database.restartingMinutes": "该设备上的 Core 正在重启，预计约 {minutes} 分钟后恢复。",
   "storage.database.reclaimFailed": "无法回收 {environment} 上的空间",
-  "storage.database.offlineMinutes": "将重启该设备上的 T3 Code，预计离线约 {minutes} 分钟。",
+  "storage.database.offlineMinutes": "将重启该设备上的 Core，预计离线约 {minutes} 分钟。",
   "storage.database.lastFailure": "上次尝试失败：{error}",
   "storage.database.confirmTitle": "回收 {environment} 上的 {amount} 空间？",
   "storage.database.confirmDescription":
-    "{environment} 上的 T3 Code 将停止运行、重建数据库，然后重新启动，预计离线约 {minutes} 分钟。重启时会停止正在运行的 Agent。",
+    "{environment} 上的 Core 将停止运行、重建数据库，然后重新启动，预计离线约 {minutes} 分钟。重启时会停止正在运行的 Agent。",
 
   "sidebar.snoozeFailedOne": "无法稍后处理 {count} 个任务",
   "sidebar.snoozeFailedMany": "无法稍后处理 {count} 个任务",
@@ -5809,7 +5830,7 @@ const ZH_CN_MESSAGES = {
   "composer.traits.fastModeOn": "已开启快速模式",
   "composer.traits.ultrafast": "极速",
   "mobileClients.emptyDescription":
-    "在手机上安装 T3 Code 并登录 T3 Connect，即可接收推送通知和实时活动。",
+    "在手机上安装 Core 并登录 T3 Connect，即可接收推送通知和实时活动。",
   "mobileClients.description": "接收来自你的环境的通知的移动设备。",
   "appearance.fontPreview.prompt": "输入区字体预览",
   "settings.workingShelf.name": "进行中分区",
@@ -5940,7 +5961,7 @@ const ZH_CN_MESSAGES = {
   "settings.search.results": "设置搜索结果",
   "settings.language.title": "语言",
   "settings.language.description":
-    "选择 T3 Code 的界面语言。跟随系统时，将使用浏览器或操作系统的语言。",
+    "选择 Core 的界面语言。跟随系统时，将使用浏览器或操作系统的语言。",
   "settings.language.label": "应用语言",
   "settings.language.system": "跟随系统",
   "settings.language.english": "English",
@@ -6397,7 +6418,7 @@ const ZH_CN_MESSAGES = {
   "settings.legacy.sidebarDescription":
     "恢复按项目显示任务树的原版侧栏。默认侧栏使用一个扁平列表：活跃工作显示为详细卡片，已收起任务显示为紧凑行。",
 
-  "appearance.description": "选择 T3 Code 的显示方式。使用内置主题，或创建自己的主题。",
+  "appearance.description": "选择 Core 的显示方式。使用内置主题，或创建自己的主题。",
   "appearance.colorScheme": "配色方案",
   "appearance.mode.group": "外观模式",
   "appearance.mode.system": "跟随系统",
@@ -6482,7 +6503,7 @@ const ZH_CN_MESSAGES = {
   "appearance.theme.import.keepBoth": "全部保留",
   "appearance.theme.import.back": "返回",
   "appearance.theme.import.file": "主题文件",
-  "appearance.theme.import.dropFiles": "将 T3 Code 或 VS Code 的 .json 文件拖到此处",
+  "appearance.theme.import.dropFiles": "将 Core 或 VS Code 的 .json 文件拖到此处",
   "appearance.theme.import.add": "添加主题",
   "appearance.theme.search.title": "搜索社区主题",
   "appearance.theme.search.description": "从 Open VSX 查找开源主题。",
@@ -6671,7 +6692,7 @@ const ZH_CN_MESSAGES = {
   "providers.config.apiEndpoint": "API 地址",
   "providers.config.apiEndpointDescription": "覆盖此实例使用的 Cursor API 地址。",
   "providers.config.serverUrl": "服务器 URL",
-  "providers.config.serverUrlDescription": "留空时，由 T3 Code 在需要时启动服务器。",
+  "providers.config.serverUrlDescription": "留空时，由 Core 在需要时启动服务器。",
   "providers.config.serverPassword": "服务器密码",
   "providers.config.serverPasswordDescription": "以明文形式保存在磁盘上。",
   "providers.config.autoCompactWindow": "达到以下用量后自动压缩",
@@ -6704,7 +6725,7 @@ const ZH_CN_MESSAGES = {
   "providers.status.unavailableDetail": "服务提供方未通过启动检查。",
   "providers.status.available": "可用",
   "providers.status.availableDetail": "已安装并可使用，但无法验证认证状态。",
-  "providers.status.disabledMessage": "已在 T3 Code 设置中禁用 {provider}。",
+  "providers.status.disabledMessage": "已在 Core 设置中禁用 {provider}。",
   "providers.status.cliMissing": "未安装 {provider} CLI（{command}），或其不在 PATH 中。",
   "providers.status.versionTooOld":
     "{provider} {current} 版本过旧，无法使用 {model}。请升级到 {required} 或更高版本。",
@@ -6759,7 +6780,8 @@ const ZH_CN_MESSAGES = {
   "providers.models.available.one": "可用模型：{count} 个。",
   "providers.models.available.many": "可用模型：{count} 个。",
   "providers.models.details": "查看 {model} 详情",
-  "providers.models.fastMode": "快速模式",
+  "providers.models.fastMode": "支持快速模式",
+  "providers.models.noReasoning": "无推理能力",
   "providers.models.thinking": "思考",
   "providers.models.reasoning": "推理",
   "providers.models.addFavorite": "添加到收藏",
@@ -6845,6 +6867,9 @@ const ZH_CN_MESSAGES = {
   "providers.setup.pending.startingInstall": "正在开始安装",
   "providers.setup.install.update": "更新 Antigravity",
   "providers.setup.install.reinstall": "重新安装 Antigravity",
+  "providers.setup.install.repair": "修复已下载的运行时",
+  "providers.setup.install.repairConfirm":
+    "要移除 {environment} 上损坏的 Antigravity 运行时并重新下载吗？Google 登录状态和对话历史会保留。",
   "providers.setup.install.retry": "重试安装",
   "providers.setup.install.managed": "安装托管运行时",
   "providers.setup.install.install": "安装 Antigravity",
@@ -6936,9 +6961,8 @@ const ZH_CN_MESSAGES = {
   "connections.networkAccess.enable": "启用网络访问",
   "connections.networkAccess.enableTitle": "启用网络访问？",
   "connections.networkAccess.disableTitle": "停用网络访问？",
-  "connections.networkAccess.enableDescription": "T3 Code 将重新启动，并允许通过网络访问此环境。",
-  "connections.networkAccess.disableDescription":
-    "T3 Code 将重新启动，并把此环境限制为仅本机可访问。",
+  "connections.networkAccess.enableDescription": "Core 将重新启动，并允许通过网络访问此环境。",
+  "connections.networkAccess.disableDescription": "Core 将重新启动，并把此环境限制为仅本机可访问。",
   "connections.networkAccess.restarting": "正在重新启动...",
   "connections.networkAccess.restartEnable": "重新启动并启用",
   "connections.networkAccess.restartDisable": "重新启动并停用",
@@ -6949,17 +6973,16 @@ const ZH_CN_MESSAGES = {
   "connections.wsl.confirm.onlyTitle": "仅运行 WSL 后端？",
   "connections.wsl.confirm.windowsTitle": "重新启用 Windows 后端？",
   "connections.wsl.confirm.disableOnlyDescription":
-    "T3 Code 将在 Windows 后端上重新启动。通过 WSL 打开的任务和项目会安全保留在发行版中，重新启用 WSL 后即可再次使用。",
+    "Core 将在 Windows 后端上重新启动。通过 WSL 打开的任务和项目会安全保留在发行版中，重新启用 WSL 后即可再次使用。",
   "connections.wsl.confirm.disableDescription":
-    "WSL 后端将停止。通过 WSL 打开的任务和项目会安全保留在发行版中，但在重新启用 WSL 前无法在 T3 Code 中访问。",
+    "WSL 后端将停止。通过 WSL 打开的任务和项目会安全保留在发行版中，但在重新启用 WSL 前无法在 Core 中访问。",
   "connections.wsl.confirm.distroDescription":
-    "T3 Code 将在新的发行版上重新启动 WSL 后端。当前发行版中仍在运行的会话会被中断。",
+    "Core 将在新的发行版上重新启动 WSL 后端。当前发行版中仍在运行的会话会被中断。",
   "connections.wsl.confirm.enableDescription":
     "可以让 WSL 与 Windows 后端同时运行，也可以停止 Windows 后端并仅使用 WSL。之后仍可在设置中更改。",
   "connections.wsl.confirm.onlyDescription":
-    "T3 Code 将重新启动并仅运行 WSL 后端。再次关闭此选项前，Windows 侧的项目将无法访问。",
-  "connections.wsl.confirm.windowsDescription":
-    "T3 Code 将重新启动，并在 WSL 之外恢复 Windows 后端。",
+    "Core 将重新启动并仅运行 WSL 后端。再次关闭此选项前，Windows 侧的项目将无法访问。",
+  "connections.wsl.confirm.windowsDescription": "Core 将重新启动，并在 WSL 之外恢复 Windows 后端。",
   "connections.wsl.confirm.applying": "正在应用...",
   "connections.wsl.confirm.onlyAction": "仅使用 WSL",
   "connections.wsl.confirm.bothAction": "同时运行两个后端",
@@ -7059,7 +7082,7 @@ const ZH_CN_MESSAGES = {
   "connections.wsl.defaultSuffix": "默认",
   "connections.wsl.onlyTitle": "仅使用 WSL",
   "connections.wsl.onlyDescription":
-    "停止 Windows 后端，仅运行 WSL 后端。适合完全在 WSL 中开发且不需要第二个后端进程的情况。修改后 T3 Code 会重启。",
+    "停止 Windows 后端，仅运行 WSL 后端。适合完全在 WSL 中开发且不需要第二个后端进程的情况。修改后 Core 会重启。",
   "connections.wsl.onlyLabel": "仅运行 WSL 后端",
   "connections.tailscale.title": "Tailscale HTTPS",
   "connections.tailscale.enable": "启用 Tailscale HTTPS",
@@ -7072,11 +7095,10 @@ const ZH_CN_MESSAGES = {
   "connections.tailscale.portInvalid": "请输入 1 到 65535 之间的端口。",
   "connections.tailscale.pendingEndpoint": "等待生成 MagicDNS 地址",
   "connections.tailscale.disableTitle": "禁用 Tailscale HTTPS？",
-  "connections.tailscale.disableDescription":
-    "T3 Code 将重启本地后端，并停止使用 Tailscale Serve。",
+  "connections.tailscale.disableDescription": "Core 将重启本地后端，并停止使用 Tailscale Serve。",
   "connections.tailscale.setupTitle": "设置 Tailscale HTTPS？",
   "connections.tailscale.setupDescription":
-    "T3 Code 将重启本地后端、启用 Tailscale Serve，并让 Tailscale 将 HTTPS 流量转发到此后端。",
+    "Core 将重启本地后端、启用 Tailscale Serve，并让 Tailscale 将 HTTPS 流量转发到此后端。",
   "connections.tailscale.restartDisable": "重启并禁用",
   "connections.admin.title": "管理权限",
   "connections.admin.description": "管理配对链接和客户端会话需要此后端的 access:write 权限。",
@@ -7152,7 +7174,7 @@ const ZH_CN_MESSAGES = {
   "sourceControl.empty.scan": "扫描",
 
   "keybindings.browserWarning":
-    "部分快捷键可能会先被浏览器占用，T3 Code 无法接收。使用桌面应用可获得更完整的快捷键支持。",
+    "部分快捷键可能会先被浏览器占用，Core 无法接收。使用桌面应用可获得更完整的快捷键支持。",
   "keybindings.column.command": "命令",
   "keybindings.column.keybinding": "快捷键",
   "keybindings.column.when": "生效条件",
@@ -7200,7 +7222,7 @@ const ZH_CN_MESSAGES = {
   "keybindings.when.unknownOne": "未知条件：{condition}",
   "keybindings.when.unknownMany": "未知条件：{conditions}",
   "keybindings.when.unknownDescription":
-    "T3 Code 暂时无法识别此条件。仍可保存，但只有运行时提供该条件时才可能匹配。",
+    "Core 暂时无法识别此条件。仍可保存，但只有运行时提供该条件时才可能匹配。",
   "keybindings.conflict.one": "与 {binding} 冲突。",
   "keybindings.conflict.many": "与 {bindings}{more} 冲突。",
   "keybindings.conflict.more": "等更多快捷键",
@@ -7275,6 +7297,10 @@ const ZH_CN_MESSAGES = {
   "pairing.authenticationFailed": "身份验证失败。",
 
   "sidebar.status.working": "进行中",
+  "sidebar.status.projectWaiting": "主对话正在等待任务",
+  "sidebar.status.projectChildWorking": "子任务进行中",
+  "sidebar.status.projectChildQuestion": "子任务等待答复",
+  "sidebar.status.projectQuestion": "主对话需要你回答",
   "sidebar.status.monitoring": "监控中",
   "sidebar.status.approval": "待批准",
   "sidebar.status.input": "等待输入",
@@ -7310,6 +7336,7 @@ const ZH_CN_MESSAGES = {
   "sidebar.collapseChats": "收起{name}",
   "sidebar.expandChats": "展开{name}",
   "sidebar.openProjectChat": "打开{name}的项目主对话",
+  "sidebar.additionalActions": "更多操作",
   "sidebar.showMore": "再显示 {count} 项",
   "sidebar.noProjects": "还没有项目",
   "sidebar.addProject": "添加项目",
@@ -7625,9 +7652,9 @@ const ZH_CN_MESSAGES = {
   "home.connectManualDescription": "手动添加可访问的后端，即可在此浏览器中开始工作。",
   "home.openConnections": "打开连接设置",
   "home.addEnvironment": "添加环境",
-  "home.connectComputer": "连接运行 T3 Code 的设备",
+  "home.connectComputer": "连接运行 Core 的设备",
   "home.connectComputerDescription":
-    "此浏览器会连接到电脑或服务器上运行的 T3 Code。请在该设备上启动 T3 Code 桌面客户端或命令行服务器，并保持其运行。",
+    "此浏览器会连接到电脑或服务器上运行的 Core。请在该设备上启动 Core 桌面客户端或命令行服务器，并保持其运行。",
   "home.connectComputerCloud":
     "请在该设备上启用 T3 Connect，再在此处打开“连接”并使用同一账号登录；也可以使用配对链接添加设备。",
   "home.connectComputerManual":
@@ -7731,7 +7758,7 @@ const ZH_CN_MESSAGES = {
   "pullRequests.empty.loading": "正在加载...",
   "pullRequests.empty.loadMore": "加载更多拉取请求",
   "pullRequests.unavailable.title": "拉取请求不可用",
-  "pullRequests.unavailable.upgrade": "请更新 T3 Code 服务器后再浏览拉取请求。",
+  "pullRequests.unavailable.upgrade": "请更新 Core 服务器后再浏览拉取请求。",
   "pullRequests.unavailable.host": "无法读取此托管服务。",
   "pullRequests.latestFailed": "最近一次请求失败，当前显示上次已加载的拉取请求。",
   "pullRequests.latestLoaded": "当前显示上次已加载的拉取请求。",
@@ -8263,19 +8290,18 @@ const ZH_CN_MESSAGES = {
   "relayInstall.step.activating": "正在启用安装",
   "relayInstall.title.installing": "正在安装中继客户端",
   "relayInstall.title.confirm": "安装中继客户端？",
-  "relayInstall.description.installing": "T3 Code 正在为此环境配置通过 T3 Connect 的安全访问。",
-  "relayInstall.description.confirm":
-    "T3 Code 需要安装中继客户端，才能通过 T3 Connect 访问此环境。",
+  "relayInstall.description.installing": "Core 正在为此环境配置通过 T3 Connect 的安全访问。",
+  "relayInstall.description.confirm": "Core 需要安装中继客户端，才能通过 T3 Connect 访问此环境。",
   "relayInstall.progress": "第 {current} 项，共 {total} 项",
   "relayInstall.progressLabel": "中继客户端安装进度",
-  "relayInstall.keepOpen": "安装中继客户端期间请保持 T3 Code 运行。",
+  "relayInstall.keepOpen": "安装中继客户端期间请保持 Core 运行。",
   "relayInstall.managedClient": "托管中继客户端",
-  "relayInstall.versionDescription": "T3 Code 将在本机下载并安装版本 {version}。",
+  "relayInstall.versionDescription": "Core 将在本机下载并安装版本 {version}。",
   "relayInstall.downloadAndInstall": "下载并安装",
 
   "sshPassword.title": "需要 SSH 验证",
   "sshPassword.description":
-    "请输入 {target} 所需的密码或验证码。T3 Code 会将响应传递给本机 SSH 进程，并保留在内存中，以便再次连接此主机时使用，不会写入磁盘。",
+    "请输入 {target} 所需的密码或验证码。Core 会将响应传递给本机 SSH 进程，并保留在内存中，以便再次连接此主机时使用，不会写入磁盘。",
   "sshPassword.password": "密码",
   "sshPassword.expired": "已过期",
   "sshPassword.expiredDescription": "此 SSH 验证请求已过期，请重新连接。",
@@ -8697,7 +8723,7 @@ const ZH_CN_MESSAGES = {
   "chat.implementationStartFailed": "无法启动实施任务",
   "chat.implementationCreateError": "创建新任务时发生错误。",
   "chat.pullRequestsUnavailable": "拉取请求不可用",
-  "chat.pullRequestsUpdateServer": "请更新此环境的 T3 Code 服务端以浏览拉取请求。",
+  "chat.pullRequestsUpdateServer": "请更新此环境的 Core 服务端以浏览拉取请求。",
   "chat.scrollToEnd": "滚动到底部",
   "chat.connectingTo": "正在连接到{environment}",
   "chat.reconnectingTo": "正在重新连接到{environment}",
@@ -8844,7 +8870,9 @@ const ZH_CN_MESSAGES = {
   "chatControls.providerLimited": "{provider} 提供商的可用性受限。",
   "chatControls.unauthenticated": "{provider} 尚未认证",
   "chatControls.versionStatus": "{provider} {version} {status}",
-  "chatControls.knownBroken": "已知存在故障",
+  "chatControls.knownBroken": "与 Core 不兼容",
+  "providers.status.incompatibleCliUpgrade":
+    "Core 无法使用当前命令行工具启动会话。请更新到 {version} 或更高版本，再点「刷新」重新检测。",
   "chatControls.unsupported": "不受支持",
   "chatControls.providerStatus": "{provider} 提供商状态",
   "chatControls.refreshNamedProviderStatus": "刷新 {provider} 提供商状态",
@@ -8922,6 +8950,14 @@ const ZH_CN_MESSAGES = {
   "coreMenu.goal": "目标",
   "coreMenu.plan": "计划模式",
   "coreMenu.exitPlan": "关闭计划模式",
+  "coreMenu.executePlan": "按计划执行",
+  "coreMenu.lastReview": "最近验收",
+  "coreMenu.editGoal": "调整目标",
+  "coreMenu.goalObjective": "验收目标",
+  "coreMenu.saveGoal": "保存",
+  "coreMenu.pauseGoal": "暂停",
+  "coreMenu.completeGoal": "标为完成",
+  "coreMenu.goalFailed": "更新目标失败。",
   "coreMenu.record": "录制技能",
   "coreMenu.sketch": "绘图",
   "coreMenu.commands": "指令",
@@ -9058,11 +9094,13 @@ const ZH_CN_MESSAGES = {
   "chatResidual.copy48": "打开自动化",
   "chatResidual.copy49": "复制提示词链接",
   "chatResidual.copy50": "打开任务",
-  "chatResidual.copy51": "由 T3 Code 发送",
+  "chatResidual.copy51": "由 Core 发送",
   "chatResidual.copy52": "你",
   "chatResidual.copy53": "引导",
   "chatResidual.copy54": "从此处编辑",
   "chatResidual.copy55": "重试",
+  "chat.projectReportQueued": "已收到子对话结果，等待主对话汇总",
+  "chat.projectReportReviewing": "主对话正在核对并汇总子对话结果",
   "chatResidual.copy56": "思考中",
   "chatResidual.copy57": "思考",
   "chatResidual.copy58": "工具调用失败",
@@ -9306,7 +9344,7 @@ const ZH_CN_MESSAGES = {
   "settingsResidual.linkedFile": "已链接到 {path}。将保留此链接。",
   "settingsResidual.backupFile": "备份：{path}",
   "settingsResidual.removeDesktopShortcut":
-    "在 T3 Code 中关闭捕获以停止使用。从 {desktop} 中移除快捷键以释放按键。",
+    "在 Core 中关闭捕获以停止使用。从 {desktop} 中移除快捷键以释放按键。",
   "settingsControls.viewSource": "查看 {name} 的项目源码",
   "settingsControls.noticeCount": "{count} 条声明",
   "settingsControls.filteredCount": "{count}/{total}",
@@ -9324,9 +9362,9 @@ const ZH_CN_MESSAGES = {
   "settingsResidual.unknownConditions": "未知条件：{conditions}",
   "settingsResidual.bindingConflict": "与 {labels} 冲突。",
   "settingsResidual.bindingConflictMore": "与 {labels} 等冲突。",
-  "settingsResidual.readCookiesTitle": "允许 T3 Code 读取 {browser} 的 Cookie",
+  "settingsResidual.readCookiesTitle": "允许 Core 读取 {browser} 的 Cookie",
   "settingsResidual.readCookiesDescription":
-    "要从 {browser} 导入 Cookie，T3 Code 需要完全磁盘访问权限。请在系统设置中开启，然后返回完成导入。导入完成后可再次撤销此权限。",
+    "要从 {browser} 导入 Cookie，Core 需要完全磁盘访问权限。请在系统设置中开启，然后返回完成导入。导入完成后可再次撤销此权限。",
   "settingsResidual.readCookies": "为此次导入读取 {browser} 的 Cookie。",
   "settingsResidual.checkingBrowser": "正在检查 {name}",
   "settingsControls.databaseSize": "{environment} 上的 {size} GiB",
@@ -9379,7 +9417,7 @@ const ZH_CN_MESSAGES = {
   "settings.v017.organizationLabel": "组织",
   "settings.v017.organizationDescription":
     "此环境由 {organization} 管理。部分设置和功能遵循其策略。",
-  "settingsResidual.shortcutConflict": "T3 Code 已将此快捷键用于“{command}”。",
+  "settingsResidual.shortcutConflict": "Core 已将此快捷键用于“{command}”。",
   "settingsResidual.setupCapture": "设置 {desktop} 捕获",
   "settingsResidual.setupDesktop": "为 {desktop} 设置快照",
   "sourceControl.accounts.signInBefore": "使用以下命令登录",
@@ -9413,12 +9451,14 @@ const ZH_CN_MESSAGES = {
   "appearance.themeEditor.color.showWhereUsed": "显示 {label} 的使用位置",
   "appearance.themeEditor.color.hex": "{label} 十六进制值",
   "providers.add.accountDescription": "接入环境 · {environment}",
+  "providers.config.antigravityAgentQuota":
+    "如果这里指定的是自定义 Antigravity Agent，Google 会按更高费率扣减 Gemini 配额。",
+  "providers.config.useDefaultAgent": "改用默认 Agent",
   "providers.add.localAcpDescription": "在 {environment} 上运行已安装的 ACP 可执行文件。",
   "providers.add.openDocumentation": "打开 {name}（{id}）的文档",
   "providers.add.openSource": "打开 {name}（{id}）的源码",
   "chatGpt.connectedOn": "{environment} 上的 {provider}",
-  "webExtra.cli.shadowed":
-    "新终端会优先运行 {path} 中的另一个 t3。请将其移除以使用 T3 Code 的版本。",
+  "webExtra.cli.shadowed": "新终端会优先运行 {path} 中的另一个 t3。请将其移除以使用 Core 的版本。",
   "webExtra.cli.installed": "已安装到 {path}。打开新终端即可使用。",
   "webExtra.cli.notOnPath":
     "已安装到 {path}，但此路径尚未加入 PATH。将其文件夹加入 PATH 后即可运行 `t3`。",
@@ -9462,6 +9502,7 @@ const ZH_CN_MESSAGES = {
   "desktopUpdate.unexpectedError": "发生了意外错误。",
   "desktopUpdate.installError": "无法安装更新",
   "desktopUpdate.availableTitle": "有可用更新",
+  "desktopUpdate.viewReleases": "查看 Core 发行版本",
   "desktopUpdate.checking": "正在检查更新…",
   "desktopUpdate.confirmError": "无法确认更新",
   "desktopUpdate.confirmFailed": "确认更新失败。",
@@ -9472,7 +9513,7 @@ const ZH_CN_MESSAGES = {
   "desktopUpdate.today": "今天",
   "desktopUpdate.notAppliedTitle": "更新未生效",
   "desktopUpdate.notAppliedDescription":
-    "T3 Code 仍为 {currentVersion}。请通过更新按钮重新安装 {version}。",
+    "Core 仍为 {currentVersion}。请通过更新按钮重新安装 {version}。",
   "diff.commentLines": "评论第 {range} 行",
   "updateEverything.alreadyUpdating": "已在更新",
   "updateEverything.channel": "使用 {channel} 渠道",
@@ -9600,11 +9641,11 @@ const ZH_CN_MESSAGES = {
   "gitActions.openFileInEditor": "在编辑器中打开 {path}",
   "desktopUpdate.correctArchitecture": "当前安装使用了正确的架构。",
   "desktopUpdate.architectureDownload":
-    "此 Mac 使用 Apple 芯片，但 T3 Code 仍通过 Rosetta 运行 Intel 版本。下载可用更新以切换到原生 Apple 芯片版本。",
+    "此 Mac 使用 Apple 芯片，但 Core 仍通过 Rosetta 运行 Intel 版本。下载可用更新以切换到原生 Apple 芯片版本。",
   "desktopUpdate.architectureInstall":
-    "此 Mac 使用 Apple 芯片，但 T3 Code 仍通过 Rosetta 运行 Intel 版本。重启以安装已下载的 Apple 芯片版本。",
+    "此 Mac 使用 Apple 芯片，但 Core 仍通过 Rosetta 运行 Intel 版本。重启以安装已下载的 Apple 芯片版本。",
   "desktopUpdate.architectureNext":
-    "此 Mac 使用 Apple 芯片，但 T3 Code 仍通过 Rosetta 运行 Intel 版本。下次应用更新将替换为原生 Apple 芯片版本。",
+    "此 Mac 使用 Apple 芯片，但 Core 仍通过 Rosetta 运行 Intel 版本。下次应用更新将替换为原生 Apple 芯片版本。",
   "desktopUpdate.notApplied": "更新 {version} 未生效。点击重试。",
   "desktopUpdate.readyDownload": "更新 {version} 已可下载",
   "desktopUpdate.available": "可用",
@@ -9616,7 +9657,7 @@ const ZH_CN_MESSAGES = {
   "desktopUpdate.failed": "更新失败",
   "desktopUpdate.current": "已是最新版本",
   "desktopUpdate.confirmInstall":
-    "安装更新{version}并重启 T3 Code？\n\n所有正在运行的任务都将中断。请确认已准备好再继续。",
+    "安装更新{version}并重启 Core？\n\n所有正在运行的任务都将中断。请确认已准备好再继续。",
   "desktopUpdate.unavailableDescription": "此构建不支持自动更新。",
   "desktopUpdate.unavailable": "更新不可用",
   "desktopUpdate.check": "检查更新",
@@ -9631,8 +9672,8 @@ const ZH_CN_MESSAGES = {
   "promptLink.summary.pullRequest": "拉取请求 {repository}#{number}",
   "promptLink.modelUnavailable":
     "链接请求使用 {model}，但 {provider} 在此不提供该模型，因此将使用其默认模型。",
-  "promptLink.hiddenOne": "T3 Code 已移除 {count} 个隐藏字符。发送前请先检查提示词。",
-  "promptLink.hiddenMany": "T3 Code 已移除 {count} 个隐藏字符。发送前请先检查提示词。",
+  "promptLink.hiddenOne": "Core 已移除 {count} 个隐藏字符。发送前请先检查提示词。",
+  "promptLink.hiddenMany": "Core 已移除 {count} 个隐藏字符。发送前请先检查提示词。",
   "tunnels.inUse": "已使用 {used}/{limit} 条隧道",
   "tunnels.upgrade.pro":
     "升级到 T3 Chat Pro 可使用最多 {pro} 条隧道，Premier 可使用最多 {premier} 条。",
@@ -9661,19 +9702,19 @@ const ZH_CN_MESSAGES = {
   "coreResidual.relaunched": "桌面应用已重新启动，版本为 {version}。",
   "coreResidual.reconnected": "已重新连接至 t3@{version}。",
   "coreResidual.confirmAll":
-    "更新 {servers} 上的 T3 Code 桌面应用？它们将在这些设备上关闭并重新启动。",
+    "更新 {servers} 上的 Core 桌面应用？它们将在这些设备上关闭并重新启动。",
   "coreResidual.runUpdate": "在 {server} 上运行 `{command}`，然后使用常用选项重启 t3。",
   "coreResidual.runRelaunch":
     "停止 {server} 上的 t3，然后使用相同的子命令和选项，通过 `{command}` 重新启动。这不会更新已安装的 t3 命令。",
   "coreResidual.confirmUpdate":
-    "更新运行 {server} 的 T3 Code 桌面应用？它将在该设备上关闭并重新启动。",
+    "更新运行 {server} 的 Core 桌面应用？它将在该设备上关闭并重新启动。",
   "managedPolicy.denied.remoteClients": "“{organization}”的策略不允许从其他设备连接。",
   "managedPolicy.denied.connect": "“{organization}”的策略不允许使用 T3 Connect。",
   "managedPolicy.denied.webhookTasks": "“{organization}”的策略不允许使用 Webhook 任务。",
   "managedPolicy.denied.browserCookieImport": "“{organization}”的策略不允许导入浏览器 Cookie。",
   "managedPolicy.runtimeModeCeiling": "“{organization}”将任务权限限制为“{mode}”。",
-  "managedPolicy.updates": "T3 Code 更新由“{organization}”管理。",
-  "managedPolicy.nightlyDenied": "T3 Code 更新由“{organization}”管理。只能安装稳定版。",
+  "managedPolicy.updates": "Core 更新由“{organization}”管理。",
+  "managedPolicy.nightlyDenied": "Core 更新由“{organization}”管理。只能安装稳定版。",
   "coreResidual.enableCursor": "启用来自 {name} 的 Cursor 用量",
   "coreResidual.enableOn": "在 {name} 上启用",
 } as const satisfies WebMessages;
@@ -9757,6 +9798,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Pending guest messages": "有待处理的访客消息",
   "Waiting for plan approval": "等待确认计划",
   "Waiting for child tasks": "等待子任务",
+  "Waiting for background work": "等待后台任务",
   "Not started": "待开始",
   Queued: "已排队",
   "Rolled back": "已回滚",
@@ -9881,8 +9923,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Connect the selected checkouts, or update their environments, to reset this override.":
     "请连接所选检出目录或更新其环境，以重置此覆盖设置。",
   "Connect the environments to reset these overrides.": "请连接这些环境以重置覆盖设置。",
-  "This environment does not support this setting. Update T3 Code on it.":
-    "此环境不支持该设置。请更新其中的 T3 Code。",
+  "This environment does not support this setting. Update Core on it.":
+    "此环境不支持该设置。请更新其中的 Core。",
   "This connection lacks permission to change these settings.": "此连接没有更改这些设置的权限。",
   "Could not add t3 to PATH": "无法将 t3 添加到 PATH",
   "Could not list ACP sessions": "无法列出 ACP 会话",
@@ -9913,7 +9955,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Goal hit a usage limit": "目标已达到用量限制",
   "Goal reached its token budget": "目标已达到 Token 预算",
   "Goal complete": "目标已完成",
-  "Use T3 Code in another app (MCP)": "在其他应用中使用 T3 Code（MCP）",
+  "Use Core in another app (MCP)": "在其他应用中使用 Core（MCP）",
   "Linked thread": "已关联会话",
   "Archived thread": "已归档会话",
   "Parent thread": "父会话",
@@ -9941,7 +9983,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Signed out.": "已退出登录。",
   "Could not sign out. Try again.": "无法退出登录。请重试。",
   "Sign-in is in progress in another client.": "登录正在另一个客户端中进行。",
-  "This provider does not support sign-in in T3 Code.": "此提供商不支持在 T3 Code 中登录。",
+  "This provider does not support sign-in in Core.": "此提供商不支持在 Core 中登录。",
   "This provider instance is no longer available.": "此提供商实例已不可用。",
   "Could not read the provider's active sessions. Try again.": "无法读取提供商的活动会话。请重试。",
   "Could not stop all sessions for this provider. Try again.":
@@ -10184,8 +10226,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Edit workspace files and save plans to disk.": "编辑工作区文件并将计划保存到磁盘。",
   "No encryption key in your Keychain. Sign in to that browser once, then retry.":
     "钥匙串中没有加密密钥。请先在该浏览器中登录一次，然后重试。",
-  "Give T3 Code Full Disk Access in System Settings → Privacy & Security, then retry.":
-    "请在系统设置 → 隐私与安全性中授予 T3 Code 完全磁盘访问权限，然后重试。",
+  "Give Core Full Disk Access in System Settings → Privacy & Security, then retry.":
+    "请在系统设置 → 隐私与安全性中授予 Core 完全磁盘访问权限，然后重试。",
   Speed: "速度",
   Subprocess: "子进程",
   Rocket: "火箭",
@@ -10235,18 +10277,18 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Enable the extension": "启用扩展",
   "Automatic capture isn't available": "自动捕获不可用",
   "Couldn't set up the extension": "无法设置扩展",
-  "The T3 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.":
-    "T3 Code GNOME 扩展可捕获其他窗口并将画面带入草稿。安装后请注销一次。",
+  "The Core GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.":
+    "Core GNOME 扩展可捕获其他窗口并将画面带入草稿。安装后请注销一次。",
   "Save your work, then sign out and back in. Your setup will be waiting here.":
     "请保存工作，然后注销并重新登录。你的设置会保留在这里。",
   "Install the update, then sign out and back in.": "安装更新，然后注销并重新登录。",
   "Open GNOME Extensions and turn on extensions, then check again.":
     "打开 GNOME 扩展并开启扩展，然后再次检查。",
-  "Enable T3 Code SnapShots to start capturing windows.": "启用 T3 Code SnapShots 以开始捕获窗口。",
+  "Enable Core SnapShots to start capturing windows.": "启用 Core SnapShots 以开始捕获窗口。",
   "Use Take snapshot from the command palette to choose a window.":
     "在命令面板中使用“截图”来选择窗口。",
-  "Check T3 Code SnapShots in GNOME Extensions, then try again.":
-    "请在 GNOME 扩展中检查 T3 Code SnapShots，然后重试。",
+  "Check Core SnapShots in GNOME Extensions, then try again.":
+    "请在 GNOME 扩展中检查 Core SnapShots，然后重试。",
   "Still unable to check access. See Advanced for help.":
     "仍无法检查访问权限。请在高级设置中查看帮助。",
   "Ready. You'll choose a window each time.": "已就绪。每次捕获时请选择窗口。",
@@ -10387,8 +10429,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Next, choose your shortcut.": "接下来，请选择快捷键。",
   "Try reinstalling the capture helper, then check again.":
     "请尝试重新安装捕获助手，然后再次检查。",
-  "T3 Code's capture helper lets you capture other apps and return to your draft. It's included with T3 Code.":
-    "T3 Code 捕获助手可让你截取其他应用的画面并返回草稿。它随 T3 Code 一同提供。",
+  "Core's capture helper lets you capture other apps and return to your draft. It's included with Core.":
+    "Core 捕获助手可让你截取其他应用的画面并返回草稿。它随 Core 一同提供。",
   "Your desktop doesn't support automatic capture. You'll choose the window to capture instead.":
     "你的桌面不支持自动捕获。请改为选择要捕获的窗口。",
   "Your desktop may ask for permission when you first capture.": "首次捕获时，桌面可能会请求权限。",
@@ -10448,8 +10490,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
     "此链接缺少授权请求。请在终端中重新运行 `t3 connect`，然后打开新输出的网址。",
   "Open this prompt": "打开此提示词",
   "Open this thread": "打开此对话",
-  "It opens in T3 Code if you're connected to the machine it runs on.":
-    "连接到运行此对话的设备后，即可在 T3 Code 中打开。",
+  "It opens in Core if you're connected to the machine it runs on.":
+    "连接到运行此对话的设备后，即可在 Core 中打开。",
   Traces: "追踪",
   Metrics: "指标",
   Logs: "日志",
@@ -10552,8 +10594,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Cursor account": "Cursor 账户",
   "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.":
     "当前使用 CURSOR_API_KEY。将其从此提供商的环境中移除后，即可使用浏览器登录。",
-  "Run `t3 connect link` on the host, then restart T3 Code there.":
-    "在主机上运行 `t3 connect link`，然后重新启动该主机上的 T3 Code。",
+  "Run `t3 connect link` on the host, then restart Core there.":
+    "在主机上运行 `t3 connect link`，然后重新启动该主机上的 Core。",
   "Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex or Claude if that model is a text generator.":
     "必须使用编程 Agent，因为它需要分多步读取拉取请求。关闭时使用写作模型；若该模型是文本生成器，则使用 Codex 或 Claude。",
   "No hubs configured.": "尚未配置服务中心。",
@@ -10614,8 +10656,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "This desktop only provides a screenshot.": "此桌面仅提供截图。",
   "Update the desktop app to use snapshots.": "请更新桌面应用以使用快照。",
   "Updating capture settings…": "正在更新截取设置…",
-  "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.":
-    "会话完成、失败或需要输入或批准时发出系统提醒。仅在本设备打开 T3 Code 时生效。",
+  "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Core is open.":
+    "会话完成、失败或需要输入或批准时发出系统提醒。仅在本设备打开 Core 时生效。",
   "Your default browser": "系统默认浏览器",
   Repositories: "仓库",
   "Pull requests start with this method. Last selected reuses whatever you chose most recently on this device.":
@@ -10783,7 +10825,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Permissions for new threads in this project.": "此项目中新任务的权限。",
   "Where new threads in this project start.": "此项目中新任务的起始位置。",
 
-  "Welcome to T3 Code": "欢迎使用 T3 Code",
+  "Welcome to Core": "欢迎使用 Core",
   "Finishing setup": "正在完成设置",
   "One moment.": "请稍候。",
   Welcome: "欢迎",
@@ -10799,9 +10841,9 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   Browse: "浏览",
   "Import projects and their threads": "导入项目及其会话",
   Hide: "隐藏",
-  "Use T3 Code on your phone": "在手机上使用 T3 Code",
+  "Use Core on your phone": "在手机上使用 Core",
   "Scan with your phone to get the app.": "使用手机扫码下载应用。",
-  "T3 Code app for iPhone and Android": "适用于 iPhone 和 Android 的 T3 Code 应用",
+  "Core app for iPhone and Android": "适用于 iPhone 和 Android 的 Core 应用",
   "Checking T3 Connect…": "正在检查 T3 Connect…",
   "Could not check T3 Connect.": "无法检查 T3 Connect。",
   "Check T3 Connect": "检查 T3 Connect",
@@ -10992,7 +11034,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Profile:": "配置：",
   "Clear cookies": "清除 Cookie",
   "Clear cache": "清除缓存",
-  "Preview is only available in the T3 Code desktop app.": "预览功能仅在 T3 Code 桌面应用中可用。",
+  "Preview is only available in the Core desktop app.": "预览功能仅在 Core 桌面应用中可用。",
   "Pair this client again with preview access to control browser previews.":
     "请重新配对此客户端并授予预览访问权限，以控制浏览器预览。",
   "This file can’t be shown here": "无法在此处显示此文件",
@@ -11022,7 +11064,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "The annotation was kept without the screenshot.": "标注已保留，但不包含截图。",
   "Page didn't load. Pick is unavailable until the page renders":
     "页面未加载。页面呈现前无法选取元素",
-  "This tab is open in the T3 Code desktop app.": "此标签页已在 T3 Code 桌面应用中打开。",
+  "This tab is open in the Core desktop app.": "此标签页已在 Core 桌面应用中打开。",
   "This prompt had hidden characters, it may be malicious": "此提示词包含隐藏字符，可能具有恶意",
   "This puts the pull request's code in a new worktree and runs your project's setup script on it.":
     "这会将拉取请求的代码放入新工作树，并在其中运行项目的初始化脚本。",
@@ -11218,13 +11260,13 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Open in app": "在应用中打开",
   "Open in desktop app": "在桌面应用中打开",
   "Continue here": "在此继续",
-  "Get T3 Code": "获取 T3 Code",
+  "Get Core": "获取 Core",
   "Remember my choice": "记住我的选择",
-  "T3 Code could not open a new thread.": "T3 Code 无法打开新任务。",
+  "Core could not open a new thread.": "Core 无法打开新任务。",
   "None of your machines can start a thread without a project right now.":
     "目前没有设备能在不选择项目的情况下启动任务。",
-  "This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.":
-    "此设备无法从链接克隆。请更新设备上的 T3 Code，或通过命令面板克隆仓库。",
+  "This machine cannot clone from a link. Update Core on it, or clone the repository from the command palette.":
+    "此设备无法从链接克隆。请更新设备上的 Core，或通过命令面板克隆仓库。",
   "The clone started, but its project did not appear.": "克隆已开始，但项目尚未出现。",
   "Open this link again when the clone finishes.": "请在克隆完成后重新打开此链接。",
   "Opening the link...": "正在打开链接…",
@@ -11383,10 +11425,9 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Could not load mobile clients": "无法加载移动客户端",
   "Core does not send product analytics or relay connection traces.":
     "Core 不发送产品使用统计或中继连接追踪。",
-  "T3 Code collects anonymous usage data to improve the app.":
-    "T3 Code 会收集匿名使用数据，以改进应用。",
-  "T3 Code collects anonymous usage data to help us improve it.":
-    "T3 Code 会收集匿名使用数据，以帮助我们改进产品。",
+  "Core collects anonymous usage data to improve the app.": "Core 会收集匿名使用数据，以改进应用。",
+  "Core collects anonymous usage data to help us improve it.":
+    "Core 会收集匿名使用数据，以帮助我们改进产品。",
   "To read more about how your data is used and how to opt out, see our":
     "如需了解数据的使用方式以及如何退出，请参阅我们的",
   "To read more about how your data is used, see our": "如需了解数据的使用方式，请参阅我们的",
@@ -11477,10 +11518,10 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Advanced (one environment)": "高级（单个环境）",
   "Could not open System Settings. Try Allow again.": "无法打开系统设置。请再次尝试“允许”。",
   "Full Disk Access": "完全磁盘访问权限",
-  "Access is still required. Quit and reopen T3 Code if you just allowed it, then retry the import.":
-    "仍需要访问权限。如果刚刚允许，请退出并重新打开 T3 Code，然后重试导入。",
-  "If access doesn't update after you allow it, quit and reopen T3 Code, then retry the import.":
-    "如果允许后访问权限未更新，请退出并重新打开 T3 Code，然后重试导入。",
+  "Access is still required. Quit and reopen Core if you just allowed it, then retry the import.":
+    "仍需要访问权限。如果刚刚允许，请退出并重新打开 Core，然后重试导入。",
+  "If access doesn't update after you allow it, quit and reopen Core, then retry the import.":
+    "如果允许后访问权限未更新，请退出并重新打开 Core，然后重试导入。",
   "Checking Full Disk Access.": "正在检查完全磁盘访问权限。",
   "Checking access…": "正在检查访问权限…",
   "Couldn't prepare the changes. Check Advanced for help.":
@@ -11501,15 +11542,15 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Only these changes will be saved. We'll keep a backup.": "仅保存这些更改。我们会保留备份。",
   "Save shortcut": "保存快捷键",
   "Remove shortcut": "移除快捷键",
-  "Allow T3 Code to read your desktop settings. You'll review any changes here before saving.":
-    "允许 T3 Code 读取桌面设置。保存前，你可以在此检查所有更改。",
+  "Allow Core to read your desktop settings. You'll review any changes here before saving.":
+    "允许 Core 读取桌面设置。保存前，你可以在此检查所有更改。",
   "Preparing changes…": "正在准备更改…",
   "Review changes": "检查更改",
   "Connecting to your desktop…": "正在连接到桌面…",
-  "Restart T3 Code to finish connecting your shortcut.": "重启 T3 Code 以完成快捷键连接。",
+  "Restart Core to finish connecting your shortcut.": "重启 Core 以完成快捷键连接。",
   Troubleshooting: "故障排查",
   "Settings file": "设置文件",
-  "T3 Code also reads any files included by this file.": "T3 Code 也会读取此文件包含的所有文件。",
+  "Core also reads any files included by this file.": "Core 也会读取此文件包含的所有文件。",
   "Choose a different file…": "选择其他文件…",
   "Remove shortcut…": "移除快捷键…",
   "Use your desktop's shortcut settings file.": "使用桌面的快捷键设置文件。",
@@ -11529,12 +11570,12 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "ChatGPT account to connect": "要连接的 ChatGPT 账号",
   "Use a different account": "使用其他账号",
   "Your ChatGPT plan is connected": "你的 ChatGPT 套餐已连接",
-  "Eligible usage in T3 Code uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.":
-    "T3 Code 中符合条件的使用量将计入你的 ChatGPT 套餐。可在 ChatGPT 中管理共享使用量及额度设置。",
+  "Eligible usage in Core uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.":
+    "Core 中符合条件的使用量将计入你的 ChatGPT 套餐。可在 ChatGPT 中管理共享使用量及额度设置。",
   "Could not install t3": "无法安装 t3",
   "Could not remove t3": "无法移除 t3",
   "Something went wrong.": "出现了问题。",
-  "Run T3 Code's CLI as `t3` from any terminal.": "在任意终端中使用 `t3` 运行 T3 Code 的 CLI。",
+  "Run Core's CLI as `t3` from any terminal.": "在任意终端中使用 `t3` 运行 Core 的 CLI。",
   "Connected with your Codex CLI.": "已通过你的 Codex CLI 连接。",
   "Checking your Codex CLI...": "正在检查你的 Codex CLI…",
   "Code with your ChatGPT subscription.": "使用 ChatGPT 订阅编写代码。",
@@ -11550,15 +11591,15 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Installing Codex.": "正在安装 Codex。",
   "Checking Codex.": "正在检查 Codex。",
   "Using your installed Codex": "正在使用已安装的 Codex",
-  "Managed by T3 Code": "由 T3 Code 管理",
-  "T3 Code downloads and manages Codex for you.": "T3 Code 为你下载并管理 Codex。",
+  "Managed by Core": "由 Core 管理",
+  "Core downloads and manages Codex for you.": "Core 为你下载并管理 Codex。",
   "Finishing sign-in...": "正在完成登录…",
   "Signed in with ChatGPT.": "已使用 ChatGPT 登录。",
   "Use your ChatGPT subscription.": "使用你的 ChatGPT 订阅。",
   "Open ChatGPT sign-in": "打开 ChatGPT 登录",
   "Signing in...": "正在登录…",
-  "If sign-in doesn't return to T3 Code, paste the URL from the final localhost page.":
-    "如果登录后未返回 T3 Code，请粘贴最终 localhost 页面的 URL。",
+  "If sign-in doesn't return to Core, paste the URL from the final localhost page.":
+    "如果登录后未返回 Core，请粘贴最终 localhost 页面的 URL。",
   "ChatGPT sign-in redirect URL": "ChatGPT 登录重定向 URL",
   "Paste the URL from the sign-in tab": "粘贴登录标签页中的 URL",
   "Try sign-in in your browser": "尝试在浏览器中登录",
@@ -11573,7 +11614,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Change account": "更换账号",
   "Could not read Codex setup status. Reconnect and try again.":
     "无法读取 Codex 设置状态。请重新连接后重试。",
-  "Selected by T3 Code.": "由 T3 Code 选择。",
+  "Selected by Core.": "由 Core 选择。",
   "Codex binary path": "Codex 可执行文件路径",
   "Could not read runtime path": "无法读取运行环境路径",
   "Shared Codex config, sessions, and state.": "共享的 Codex 配置、会话和状态。",
@@ -11614,10 +11655,10 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Retry update": "重试更新",
   "This connection can create access links but cannot view authorized clients.":
     "此连接可以创建访问链接，但无法查看已授权的客户端。",
-  "Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.":
-    "允许其他设备通过网络连接到 T3 Code。配对设备以授予访问权限。T3 Code 将重启。",
-  "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.":
-    "通过局域网连接的设备将断开连接。现有隧道（如 T3 Connect 或 Tailscale HTTPS）将继续工作。T3 Code 将重启。",
+  "Let your other devices connect to Core over the network. Pair devices to give them access. Core will restart.":
+    "允许其他设备通过网络连接到 Core。配对设备以授予访问权限。Core 将重启。",
+  "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. Core will restart.":
+    "通过局域网连接的设备将断开连接。现有隧道（如 T3 Connect 或 Tailscale HTTPS）将继续工作。Core 将重启。",
   "Applying…": "正在应用…",
   "Reclaim freed database space": "回收已释放的数据库空间",
   "Old history is cleaned up automatically, but these databases still hold the freed space. Run the command on each machine to return it to disk; it pauses and restarts the background service. Quit the desktop app first if it hosts the environment.":
@@ -11654,10 +11695,10 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.":
     "对话和终端中的链接打开位置。点击链接时按住 ⌘ 或 Ctrl，无论此设置如何，都会在默认浏览器中打开。",
   "link target": "链接打开目标",
-  "Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.":
-    "点击拉取请求链接时在 T3 Code 中打开。关闭后，拉取请求链接将像其他链接一样，在 Git 托管站点上打开。",
-  "open pull requests in T3 Code": "在 T3 Code 中打开拉取请求",
-  "Open pull requests in T3 Code": "在 T3 Code 中打开拉取请求",
+  "Clicking a pull request link opens it in Core. Turn off to open pull request links like any other link, on your git host.":
+    "点击拉取请求链接时在 Core 中打开。关闭后，拉取请求链接将像其他链接一样，在 Git 托管站点上打开。",
+  "open pull requests in Core": "在 Core 中打开拉取请求",
+  "Open pull requests in Core": "在 Core 中打开拉取请求",
   "This connection cannot change device settings.": "此连接无法更改设备设置。",
   "Device settings not saved on all environments": "未能在所有环境中保存设备设置",
   "Check versions": "检查版本",
@@ -11687,16 +11728,16 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.":
     "共享项目中的新任务会在空闲 CPU 和内存最多的设备上启动，并按各设备的偏好进行加权。",
   "Couldn't change this setting.": "无法更改此设置。",
-  "Run agents on this computer. Turn off to use T3 Code only with remote environments.":
-    "在此计算机上运行 Agent。关闭后，T3 Code 将仅使用远程环境。",
+  "Run agents on this computer. Turn off to use Core only with remote environments.":
+    "在此计算机上运行 Agent。关闭后，Core 将仅使用远程环境。",
   "Turned off. Agents only run in remote environments.": "已关闭。Agent 仅在远程环境中运行。",
   "Local environment": "本地环境",
   "Turn off local environment?": "关闭本地环境？",
   "Turn on local environment?": "开启本地环境？",
-  "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.":
-    "T3 Code 将重启，且不再在此计算机上运行服务器。此处运行的所有 Agent 和终端都将停止，其他设备也将无法再连接到此计算机。你的项目、历史记录和远程环境不受影响。",
-  "T3 Code will restart and start running a server on this computer again.":
-    "T3 Code 将重启，并重新在此计算机上运行服务器。",
+  "Core will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.":
+    "Core 将重启，且不再在此计算机上运行服务器。此处运行的所有 Agent 和终端都将停止，其他设备也将无法再连接到此计算机。你的项目、历史记录和远程环境不受影响。",
+  "Core will restart and start running a server on this computer again.":
+    "Core 将重启，并重新在此计算机上运行服务器。",
   "Restart and turn off": "重启并关闭",
   "Restart and turn on": "重启并开启",
   "Project source": "项目来源",
@@ -11837,8 +11878,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Enter the signature header and secret.": "输入签名请求头和密钥。",
   "Enter an interval of at least one minute.": "输入至少一分钟的间隔。",
   "Once is not available here": "此处不支持单次运行",
-  "This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.":
-    "此环境运行的是较旧版本的 T3 Code。请更新以安排单次任务，或选择其他计划。",
+  "This environment runs an older Core. Update it to schedule a one-time task, or pick another schedule.":
+    "此环境运行的是较旧版本的 Core。请更新以安排单次任务，或选择其他计划。",
   "Enter the path of the checkout to run in.": "输入要运行的检出目录路径。",
   "Edit task": "编辑任务",
   "Run a prompt automatically on an interval, at a fixed time, once at a set date, or when a webhook is called.":
@@ -11918,12 +11959,12 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
     "查看此环境的进程、资源使用情况和日志。",
   "Inspect processes, resource use, and logs on one environment at a time.":
     "每次查看一个环境的进程、资源使用情况和日志。",
-  "How we handle your data, including the anonymous usage data T3 Code collects.":
-    "了解我们如何处理你的数据，包括 T3 Code 收集的匿名使用数据。",
+  "How we handle your data, including the anonymous usage data Core collects.":
+    "了解我们如何处理你的数据，包括 Core 收集的匿名使用数据。",
   "How we handle your data.": "了解我们如何处理你的数据。",
   "View policy": "查看政策",
-  "Notices for dependencies, assets, and optional tools used by T3 Code.":
-    "T3 Code 使用的依赖项、资源和可选工具的声明。",
+  "Notices for dependencies, assets, and optional tools used by Core.":
+    "Core 使用的依赖项、资源和可选工具的声明。",
   "View licenses": "查看许可证",
   "Open all environments": "打开所有环境",
   "Couldn't check capture setup": "无法检查捕获设置",
@@ -11969,7 +12010,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Capture needs attention. Go back to check access.": "捕获功能需要处理。请返回检查访问权限。",
   "Couldn't finish this step. Try again or check Advanced for help.":
     "无法完成此步骤。请重试或查看“高级”以获取帮助。",
-  "Included with T3 Code. No download needed.": "T3 Code 已内置。无需下载。",
+  "Included with Core. No download needed.": "Core 已内置。无需下载。",
   "Disable extension": "禁用扩展",
   "Remove capture helper": "移除捕获辅助程序",
   "Update helper": "更新辅助程序",
@@ -12123,8 +12164,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Close others": "关闭其他标签页",
   "Close to the right": "关闭右侧标签页",
   "Close all": "关闭全部标签页",
-  "Browser previews are only available in the T3 Code desktop app.":
-    "浏览器预览仅在 T3 Code 桌面应用中可用。",
+  "Browser previews are only available in the Core desktop app.":
+    "浏览器预览仅在 Core 桌面应用中可用。",
   "Terminal surfaces are only available from a project thread.": "终端面板仅在项目对话中可用。",
   "Files are only available when a project is open.": "打开项目后才可查看文件。",
   "Diff is only available for server threads in Git repositories.":
@@ -12148,8 +12189,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Side chats cannot start side chats.": "旁支对话中不能再开启旁支对话。",
   "Subagent threads cannot start side chats.": "子 Agent 对话中不能开启旁支对话。",
   "Side chats are not ready yet. Try again in a moment.": "旁支对话尚未准备就绪，请稍后重试。",
-  "Update this environment's T3 Code server to use side chats.":
-    "更新此环境的 T3 Code 服务端后即可使用旁支对话。",
+  "Update this environment's Core server to use side chats.":
+    "更新此环境的 Core 服务端后即可使用旁支对话。",
   "Available once the thread's worktree is set up.": "对话的工作树准备就绪后可用。",
   Commit: "提交",
   Commits: "提交记录",
@@ -12353,20 +12394,20 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Check the review guide model in Settings → Source control.":
     "请检查“设置 → 源代码管理”中的审查指南模型。",
   "Technical details": "技术详情",
-  "On the computer with your code, start T3 Code or run": "在存放代码的电脑上启动 T3 Code，或运行",
+  "On the computer with your code, start Core or run": "在存放代码的电脑上启动 Core，或运行",
   ", then run:": "，然后运行：",
   "On a tailnet, run": "如使用 Tailscale 网络，请改为运行",
   "instead.": "。",
   Forward: "前进",
-  "T3 Code home": "T3 Code 主页",
+  "Core home": "Core 主页",
   "Go back": "后退",
   "Go forward": "前进",
   "Pin project": "置顶项目",
   "Unpin project": "取消置顶项目",
   "Failed to unarchive project": "取消归档项目失败",
   "Project created": "项目已创建",
-  "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T3 Code can't turn these off, so check the request and approve it if it's what you expect.":
-    "完全访问会跳过审批，但 Agent 仍会停下来进行少数自身安全检查；这些检查无法通过任何设置跳过，例如删除操作的路径无法验证时。T3 Code 无法关闭这些检查，请检查请求，确认符合预期后再批准。",
+  "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Core can't turn these off, so check the request and approve it if it's what you expect.":
+    "完全访问会跳过审批，但 Agent 仍会停下来进行少数自身安全检查；这些检查无法通过任何设置跳过，例如删除操作的路径无法验证时。Core 无法关闭这些检查，请检查请求，确认符合预期后再批准。",
   "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.":
     "完全访问会跳过审批，但 Agent 自身设置中的一条询问规则匹配了此操作，因此仍会询问。删除该规则或缩小其适用范围，即可停止这些提示。",
   "What agents here may do there": "此处的代理可以在目标环境中做什么",
@@ -12376,8 +12417,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Could not load linked environments": "无法加载关联环境",
   "Loading linked environments…": "正在加载关联环境…",
   "No linked environments": "没有关联环境",
-  "Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.":
-    "关联另一台运行 T3 Code 的机器（例如 VPS），让此处的代理能够在那台机器上启动和操作会话。",
+  "Link another machine running Core, such as a VPS, so agents here can launch and drive threads there.":
+    "关联另一台运行 Core 的机器（例如 VPS），让此处的代理能够在那台机器上启动和操作会话。",
   "Could not forget the link": "无法移除关联",
   "Expired. Link it again with a new pairing code.": "已过期。请使用新的配对码重新关联。",
   "Not answering right now.": "当前没有响应。",
@@ -12433,8 +12474,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "An unexpected error occurred.": "发生了意外错误。",
   "This app's updates are off here, so reinstall it yourself to switch.":
     "此应用的自动更新在这里已关闭，请手动重新安装以切换更新通道。",
-  "If T3 Code does not reopen after it restarts, open it again.":
-    "如果 T3 Code 重启后未重新打开，请手动再次打开。",
+  "If Core does not reopen after it restarts, open it again.":
+    "如果 Core 重启后未重新打开，请手动再次打开。",
   "Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.":
     "所有稍后提醒菜单中的选项，按提醒时间从近到远排列。星期选项表示今天之后的下一个对应日期。",
   "snooze options": "稍后提醒选项",
@@ -12523,8 +12564,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Let the Device panel lease simulators and emulators from your own":
     "允许设备面板从你自己的以下服务租用模拟器：",
   "pool, added in": "设备池，可在此添加：",
-  ". An alpha that may change or break. T3 Code never installs Simlock.":
-    "。此功能处于早期测试阶段，可能变更或失效。T3 Code 不会安装 Simlock。",
+  ". An alpha that may change or break. Core never installs Simlock.":
+    "。此功能处于早期测试阶段，可能变更或失效。Core 不会安装 Simlock。",
   "Simlock device hosts (alpha)": "Simlock 设备主机（早期测试）",
   "Agents can use devices": "允许代理使用设备",
   "Use devices": "使用设备",
@@ -12553,8 +12594,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Ctrl-click": "按住 Ctrl 单击",
   "Stop server": "停止服务器",
   "What went wrong?": "出了什么问题？",
-  "The agent reads T3 Code's logs and source here, and asks before it applies a fix or posts anything.":
-    "智能体会读取此处的 T3 Code 日志和源代码，并在应用修复或发布任何内容之前征求您的同意。",
+  "The agent reads Core's logs and source here, and asks before it applies a fix or posts anything.":
+    "智能体会读取此处的 Core 日志和源代码，并在应用修复或发布任何内容之前征求您的同意。",
   "Copy command, for a terminal": "复制终端命令",
   "This machine": "此设备",
   "or run": "或运行",
@@ -12816,8 +12857,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "No computer connected": "未连接计算机",
   "Turn it back on, or connect a different computer.": "请重新启用它，或连接另一台计算机。",
   "Your agents run on your computer.": "你的智能体在你的计算机上运行。",
-  "Your agents run on your computer. Start T3 Code there first.":
-    "你的智能体在你的计算机上运行。请先在那台计算机上启动 T3 Code。",
+  "Your agents run on your computer. Start Core there first.":
+    "你的智能体在你的计算机上运行。请先在那台计算机上启动 Core。",
   "Waiting for your computer…": "正在等待你的计算机…",
   "Add pairing link": "添加配对链接",
   "Run on your computer:": "在你的计算机上运行：",
@@ -12876,21 +12917,21 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Device discovery warning ·": "设备发现警告 ·",
   "File path": "文件路径",
   "No matching files.": "没有匹配的文件。",
-  "T3 Code collects anonymous usage data to help us improve it. To read more about how your data is used and how to opt out, see our":
-    "T3 Code 会收集匿名使用数据以帮助改进产品。要了解数据用途及退出方式，请查看我们的",
+  "Core collects anonymous usage data to help us improve it. To read more about how your data is used and how to opt out, see our":
+    "Core 会收集匿名使用数据以帮助改进产品。要了解数据用途及退出方式，请查看我们的",
   "was downloaded instead.": "已转为下载。",
   "Use arrow keys to adjust the focused value. Hold Shift for larger steps. Use Home and End for the minimum and maximum. Press Tab to move between saturation and brightness.":
     "使用方向键调整当前值，按住 Shift 可增大调整幅度。使用 Home 和 End 设为最小值或最大值，按 Tab 在饱和度与亮度之间切换。",
   "This device is offline": "此设备已离线",
-  "{host} runs an older T3 Code": "{host} 正在运行旧版 T3 Code",
+  "{host} runs an older Core": "{host} 正在运行旧版 Core",
   "This device's clock is off": "此设备的系统时间不准确",
   "{host} is not linked to your T3 Connect account": "{host} 尚未关联到你的 T3 Connect 账户",
   "T3 Connect returned an error": "T3 Connect 返回错误",
   "{host}'s tunnel is still being set up": "正在为 {host} 设置隧道",
   "T3 Connect is not turned on for {host}": "{host} 尚未启用 T3 Connect",
   "{host}'s tunnel is offline": "{host} 的隧道已离线",
-  "Tunnel works, but T3 Code on {host} did not answer": "隧道正常，但 {host} 上的 T3 Code 未响应",
-  "T3 Code on {host} sent an unexpected answer": "{host} 上的 T3 Code 返回了异常响应",
+  "Tunnel works, but Core on {host} did not answer": "隧道正常，但 {host} 上的 Core 未响应",
+  "Core on {host} sent an unexpected answer": "{host} 上的 Core 返回了异常响应",
   "{host}'s tunnel address did not resolve": "无法解析 {host} 的隧道地址",
   "Secure connection to {host}'s tunnel failed": "无法与 {host} 的隧道建立安全连接",
   "{host}'s tunnel refused the connection": "{host} 的隧道拒绝了连接",
@@ -12900,30 +12941,30 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "This device can't reach T3 Connect": "此设备无法连接 T3 Connect",
   "This device can't reach {host}'s tunnel": "此设备无法连接 {host} 的隧道",
   "T3 Connect could not reach {host}'s tunnel": "T3 Connect 无法连接 {host} 的隧道",
-  "T3 Code on {host} did not accept this device": "{host} 上的 T3 Code 未允许此设备连接",
-  "T3 Code on {host} did not answer": "{host} 上的 T3 Code 未响应",
+  "Core on {host} did not accept this device": "{host} 上的 Core 未允许此设备连接",
+  "Core on {host} did not answer": "{host} 上的 Core 未响应",
   "On {host}, check Settings > Connections or run `t3 connect status`.":
     "在 {host} 上查看“设置 > 连接”，或运行 `t3 connect status`。",
-  "Connect this device to the internet. T3 Code reconnects on its own.":
-    "请将此设备连接到互联网，T3 Code 会自动重新连接。",
-  "Update T3 Code on {host}.": "请更新 {host} 上的 T3 Code。",
+  "Connect this device to the internet. Core reconnects on its own.":
+    "请将此设备连接到互联网，Core 会自动重新连接。",
+  "Update Core on {host}.": "请更新 {host} 上的 Core。",
   "Turn on automatic date and time on this device and on {host}, then retry.":
     "请在此设备和 {host} 上启用自动设置日期和时间，然后重试。",
   "Check that this device is signed in to the same T3 Connect account as the host.":
     "请确认此设备与主机登录的是同一个 T3 Connect 账户。",
   "On {host}, open Settings > Connections and turn T3 Connect on.":
     "在 {host} 上打开“设置 > 连接”，并启用 T3 Connect。",
-  "Wait a minute. T3 Code retries on its own.": "请稍等片刻，T3 Code 会自动重试。",
-  "Wait a few minutes. T3 Code retries on its own.": "请稍等几分钟，T3 Code 会自动重试。",
+  "Wait a minute. Core retries on its own.": "请稍等片刻，Core 会自动重试。",
+  "Wait a few minutes. Core retries on its own.": "请稍等几分钟，Core 会自动重试。",
   "If it keeps failing, copy the diagnostics and report it.":
     "如果持续失败，请复制诊断信息并反馈问题。",
-  "Make sure {host} is awake and T3 Code is running on it.":
-    "请确保 {host} 处于唤醒状态，且 T3 Code 正在运行。",
+  "Make sure {host} is awake and Core is running on it.":
+    "请确保 {host} 处于唤醒状态，且 Core 正在运行。",
   "A VPN or Tailscale exit node on {host} can block the tunnel (port 7844). Turn it off or allow the tunnel.":
     "{host} 上的 VPN 或 Tailscale 出口节点可能会阻止隧道连接（端口 7844）。请关闭它，或放行隧道连接。",
-  "Open or restart T3 Code on {host}.": "请打开或重启 {host} 上的 T3 Code。",
+  "Open or restart Core on {host}.": "请打开或重启 {host} 上的 Core。",
   "Make sure {host} is awake and online.": "请确保 {host} 处于唤醒状态且已联网。",
-  "Restart T3 Code on this device.": "请重启此设备上的 T3 Code。",
+  "Restart Core on this device.": "请重启此设备上的 Core。",
   "If it keeps failing, remove {host} from this device and add it again.":
     "如果持续失败，请从此设备中移除 {host}，然后重新添加。",
   "Sign out of T3 Connect and sign in again.": "请退出 T3 Connect 账户，然后重新登录。",
@@ -12934,12 +12975,12 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
     "此设备上的 VPN、防火墙或 DNS 过滤器可能会阻止隧道连接。",
   "Try another network, or add a direct route such as a Tailscale address.":
     "请尝试切换网络，或添加直连路径，例如 Tailscale 地址。",
-  "Make sure T3 Code is running on {host}.": "请确保 T3 Code 正在 {host} 上运行。",
+  "Make sure Core is running on {host}.": "请确保 Core 正在 {host} 上运行。",
   "Retry. If it keeps failing, copy the diagnostics.": "请重试。如果持续失败，请复制诊断信息。",
   "This device": "此设备",
   "T3 Connect": "T3 Connect",
   "{host} tunnel": "{host} 隧道",
-  "T3 Code on {host}": "{host} 上的 T3 Code",
+  "Core on {host}": "{host} 上的 Core",
   Cause: "原因",
   "HTTP status": "HTTP 状态",
   Attempts: "尝试次数",
@@ -13051,6 +13092,13 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.":
     "在消息和 Markdown 预览中排版 LaTeX 公式，例如 $x^2$ 或 \\[x^2\\]。输入框中仍可编辑 TeX 源码。",
   "math rendering": "公式渲染",
+  "List order": "接入列表顺序",
+  "ZCode CLI · community ACP bridge": "ZCode CLI · 社区 ACP 桥接器",
+  "Doubao · Ark Coding Plan": "豆包 · 方舟 Coding Plan",
+  "Show pixel companions": "显示像素伙伴",
+  "Review request": "处理请求",
+  "Review plan": "查看计划",
+  "Reply to question": "回复问题",
   "Render math": "渲染公式",
   "Compact long idle Claude threads just before their prompt cache expires, so coming back costs less.":
     "在长时间闲置的 Claude 任务的提示词缓存即将过期前压缩上下文，降低稍后继续任务的费用。",
@@ -13723,8 +13771,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Unpriced usage details": "未定价用量详情",
   "ChatGPT shared usage": "ChatGPT 共享用量",
   Unpriced: "未定价",
-  "This app connects to T3 Code running on your computer or a server. Start the T3 Code desktop app or command-line server on that machine and keep it running.":
-    "此应用连接到你电脑或服务器上运行的 T3 Code。请在该设备上启动 T3 Code 桌面应用或命令行服务器，并保持运行。",
+  "This app connects to Core running on your computer or a server. Start the Core desktop app or command-line server on that machine and keep it running.":
+    "此应用连接到你电脑或服务器上运行的 Core。请在该设备上启动 Core 桌面应用或命令行服务器，并保持运行。",
   "Showing the last pull requests loaded.": "显示上次加载的拉取请求。",
   "Filter by provider": "按提供商筛选",
   "Restore device defaults": "恢复此设备的默认设置",
@@ -14046,7 +14094,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   Projects: "项目",
   "Could not finish setup": "无法完成设置",
   "Your settings could not be saved. Try again.": "无法保存设置，请重试。",
-  "Set up T3 Code": "设置 T3 Code",
+  "Set up Core": "设置 Core",
   "Connect your computers": "连接你的设备",
   "Choose one or more computers. We’ll set up agents and projects on each.":
     "选择一台或多台设备，我们会在每台设备上设置 Agent 和项目。",
@@ -14056,15 +14104,15 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Loading computers…": "正在加载设备…",
   "No computers linked yet.": "尚未关联设备。",
   "Run this on each computer you want to connect.": "请在每台要连接的设备上运行此命令。",
-  "Keep T3 Code running. Select the computers you want to set up above.":
-    "请保持 T3 Code 运行，并在上方选择要设置的设备。",
+  "Keep Core running. Select the computers you want to set up above.":
+    "请保持 Core 运行，并在上方选择要设置的设备。",
   "Pairing failed.": "配对失败。",
   "Pairing link": "配对链接",
   "Need a pairing link?": "需要配对链接？",
   "Pairing...": "正在配对...",
   Pair: "配对",
   "Run this on the computer with your code.": "请在存放代码的设备上运行此命令。",
-  "Start T3 Code first, or run": "请先启动 T3 Code，或运行",
+  "Start Core first, or run": "请先启动 Core，或运行",
   "Add --tailscale to use your tailnet.": "如需使用 Tailnet，请添加 --tailscale。",
   "Your agents": "你的 Agent",
   "Agents available on your selected computers.": "所选设备上可用的 Agent。",
@@ -14162,7 +14210,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Could not read settings": "无法读取设置",
   "Still connecting": "仍在连接",
   "Your saved settings could not be loaded.": "无法加载已保存的设置。",
-  "T3 Code could not confirm this workspace.": "T3 Code 无法确认此工作区。",
+  "Core could not confirm this workspace.": "Core 无法确认此工作区。",
 
   Reload: "重新加载",
   "No actions configured.": "尚未配置操作。",
@@ -14199,15 +14247,16 @@ function coreInterfaceCopy(text: string) {
 
 /** Translate static UI copy supplied by upstream components as English source text. */
 export function translateWebSource(locale: ResolvedAppLocale, source: string): string {
-  if (locale === "zh-CN" && Object.hasOwn(ZH_CN_SOURCE_MESSAGES, source)) {
-    const translatedSource = ZH_CN_SOURCE_MESSAGES[source];
+  const lookup = coreInterfaceCopy(source);
+  if (locale === "zh-CN" && Object.hasOwn(ZH_CN_SOURCE_MESSAGES, lookup)) {
+    const translatedSource = ZH_CN_SOURCE_MESSAGES[lookup];
     if (translatedSource !== undefined) return coreInterfaceCopy(translatedSource);
   }
-  const key = WEB_MESSAGE_KEY_BY_ENGLISH_SOURCE.get(source);
+  const key = WEB_MESSAGE_KEY_BY_ENGLISH_SOURCE.get(lookup);
   return key !== undefined
     ? coreInterfaceCopy(WEB_MESSAGES[locale][key])
-    : Object.hasOwn(ZH_CN_SOURCE_MESSAGES, source)
-      ? coreInterfaceCopy(source)
+    : Object.hasOwn(ZH_CN_SOURCE_MESSAGES, lookup)
+      ? lookup
       : source;
 }
 

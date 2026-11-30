@@ -27,6 +27,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { CoreWorkProfileSelect } from "../CoreWorkProfileSelect";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
@@ -218,6 +219,13 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
               />
             </div>
           )}
+          {!editingProjectNotes && (
+            <CoreWorkProfileSelect
+              value={settings.coreWorkProfile ?? "general"}
+              disabled={disabled}
+              onChange={(coreWorkProfile) => void save({ coreWorkProfile })}
+            />
+          )}
           <p className="text-sm text-muted-foreground">
             {editingProjectNotes
               ? "本项目可以单独设置建议强度和调用备注，默认跟随通用设置。"
@@ -289,7 +297,12 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                   {expanded[provider.instanceId] &&
                     models.map((model) => {
                       const key = JSON.stringify([noteScope, provider.instanceId, model.slug]);
-                      const guidance = coreModelGuidance(provider.driver, model, nativeHarness);
+                      const guidance = coreModelGuidance(
+                        provider.driver,
+                        model,
+                        nativeHarness,
+                        settings.coreWorkProfile,
+                      );
                       const descriptor = coreReasoningDescriptor(model);
                       const sharedEffort = coreReasoningSelection(
                         model,

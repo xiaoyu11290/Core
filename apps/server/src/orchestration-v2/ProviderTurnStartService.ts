@@ -1,3 +1,4 @@
+import { CHAT_CHART_HINT } from "@t3tools/shared/chatChart";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import { codexPluginInputs } from "@t3tools/shared/codexPluginMentions";
@@ -67,7 +68,7 @@ import { deliverContextHandoffs, withInlineContext } from "./ContextHandoffDeliv
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { unsentManualContinuationSource } from "./manualContinuation.ts";
+import { continuationChangedModel, unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -141,7 +142,7 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 );
 
 const START_GAVE_UP_MESSAGE =
-  "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+  "Core could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -539,7 +540,16 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const switchedModel = manualResume && continuationChangedModel(run, projection);
+      const nativeResume = manualResume && !switchedModel && unsentResumeMessage === undefined;
+      const providerMessage =
+        unsentResumeMessage ??
+        (switchedModel && !message.text.trim()
+          ? {
+              ...message,
+              text: "Continue the unfinished task from the conversation history. Check existing work before repeating any operation.",
+            }
+          : message);
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -892,7 +902,13 @@ export const layer: Layer.Layer<
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
-      const currentGoalControl = parseGoalCommand(providerMessage);
+      const currentGoalControl =
+        providerMessage.createdBy === "user" ? parseGoalCommand(providerMessage) : null;
+      const projectReport =
+        coreProjectMain &&
+        providerMessage.creationSource === "server" &&
+        (providerMessage.delegatedCompletion !== undefined ||
+          providerMessage.notification?.source.kind === "delegated_task");
       const portableGoalText = () => {
         if (
           !currentGoalControl &&
@@ -917,7 +933,8 @@ export const layer: Layer.Layer<
           else if (control?.type === "resume") paused = false;
         };
         for (const prior of projection.runs) {
-          if (prior.ordinal >= run.ordinal || !prior.startedAt) continue;
+          if (prior.ordinal >= run.ordinal || !prior.startedAt || prior.status === "rolled_back")
+            continue;
           const row = messages.get(prior.userMessageId);
           if (row && row.id !== providerMessage.id) apply(parseGoalCommand(row));
         }
@@ -936,13 +953,42 @@ export const layer: Layer.Layer<
         if (currentGoalControl) return goal + "\nWork toward this goal.";
         return goal + "\n\nCurrent request:\n" + providerMessage.text;
       };
+      const managedGoal = projection.thread.managedGoal;
+      const managedText =
+        managedGoal === undefined
+          ? undefined
+          : [
+              managedGoal &&
+                (managedGoal.status === "active"
+                  ? "当前持续目标：" +
+                    managedGoal.objective +
+                    ("。按最新验收条件推进，收到回报后核验并安排未完成的阶段。" +
+                      (coreProjectMain
+                        ? "整个项目目标已达成时，在最终验收的 t3_project_review 传 completeGoal=true；工具成功后告知用户。"
+                        : ""))
+                  : (managedGoal.status === "complete"
+                      ? "已完成的目标，仅作历史参考，请按用户的新要求安排："
+                      : "已暂停的目标，记录已返回的结果，等待用户恢复：") + managedGoal.objective),
+              currentGoalControl
+                ? currentGoalControl.type === "show"
+                  ? "向用户报告当前目标和进展。"
+                  : managedGoal?.status === "active"
+                    ? "根据当前目标安排下一步。"
+                    : "告知用户当前目标状态。"
+                : providerMessage.text,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
       const requestText = projectComposerContextForProvider({
         text:
-          goalDriver ||
-          providerMessage.createdBy !== "user" ||
-          (isCoreSlashCommand(providerMessage.text) && !currentGoalControl)
-            ? providerMessage.text
-            : portableGoalText(),
+          managedText !== undefined &&
+          (currentGoalControl || !isCoreSlashCommand(providerMessage.text))
+            ? managedText
+            : goalDriver ||
+                (providerMessage.createdBy !== "user" && !projectReport) ||
+                (isCoreSlashCommand(providerMessage.text) && !currentGoalControl)
+              ? providerMessage.text
+              : portableGoalText(),
         records: providerMessage.context?.records ?? [],
       });
       const lineage = projection.thread.lineage;
@@ -1013,6 +1059,11 @@ export const layer: Layer.Layer<
               nativeId,
             ])
           : undefined;
+      const wantsVisual =
+        !isCoreSlashCommand(providerMessage.text) &&
+        /图表|画图|柱状图|架构图|流程图|交互.{0,4}(图|界面|UI)|数据.{0,4}(对比|可视化)|速度对比|\b(chart|diagram|visuali[sz]e|interactive comparison)\b/iu.test(
+          providerMessage.text,
+        );
       const prepareBrief = (key: string | undefined) => {
         const index =
           coordinator && showIndex
@@ -1027,7 +1078,7 @@ export const layer: Layer.Layer<
           text: projectTurnText(
             coordinator,
             projection.thread,
-            requestText,
+            wantsVisual ? CHAT_CHART_HINT + "\n\n" + requestText : requestText,
             memory,
             configuration.success.coreDefaultWorkerPolicy,
             workerBranch,
@@ -1042,7 +1093,8 @@ export const layer: Layer.Layer<
       let brief = prepareBrief(receiptKey);
       let userText = brief.text;
       // Native goal commands go verbatim; handoff history waits a turn.
-      const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      const goalCommand =
+        managedGoal === undefined && goalDriver && parseGoalCommand(providerMessage) !== null;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -1756,7 +1808,7 @@ export const layer: Layer.Layer<
         legacyInputRunIds,
         budget,
       } = handoffContext;
-      if (manualResume && unsentResumeMessage === undefined && session.resumeTurn === undefined) {
+      if (nativeResume && session.resumeTurn === undefined) {
         yield* settleStartFailure({
           signal: "resume-unsupported",
           title: "Native resume is unavailable",
@@ -2105,7 +2157,7 @@ export const layer: Layer.Layer<
               .filter((turn) => turn.providerThreadId === providerThread.id)
               .map((turn) => turn.ordinal),
           ) + 1,
-        resume: manualResume && unsentResumeMessage === undefined,
+        resume: nativeResume,
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&

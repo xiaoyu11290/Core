@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   type LocalApi,
   ProjectId,
+  RunId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -159,6 +160,14 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
   const main = threadShell(active.id, 0);
   const worker = {
     ...threadShell(active.id, 1),
+    latestRun: {
+      runId: RunId.make("review-run"),
+      status: "running" as const,
+      startedAt: active.createdAt,
+      requestedAt: active.createdAt,
+      completedAt: null,
+      assistantMessageId: null,
+    },
     title: "Review the measurements from the experimental control group",
     lineage: {
       rootThreadId: main.id,
@@ -201,6 +210,30 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
   await userEvent.click(disclosure);
   await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
   await expect.element(row).not.toBeInTheDocument();
+  const progress = left.getByRole("img", { name: "Child task in progress", exact: true });
+  await expect.element(progress).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("navigation", { name: other.title })
+        .getByRole("img", { name: "Child task in progress" }),
+    )
+    .not.toBeInTheDocument();
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    main,
+    older,
+    {
+      ...worker,
+      latestRun: { ...worker.latestRun, status: "completed", completedAt: active.createdAt },
+    },
+    threadShell(other.id, 3),
+  ]);
+  await screen.rerender(
+    <SidebarProvider style={{ width: 216 }}>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(progress).not.toBeInTheDocument();
   await userEvent.keyboard("{Enter}");
   await expect.element(row).toBeVisible();
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);

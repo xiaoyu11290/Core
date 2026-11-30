@@ -308,6 +308,7 @@ import {
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { projectReportActivity } from "./chat/coreProjectTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -3008,7 +3009,7 @@ export default function ChatView(props: ChatViewProps) {
             : serverConfig.environment.capabilities.sideChats !== true
               ? translateWebSource(
                   uiLocale,
-                  "Update this environment's T3 Code server to use side chats.",
+                  "Update this environment's Core server to use side chats.",
                 )
               : sideChatsOffered && !isServerThread
                 ? translateWebSource(uiLocale, "Side chats start after the first message.")
@@ -3362,16 +3363,19 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     if (!activeThread) return;
+    const deliver = () => {
+      const composer = composerRef.current;
+      if (!composer) return;
+      const drop = consumePendingFileDrop(composerDraftTarget);
+      if (!drop) return;
+      if (drop.files.length) composer.addDroppedFiles(drop.files);
+      if (drop.references.length) composer.addDroppedThreadReferences(drop.references);
+    };
     if (!composerRef.current) {
-      const raf = window.requestAnimationFrame(() => {
-        if (!composerRef.current || typeof composerDraftTarget === "string") return;
-        const files = consumePendingFileDrop(composerDraftTarget);
-        if (files !== null) composerRef.current?.addDroppedFiles(files);
-      });
+      const raf = window.requestAnimationFrame(deliver);
       return () => window.cancelAnimationFrame(raf);
     }
-    const files = consumePendingFileDrop(composerDraftTarget);
-    if (files !== null) composerRef.current.addDroppedFiles(files);
+    deliver();
   }, [
     activeThread,
     composerDraftTarget,
@@ -3513,6 +3517,7 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
+      data-chat-workspace={embedded ? "embedded" : "main"}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       {!ownsWorkspace ? null : (
@@ -3600,7 +3605,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div data-chat-pane-body className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             inert={projectOverviewOpen}
             findOptions={{
@@ -3656,6 +3661,9 @@ export default function ChatView(props: ChatViewProps) {
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   projectMode={isMainConversation ? "brief" : null}
+                  projectReport={
+                    isMainConversation ? projectReportActivity(serverProjection) : null
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

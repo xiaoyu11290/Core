@@ -120,7 +120,7 @@ describe("connection and generator localization", () => {
   it("keeps the installation and pairing commands in translated instructions", () => {
     const command = "t3 auth pairing create";
     const source =
-      "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or {command} on this machine.";
+      "Get one from Use Core in another app (MCP), Settings → Sharing & access, or {command} on this machine.";
     expect(tx("zh-CN", source, { command })).toBe(
       `可从“在其他应用中使用 Core（MCP）”、“设置 → 共享与访问”获取，或在此设备上运行 ${command}。`,
     );

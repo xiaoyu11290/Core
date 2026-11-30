@@ -96,7 +96,7 @@ export function LinkedEnvironmentsSettings({
         <SettingsRow
           title={tx("No linked environments")}
           description={tx(
-            "Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.",
+            "Link another machine running Core, such as a VPS, so agents here can launch and drive threads there.",
           )}
         />
       ) : (
@@ -131,8 +131,8 @@ function LinkedEnvironmentRow({
   const forget = async () => {
     const confirmed = await (requestConfirmDialog(
       locale === "zh-CN"
-        ? `移除与 ${link.label} 的关联？此处的代理将停止在该环境中工作。若要同时终止目标环境中的连接，请在 ${link.label} 的“共享与访问”中撤销“T3 Code · …”。`
-        : `Forget ${link.label}? Agents here stop working there. Revoke "T3 Code · …" in ${link.label}'s Sharing & access to end the session there too.`,
+        ? `移除与 ${link.label} 的关联？此处的代理将停止在该环境中工作。若要同时终止目标环境中的连接，请在 ${link.label} 的“共享与访问”中撤销“Core · …”。`
+        : `Forget ${link.label}? Agents here stop working there. Revoke "Core · …" in ${link.label}'s Sharing & access to end the session there too.`,
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (!confirmed) return;

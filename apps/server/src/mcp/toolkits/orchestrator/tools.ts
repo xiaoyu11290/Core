@@ -1,4 +1,5 @@
 import {
+  ProjectChildState,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -103,12 +104,13 @@ const ProjectRememberTool = Tool.make("t3_project_remember", {
 
 const ProjectChildStateTool = Tool.make("t3_project_child_state", {
   description:
-    "Project director only. Put an idle child to sleep when unlikely to be needed, or return it to the visible resting list. Both states accept follow-up work.",
+    "Project director only. Set an idle worker to plan or execute, set its ongoing goal (supply objective), pause_goal, resume_goal or clear_goal. sleeping and resting only affect its place in the project list. Send a follow-up to start work.",
   parameters: Schema.Struct({
     threadId: ThreadId,
-    state: Schema.Literals(["sleeping", "resting"]),
+    state: ProjectChildState,
+    objective: Schema.optional(TrimmedNonEmptyString),
   }),
-  success: Schema.Struct({ state: Schema.Literals(["sleeping", "resting"]) }),
+  success: Schema.Struct({ state: ProjectChildState }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
@@ -125,6 +127,12 @@ const ProjectReviewTool = Tool.make("t3_project_review", {
     revision: TrimmedNonEmptyString,
     outcome: Schema.Literals(["accepted", "needs_work"]),
     note: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+    completeGoal: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "When this accepted review verifies the entire active project goal and no other worker is outstanding, set true to complete that project goal.",
+      }),
+    ),
   }),
   success: Schema.Struct({ recorded: Schema.Boolean }),
   failure: OrchestratorMcpFailure,
@@ -156,7 +164,7 @@ const ProjectMemoryTool = Tool.make("t3_project_memory", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. In Core, use t3_thread_send for amendments to an existing assignment. For a distinct output alongside existing work, specify independentWork. A live user steering update goes back to its existing owner. Core managers can assign several independent tasks in one turn: set continueDispatch on each except the last and use distinct clientRequestIds. For a completed Core project stage, set afterTaskId to pass its brief report and file paths. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Starts one child per call; only `task` is required. Core managers dispatch each ready, independently producible part in this turn, including components of one final artifact. Use a distinct clientRequestId per assignment and set continueDispatch on all but the last. With existing work, specify independentWork for a separate output. Send amendments and live steering to the existing owner with t3_thread_send. For a completed Core project stage, set afterTaskId to pass its brief report and file paths. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,

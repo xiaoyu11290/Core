@@ -34,14 +34,14 @@ _成果对比图待补充。两张图将并排展示同一需求在两种方式�
 
 ## 在本机跑出第一单
 
-1. 下载 [macOS 安装包（Apple Silicon，0.3.4）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.4/Core-0.3.4-arm64.dmg) 或 [Windows 安装包（x64，0.3.2）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.2/Core-0.3.2-x64.exe)。登录你要使用的 Agent，首次打开 Core 时选择「一键完成初始化」，即可识别本机工具。
+1. 下载 [macOS 安装包（Apple Silicon，0.3.4）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.4/Core-0.3.4-arm64.dmg) 或 [Windows 安装包（x64，0.3.2）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.2/Core-0.3.2-x64.exe)。Windows 安装时可自选目录。登录你要使用的 Agent，首次打开 Core 时选择「一键完成初始化」，即可识别本机工具。
 2. 打开一个有代码的项目，点击侧栏项目名进入主对话。在「设置 → 提供方」可以补充接入 Codex、Claude Code、DeepSeek Harness、CodeBuddy、MiMo Code 等 Agent。
 3. 给主对话一项有明确验收条件的需求。派单后，点击回复里的负责人名称即可打开子对话。可以在项目的「交付文件」里查看已上报的文件。
 
 <details>
 <summary>导入历史会话、配置派单偏好、接入 MiMo</summary>
 
-- **导入记录。** 初始化可将已确认项目的历史会话导入为子对话，支持 Codex、Claude Code、Pi、DeepSeek Harness、Antigravity、CodeBuddy Code 和 WorkBuddy 的本地记录。未归属项目的会话会跳过。「自定义初始化」可选择项目和主对话默认模型。
+- **导入记录。** 初始化可将已确认项目的历史会话导入为子对话，支持 Codex、Claude Code、Pi、DeepSeek Harness、Antigravity、CodeBuddy Code 和 WorkBuddy 的本地记录。未归属项目的会话会跳过。「自定义初始化」可选择项目、设置主对话默认模型及填写模型备注。
 - **调整派单。** 在「设置 → 项目协作」编辑快捷按钮、模型备注和建议思考强度，或为单个项目覆盖默认配置。
 - **使用 MiMo。** 安装 MiMo Code，运行 `mimo auth login` 登录后在「设置 → 提供方 → 添加」选择 MiMo Code。Core 通过 ACP 读取可用模型。[小米 MiMo Code](https://github.com/XiaomiMiMo/MiMo-Code)
 

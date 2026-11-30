@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import { providerClients } from "./providerDriverMeta";
 import {
+  antigravityAgentArgumentIndices,
   deriveProviderSettingsFields,
   nextProviderConfigWithFieldValue,
   reconcileRowsDraft,
@@ -16,6 +17,40 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
+  it("removes only explicit Antigravity ACP agent selections before the argument separator", () => {
+    const args = [
+      "acp",
+      "--sandbox",
+      "--agent",
+      "reviewer",
+      "--agent=writer",
+      "--",
+      "--agent",
+      "literal",
+    ];
+    for (const command of ["agy", "/opt/tools/agy", "C:\\Tools\\agy.exe"]) {
+      const selection = antigravityAgentArgumentIndices(command, args);
+      expect(args.filter((_, index) => !selection.has(index))).toEqual([
+        "acp",
+        "--sandbox",
+        "--",
+        "--agent",
+        "literal",
+      ]);
+    }
+    for (const [command, flags] of [
+      ["other", args],
+      ["agy", ["acp"]],
+      ["agy", ["acp", "--agent-engine=v3"]],
+      ["agy", ["acp", "--agent", "--sandbox"]],
+      ["agy", ["acp", "--agent="]],
+      ["agy", ["acp", "--", "--agent", "literal"]],
+      ["agy", ["agents", "list"]],
+    ] as const) {
+      expect(antigravityAgentArgumentIndices(command, flags).size).toBe(0);
+    }
+  });
+
   it("keeps every masked field as a stored secret and offers a reference only where typed so", () => {
     const settingsSchema = makeProviderSettingsSchema({
       token: TrimmedString.pipe(

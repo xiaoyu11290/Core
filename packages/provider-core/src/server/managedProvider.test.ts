@@ -202,6 +202,40 @@ describe("makeManagedServerProvider", () => {
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+  it.effect("a transient quota refresh failure does not disconnect a verified agent", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ready: ServerProvider = {
+          ...refreshedSnapshot,
+          usageLimits: { checkedAt: refreshedSnapshot.checkedAt, windows: [] },
+        };
+        const probe = yield* Ref.make(ready);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(probe),
+        });
+        yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
+        yield* Ref.set(probe, {
+          ...ready,
+          status: "error",
+          auth: { status: "unknown" },
+          models: [],
+        });
+        yield* provider.refreshUsage!;
+        assert.deepStrictEqual(yield* provider.getSnapshot, ready);
+        assert.strictEqual((yield* provider.refresh).status, "error");
+        yield* Ref.set(probe, ready);
+        yield* provider.refresh;
+        yield* Ref.set(probe, { ...ready, status: "error", auth: { status: "unauthenticated" } });
+        yield* provider.refreshUsage!;
+        assert.strictEqual((yield* provider.getSnapshot).auth.status, "unauthenticated");
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
   it.effect("keeps the waiting usage refresh's claim when the running one is interrupted", () =>
     Effect.scoped(
       Effect.gen(function* () {

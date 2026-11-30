@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { translateWebMessage } from "../../i18n/messages";
 import {
   dismissProviderStatusBannerForSession,
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
   getProviderStatusMessage,
+  hasProviderSetup,
   isProviderStatusBannerDismissedForSession,
   shouldShowProviderStatusBanner,
 } from "./ProviderStatusBanner";
@@ -37,6 +39,34 @@ function shownAfterDismissing(dismissed: ServerProvider, shown: ServerProvider):
 }
 
 describe("compatibility banners", () => {
+  it("lets an existing incompatible CLI be managed and rechecked in its own environment", () => {
+    const legacy: ServerProvider = {
+      ...provider,
+      version: "0.144.0",
+      compatibilityAdvisory: {
+        status: "broken",
+        message:
+          "This provider version is known to be incompatible with this T3 Code release. Use >=0.159.0.",
+        recommendedVersion: null,
+        recommendedRange: ">=0.159.0",
+      },
+    };
+    expect(hasProviderSetup(legacy)).toBe(true);
+    expect(
+      getProviderStatusMessage(legacy, (key, values) => translateWebMessage("zh-CN", key, values)),
+    ).toContain("0.159.0 或更高版本");
+    const updated: ServerProvider = {
+      ...legacy,
+      version: "0.159.0",
+      compatibilityAdvisory: {
+        ...legacy.compatibilityAdvisory!,
+        status: "supported",
+        message: null,
+      },
+    };
+    expect(shouldShowProviderStatusBanner(updated, false)).toBe(false);
+    expect(hasProviderSetup(updated)).toBe(false);
+  });
   it("shows and dismisses a warning on a healthy provider, then clears it after policy relaxation", () => {
     expect(shouldShowProviderStatusBanner(provider, false)).toBe(true);
     expect(shownAfterDismissing(provider, provider)).toBe(false);

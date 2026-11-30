@@ -1,9 +1,97 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
+import { useRouter } from "@tanstack/react-router";
+import {
+  useSidebarPendingFileDropStore,
+  isSameSidebarThreadRef,
+} from "../../sidebarPendingFileDropStore";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type DragEvent as ReactDragEvent,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useSyncExternalStore,
+} from "react";
 
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
+
+const THREAD_DRAG_TYPE = "application/x-core-thread";
+
+export function setThreadContextDragData(
+  transfer: DataTransfer,
+  thread: { environmentId: EnvironmentId; id: ThreadId; title: string },
+) {
+  transfer.effectAllowed = "copyMove";
+  transfer.setData(
+    THREAD_DRAG_TYPE,
+    JSON.stringify({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      title: thread.title,
+    }),
+  );
+}
+
+function readDraggedThread(transfer: DataTransfer): ThreadContextDropRef | null {
+  try {
+    const value = JSON.parse(transfer.getData(THREAD_DRAG_TYPE));
+    if (
+      typeof value?.threadId !== "string" ||
+      !value.threadId ||
+      typeof value.environmentId !== "string" ||
+      !value.environmentId ||
+      typeof value.title !== "string"
+    )
+      return null;
+    return {
+      environmentId: EnvironmentId.make(value.environmentId),
+      threadId: ThreadId.make(value.threadId),
+      title: value.title,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function useThreadReferenceRowDrop(destination: ScopedThreadRef | null) {
+  const router = useRouter();
+  if (!destination) return {};
+  return {
+    onDragOverCapture(event: ReactDragEvent) {
+      if (
+        !event.dataTransfer.types.includes(THREAD_DRAG_TYPE) ||
+        event.dataTransfer.types.includes("application/x-core-project")
+      )
+        return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    },
+    onDropCapture(event: ReactDragEvent) {
+      if (event.dataTransfer.types.includes("application/x-core-project")) return;
+      const source = readDraggedThread(event.dataTransfer);
+      if (!source || isSameSidebarThreadRef(source, destination)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const store = useSidebarPendingFileDropStore.getState();
+      const id = store.queuePendingFileDrop({
+        threadRef: destination,
+        files: [],
+        references: [source],
+      });
+      const location = { to: "/$environmentId/$threadId" as const, params: destination };
+      const target = router.buildLocation(location).pathname;
+      if (router.state.location.pathname !== target) {
+        void router.navigate(location).then(
+          () => {
+            if (router.state.location.pathname !== target) store.clearPendingFileDrop(id);
+          },
+          () => store.clearPendingFileDrop(id),
+        );
+      }
+    },
+  };
+}
 
 export function useThreadContextDrop(
   targetRef: RefObject<EventTarget | null>,
@@ -19,9 +107,27 @@ export function useThreadContextDrop(
     let active = true;
     const listener = (event: Event) =>
       handleDrop((event as CustomEvent<ReadonlyArray<ThreadContextDropRef>>).detail, () => active);
+    const onDragOver = (event: Event) => {
+      const transfer = (event as DragEvent).dataTransfer;
+      if (!transfer?.types.includes(THREAD_DRAG_TYPE)) return;
+      event.preventDefault();
+      transfer.dropEffect = "copy";
+    };
+    const onNativeDrop = (event: Event) => {
+      const transfer = (event as DragEvent).dataTransfer;
+      if (!transfer?.types.includes(THREAD_DRAG_TYPE)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const source = readDraggedThread(transfer);
+      if (source) handleDrop([source], () => active);
+    };
+    target.addEventListener("dragover", onDragOver, true);
+    target.addEventListener("drop", onNativeDrop, true);
     target.addEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
     return () => {
       active = false;
+      target.removeEventListener("dragover", onDragOver, true);
+      target.removeEventListener("drop", onNativeDrop, true);
       target.removeEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
     };
   }, [

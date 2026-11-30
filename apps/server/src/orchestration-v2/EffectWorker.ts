@@ -512,6 +512,29 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "delegated-question.answer": {
+            const { childThreadId, requestId, answers } = effect.request;
+            return Effect.gen(function* () {
+              const source = yield* projectionStore.getRuntimeRequest(childThreadId, requestId);
+              if (source?.kind !== "user_input" || source.status !== "pending") return;
+              yield* threads.dispatch({
+                type: "runtime-request.respond",
+                threadId: childThreadId,
+                requestId,
+                answers,
+                commandId: CommandId.make(effect.id),
+              });
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "runtime-request.respond": {
             const requestId = effect.request.requestId;
             return runtimeRequests

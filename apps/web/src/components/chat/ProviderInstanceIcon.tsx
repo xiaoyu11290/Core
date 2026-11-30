@@ -1,4 +1,8 @@
 import { harnessIcon, harnessInstanceId } from "../../deepSeekHarness";
+import workBuddyIcon from "../../assets/workbuddy.svg";
+import miMoIcon from "../../assets/xiaomimimo.svg";
+import doubaoIcon from "../../assets/doubao.svg";
+import zcodeIcon from "../../assets/zai.svg";
 import codeBuddyIcon from "../../assets/codebuddy.svg";
 import { BotIcon } from "lucide-react";
 import { type CSSProperties, memo, useState } from "react";
@@ -91,7 +95,10 @@ export function resolveProviderInstanceAcpRegistryIconUrl(input: {
 const localInstanceIcons = new Map([
   [harnessInstanceId, harnessIcon],
   ["codebuddy", codeBuddyIcon],
-  ["workbuddy", codeBuddyIcon],
+  ["workbuddy", workBuddyIcon],
+  ["mimo-code", miMoIcon],
+  ["doubao", doubaoIcon],
+  ["zcode", zcodeIcon],
 ]);
 
 export function localAgentIconForInstance(instanceId: string | undefined) {
@@ -147,14 +154,19 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const isAcpRegistry = props.driverKind === "acpRegistry";
   const configuredIcon = props.acpRegistryIconUrl;
   const localAgentIcon =
-    configuredIcon && [harnessIcon, codeBuddyIcon].includes(configuredIcon)
+    configuredIcon &&
+    [harnessIcon, codeBuddyIcon, workBuddyIcon, miMoIcon, doubaoIcon, zcodeIcon].includes(
+      configuredIcon,
+    )
       ? configuredIcon
-      : props.driverKind === "deepseek" ||
-          (props.driverKind === "claudeAgent" && props.instanceId === "deepseek")
-        ? harnessIcon
-        : (isAcpRegistry && !props.acpRegistryAgentId) || props.driverKind === props.instanceId
-          ? localAgentIconForInstance(props.instanceId)
-          : undefined;
+      : props.driverKind === "claudeAgent" && props.instanceId === "doubao"
+        ? doubaoIcon
+        : props.driverKind === "deepseek" ||
+            (props.driverKind === "claudeAgent" && props.instanceId === "deepseek")
+          ? harnessIcon
+          : (isAcpRegistry && !props.acpRegistryAgentId) || props.driverKind === props.instanceId
+            ? localAgentIconForInstance(props.instanceId)
+            : undefined;
   const acpRegistryIconUrl = resolveProviderInstanceAcpRegistryIconUrl({
     driverKind: props.driverKind,
     agentId: props.acpRegistryAgentId,

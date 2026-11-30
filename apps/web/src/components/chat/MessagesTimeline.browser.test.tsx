@@ -263,6 +263,26 @@ it("shows parallel project reports as individually linked tasks in the main conv
   expect(screen.router?.state.location.pathname).not.toMatch(/\/child-1$/);
 });
 
+it("shows the end of a long main-chat reply without a disclosure", async () => {
+  setup();
+  const report = message(
+    "Additional verification details. ".repeat(40) + "\n\nDelivery link follows.",
+    {
+      role: "assistant",
+    },
+  );
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <MessagesTimeline {...baseProps()} timelineEntries={[report]} />
+    </CoreProjectTimeline>,
+  );
+  const lastParagraph = screen.getByText("Delivery link follows.", { exact: true });
+  await expect.element(lastParagraph).toBeVisible();
+  const content = lastParagraph.element().closest<HTMLElement>("[data-thread-find-text]")!;
+  expect(content.scrollHeight).toBeLessThanOrEqual(content.clientHeight + 1);
+  expect(screen.getByRole("button", { name: "Show full report" }).all()).toHaveLength(0);
+});
+
 it("shows a private working indicator until the project main thread answers or asks for input", async () => {
   setup();
   const entries = [message("Draw a house")];
@@ -285,6 +305,46 @@ it("shows a private working indicator until the project main thread answers or a
   await screen.rerender(
     ui({
       timelineEntries: [...entries, message("A public result", { role: "assistant" }, "answer")],
+    }),
+  );
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  const oldReply = message(
+    "Earlier reply",
+    { role: "assistant", runId: RunId.make("previous") },
+    "previous-answer",
+  );
+  const reviewRun = RunId.make("review");
+  await screen.rerender(
+    ui({
+      timelineEntries: [oldReply],
+      isWorking: false,
+      projectReport: { runId: reviewRun, queued: true },
+    }),
+  );
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "Waiting to review" }))
+    .toBeVisible();
+  await screen.rerender(
+    ui({ timelineEntries: [oldReply], projectReport: { runId: reviewRun, queued: false } }),
+  );
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "Reviewing results" }))
+    .toBeVisible();
+  await screen.rerender(
+    ui({
+      timelineEntries: [oldReply],
+      awaitingUser: "input",
+      projectReport: { runId: reviewRun, queued: false },
+    }),
+  );
+  expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+  await screen.rerender(
+    ui({
+      timelineEntries: [
+        oldReply,
+        message("Reviewed", { role: "assistant", runId: reviewRun }, "review-answer"),
+      ],
+      projectReport: { runId: reviewRun, queued: false },
     }),
   );
   expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();

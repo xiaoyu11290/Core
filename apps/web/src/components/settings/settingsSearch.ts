@@ -140,12 +140,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   },
   {
     heading: msg("Agents"),
-    paths: [
-      "/settings/providers",
-      "/settings/core",
-      "/settings/threads",
-      "/settings/scheduled-tasks",
-    ],
+    paths: ["/settings/providers", "/settings/threads", "/settings/scheduled-tasks"],
   },
   {
     heading: msg("Projects & code"),
@@ -400,6 +395,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Effort display",
     to: "/settings/appearance",
     searchTerms: ["reasoning effort thinking bars graph word label level composer"],
+  },
+  {
+    id: "composer-companions",
+    title: "Show pixel companions",
+    to: "/settings/appearance",
+    searchTerms: ["pixel mascot companion avatar 伙伴 形象 像素"],
   },
   {
     id: "math-rendering",
@@ -1149,7 +1150,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: "Open pull requests in T3 Code",
+    title: "Open pull requests in Core",
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,

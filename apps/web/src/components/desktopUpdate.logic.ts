@@ -176,6 +176,20 @@ export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
   );
 }
 
+const missingFeed = "Automatic updates are not available because no update feed is configured.";
+
+export function usesManualReleaseDownloads(
+  state: DesktopUpdateState | null,
+  managedDenial?: string,
+) {
+  return (
+    managedDenial === undefined &&
+    state?.status === "disabled" &&
+    !state.enabled &&
+    (state.message === missingFeed || state.message === "Core 测试版使用手动更新。")
+  );
+}
+
 /** `managedDenial` is this machine's policy refusing updates (`managedUpdatesDenial`); it wins. */
 export function getDesktopUpdateDisabledReason(
   state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
@@ -185,7 +199,7 @@ export function getDesktopUpdateDisabledReason(
   if (managedDenial !== undefined) return managedDenial;
   if (!state || (state.enabled && state.status !== "disabled")) return null;
   const message = state.message?.trim();
-  if (message === "Automatic updates are not available because no update feed is configured.") {
+  if (message === missingFeed) {
     return t("desktopUpdate.noFeedDescription");
   }
   return message || t("desktopUpdate.unavailableDescription");

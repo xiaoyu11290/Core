@@ -140,6 +140,7 @@ it("uses settlement locale for sidebar settle failures", async () => {
       },
     };
     await userEvent.click(row, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
     const settle = page.getByRole("menuitem", { name: "Settle thread", exact: true });
     await expect.element(settle).toBeEnabled();
     await settle.click();
@@ -149,6 +150,7 @@ it("uses settlement locale for sidebar settle failures", async () => {
       input: { threadId: thread.id },
     });
     await userEvent.click(row, { button: "right" });
+    await userEvent.hover(page.getByRole("menuitem", { name: "More actions", exact: true }));
     await page.getByRole("menuitem", { name: "Settle thread", exact: true }).click();
     expect(commands.settle).toHaveBeenCalledTimes(index + 1);
     expect(toast).toHaveBeenCalledTimes(notices);

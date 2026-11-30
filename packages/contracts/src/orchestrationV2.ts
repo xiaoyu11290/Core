@@ -463,6 +463,14 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+const ManagedGoal = Schema.Struct({
+  objective: TrimmedNonEmptyString,
+  status: Schema.Literals(["active", "paused", "complete"]),
+  managed: Schema.Literal(true),
+  lastCheck: Schema.optional(TrimmedNonEmptyString),
+});
+export type ManagedGoal = typeof ManagedGoal.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -478,6 +486,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
+  projectPlanDirection: Schema.optional(TrimmedNonEmptyString),
+  managedGoal: Schema.optional(Schema.NullOr(ManagedGoal)),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
@@ -735,6 +745,9 @@ export const OrchestrationV2Run = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
   steerWhenReadyRunId: Schema.optional(RunId),
+  /** A planning user approved execution when this message was queued. */
+  projectPlanApproved: Schema.optional(Schema.Literal(true)),
+  projectGoalAtStart: Schema.optional(TrimmedNonEmptyString),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -941,6 +954,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
   childConversation: Schema.optional(ChildConversation),
+  continueDispatch: Schema.optional(Schema.Boolean),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
@@ -1120,6 +1134,7 @@ export const OrchestrationV2ProviderGoalStatus = Schema.Literals([
 export type OrchestrationV2ProviderGoalStatus = typeof OrchestrationV2ProviderGoalStatus.Type;
 
 export const OrchestrationV2ProviderGoal = Schema.Struct({
+  managed: Schema.optional(Schema.Literal(true)),
   objective: TrimmedNonEmptyString,
   status: OrchestrationV2ProviderGoalStatus,
   tokensUsed: Schema.optional(NonNegativeInt),
@@ -1278,8 +1293,11 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+const DelegatedQuestionSource = Schema.Struct({ threadId: ThreadId, requestId: RuntimeRequestId });
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
+  delegatedQuestion: Schema.optional(DelegatedQuestionSource),
   nodeId: NodeId,
   providerTurnId: Schema.NullOr(ProviderTurnId),
   nativeRequestRef: Schema.NullOr(OrchestrationV2ProviderRef),
@@ -3258,6 +3276,9 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     title: Schema.optional(TrimmedNonEmptyString),
+    expectedIdle: Schema.optional(Schema.Boolean),
+    expectedManagedGoal: Schema.optional(TrimmedNonEmptyString),
+    managedGoal: Schema.optional(Schema.NullOr(ManagedGoal)),
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -3340,6 +3361,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.interaction-mode.set"),
+    expectedIdle: Schema.optional(Schema.Boolean),
     commandId: CommandId,
     threadId: ThreadId,
     interactionMode: ProviderInteractionMode,
@@ -3538,6 +3560,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    expectedProjectGoal: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    goal: Schema.optional(TrimmedNonEmptyString),
     continueDispatch: Schema.optional(Schema.Boolean),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
@@ -3773,6 +3797,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
         }),
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("project.question.ask"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    requestId: RuntimeRequestId,
+    questions: Schema.NonEmptyArray(OrchestrationV2UserInputQuestion),
+    delegatedQuestion: Schema.optional(DelegatedQuestionSource),
   }),
   /**
    * Internal so no client can mark a request saved without the value being

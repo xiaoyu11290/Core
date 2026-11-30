@@ -1,3 +1,4 @@
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   ProviderDriverKind,
@@ -11,6 +12,7 @@ import {
   CircleIcon,
   CircleAlertIcon,
   CircleCheckIcon,
+  CircleDashedIcon,
   CircleDotIcon,
   CircleMinusIcon,
   CirclePauseIcon,
@@ -24,7 +26,7 @@ import { ContextChip, ContextChipLabel } from "../ContextChip";
 
 const states = {
   pending: [CircleIcon, "text-muted-foreground", "排队中", "Queued"],
-  running: [CircleDotIcon, "text-info", "进行中", "In progress"],
+  running: [CircleDashedIcon, "text-info", "进行中", "In progress"],
   waiting: [CircleDotIcon, "text-warning", "等待中", "Waiting"],
   input: [CircleAlertIcon, "text-warning", "等待用户", "Waiting for you"],
   completed: [CircleCheckIcon, "text-success", "完成", "Completed"],
@@ -54,7 +56,15 @@ export function WorkerStatusRing({ state, label }: { state: keyof typeof states;
   const [Icon, color] = states[state];
   return (
     <span data-worker-status={state} className={color}>
-      <Icon aria-hidden="true" className="size-[1em] shrink-0" />
+      <Icon
+        aria-hidden="true"
+        ref={state === "running" ? observeVisibleAnimation : undefined}
+        className={
+          state === "running"
+            ? "size-[1em] shrink-0 motion-safe:visible-animate-spin"
+            : "size-[1em] shrink-0"
+        }
+      />
       <span className="sr-only">{label}</span>
     </span>
   );

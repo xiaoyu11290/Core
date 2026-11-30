@@ -76,14 +76,14 @@ describe("managed policy UI messages", () => {
 
   it("keeps update and nightly restrictions while translating only their displayed reason", () => {
     expect(managedUpdatesDenial(policy)).toBe(contractUpdatesDenial(policy));
-    expect(managedUpdatesDenial(policy, t)).toBe(`T3 Code 更新由“${organization}”管理。`);
+    expect(managedUpdatesDenial(policy, t)).toBe(`Core 更新由“${organization}”管理。`);
     expect(managedUpdatesDenial(undefined, t)).toBeUndefined();
     expect(managedUpdatesDenial({ organization, lockedSettings: [] }, t)).toBeUndefined();
     expect(managedNightlyDeniedMessage(organization)).toBe(
       contractNightlyDeniedMessage(organization),
     );
     expect(managedNightlyDeniedMessage(organization, t)).toBe(
-      `T3 Code 更新由“${organization}”管理。只能安装稳定版。`,
+      `Core 更新由“${organization}”管理。只能安装稳定版。`,
     );
   });
 });

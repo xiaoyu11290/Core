@@ -167,6 +167,9 @@ it.effect("an answered question reports already answered instead of not found", 
       code: "invalid_request",
       message: "The user-input request was already answered.",
     });
+    expect(declaredFailure(yield* respond("command-permission"))).toMatchObject({
+      code: "invalid_request",
+    });
     expect(declaredFailure(yield* respond("missing-question"))).toMatchObject({
       code: "invalid_request",
       message: "The pending user-input request was not found.",
@@ -183,6 +186,17 @@ it.effect("an answered question reports already answered instead of not found", 
               Effect.succeed({
                 ...projection,
                 runtimeRequests: [
+                  {
+                    id: RuntimeRequestId.make("command-permission"),
+                    nodeId: NodeId.make("child-command"),
+                    providerTurnId: null,
+                    nativeRequestRef: null,
+                    kind: "command",
+                    status: "pending",
+                    responseCapability: { type: "message" },
+                    createdAt: shell.createdAt,
+                    resolvedAt: null,
+                  },
                   {
                     id: requestId,
                     nodeId: NodeId.make("root"),
@@ -228,7 +242,7 @@ it.effect("an answered question reports already answered instead of not found", 
 
 it.effect("a pending question read keeps option previews", () => {
   const shell = McpToolAccessTestkit.liveThreadShell(threadId);
-  const requestId = RuntimeRequestId.make("previewed-question");
+  const requestId = RuntimeRequestId.make("core-question:previewed-question");
   const projection = McpToolAccessTestkit.idleThreadProjection(shell);
   const questions = [
     {
@@ -247,6 +261,16 @@ it.effect("a pending question read keeps option previews", () => {
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(result.structuredContent).toEqual({ requestId, questions });
+    const agentAnswer = yield* server
+      .callTool({
+        name: "t3_pending_request",
+        arguments: { action: "respond", requestId, answers: { post: "Post" } },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(agentAnswer)).toMatchObject({ code: "capability_denied" });
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(

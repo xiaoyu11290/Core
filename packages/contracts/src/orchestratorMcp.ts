@@ -177,6 +177,12 @@ const continueDispatch = Schema.optional(
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   continueDispatch,
+  lightweightUse: Schema.optional(
+    Schema.Literals(["bounded_task", "user_requested", "required_capability"]).annotate({
+      description:
+        "Core mixed-model dispatch. For a bounded model, give the applicable reason: bounded_task for a small edit, extraction or reference check; user_requested if the user specified this model for this assignment; required_capability if only this route has a required tool. Omit for specialist production such as creating a finished 3D model.",
+    }),
+  ),
   independentWork: Schema.optional(
     Schema.Struct({
       deliverable: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
@@ -194,6 +200,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     NodeId.annotate({
       description:
         "Core project main only. Pass the completed previous stage's taskId to hand its short result and file paths to a new worker in the shared project.",
+    }),
+  ),
+  goal: Schema.optional(
+    OrchestratorMcpPrompt.annotate({
+      description:
+        "Project director only. An ongoing acceptance objective for this worker, retained on follow-ups.",
     }),
   ),
   task: OrchestratorMcpPrompt,
@@ -224,6 +236,18 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });
+export const ProjectChildState = Schema.Literals([
+  "sleeping",
+  "resting",
+  "plan",
+  "execute",
+  "goal",
+  "pause_goal",
+  "resume_goal",
+  "clear_goal",
+]);
+export type ProjectChildState = typeof ProjectChildState.Type;
+
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
 // Set only on results for still-running tasks whose completion will wake the parent.
@@ -682,6 +706,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       /** Omitted when it only restates the id. */
       label: Schema.optional(Schema.String),
       usageNote: Schema.optional(Schema.String),
+      assignmentFit: Schema.optional(Schema.Literals(["bounded", "delivery"])),
       quota: Schema.optional(
         Schema.Struct({
           remainingPercent: Schema.Number,

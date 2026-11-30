@@ -45,10 +45,12 @@ const HEALTH_CHECK_TIMEOUT_MS = 90_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
-// Set while a finished quota read republishes, so that health check does not read again.
-const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
-  defaultValue: () => false,
-});
+const RefreshReason = Context.Reference<"health" | "usage" | "signIn">(
+  "t3/provider/AntigravityRefreshReason",
+  {
+    defaultValue: () => "health",
+  },
+);
 
 type SessionSetupResult = Pick<
   AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
@@ -201,7 +203,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
         message: settings.enabled
           ? "Checking Antigravity availability."
-          : "Antigravity is disabled in T3 Code settings.",
+          : "Antigravity is disabled in Core settings.",
       },
     }),
     setup: { canAuthenticate: true, canInstall: true },
@@ -237,7 +239,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const scope = yield* Effect.scope;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* () {
-    if (!options.probeUsage || (yield* PublishingUsage)) return;
+    if (!options.probeUsage) return;
     yield* FiberHandle.run(
       usageRead,
       options.probeUsage.pipe(
@@ -253,11 +255,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             },
           })),
         ),
-        // Enrichment cannot change published limits; a health check publishes them.
+        // Publish the updated snapshot without probing the runtime a second time.
         Effect.andThen(
           Deferred.await(republish).pipe(
             Effect.flatten,
-            Effect.provideService(PublishingUsage, true),
+            Effect.provideService(RefreshReason, "usage"),
             Effect.ignoreCause({ log: true }),
             Effect.forkIn(scope),
           ),
@@ -273,7 +275,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
-    if (!settings.enabled) return yield* getSnapshot;
+    const reason = yield* RefreshReason;
+    if (!settings.enabled || reason === "usage") return yield* getSnapshot;
     const before = yield* SubscriptionRef.get(metadata);
     const timeoutMs = resolveProviderProbeTimeoutMs(
       "antigravity",
@@ -339,12 +342,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         },
       } satisfies AntigravityProviderState;
     });
-    if (initialized !== undefined) {
-      if (
-        next.draft.auth.status === "unknown" &&
-        options.recoverCatalog &&
-        !(yield* PublishingUsage)
-      ) {
+    if (initialized !== undefined && reason === "health") {
+      if (next.draft.auth.status === "unknown" && options.recoverCatalog) {
         yield* FiberHandle.run(catalogRead, options.recoverCatalog, { onlyIfMissing: true });
       }
       yield* refreshUsage();
@@ -549,7 +548,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.andThen(
         Deferred.await(republish).pipe(
           Effect.flatten,
-          Effect.provideService(PublishingUsage, true),
+          Effect.provideService(RefreshReason, "signIn"),
         ),
       ),
       Effect.asVoid,

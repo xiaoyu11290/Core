@@ -1,3 +1,5 @@
+import { projectTaskState } from "./projectTaskState";
+import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { localizeSnoozePresetLabel } from "../threadActionMenu.logic";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -682,6 +684,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     variantAction,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const referenceDrop = useThreadReferenceRowDrop(threadRef);
   const threadKey = scopedThreadKey(threadRef);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(props.isActive);
@@ -1250,6 +1253,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const inFolder = variant === "folder" || multiline;
     return (
       <li
+        {...referenceDrop}
         data-thread-item={threadKey}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
@@ -1271,6 +1275,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 aria-label={accessibility.label}
                 aria-description={inFolder ? modelLabel : undefined}
                 aria-current={accessibility.current}
+                draggable={inFolder && !isRenaming}
+                onDragStart={
+                  inFolder && !isRenaming
+                    ? (event) => setThreadContextDragData(event.dataTransfer, thread)
+                    : undefined
+                }
                 data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
                 aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
@@ -1325,6 +1335,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
               {draftIndicator}
               {title}
+              {inFolder && projectTaskState(thread).group === "working" && (
+                <SidebarWorkingRing label={topStatus?.label ?? t("sidebar.status.working")} />
+              )}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}
@@ -1378,9 +1391,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           {translateWebSource(releaseLocale, "Dismiss Woke notification")}
                         </TooltipPopup>
                       </Tooltip>
-                    ) : inFolder && topStatus?.icon === "working" ? (
-                      <SidebarWorkingRing label={topStatus.label} />
-                    ) : inFolder && topStatus ? (
+                    ) : inFolder && topStatus && topStatus.icon !== "working" ? (
                       // Folder rows have no status line, so the status takes the time slot.
                       <span
                         className={cn(
@@ -1495,6 +1506,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   return (
     <li
+      {...referenceDrop}
       data-thread-item={threadKey}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}

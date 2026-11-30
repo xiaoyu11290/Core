@@ -1,4 +1,4 @@
-import { DEEPSEEK_AGENT_MODELS } from "@t3tools/contracts";
+import { DEEPSEEK_AGENT_MODELS, DOUBAO_AGENT_MODELS } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK's spawn hook returns a Node child process.
 import * as NodeChildProcess from "node:child_process";
 
@@ -84,11 +84,14 @@ const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabili
   optionDescriptors: [],
 });
 
-function deepSeekModels(): ReadonlyArray<ServerProviderModel> {
-  return DEEPSEEK_AGENT_MODELS.map((model) => ({
+function gatewayModels(
+  gateway: NonNullable<ClaudeSettings["gateway"]>,
+): ReadonlyArray<ServerProviderModel> {
+  const models = gateway === "doubao" ? DOUBAO_AGENT_MODELS : DEEPSEEK_AGENT_MODELS;
+  return models.map((model, index) => ({
     ...model,
     isCustom: true,
-    isDefault: model.slug === "deepseek-flash",
+    isDefault: index === 0,
     capabilities: null,
   }));
 }
@@ -692,13 +695,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 > {
   const resolvedEnvironment = environment ?? process.env;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const allModels =
-    claudeSettings.gateway === "deepseek"
-      ? deepSeekModels()
-      : claudeProviderModels(
-          modelCatalog.models.map((entry) => entry.model),
-          claudeSettings.customModels,
-        );
+  const allModels = claudeSettings.gateway
+    ? gatewayModels(claudeSettings.gateway)
+    : claudeProviderModels(
+        modelCatalog.models.map((entry) => entry.model),
+        claudeSettings.customModels,
+      );
 
   if (!claudeSettings.enabled) {
     return buildServerProvider({
@@ -711,7 +713,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Claude is disabled in T3 Code settings.",
+        message: "Claude is disabled in Core settings.",
       },
     });
   }
@@ -790,10 +792,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  const updateRequiredModels =
-    claudeSettings.gateway === "deepseek"
-      ? []
-      : resolveClaudeUpdateRequiredModels(modelCatalog, parsedVersion);
+  const updateRequiredModels = claudeSettings.gateway
+    ? []
+    : resolveClaudeUpdateRequiredModels(modelCatalog, parsedVersion);
   const versionUpgradeMessage = formatClaudeVersionUpgradeMessage(modelCatalog, parsedVersion);
 
   const probeResult = resolveCapabilities
@@ -803,24 +804,23 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
   const probeFailure =
     probeResult && Result.isFailure(probeResult) ? probeResult.failure : undefined;
-  const models =
-    claudeSettings.gateway === "deepseek"
-      ? deepSeekModels()
-      : capClaudeCatalogEffort(
-          modelCatalog,
-          claudeProviderModels(
-            [
-              ...resolveClaudeModelsForVersion(modelCatalog, parsedVersion),
-              ...claudeReportedModels(
-                modelCatalog,
-                claudeSettings.customModels,
-                capabilities?.models,
-              ),
-            ],
-            claudeSettings.customModels,
-          ),
-          capabilities?.effortCapSources ?? [],
-        );
+  const models = claudeSettings.gateway
+    ? gatewayModels(claudeSettings.gateway)
+    : capClaudeCatalogEffort(
+        modelCatalog,
+        claudeProviderModels(
+          [
+            ...resolveClaudeModelsForVersion(modelCatalog, parsedVersion),
+            ...claudeReportedModels(
+              modelCatalog,
+              claudeSettings.customModels,
+              capabilities?.models,
+            ),
+          ],
+          claudeSettings.customModels,
+        ),
+        capabilities?.effortCapSources ?? [],
+      );
   const skills = yield* discoverClaudeSkills(claudeSettings, cwd, resolvedEnvironment);
   const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
@@ -941,13 +941,12 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
     modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   ): Effect.fn.Return<ServerProviderDraft> {
     const checkedAt = yield* nowIso;
-    const models =
-      claudeSettings.gateway === "deepseek"
-        ? deepSeekModels()
-        : claudeProviderModels(
-            modelCatalog.models.map((entry) => entry.model),
-            claudeSettings.customModels,
-          );
+    const models = claudeSettings.gateway
+      ? gatewayModels(claudeSettings.gateway)
+      : claudeProviderModels(
+          modelCatalog.models.map((entry) => entry.model),
+          claudeSettings.customModels,
+        );
 
     if (!claudeSettings.enabled) {
       return buildServerProvider({
@@ -960,7 +959,7 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
           version: null,
           status: "warning",
           auth: { status: "unknown" },
-          message: "Claude is disabled in T3 Code settings.",
+          message: "Claude is disabled in Core settings.",
         },
       });
     }

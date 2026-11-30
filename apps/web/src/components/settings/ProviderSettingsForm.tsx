@@ -216,6 +216,24 @@ function configuredCommandArgs(value: ProviderSettingsFormProps["value"]) {
     : [];
 }
 
+export function antigravityAgentArgumentIndices(command: string, args: ReadonlyArray<string>) {
+  const indices = new Set<number>();
+  if (!/(?:^|[\\/])agy(?:\.exe|\.cmd)?$/iu.test(command.trim())) return indices;
+  const delimiter = args.indexOf("--");
+  const end = delimiter < 0 ? args.length : delimiter;
+  if (!args.slice(0, end).includes("acp")) return indices;
+  for (let i = 0; i < end; i++) {
+    const arg = args[i]!;
+    if (arg.startsWith("--agent=") && arg.slice("--agent=".length).trim()) {
+      indices.add(i);
+    } else if (arg === "--agent" && args[i + 1]?.trim() && !args[i + 1]!.startsWith("-")) {
+      indices.add(i);
+      indices.add(++i);
+    }
+  }
+  return indices;
+}
+
 function ProviderCommandArguments({
   value,
   onChange,
@@ -229,6 +247,10 @@ function ProviderCommandArguments({
   const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, toCommandArgumentRows);
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
+  const selectedAgent = antigravityAgentArgumentIndices(
+    readProviderConfigString(value, "commandPath"),
+    rows.map((row) => row.value),
+  );
 
   const updateArguments = (nextRows: typeof rows) => {
     const next = nextRows.map((row) => row.value);
@@ -294,6 +316,21 @@ function ProviderCommandArguments({
           )}
         </div>
       ) : null}
+      {selectedAgent.size > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-2 text-xs">
+          <p>{t("providers.config.antigravityAgentQuota")}</p>
+          {managedReason === undefined && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => updateArguments(rows.filter((_, index) => !selectedAgent.has(index)))}
+            >
+              {t("providers.config.useDefaultAgent")}
+            </Button>
+          )}
+        </div>
+      )}
     </SettingsRow>
   );
 }

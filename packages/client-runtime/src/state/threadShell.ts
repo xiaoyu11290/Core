@@ -161,13 +161,17 @@ function pendingSubagentRequestsByThread(
   const requests = new Map<ThreadId, RolledUpRequest>();
   let byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | undefined;
   const flag = (firstParentId: ThreadId | null, request: RolledUpRequest, seen: Set<ThreadId>) => {
-    // The coordinator answers child questions; approvals and user-only cards need the user.
-    if (request === "user_input") return;
     byId ??= new Map(threads.map((thread) => [thread.id, thread] as const));
     let parentId = firstParentId;
     while (parentId !== null && !seen.has(parentId)) {
       seen.add(parentId);
-      if (requests.get(parentId) !== "approval") requests.set(parentId, request);
+      const previous = requests.get(parentId);
+      if (
+        !previous ||
+        request === "approval" ||
+        (request === "user_only_input" && previous === "user_input")
+      )
+        requests.set(parentId, request);
       const parent = byId.get(parentId);
       parentId =
         parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
@@ -180,7 +184,7 @@ function pendingSubagentRequestsByThread(
     if (child.lineage.sideChat === true) {
       const request = sideChatRequest(child);
       if (parentId !== null && request !== null && requests.get(parentId) !== "approval") {
-        requests.set(parentId, request);
+        requests.set(parentId, request === "user_input" ? "user_only_input" : request);
       }
       continue;
     }
@@ -369,7 +373,15 @@ export function createEnvironmentThreadShellAtoms(input: {
           const own = rolledUpRequest(thread, subagentRequest(thread));
           const nested = requestsOf(runsIn).get(thread.id);
           const request = own === "approval" ? own : (nested ?? own);
-          return request === null ? [] : [{ parentThreadId, request }];
+          // A lead cannot answer requests across environments; show the original worker to the user.
+          return request === null
+            ? []
+            : [
+                {
+                  parentThreadId,
+                  request: request === "user_input" ? ("user_only_input" as const) : request,
+                },
+              ];
         });
         if (delegated.length === 0) continue;
         const requests = pendingSubagentRequestsByThread(
@@ -393,7 +405,8 @@ export function createEnvironmentThreadShellAtoms(input: {
         get(localSubagentRequestsAtom(environmentId));
       const next = new Map<ThreadId, PendingSubagentRequest>();
       for (const [threadId, request] of rolledUp) {
-        next.set(threadId, request === "user_only_input" ? "user_input" : request);
+        if (request !== "user_input")
+          next.set(threadId, request === "user_only_input" ? "user_input" : request);
       }
       if (sameRequests(previous, next)) return previous;
       previous = next;

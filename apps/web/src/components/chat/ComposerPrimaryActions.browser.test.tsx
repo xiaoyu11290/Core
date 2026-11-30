@@ -76,6 +76,7 @@ it.each(["resume", "draft", "question"] as const)(
       ).click(),
     );
     expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
+    expect(stop).toHaveAttribute("aria-busy", "true");
     expect(props.onInterrupt).toHaveBeenCalledTimes(1);
     await screen.rerender(
       view({

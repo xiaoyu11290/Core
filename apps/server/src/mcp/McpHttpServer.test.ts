@@ -785,8 +785,10 @@ it.effect.each(clampedListLimits)(
 
 it("describes how Core resumes an existing assignment without including polling guidance", () => {
   const description = OrchestratorToolkit.tools.delegate_task.description ?? "";
-  expect(description).toContain("Start one child agent with only `task`");
-  expect(description).toContain("use t3_thread_send for amendments to an existing assignment");
+  expect(description).toContain("only `task` is required");
+  expect(description).toContain(
+    "Send amendments and live steering to the existing owner with t3_thread_send",
+  );
   expect(description).not.toContain("Do not poll");
   expect(description).not.toContain("Prefer native");
 });

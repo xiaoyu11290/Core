@@ -42,7 +42,7 @@ const ZH_CN_CONNECT_AGENT_SOURCE: Readonly<Record<string, string>> = {
   Models: "模型",
   Test: "测试",
   Off: "关闭",
-  "Use T3 Code in another app (MCP) · {name}": "在其他应用中使用 T3 Code（MCP）· {name}",
+  "Use Core in another app (MCP) · {name}": "在其他应用中使用 Core（MCP）· {name}",
   "Connect to an environment first.": "请先连接一个环境。",
   "T3 Connect is not available in this build.": "此版本不支持 T3 Connect。",
   "the app": "此应用",
@@ -61,7 +61,7 @@ const ZH_CN_CONNECT_AGENT_SOURCE: Readonly<Record<string, string>> = {
   "Connect to {name} first.": "请先连接 {name}。",
   "{name}'s T3 Connect is offline": "{name} 的 T3 Connect 已离线",
   "Can't check T3 Connect on {name}": "无法检查 {name} 上的 T3 Connect",
-  "Update T3 Code on {name}": "请更新 {name} 上的 T3 Code",
+  "Update Core on {name}": "请更新 {name} 上的 Core",
   "This device needs the View relay permission on {name}.":
     "此设备需要 {name} 上的“查看中继”权限。",
   "Fix: {fix}": "修复方法：{fix}",
@@ -74,7 +74,7 @@ const ZH_CN_CONNECT_AGENT_SOURCE: Readonly<Record<string, string>> = {
   "Turn on": "开启",
   "Your T3 Connect account is out of tunnels.": "你的 T3 Connect 账号已用完隧道额度。",
   "Manage tunnels": "管理隧道",
-  "Restart T3 Code on {name}.": "请重启 {name} 上的 T3 Code。",
+  "Restart Core on {name}.": "请重启 {name} 上的 Core。",
   "Which app?": "选择哪个应用？",
   "Something else…": "其他应用…",
   Message: "消息",
@@ -143,8 +143,8 @@ const ZH_CN_CONNECT_AGENT_SOURCE: Readonly<Record<string, string>> = {
   "Only approve a sign-in you just started.": "请仅批准你刚刚发起的登录。",
   "Sign-in code": "登录验证码",
   "Paste a code": "粘贴验证码",
-  "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or {command} on this machine.":
-    "可从“在其他应用中使用 T3 Code（MCP）”、“设置 → 共享与访问”获取，或在此设备上运行 {command}。",
+  "Get one from Use Core in another app (MCP), Settings → Sharing & access, or {command} on this machine.":
+    "可从“在其他应用中使用 Core（MCP）”、“设置 → 共享与访问”获取，或在此设备上运行 {command}。",
   "Beyond read only, it can start, message and stop threads, and none of them can run with more than the mode you pick.":
     "除只读权限外，应用可以启动任务、发送消息和停止任务，但任何任务的运行权限都不会超过你选择的模式。",
   Then: "然后",

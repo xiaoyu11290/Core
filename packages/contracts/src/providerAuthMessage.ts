@@ -27,7 +27,7 @@ export const PROVIDER_AUTH_MESSAGE_SOURCE = {
   "auth.signedOut": "Signed out.",
   "auth.signOutFailed": "Could not sign out. Try again.",
   "auth.otherClient": "Sign-in is in progress in another client.",
-  "auth.unsupported": "This provider does not support sign-in in T3 Code.",
+  "auth.unsupported": "This provider does not support sign-in in Core.",
   "auth.instanceUnavailable": "This provider instance is no longer available.",
   "auth.readSessionsFailed": "Could not read the provider's active sessions. Try again.",
   "auth.stopSessionsFailed": "Could not stop all sessions for this provider. Try again.",

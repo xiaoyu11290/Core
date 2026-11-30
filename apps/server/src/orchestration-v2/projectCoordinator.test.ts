@@ -24,6 +24,7 @@ import {
   prepareProjectIndex,
   projectDispatchIssue,
   projectTurnText,
+  requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
 
 const root = ThreadId.make("main");
@@ -101,13 +102,32 @@ describe("native project coordination", () => {
       "你是项目负责人",
     );
   });
+  it.each([
+    ["开始，模型主力用sol开发，强度极高，美术素材其他的你看着派活", true],
+    ["按计划执行", true],
+    ["Execute the plan", true],
+    ["开始开发", true],
+    ["开始规划", false],
+    ["先别开发", false],
+    ["开始，先看一下可行性", false],
+    ["“按计划执行”", false],
+    ["开始开发可以吗？", false],
+    ["按计划执行，如果明天批准", false],
+    ["开始，模型不要用sol开发", false],
+    ["开始", false],
+    ["继续", false],
+  ] as const)("recognizes a direct project execution instruction: %s", (text, approved) => {
+    const message = { createdBy: "user" as const, creationSource: "web" as const, text };
+    expect(requestsProjectPlanExecution(message)).toBe(approved);
+    expect(
+      requestsProjectPlanExecution({ ...message, createdBy: "agent", creationSource: "mcp" }),
+    ).toBe(false);
+  });
   it("delegates new plans even when the project's evidence is already available", () => {
     const request = "基于现有核验结果，制定接下来的计划";
     const brief = projectTurnText(config, rootThread, request);
     expect(brief).toContain("讲解已有交付物");
-    expect(brief).toContain("需要独立判断、动手执行或形成实质性成果的工作，一律先交给合适的子对话");
-    expect(brief).toContain("拿不准是否在直接处理的范围内时，先派单");
-    expect(brief).toContain("已有资料和结论用于向子对话交接和验收，不能扩大主会话的执行范围");
+    expect(brief).toContain("设计计划");
     expect(projectTurnText(config, childThread, request)).not.toContain("主会话直接工作的范围");
     expect(brief).not.toContain("已有可靠结论直接回答");
     expect(brief).toMatch(new RegExp(request + "$"));
@@ -219,8 +239,8 @@ describe("native project coordination", () => {
       "",
       new Set([child, busy]),
     );
-    expect(brief).toContain("追问、反馈和修订沿用该交付物的原子对话，即使它已经完成");
-    expect(brief).toContain("仅在确定需要新建子对话之后，调用 orchestrator_capabilities");
+    expect(brief).toContain("优先续办原负责人");
+    expect(brief).toContain("确需新建时调用 orchestrator_capabilities");
     expect(brief).toContain("算法优势对比 · child");
     expect(brief).toContain("taskId=comparison-task");
     expect(brief).toContain("进行中的续办 · busy");
@@ -358,12 +378,67 @@ describe("native project coordination", () => {
     expect(older.text).not.toContain("最新条目");
     expect(prepareProjectIndex(cfg, [], "谢谢", older.receipt).text).toBe("");
   });
+  it("reserves lightweight models for bounded work when a production model is available", () => {
+    const studio = { ...gpt, models: [model("gpt-6.2-sol")] };
+    const task = "制作可旋转的三维人物模型，完成网格、材质和灯光。";
+    for (const slug of [
+      "hy4std",
+      "opencode-go/hy4",
+      "hy4flash-free",
+      "gemini-4-hydrogen",
+      "gpt-6-luna",
+      '["deepseek-account","deepseek-flash"]',
+    ]) {
+      const light = { ...google, models: [model(slug)] };
+      const target = { providerInstanceId: light.instanceId, model: slug };
+      expect(projectDispatchIssue({ task, target }, [light, studio], 0)).toContain("gpt-6.2-sol");
+      expect(
+        projectDispatchIssue(
+          { task: "列出参考图文件名与尺寸", target, lightweightUse: "bounded_task" },
+          [light, studio],
+          0,
+        ),
+      ).toBeUndefined();
+      expect(
+        projectDispatchIssue(
+          { task, target, lightweightUse: "user_requested" },
+          [light, studio],
+          0,
+        ),
+      ).toBeUndefined();
+      expect(projectDispatchIssue({ task, target }, [light], 0)).toBeUndefined();
+    }
+    const light = { ...google, models: [model("hy4std")] };
+    const checkedAt = "2026-11-28T12:00:00.000Z";
+    const unavailable = {
+      ...studio,
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "weekly", label: "Weekly", kind: "weekly" as const, usedPercent: 100 }],
+      },
+    };
+    expect(
+      projectDispatchIssue(
+        { task, target: { providerInstanceId: light.instanceId, model: "hy4std" } },
+        [light, unavailable],
+        Date.parse(checkedAt),
+      ),
+    ).toBeUndefined();
+    expect(
+      projectDispatchIssue(
+        { task, target: { providerInstanceId: studio.instanceId, model: "gpt-6.2-sol" } },
+        [studio],
+        0,
+      ),
+    ).toBeUndefined();
+  });
+
   it("requires a choice from the main conversation and preserves its model options", () => {
     const task = "整理资料";
     const target = { providerInstanceId: google.instanceId, model: "gemini-flash" };
-    expect(projectDispatchIssue({ task }, [google])).toBeDefined();
-    expect(projectDispatchIssue({ task, target }, [gpt])).toBeDefined();
-    expect(projectDispatchIssue({ task, target }, [google])).toBeUndefined();
+    expect(projectDispatchIssue({ task }, [google], 0)).toBeDefined();
+    expect(projectDispatchIssue({ task, target }, [gpt], 0)).toBeDefined();
+    expect(projectDispatchIssue({ task, target }, [google], 0)).toBeUndefined();
     const provider = {
       ...google,
       models: [
@@ -382,11 +457,12 @@ describe("native project coordination", () => {
         },
       ],
     };
-    expect(projectDispatchIssue({ task, target }, [provider])).toContain("effort");
+    expect(projectDispatchIssue({ task, target }, [provider], 0)).toContain("effort");
     expect(
       projectDispatchIssue(
         { task, target: { ...target, options: [{ id: "effort", value: "low" }] } },
         [provider],
+        0,
       ),
     ).toBeUndefined();
   });

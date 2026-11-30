@@ -347,6 +347,25 @@ describe("v2 thread shell lists", () => {
     });
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
     expect(isThreadWorking(registry.get(parent)!)).toBe(true);
+    const main = { ...root, id: ThreadId.make("core-main:" + root.projectId) };
+    const worker = {
+      ...child,
+      lineage: { ...child.lineage, parentThreadId: main.id },
+      pendingRuntimeRequest: { ...approval, kind: "user_input" as const },
+    };
+    const mainRef = { environmentId, threadId: main.id };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [main, worker] });
+    expect(registry.get(threads.threadShellAtom(mainRef))?.pendingSubagentRequest).toBeNull();
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        main,
+        { ...worker, pendingRuntimeRequest: { ...worker.pendingRuntimeRequest, userOnly: true } },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(mainRef))?.pendingSubagentRequest).toBe(
+      "user_input",
+    );
     disposeInputs();
     disposeParent();
     registry.dispose();
@@ -416,7 +435,9 @@ describe("v2 thread shell lists", () => {
         { ...helper, pendingRuntimeRequest: { ...approval, kind: "user_input" as const } },
       ],
     });
-    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
+      "user_input",
+    );
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([helper.id]);
 
     // A secret card needs the user, so it still reaches the parent here.

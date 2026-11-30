@@ -56,6 +56,7 @@ export type DraftActions = {
   composingGoal: boolean;
   plan: () => void;
   planning: boolean;
+  executePlan?: (() => void) | undefined;
   pickItems?: (() => void) | undefined;
   insert: (text: string) => void;
 };
@@ -331,6 +332,11 @@ export function CoreAddMenu({
         >
           <LightbulbIcon />
           {t("coreMenu.plan")} ×
+        </Button>
+      )}
+      {actions.executePlan && (
+        <Button type="button" size="xs" variant="outline" onClick={actions.executePlan}>
+          {t("coreMenu.executePlan")}
         </Button>
       )}
       {tool && (

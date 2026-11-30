@@ -1891,10 +1891,13 @@ export function threadShellFromProjection(
       threadId: projection.thread.id,
       providerThreads: projection.providerThreads,
     }),
-    goal: activeProviderGoalForShell(
-      projection.providerThreads,
-      projection.thread.activeProviderThreadId,
-    ),
+    goal:
+      projection.thread.managedGoal !== undefined
+        ? projection.thread.managedGoal
+        : activeProviderGoalForShell(
+            projection.providerThreads,
+            projection.thread.activeProviderThreadId,
+          ),
     itemCount: activeLocalTurnItems(projection).length,
     visibleItemCount: projection.visibleTurnItems.length,
     createdAt: projection.thread.createdAt,
@@ -8718,10 +8721,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
           }),
-          goal: activeProviderGoalForShell(
-            providerThreadsByThreadId.get(thread.id) ?? [],
-            thread.activeProviderThreadId,
-          ),
+          goal:
+            thread.managedGoal !== undefined
+              ? thread.managedGoal
+              : activeProviderGoalForShell(
+                  providerThreadsByThreadId.get(thread.id) ?? [],
+                  thread.activeProviderThreadId,
+                ),
           itemCount: shellItemCountsByThreadId.get(thread.id)?.itemCount ?? 0,
           runlessItemCount: shellItemCountsByThreadId.get(thread.id)?.runlessItemCount ?? 0,
           updatedAt: thread.updatedAt,

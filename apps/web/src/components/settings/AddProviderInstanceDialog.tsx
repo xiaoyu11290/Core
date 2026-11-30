@@ -15,13 +15,13 @@ import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
   DEEPSEEK_AGENT_MODELS,
+  DOUBAO_AGENT_MODELS,
   ProviderInstanceId,
   ProviderDriverKind,
   type EnvironmentId,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   isManagedDriverAllowed,
-  codeBuddyConnectionKind,
 } from "@t3tools/contracts";
 
 import {
@@ -38,23 +38,11 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import {
-  harnessDisplayName,
-  harnessIcon,
-  harnessInstanceId,
-  harnessModels,
-  isHarnessInstance,
-} from "../../deepSeekHarness";
-import { DeepSeekHarnessSetup } from "./DeepSeekHarnessSetup";
+import { harnessDisplayName, harnessInstanceId, harnessModels } from "../../deepSeekHarness";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
-import {
-  isAntigravityCli,
-  isMiMoCodeCli,
-  providerClients,
-  providerConnectionMethod,
-} from "./providerDriverMeta";
+import { providerClients, providerConnectionMethod } from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
@@ -83,35 +71,19 @@ import { useSecretSources } from "./SecretSourceInput";
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-const QUICK_CONNECTIONS = [
+const localAgentPresets = [
+  { id: "mimo-code", label: "MiMo Code", commandPath: "mimo", commandArgs: ["acp"] },
+  { id: "codebuddy", label: "CodeBuddy CLI", commandPath: "codebuddy", commandArgs: ["--acp"] },
   {
-    key: "mimo-code",
-    label: "MiMo Code",
-    displayName: "MiMo Code",
-    driver: ACP_REGISTRY_DRIVER_KIND,
-    description: "Xiaomi · mimo acp",
-    config: { source: "local", commandPath: "mimo", commandArgs: ["acp"] },
-    matches: isMiMoCodeCli,
+    id: harnessInstanceId,
+    label: harnessDisplayName,
+    commandPath: "dsh",
+    commandArgs: ["--profile", "acp"],
+    customModels: harnessModels,
   },
-  {
-    key: "codebuddy",
-    label: "CodeBuddy CLI",
-    displayName: "CodeBuddy",
-    driver: ACP_REGISTRY_DRIVER_KIND,
-    description: "codebuddy --acp",
-    config: { source: "local", commandPath: "codebuddy", commandArgs: ["--acp"] },
-    matches: (instance: ProviderInstanceConfig) => Boolean(codeBuddyConnectionKind(instance)),
-  },
-  {
-    key: "antigravity",
-    label: "Antigravity CLI",
-    displayName: "Antigravity",
-    driver: ProviderDriverKind.make("antigravity"),
-    description: "agy CLI · Google",
-    config: { binaryPath: "agy" },
-    matches: isAntigravityCli,
-  },
-];
+  { id: "zcode", label: "ZCode", commandPath: "zcode-acp-server", commandArgs: [] },
+] as const;
+const gatewayLabels = { deepseek: "DeepSeek API", doubao: "Doubao · Ark Coding Plan" } as const;
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
 const DRIVER_OPTIONS = providerClients.definitions.filter(
   (option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
@@ -140,8 +112,13 @@ function ProviderOptionGrid({
   onValueChange,
   ...labelProps
 }: {
-  readonly options: ReadonlyArray<ProviderClientDefinition>;
-  readonly value: ProviderDriverKind;
+  readonly options: ReadonlyArray<
+    Pick<ProviderClientDefinition, "driverKind" | "label" | "badgeLabel"> & {
+      readonly id?: string;
+      readonly method?: string;
+    }
+  >;
+  readonly value: string;
   readonly disabled: boolean;
   readonly onValueChange: (value: string) => void;
   readonly "aria-label"?: string;
@@ -158,25 +135,27 @@ function ProviderOptionGrid({
     >
       {options.map((option) => (
         <RadioPrimitive.Root
-          key={option.driverKind}
-          aria-label={option.label}
-          value={option.driverKind}
+          key={option.id ?? option.driverKind}
+          aria-label={translateWebSource(translationLocale, option.label)}
+          value={option.id ?? option.driverKind}
           className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
           <ProviderInstanceIcon
             driverKind={option.driverKind}
+            instanceId={option.id}
             displayName={option.label}
             iconClassName="size-4"
           />
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-            {option.label}
+            {translateWebSource(translationLocale, option.label)}
             <span className="block truncate text-xs font-normal text-muted-foreground">
               {translateWebSource(
                 translationLocale,
-                providerConnectionMethod(
-                  { driver: option.driverKind, enabled: true },
-                  option.label,
-                ),
+                option.method ??
+                  providerConnectionMethod(
+                    { driver: option.driverKind, enabled: true },
+                    option.label,
+                  ),
               )}
             </span>
           </span>
@@ -237,13 +216,11 @@ export function AddProviderInstanceDialog({
       (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
       (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND),
   );
-  const [addingHarness, setAddingHarness] = useState(false);
-  const existingHarness = Object.entries(settings.providerInstances ?? {}).find(([, instance]) =>
-    isHarnessInstance(instance),
-  );
-  const [deepSeek, setDeepSeek] = useState(false);
-  const [deepSeekKey, setDeepSeekKey] = useState("");
-  const identityKey = deepSeek ? "deepseek" : driver;
+  const [gateway, setGateway] = useState<keyof typeof gatewayLabels | null>(null);
+  const [localPreset, setLocalPreset] = useState<string | null>(null);
+  const selectedChoice = localPreset ?? gateway ?? driver;
+  const [gatewayKey, setGatewayKey] = useState("");
+  const identityKey = gateway ?? driver;
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
     {},
   );
@@ -279,7 +256,7 @@ export function AddProviderInstanceDialog({
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
   const defaultIdentity: ProviderIdentityDraft = {
-    label: deepSeek ? "DeepSeek API" : driverOption.label,
+    label: gateway ? gatewayLabels[gateway] : driverOption.label,
     accentColor: "",
     instanceIdOverride: null,
   };
@@ -289,7 +266,7 @@ export function AddProviderInstanceDialog({
     instanceIdOverride ??
     deriveAvailableInstanceId(
       (candidateLabel) => {
-        if (deepSeek && candidateLabel === "DeepSeek API") return "deepseek";
+        if (gateway && candidateLabel === gatewayLabels[gateway]) return gateway;
         if (!candidateLabel.trim() || candidateLabel === driverOption.label) {
           return isAcpRegistry ? `${driver}_custom` : driver;
         }
@@ -324,7 +301,7 @@ export function AddProviderInstanceDialog({
         previewLabel,
         null,
       ] as const)
-    : ([deepSeek ? "DeepSeek API" : driverOption.label, previewLabel, null] as const);
+    : ([gateway ? gatewayLabels[gateway] : driverOption.label, previewLabel, null] as const);
   const setConfigDraft = (config: Record<string, unknown> | undefined) => {
     setConfigByDriver((existing) => {
       const next = { ...existing };
@@ -337,8 +314,9 @@ export function AddProviderInstanceDialog({
     });
   };
   const selectDriver = (value: string) => {
-    setDeepSeek(false);
-    setDeepSeekKey("");
+    setLocalPreset(null);
+    setGateway(null);
+    setGatewayKey("");
     setDriver(ProviderDriverKind.make(value));
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
@@ -450,19 +428,44 @@ export function AddProviderInstanceDialog({
 
   const claudeDriver = ProviderDriverKind.make("claudeAgent");
   const gatewayLocks = managedInstanceLocks(managedPolicy, claudeDriver, t);
-  const allowDeepSeek =
+  const allowGateway =
     isManagedDriverAllowed(managedPolicy, claudeDriver) &&
     !gatewayLocks?.wholeEnvironment &&
     !gatewayLocks?.environmentNames.has("ANTHROPIC_AUTH_TOKEN") &&
     !gatewayLocks?.configKeys.has("gateway") &&
     !gatewayLocks?.configKeys.has("customModels");
 
-  const harnessLocks = managedInstanceLocks(managedPolicy, ACP_REGISTRY_DRIVER_KIND, t);
-  const canAddHarness =
-    acpRegistryAllowed &&
-    !["source", "commandPath", "commandArgs", "customModels"].some((k) =>
-      harnessLocks?.configKeys.has(k),
-    );
+  const localLocks = managedInstanceLocks(managedPolicy, ACP_REGISTRY_DRIVER_KIND, t);
+  const availablePresets = acpRegistryAllowed
+    ? localAgentPresets.filter(
+        (preset) =>
+          ![
+            "source",
+            "commandPath",
+            "commandArgs",
+            ...("customModels" in preset ? ["customModels"] : []),
+          ].some((key) => localLocks?.configKeys.has(key)),
+      )
+    : [];
+  const extraChoices = [
+    ...moreDriverOptions,
+    ...availablePresets.map((preset) => ({
+      ...preset,
+      driverKind: ACP_REGISTRY_DRIVER_KIND,
+      method:
+        preset.id === "zcode"
+          ? "ZCode CLI · community ACP bridge"
+          : [preset.commandPath, ...preset.commandArgs].join(" "),
+    })),
+    ...(allowGateway
+      ? (["deepseek", "doubao"] as const).map((id) => ({
+          id,
+          label: gatewayLabels[id],
+          driverKind: claudeDriver,
+          method: "API key via Claude Code",
+        }))
+      : []),
+  ];
 
   async function createInstance(
     brandedId: ProviderInstanceId,
@@ -490,28 +493,24 @@ export function AddProviderInstanceDialog({
     return false;
   }
 
-  async function addHarness(command: string) {
-    if (!canAddHarness || !command.trim()) return;
-    const id = ProviderInstanceId.make(
-      existingHarness?.[0] ?? deriveAvailableInstanceId(() => harnessInstanceId, "", existingIds),
+  function configureLocalPreset(preset: (typeof localAgentPresets)[number]) {
+    handleLocalAcpConfiguration();
+    setLocalPreset(preset.id);
+    setConfigByDriver((existing) => ({
+      ...existing,
+      [ACP_REGISTRY_DRIVER_KIND]: {
+        source: "local",
+        commandPath: preset.commandPath,
+        commandArgs: [...preset.commandArgs],
+        ...("customModels" in preset ? { customModels: preset.customModels } : {}),
+      },
+    }));
+    setIdentityByDriver((existing) =>
+      updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
+        label: preset.label,
+        instanceIdOverride: deriveAvailableInstanceId(() => preset.id, "", existingIds),
+      }),
     );
-    if (
-      !existingHarness &&
-      !(await createInstance(id, {
-        driver: ACP_REGISTRY_DRIVER_KIND,
-        displayName: harnessDisplayName,
-        enabled: true,
-        config: {
-          source: "local",
-          commandPath: command.trim(),
-          commandArgs: ["--profile", "acp"],
-          customModels: harnessModels,
-        },
-      }))
-    )
-      return;
-    onCreated?.(id, ACP_REGISTRY_DRIVER_KIND);
-    onOpenChange(false);
   }
 
   const handleSave = async () => {
@@ -520,9 +519,12 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
-    if (deepSeek && (!deepSeekKey.trim() || !allowDeepSeek)) return;
-    const config = deepSeek
-      ? { gateway: "deepseek", customModels: DEEPSEEK_AGENT_MODELS }
+    if (gateway && (!gatewayKey.trim() || !allowGateway)) return;
+    const config = gateway
+      ? {
+          gateway,
+          customModels: gateway === "doubao" ? DOUBAO_AGENT_MODELS : DEEPSEEK_AGENT_MODELS,
+        }
       : driver === "codex"
         ? { ...configByDriver[driver], setupMode: "existing" }
         : (configByDriver[driver] ?? {});
@@ -535,10 +537,10 @@ export function AddProviderInstanceDialog({
       ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
       ...(hasConfig ? { config } : {}),
-      ...(deepSeek
+      ...(gateway
         ? {
             environment: [
-              { name: "ANTHROPIC_AUTH_TOKEN", sensitive: true, value: deepSeekKey.trim() },
+              { name: "ANTHROPIC_AUTH_TOKEN", sensitive: true, value: gatewayKey.trim() },
             ],
           }
         : {}),
@@ -546,7 +548,7 @@ export function AddProviderInstanceDialog({
     };
     const brandedId = ProviderInstanceId.make(instanceId);
     if (!(await createInstance(brandedId, nextInstance))) return;
-    setDeepSeekKey("");
+    setGatewayKey("");
     onCreated?.(brandedId, driver);
     if (isAcpRegistry && !isLocalAcp) {
       setCreatedInstanceId(brandedId);
@@ -566,17 +568,6 @@ export function AddProviderInstanceDialog({
     onOpenChange(false);
   };
 
-  if (addingHarness)
-    return (
-      <DeepSeekHarnessSetup
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        saving={isSaving}
-        onBack={() => setAddingHarness(false)}
-        onClose={() => onOpenChange(false)}
-        onConnect={(command) => void addHarness(command)}
-      />
-    );
   if (addingChatGptAccount) {
     return (
       <AddManagedCodexAccountDialog
@@ -636,7 +627,7 @@ export function AddProviderInstanceDialog({
                   </div>
                   <ProviderOptionGrid
                     options={featuredDriverOptions}
-                    value={driver}
+                    value={selectedChoice}
                     disabled={isPreparingRegistryAgent}
                     onValueChange={selectDriver}
                     aria-labelledby="add-instance-driver-label"
@@ -645,7 +636,7 @@ export function AddProviderInstanceDialog({
                 </div>
               )}
 
-              {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
+              {wizardStep === 0 && (extraChoices.length > 0 || acpRegistryAllowed) ? (
                 <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
                   <div className="flex pt-2">
                     <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
@@ -661,20 +652,18 @@ export function AddProviderInstanceDialog({
                   {/* WizardPanel already animates its height, so the fold opens without its own. */}
                   <CollapsiblePanel animate={false}>
                     <div className="space-y-4 pt-4">
-                      {canAddHarness && !existingHarness && canManageProviders && (
-                        <Button
-                          variant="ghost-muted"
-                          size="xs"
-                          onClick={() => setAddingHarness(true)}
-                        >
-                          {translateWebSource(translationLocale, "Custom DeepSeek CLI path")}
-                        </Button>
-                      )}
                       <ProviderOptionGrid
-                        options={moreDriverOptions}
-                        value={driver}
+                        options={extraChoices}
+                        value={selectedChoice}
                         disabled={isPreparingRegistryAgent}
-                        onValueChange={selectDriver}
+                        onValueChange={(id) => {
+                          const preset = availablePresets.find((candidate) => candidate.id === id);
+                          if (preset) configureLocalPreset(preset);
+                          else if (id === "doubao" || id === "deepseek") {
+                            selectDriver("claudeAgent");
+                            setGateway(id);
+                          } else selectDriver(id);
+                        }}
                         aria-label={translateWebSource(translationLocale, "More providers")}
                       />
                       {!acpRegistryAllowed ? null : (
@@ -887,16 +876,18 @@ export function AddProviderInstanceDialog({
                 />
               </SettingsGroup>
 
-              {deepSeek ? (
+              {gateway ? (
                 wizardStep === 2 && (
                   <div className="grid gap-2">
-                    <label htmlFor="deepseek-agent-key">DeepSeek API Key</label>
+                    <label htmlFor="gateway-agent-key">
+                      {gateway === "doubao" ? "Ark Coding Plan API Key" : "DeepSeek API Key"}
+                    </label>
                     <Input
-                      id="deepseek-agent-key"
+                      id="gateway-agent-key"
                       type="password"
                       autoComplete="off"
-                      value={deepSeekKey}
-                      onChange={(event) => setDeepSeekKey(event.target.value)}
+                      value={gatewayKey}
+                      onChange={(event) => setGatewayKey(event.target.value)}
                     />
                   </div>
                 )
@@ -924,148 +915,6 @@ export function AddProviderInstanceDialog({
                   </p>
                 </div>
               ) : null}
-              {wizardStep === 0 && (
-                <div className="grid gap-2">
-                  <div className="text-sm font-medium">
-                    {translateWebSource(translationLocale, "Quick connections")}
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {QUICK_CONNECTIONS.map((connection) => {
-                      if (!isManagedDriverAllowed(managedPolicy, connection.driver)) return null;
-                      const existing = Object.entries(settings.providerInstances ?? {}).find(
-                        ([, instance]) => connection.matches(instance),
-                      );
-                      const locks = managedInstanceLocks(managedPolicy, connection.driver, t);
-                      if (
-                        !existing &&
-                        Object.keys(connection.config ?? {}).some((key) =>
-                          locks?.configKeys.has(key),
-                        )
-                      )
-                        return null;
-                      const open = async () => {
-                        const id = ProviderInstanceId.make(
-                          existing?.[0] ??
-                            deriveAvailableInstanceId(() => connection.key, "", existingIds),
-                        );
-                        if (
-                          !existing &&
-                          !(await createInstance(id, {
-                            driver: connection.driver,
-                            enabled: true,
-                            displayName: connection.displayName,
-                            ...(connection.config ? { config: connection.config } : {}),
-                          }))
-                        )
-                          return;
-                        onCreated?.(id, connection.driver);
-                        onOpenChange(false);
-                      };
-                      return (
-                        <Button
-                          key={connection.key}
-                          type="button"
-                          variant="outline"
-                          size="multiline"
-                          className="justify-start text-left"
-                          aria-label={connection.label}
-                          disabled={
-                            isSaving ||
-                            isPreparingRegistryAgent ||
-                            (!existing && !canManageProviders)
-                          }
-                          onClick={() => void open()}
-                        >
-                          <ProviderInstanceIcon
-                            driverKind={connection.driver}
-                            instanceId={connection.key}
-                            displayName={connection.displayName}
-                            iconClassName="size-5"
-                          />
-                          <span>
-                            <span className="block">{connection.label}</span>
-                            <span className="block text-xs font-normal text-muted-foreground">
-                              {connection.description}
-                              {existing
-                                ? " · " +
-                                  translateWebSource(
-                                    translationLocale,
-                                    existing[1].enabled === false ? "Disabled" : "Open settings",
-                                  )
-                                : ""}
-                            </span>
-                          </span>
-                        </Button>
-                      );
-                    })}
-                    {(canAddHarness || (existingHarness && acpRegistryAllowed)) && (
-                      <Button
-                        type="button"
-                        aria-label={
-                          existingHarness
-                            ? translateWebSource(
-                                translationLocale,
-                                "Open DeepSeek Harness settings",
-                              )
-                            : translateWebSource(translationLocale, "Connect DeepSeek Harness")
-                        }
-                        variant="outline"
-                        size="multiline"
-                        className="justify-start text-left"
-                        disabled={
-                          isSaving ||
-                          isPreparingRegistryAgent ||
-                          (!existingHarness && !canManageProviders)
-                        }
-                        onClick={() => {
-                          if (existingHarness) {
-                            onCreated?.(
-                              ProviderInstanceId.make(existingHarness[0]),
-                              ACP_REGISTRY_DRIVER_KIND,
-                            );
-                            onOpenChange(false);
-                          } else void addHarness("dsh");
-                        }}
-                      >
-                        <img src={harnessIcon} alt="" className="size-6 shrink-0" />
-                        <span>
-                          <span className="block">DeepSeek Harness</span>
-                          <span className="block text-xs font-normal text-muted-foreground">
-                            {existingHarness
-                              ? existingHarness[1].enabled === false
-                                ? translateWebSource(translationLocale, "Disabled")
-                                : translateWebSource(translationLocale, "Open settings")
-                              : "dsh CLI · ACP"}
-                          </span>
-                        </span>
-                      </Button>
-                    )}
-                    {allowDeepSeek && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="multiline"
-                        className="justify-start text-left"
-                        aria-label={translateWebSource(translationLocale, "Connect DeepSeek API")}
-                        disabled={!canManageProviders || isSaving}
-                        onClick={() => {
-                          selectDriver("claudeAgent");
-                          setDeepSeek(true);
-                          setWizardStep(2);
-                        }}
-                      >
-                        <img src={harnessIcon} alt="" className="size-5 shrink-0" />
-                        <span>
-                          <span className="block">DeepSeek API</span>
-                          <span className="block text-xs font-normal text-muted-foreground">
-                            {translateWebSource(translationLocale, "API key via Claude Code")}
-                          </span>
-                        </span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )}
             </WizardPanel>
 
             <WizardFooter>
@@ -1108,7 +957,9 @@ export function AddProviderInstanceDialog({
               ) : (
                 <Button
                   size="sm"
-                  disabled={isSaving || !canManageProviders || (deepSeek && !deepSeekKey.trim())}
+                  disabled={
+                    isSaving || !canManageProviders || (gateway !== null && !gatewayKey.trim())
+                  }
                   onClick={() => void handleSave()}
                 >
                   {isSaving

@@ -135,10 +135,14 @@ export function resolveQueuedThreadSettings(
   return {
     modelSelection,
     runtimeMode: message.runtimeMode ?? thread.runtimeMode,
-    interactionMode: resolveProviderInteractionMode(
-      provider,
-      message.interactionMode ?? thread.interactionMode,
-    ),
+    interactionMode:
+      modelSelection.instanceId === thread.modelSelection.instanceId &&
+      message.interactionMode === undefined
+        ? thread.interactionMode
+        : resolveProviderInteractionMode(
+            provider,
+            message.interactionMode ?? thread.interactionMode,
+          ),
   };
 }
 

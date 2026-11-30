@@ -9,7 +9,14 @@ import type {
 const translateProviderEnglish: WebTranslate = (key, values) =>
   translateWebMessage("en", key, values);
 
-function translateProviderMessage(message: string, t: WebTranslate): string {
+export function translateProviderMessage(message: string, t: WebTranslate): string {
+  const incompatibleCli =
+    /^This provider version is known to be incompatible with this (?:T3 Code|Core) release\. Use >=(\d+\.\d+\.\d+)\.$/.exec(
+      message,
+    );
+  if (incompatibleCli) {
+    return t("providers.status.incompatibleCliUpgrade", { version: incompatibleCli[1]! });
+  }
   if (
     message ===
     "Could not start Codex CLI (`codex`). Check Settings \u2192 Providers \u2192 Codex \u2192 Binary path on the server. Installing ChatGPT or Codex desktop may not add codex to PATH."
@@ -220,9 +227,11 @@ export function getProviderVersionAdvisoryPresentation(
     const isAlreadyLatest = advisory?.status === "current";
     return {
       title: COMPATIBILITY_TITLES[compatibility.status],
-      detail:
-        compatibility.message ??
-        (recommendation ? `Use ${recommendation} for full support.` : "Update for full support."),
+      detail: compatibility.message
+        ? translateProviderMessage(compatibility.message, t)
+        : recommendation
+          ? `Use ${recommendation} for full support.`
+          : "Update for full support.",
       updateCommand:
         targetVersion || latestIsIncompatible || isAlreadyLatest
           ? null

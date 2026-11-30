@@ -51,12 +51,9 @@ function hasReasoningControl(model: ServerProviderModel): boolean {
 // Reasoning is the norm, so only its absence is labeled, and only when other models have it.
 // Custom and null capabilities are fallbacks or user-written, not discovered, so they prove nothing.
 // Alias slugs ("default", Cursor's "auto") defer to the provider's own model choice, so reasoning is unknown.
-function describeModelCapabilities(
-  model: ServerProviderModel,
-  flagMissingReasoning: boolean,
-): string[] {
+function describeModelCapabilities(model: ServerProviderModel, flagMissingReasoning: boolean) {
   const descriptors = model.capabilities?.optionDescriptors ?? [];
-  const labels: string[] = [];
+  const labels: Array<"providers.models.fastMode" | "providers.models.noReasoning"> = [];
   const hasFastMode = descriptors.some(
     (descriptor) =>
       descriptor.id === "fastMode" ||
@@ -64,7 +61,7 @@ function describeModelCapabilities(
         descriptor.type === "select" &&
         descriptor.options.some((option) => option.id === "fast" || option.label === "Fast")),
   );
-  if (hasFastMode) labels.push("Fast mode");
+  if (hasFastMode) labels.push("providers.models.fastMode");
   if (
     flagMissingReasoning &&
     !model.isCustom &&
@@ -72,7 +69,7 @@ function describeModelCapabilities(
     !PROVIDER_ALIAS_SLUGS.has(model.slug) &&
     !hasReasoningControl(model)
   ) {
-    labels.push("No reasoning");
+    labels.push("providers.models.noReasoning");
   }
   return labels;
 }
@@ -549,9 +546,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   readonly onRemove: (slug: string) => void;
 }) {
   const { locale, t } = useI18n();
-  const capLabels = describeModelCapabilities(model, flagMissingReasoning).map((label) =>
-    translateWebSource(locale, label),
-  );
+  const capLabels = describeModelCapabilities(model, flagMissingReasoning);
   const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground/90");
   const pickerTooltip = model.isCustom
     ? t("providers.models.customAlwaysShown")
@@ -619,9 +614,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
       </span>
       <span className="text-2xs text-muted-foreground/70">
         {capLabels.length > 0 ? (
-          <span className="hidden sm:inline">
-            {capLabels.map((label) => translateWebSource(locale, label)).join(" · ")}
-          </span>
+          <span className="hidden sm:inline">{capLabels.map((key) => t(key)).join(" · ")}</span>
         ) : null}
       </span>
       <span className="flex shrink-0 items-center justify-end gap-0.5">

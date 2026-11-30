@@ -5,6 +5,7 @@ import type {
   EnvironmentId,
   NodeId,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
   RunId,
   ScopedThreadRef,
   TurnItemId,
@@ -23,6 +24,32 @@ export const CoreProjectTimeline = createContext<CoreTimelineMode | null>(null);
 type Item = OrchestrationV2ProjectedTurnItem["item"];
 type Task = Extract<Item, { type: "subagent" }>;
 export const ProjectWorkerTargets = createContext<ReadonlyMap<string, Task>>(new Map());
+
+export function projectReportActivity(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | null,
+) {
+  if (!projection) return null;
+  let queued: { runId: RunId; queued: boolean } | null = null;
+  for (const run of projection.runs) {
+    if (
+      !["queued", "preparing", "starting", "running", "waiting"].includes(run.status) ||
+      run.queueHeld
+    )
+      continue;
+    const wake = projection.messages.findLast((message) => message.id === run.userMessageId);
+    if (
+      !wake?.delegatedCompletion &&
+      !(
+        wake?.notification?.source.kind === "delegated_task" &&
+        ["completed", "failed", "cancelled"].includes(wake.notification.outcome)
+      )
+    )
+      continue;
+    if (run.status !== "queued") return { runId: run.id, queued: false };
+    queued ??= { runId: run.id, queued: true };
+  }
+  return queued;
+}
 
 export function workerTarget(
   task: Task,
@@ -118,12 +145,7 @@ function legacyReportBody(text: string) {
   }
   if (!hasAppendix) return null;
   if (observation && !hasInteraction) summary.unshift(observation);
-  if (visibleChange) {
-    const limitation = summary.find((part) =>
-      /^(?:直接用浏览器打开|已知取舍|已知限制)/u.test(part),
-    );
-    return [visibleChange, limitation].filter(Boolean).join(" ");
-  }
+  if (visibleChange && !summary.includes(visibleChange)) summary.unshift(visibleChange);
   return summary.join("\n\n").trim() || deliverable || paragraphs[0];
 }
 
@@ -182,7 +204,7 @@ function completionReply(
   const links = missing.map(({ ref, title }) => formatThreadLink(ref, title));
   return [body.trim(), (zh ? "详情见 " : "Details in ") + links.join(zh ? "、" : ", ")]
     .filter(Boolean)
-    .join(" ");
+    .join("\n\n");
 }
 
 export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnItem, "item">>(

@@ -432,10 +432,7 @@ function legacyThemeMode(theme: ThemePreference): ThemeAppearance | null {
 
 export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors {
   if (appearance === "dark") {
-    return (standardDarkThemeColors ??= decodeThemeColors({
-      ...T3_CODE_DARK_THEME_COLORS,
-      canvas: "#000000",
-    }));
+    return (standardDarkThemeColors ??= decodeThemeColors(T3_CODE_DARK_THEME_COLORS));
   }
   return (standardLightThemeColors ??= decodeThemeColors(T3_CODE_LIGHT_THEME_COLORS));
 }
@@ -447,7 +444,7 @@ const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>>
     messageSurface: "#def3e5",
     messageForeground: "#14361a",
   },
-  dark: { canvas: "#000000", messageSurface: "#183126", messageForeground: "#dbf2e3" },
+  dark: {},
 };
 
 /** The standard theme as index.css paints it, for solves that measure the page. */

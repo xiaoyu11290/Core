@@ -3,12 +3,15 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { render } from "../../../test/render";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { harnessIcon } from "../../deepSeekHarness";
+import workBuddyIcon from "../../assets/workbuddy.svg";
+import miMoIcon from "../../assets/xiaomimimo.svg";
 import codeBuddyIcon from "../../assets/codebuddy.svg";
 
 it.each([
   ["deepseek-harness", harnessIcon],
   ["codebuddy", codeBuddyIcon],
-  ["workbuddy", codeBuddyIcon],
+  ["workbuddy", workBuddyIcon],
+  ["mimo-code", miMoIcon],
 ])("uses the bundled %s logo for historical tasks and replaces a failed image", async (id, src) => {
   await using screen = await render(
     <ProviderInstanceIcon

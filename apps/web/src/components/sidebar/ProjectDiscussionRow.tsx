@@ -16,7 +16,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ProjectDiscussion } from "./projectTaskState";
 import type { SidebarProviderEntry } from "./SidebarThreadRow";
 import { openWorkerOnClick, WorkerStatusRing } from "../chat/ProjectWorkerLink";
-import { TaskStatusDot } from "./TaskStatusDot";
+import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
+import { SidebarWorkingRing } from "./SidebarWorkingRing";
 
 export function ProjectDiscussionRow({
   discussion: { thread, state, forkParentTitle },
@@ -41,6 +42,10 @@ export function ProjectDiscussionRow({
   onRest?: (() => void) | undefined;
   onArchive?: (() => void) | undefined;
 }) {
+  const referenceDrop = useThreadReferenceRowDrop({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
   const { locale, t } = useI18n();
   const copy = (source: string) => translateWebSource(locale, source);
   const selection = thread.modelSelection;
@@ -71,6 +76,9 @@ export function ProjectDiscussionRow({
   return (
     <li
       ref={revealRef}
+      {...referenceDrop}
+      draggable
+      onDragStart={(event) => setThreadContextDragData(event.dataTransfer, thread)}
       data-task-group={state.group}
       className={cn(
         "group/discussion relative flex min-w-0 items-center gap-1 rounded-md px-2.5 text-xs hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover",
@@ -141,11 +149,23 @@ export function ProjectDiscussionRow({
           {jumpLabel}
         </Kbd>
       )}
-      {!jumpLabel &&
-        compact &&
-        (state.working || state.group === "approval" || state.group === "user") && (
-          <TaskStatusDot group={state.group} className="size-1.5" />
-        )}
+      {!jumpLabel && compact && state.group === "working" && <SidebarWorkingRing label={status} />}
+      {(state.group === "approval" || state.group === "user") && (
+        <Link
+          to="/$environmentId/$threadId"
+          params={{ environmentId: thread.environmentId, threadId: thread.id }}
+          title={status}
+          className="relative z-10 shrink-0 rounded px-1.5 py-1 text-xs font-medium text-primary hover:underline focus-visible:outline-ring"
+        >
+          {copy(
+            state.label === "Waiting for plan approval"
+              ? "Review plan"
+              : state.label === "Waiting for your reply"
+                ? "Reply to question"
+                : "Review request",
+          )}
+        </Link>
+      )}
       {(onArchive || onRest) && (
         <div className="pointer-events-none relative z-10 shrink-0 opacity-0 group-hover/discussion:pointer-events-auto group-hover/discussion:opacity-100 group-focus-within/discussion:pointer-events-auto group-focus-within/discussion:opacity-100 has-[button[aria-expanded=true]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
           <Menu>

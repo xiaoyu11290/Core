@@ -140,6 +140,13 @@ const linkLabel = (label: string | undefined) =>
 export function formatThreadLink(ref: ThreadLink, label?: string): string {
   const cleaned = linkLabel(label);
   const href = threadLinkHref(ref);
+  // v2 ids are literal. The hosted form escapes each segment and preserves spaces and percent signs.
+  if (ref.environmentId !== null && /[\s<>]/u.test(href)) {
+    return formatHostedThreadLink(
+      { environmentId: ref.environmentId, threadId: ref.threadId },
+      cleaned ?? "",
+    );
+  }
   const destination = /[()]/.test(href) ? `<${href}>` : href;
   return cleaned ? `[${cleaned}](${destination})` : `<${href}>`;
 }

@@ -210,6 +210,8 @@ import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import { readChatChart } from "@t3tools/shared/chatChart";
+import { MarkdownChart } from "./chat/MarkdownChart";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -1801,6 +1803,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
         isClosedCodeFence(node, text, codeBlock.code))
     ) {
       return <MarkdownMath tex={codeBlock.code} display focusable={!inline} />;
+    }
+    if (
+      language === "core-chart" &&
+      (!isStreaming || isClosedCodeFence(node, text, codeBlock.code))
+    ) {
+      const chart = readChatChart(codeBlock.code);
+      if (chart) return <MarkdownChart chart={chart} />;
     }
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
     const highlightedCode = (

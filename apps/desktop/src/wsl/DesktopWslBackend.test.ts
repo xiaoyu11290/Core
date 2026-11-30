@@ -162,13 +162,10 @@ describe("DesktopWslBackend", () => {
 
       yield* recordOwnershipFailure();
       const refusal = yield* backend.lastPreflightError;
-      assert.include(Option.getOrThrow(refusal), "其他 T3 Code 服务器");
+      assert.include(Option.getOrThrow(refusal), "其他 Core 服务器");
       assert.include(Option.getOrThrow(refusal), "`t3 service uninstall`");
       yield* clientSettings.set({ ...DEFAULT_CLIENT_SETTINGS, appLocale: "en" });
-      assert.include(
-        Option.getOrThrow(yield* backend.lastPreflightError),
-        "Another T3 Code server",
-      );
+      assert.include(Option.getOrThrow(yield* backend.lastPreflightError), "Another Core server");
       yield* clientSettings.set({ ...DEFAULT_CLIENT_SETTINGS, appLocale: "zh-CN" });
       yield* backend.reconcile;
       assert.equal(startCount, 1);

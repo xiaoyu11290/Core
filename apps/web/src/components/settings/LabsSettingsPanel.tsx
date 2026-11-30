@@ -229,7 +229,7 @@ function SimlockHostsRow() {
           <Link to="/settings/devices" className="underline underline-offset-2">
             {tx("Devices")}
           </Link>
-          {tx(". An alpha that may change or break. T3 Code never installs Simlock.")}
+          {tx(". An alpha that may change or break. Core never installs Simlock.")}
         </>
       }
       control={

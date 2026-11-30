@@ -629,6 +629,7 @@ export const ClientSettingsSchema = Schema.Struct({
   wordWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
+  composerCompanionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
@@ -818,9 +819,13 @@ export const DEEPSEEK_AGENT_MODELS = [
   { slug: "deepseek-v4-pro", name: "DeepSeek V4 Pro" },
 ] as const;
 
+export const DOUBAO_AGENT_MODELS = [
+  { slug: "doubao-seed-evolving", name: "Doubao Seed Evolving" },
+] as const;
+
 export const ClaudeSettings = makeProviderSettingsSchema(
   {
-    gateway: Schema.optionalKey(Schema.Literal("deepseek")).pipe(
+    gateway: Schema.optionalKey(Schema.Literals(["deepseek", "doubao"])).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     enabled: Schema.Boolean.pipe(
@@ -1482,6 +1487,10 @@ export const CloudSpeechCredentials = Schema.Struct({
 
 export const CORE_CONFIRMATION_SECONDS = [10, 20, 30] as const;
 const CoreConfirmationSeconds = Schema.Literals(CORE_CONFIRMATION_SECONDS);
+export const CORE_WORK_PROFILES = ["general", "engineering", "research", "product"] as const;
+export const CoreWorkProfile = Schema.Literals(CORE_WORK_PROFILES);
+export type CoreWorkProfile = typeof CoreWorkProfile.Type;
+
 const CoreWorkerPolicy = Schema.Literals(["inherit", "mixed"]);
 const CoreTimelineMode = Schema.Literals(["brief", "detailed"]);
 export type CoreTimelineMode = typeof CoreTimelineMode.Type;
@@ -1556,6 +1565,10 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_CORE_QUICK_ACTIONS)),
   ),
   coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
+  providerInstanceOrder: Schema.Array(ProviderInstanceId).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: CoreModelUsageNotes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   coreDefaultWorkerPolicy: CoreWorkerPolicy.pipe(
     Schema.withDecodingDefault(Effect.succeed("mixed" as const)),
@@ -2003,6 +2016,8 @@ const ModelSelectionPatch = Schema.Struct({
 export const ServerSettingsPatch = Schema.Struct({
   coreTimelineMode: Schema.optionalKey(CoreTimelineMode),
   coreQuickActions: Schema.optionalKey(CoreQuickActions),
+  providerInstanceOrder: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+  coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
   coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
   coreDefaultWorkerPolicy: Schema.optionalKey(CoreWorkerPolicy),
@@ -2338,6 +2353,7 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotFlash: Schema.optionalKey(Schema.Boolean),
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
+  composerCompanionsEnabled: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

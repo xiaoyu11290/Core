@@ -68,7 +68,7 @@ export function CliCommandSettingsRow() {
   const description = state.shadowedBy
     ? t("webExtra.cli.shadowed", { path: state.shadowedBy })
     : !installed
-      ? translateWebExtraSource(locale, "Run T3 Code's CLI as `t3` from any terminal.")
+      ? translateWebExtraSource(locale, "Run Core's CLI as `t3` from any terminal.")
       : installedCliDescription(locale, state);
 
   return (

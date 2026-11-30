@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -192,6 +193,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   let releaseAsset = options.releaseAsset ?? null;
   const supported =
     options.releaseAsset === undefined
@@ -373,6 +375,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const resolved = yield* commandPath(command, { ...processEnvironment, PATH: entry });
       if (resolved !== null) candidates.push(resolved);
     }
+    if (command === "agy") {
+      const cli = path.join(
+        homeDirectory,
+        ".gemini",
+        "bin",
+        platform === "win32" ? "agy.exe" : "agy",
+      );
+      if (!candidates.includes(cli) && (yield* executableFile(cli))) candidates.push(cli);
+    }
     return candidates;
   });
 
@@ -380,7 +391,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     "AntigravityInstallation.resolve",
   )(
     function* (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) {
-      const override = expandHomePath(binaryPath?.trim() ?? "", yield* HostProcess.HomeDirectory);
+      const override = expandHomePath(binaryPath?.trim() ?? "", homeDirectory);
       if (override) {
         for (const candidate of yield* commandCandidates(override, processEnvironment)) {
           const selected = yield* fromExternal(candidate, "override");
@@ -392,12 +403,27 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         );
       }
       if (yield* fs.exists(activePath)) {
-        const active = yield* readRecord(activePath, ActiveRelease);
-        const installed = yield* completedRelease(active.releaseId);
+        const managed = yield* readRecord(activePath, ActiveRelease).pipe(
+          Effect.flatMap((active) => completedRelease(active.releaseId)),
+          Effect.result,
+        );
+        if (Result.isFailure(managed)) {
+          for (const candidate of yield* commandCandidates("agy", processEnvironment)) {
+            const cli = yield* fromExternal(candidate, "path").pipe(Effect.option);
+            if (
+              Option.isSome(cli) &&
+              cli.value?.managedVersionDirectory === null &&
+              cli.value.harnessPath === null
+            )
+              return cli.value;
+          }
+          return yield* managed.failure;
+        }
+        const installed = managed.success;
         if (yield* isWithdrawn(installed.version))
           return yield* installationError(
             "resolve",
-            `Antigravity ${installed.version} no longer works with this T3 Code release. Update it in Antigravity setup.`,
+            `Antigravity ${installed.version} no longer works with this Core release. Update it in Antigravity setup.`,
           );
         return installed;
       }

@@ -50,12 +50,12 @@ const cases = [
   {
     message: { code: "already-current", version: "opaque-$& {version} 中文\nnext" },
     reason:
-      "The T3 Code desktop app on this machine is already up to date on opaque-$& {version} 中文\nnext.",
+      "The Core desktop app on this machine is already up to date on opaque-$& {version} 中文\nnext.",
   },
   {
     message: { code: "not-desktop-launched" },
     reason:
-      "This server was not started by the T3 Code desktop app, so it cannot drive a desktop update.",
+      "This server was not started by the Core desktop app, so it cannot drive a desktop update.",
   },
   {
     message: { code: "update-in-progress" },
@@ -67,7 +67,7 @@ const cases = [
   },
   {
     message: { code: "app-unreachable-on-machine" },
-    reason: "Could not reach the T3 Code desktop app on this machine.",
+    reason: "Could not reach the Core desktop app on this machine.",
   },
   {
     message: { code: "update-timeout" },
@@ -77,7 +77,7 @@ const cases = [
     message: { code: "commit-unavailable" },
     reason: "This server cannot commit a desktop app update.",
   },
-  { message: { code: "app-unreachable" }, reason: "Could not reach the T3 Code desktop app." },
+  { message: { code: "app-unreachable" }, reason: "Could not reach the Core desktop app." },
   {
     message: { code: "install-result-timeout" },
     reason: "The desktop app did not report an install result in time.",
@@ -106,12 +106,12 @@ const cases = [
   { message: { code: "nightly-off" }, reason: "Nightly updates are turned off on this machine." },
   {
     message: { code: "managed-updates", organization: "opaque-$& {version} 中文\nnext" },
-    reason: "opaque-$& {version} 中文\nnext manages T3 Code updates.",
+    reason: "opaque-$& {version} 中文\nnext manages Core updates.",
   },
   {
     message: { code: "policy-file-unavailable", path: "opaque-$& {version} 中文\nnext" },
     reason:
-      "Updates are off because T3 Code cannot use the managed policy at opaque-$& {version} 中文\nnext. Contact your administrator.",
+      "Updates are off because Core cannot use the managed policy at opaque-$& {version} 中文\nnext. Contact your administrator.",
   },
 ] satisfies ReadonlyArray<{ message: UpdateFailureReasonMessage; reason: string }>;
 
@@ -138,8 +138,13 @@ it.each(cases)("requires coherent explicit metadata for $message.code", ({ messa
 });
 
 it("requires the exact disabled-channel suffix and rejects malformed or future descriptors", () => {
+  const legacy = { code: "managed-updates", organization: "Core Labs" };
+  expect(matchingUpdateFailureReason("Core Labs manages T3 Code updates.", legacy)).toEqual(legacy);
+  expect(
+    matchingUpdateFailureReason("T3 Code Labs manages T3 Code updates.", legacy),
+  ).toBeUndefined();
   const base = { code: "managed-updates" as const, organization: "Acme $& {path}" };
-  const reason = `${base.organization} manages T3 Code updates.`;
+  const reason = `${base.organization} manages Core updates.`;
   const suffix = " Switch to the stable channel to keep getting updates.";
   expect(matchingUpdateFailureReason(reason + suffix, { ...base, switchToStable: true })).toEqual({
     ...base,

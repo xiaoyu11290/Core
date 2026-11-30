@@ -19,7 +19,7 @@
   display: flex;
   min-inline-size: 0;
   gap: 16px;
-  padding: 3px 8px 2px;
+  padding: 7px 8px 2px;
   overflow: auto hidden;
   scrollbar-width: none;
 }
@@ -43,6 +43,95 @@
   position: absolute;
   background-repeat: no-repeat;
   image-rendering: pixelated;
+}
+
+[data-companion-layer="character"] {
+  background-image: url("../../../../../packages/client-runtime/assets/companions/characters.png");
+  background-position: var(--character-x) var(--character-y);
+  background-size: var(--character-width) var(--character-height);
+}
+
+@media (min-resolution: 1.5dppx) {
+  [data-companion-family="gpt"]
+    [data-companion-art]:not([data-pose="tap"])
+    [data-companion-layer="character"] {
+    background-image: url("../../../../../packages/client-runtime/assets/companions/gpt-seated-hd.png");
+    background-position-y: 0;
+    background-size: var(--character-width) var(--companion-size);
+  }
+}
+
+[data-companion-charm] {
+  position: absolute;
+  inset-inline-end: -3px;
+  top: 8%;
+  width: 20px;
+  height: 20px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-companion-art][data-pose="hover"] {
+    transform: translateY(-2px);
+  }
+  [data-companion-art] {
+    transition: transform 150ms ease-out;
+    transform-origin: 50% 85%;
+  }
+  [data-companion-worker]:is(:hover, :focus-visible) [data-companion-art] {
+    transform: translateY(-2px);
+  }
+  [data-companion-art]:is([data-pose="working"], [data-pose="done"]) {
+    animation: companion-nod 360ms ease-out;
+  }
+  [data-companion-charm][data-flight="rise"] {
+    animation: companion-rise 620ms ease-out both;
+  }
+  [data-companion-charm][data-flight="arc"] {
+    animation: companion-arc 620ms ease-in-out both;
+  }
+}
+
+@keyframes companion-nod {
+  42% {
+    transform: translateY(-3px) rotate(-2deg);
+  }
+}
+@keyframes companion-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-4px, 3px) scale(0.65);
+  }
+  32% {
+    opacity: 1;
+    transform: translate(1px, -4px) scale(1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(3px, -14px);
+  }
+}
+@keyframes companion-arc {
+  0% {
+    opacity: 0;
+    transform: translate(-12px, 3px) rotate(-18deg);
+  }
+  40% {
+    opacity: 1;
+    transform: translate(-5px, -11px) rotate(-6deg);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(5px, -6px) rotate(8deg);
+  }
 }
 
 @media (resolution < 2dppx) {

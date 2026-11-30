@@ -105,7 +105,10 @@ describe("V2 session presentation", () => {
     const brief = (items: OrchestrationV2TurnItem[]) =>
       projectBriefItems(rows(items)).map(({ item }) => item);
     expect(brief([command, failed, task, notice, failedNotice])).toEqual([task, failedNotice]);
-    const reply = (id: string, phase?: "commentary" | "final_answer"): OrchestrationV2TurnItem => ({
+    const reply = (
+      id: string,
+      phase?: "commentary" | "final_answer",
+    ): Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> => ({
       ...base,
       id: TurnItemId.make(id),
       type: "assistant_message",
@@ -225,10 +228,37 @@ describe("V2 session presentation", () => {
       ).at(-1)?.item;
       expect(report?.type === "assistant_message" && report.text).toContain(recommendation);
     }
+    for (const ending of [
+      "- 两个学段均已验收",
+      "| 学段 | 状态 |\n| --- | --- |\n| 小学 | 已验收 |",
+      "```sh\nnpm test\n```",
+    ]) {
+      const entry = { ...reply("verified", "final_answer"), text: ending };
+      const report = projectBriefItems(
+        rows([task, notice, entry]),
+        null,
+        EnvironmentId.make("local"),
+      ).at(-1)?.item;
+      expect(report?.type === "assistant_message" && report.text).toContain(ending + "\n\n详情见 ");
+    }
     const legacyModel = {
       ...reply("interactive", "final_answer"),
       text: "已完成，验收通过。\n\n**交付物**：[model.html](/w/model.html) — 单文件（800 行）。\n\n**实现与交互**：\n- 拖动可以旋转，点击可以拆开查看各层。\n- Headless Chrome 验证渲染。\n\n**截图**：\n- [桌面](/w/screen.png)",
     };
+    const decision = "待你确认：是否把离线题库发布给所有年级？";
+    const revised = projectBriefItems(
+      rows([
+        task,
+        notice,
+        {
+          ...legacyModel,
+          text: legacyModel.text + "\n\n**视觉提升**：\n- 侧栏新增章节导航。\n\n" + decision,
+        },
+      ]),
+      null,
+      EnvironmentId.make("local"),
+    ).at(-1)?.item;
+    expect(revised?.type === "assistant_message" && revised.text).toContain(decision);
     const projected = projectBriefItems(
       rows([task, notice, legacyModel]),
       null,

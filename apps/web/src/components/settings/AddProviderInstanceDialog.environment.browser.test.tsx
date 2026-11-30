@@ -172,10 +172,11 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("adds local DeepSeek Harness with its native account and API model routes", async () => {
     setup();
     await using _screen = await render(dialog());
-    expect(document.querySelector('[aria-label="Connect DeepSeek API"]')).toBeTruthy();
-    await act(async () => input('[aria-label="Connect DeepSeek Harness"]').click());
-
-    expect(document.querySelector("#deepseek-agent-key")).toBeNull();
+    await click("Show more");
+    await act(async () => radio("DeepSeek Harness")!.click());
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+    await click("Next");
+    await click("Add instance");
 
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -201,10 +202,13 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("connects the separate DeepSeek API route after entering its key", async () => {
     setup();
     await using screen = await render(dialog());
-    await screen.getByRole("button", { name: "Connect DeepSeek API" }).click();
+    await click("Show more");
+    await screen.getByRole("radio", { name: "DeepSeek API" }).click();
+    await click("Next");
+    await click("Next");
     await expect.element(screen.getByLabelText("DeepSeek API Key")).toBeVisible();
     expect(button("Add instance").disabled).toBe(true);
-    await type("#deepseek-agent-key", "fixture-api-key");
+    await type("#gateway-agent-key", "fixture-api-key");
     await click("Add instance");
     expect(settingsHooks.mutate.mock.calls[0]?.[0]).toMatchObject({
       operation: "create",
@@ -224,13 +228,28 @@ describe("AddProviderInstanceDialog environment routing", () => {
       "acpRegistry",
       { source: "local", commandPath: "codebuddy", commandArgs: ["--acp"] },
     ],
-    ["Antigravity CLI", "antigravity", "antigravity", { binaryPath: "agy" }],
+    [
+      "MiMo Code",
+      "mimo-code",
+      "acpRegistry",
+      { source: "local", commandPath: "mimo", commandArgs: ["acp"] },
+    ],
+    [
+      "ZCode",
+      "zcode",
+      "acpRegistry",
+      { source: "local", commandPath: "zcode-acp-server", commandArgs: [] },
+    ],
   ] as const)(
-    "connects %s in the selected environment in one click",
+    "configures %s in the selected environment before adding it",
     async (label, id, driver, config) => {
       setup();
       await using screen = await render(dialog());
-      await screen.getByRole("button", { name: label, exact: true }).click();
+      await click("Show more");
+      await screen.getByRole("radio", { name: label, exact: true }).click();
+      expect(settingsHooks.mutate).not.toHaveBeenCalled();
+      await click("Next");
+      await click("Add instance");
       expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
       expect(settingsHooks.mutate.mock.calls[0]![0]).toMatchObject({
         operation: "create",
@@ -239,30 +258,26 @@ describe("AddProviderInstanceDialog environment routing", () => {
       });
     },
   );
-  it("opens an existing native instance even when renamed or disabled", async () => {
+  it("adds a separate Ark Coding Plan instance only after the user supplies its key", async () => {
     setup();
-    settingsHooks.read.mockReturnValue({
-      providerInstances: {
-        research: {
-          driver: "acpRegistry",
-          enabled: false,
-          displayName: "Research",
-          config: { source: "local", commandPath: "/opt/bin/dsh", commandArgs: ["--profile=acp"] },
-        },
+    await using screen = await render(dialog());
+    await click("Show more");
+    await screen.getByRole("radio", { name: "Doubao · Ark Coding Plan" }).click();
+    await click("Next");
+    await click("Next");
+    await expect.element(screen.getByLabelText("Ark Coding Plan API Key")).toBeVisible();
+    expect(button("Add instance").disabled).toBe(true);
+    await type("#gateway-agent-key", "fixture-ark-key");
+    await click("Add instance");
+    expect(settingsHooks.mutate.mock.calls[0]?.[0]).toMatchObject({
+      operation: "create",
+      instanceId: "doubao",
+      instance: {
+        driver: "claudeAgent",
+        config: { gateway: "doubao" },
+        environment: [{ name: "ANTHROPIC_AUTH_TOKEN", value: "fixture-ark-key", sensitive: true }],
       },
     });
-    await using _screen = await render(
-      <AddProviderInstanceDialog
-        open
-        environmentId={remoteEnvironmentId}
-        environmentLabel="Remote device"
-        onOpenChange={actions.onOpenChange}
-        onCreated={actions.onCreated}
-      />,
-    );
-    await act(async () => input('[aria-label="Open DeepSeek Harness settings"]').click());
-    expect(actions.onCreated).toHaveBeenCalledWith("research", "acpRegistry");
-    expect(settingsHooks.mutate).not.toHaveBeenCalled();
   });
 
   it("chooses an unused identity for another account without replacing configured instances", async () => {
@@ -411,6 +426,30 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
+  });
+
+  it("can keep Antigravity's other ACP arguments when switching to the default agent", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use local command");
+    await type("#add-provider-acpRegistry-manual-commandPath", "agy");
+    for (const [index, arg] of ["acp", "--agent=reviewer", "--sandbox"].entries()) {
+      await click("Add argument");
+      await type(`input[aria-label="Argument ${index + 1}"]`, arg);
+    }
+    await page.getByRole("button", { name: "Use default agent" }).click();
+    expect(input('input[aria-label="Argument 2"]').value).toBe("--sandbox");
+    await click("Next");
+    await type("#add-provider-label", "Gemini");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instance: expect.objectContaining({
+          config: { source: "local", commandPath: "agy", commandArgs: ["acp", "--sandbox"] },
+        }),
+      }),
+    );
   });
 
   it("rejects a queued save after the provider grant is revoked", async () => {

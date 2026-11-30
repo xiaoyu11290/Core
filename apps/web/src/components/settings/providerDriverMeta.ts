@@ -27,6 +27,8 @@ export function providerConnectionMethod(instance: ProviderInstanceConfig, label
         ? "Core-managed Codex CLI"
         : "Codex CLI";
     case "claudeAgent":
+      if (readConfigString(instance.config, "gateway") === "doubao")
+        return "Claude Code CLI → Doubao · Ark Coding Plan";
       return readConfigString(instance.config, "gateway") === "deepseek"
         ? "Claude Code CLI → DeepSeek API (API Key)"
         : "Claude Agent SDK · Claude Code CLI";
@@ -59,9 +61,7 @@ export function providerConnectionMethod(instance: ProviderInstanceConfig, label
   }
 }
 
-export { isMiMoCodeCli } from "@t3tools/contracts";
-
-export function isAntigravityCli(instance: ProviderInstanceConfig) {
+function isAntigravityCli(instance: ProviderInstanceConfig) {
   return (
     instance.driver === "antigravity" &&
     /^(agy|agy\.exe)$/i.test(

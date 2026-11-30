@@ -883,12 +883,12 @@ export function PullRequestLinksOpenInAppSetting() {
       {...searchableSetting("pull-request-links-open-in-app")}
       description={translateWebSource(
         locale,
-        "Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.",
+        "Clicking a pull request link opens it in Core. Turn off to open pull request links like any other link, on your git host.",
       )}
       resetAction={
         openInApp ? null : (
           <SettingResetButton
-            label={translateWebSource(locale, "open pull requests in T3 Code")}
+            label={translateWebSource(locale, "open pull requests in Core")}
             onClick={() => updateSettings({ pullRequestLinksOpenInApp: true })}
           />
         )
@@ -899,7 +899,7 @@ export function PullRequestLinksOpenInAppSetting() {
           onCheckedChange={(checked) =>
             updateSettings({ pullRequestLinksOpenInApp: Boolean(checked) })
           }
-          aria-label={translateWebSource(locale, "Open pull requests in T3 Code")}
+          aria-label={translateWebSource(locale, "Open pull requests in Core")}
         />
       }
     />

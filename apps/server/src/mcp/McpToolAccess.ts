@@ -10,6 +10,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { isProjectWorker } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
@@ -199,25 +200,38 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
+  independentWorkerMode = false,
 ) =>
   declare(
     (params: P) =>
       Effect.gen(function* () {
         const caller = yield* writingCaller;
-        for (const threadId of threads(params)) {
+        const targets = threads(params);
+        let limits = caller.limits;
+        for (const threadId of targets) {
           if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
           const target = yield* caller.threads
             .getThreadShell(threadId)
             .pipe(Effect.mapError(unavailable));
           if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target);
+            if (
+              independentWorkerMode &&
+              targets.length === 1 &&
+              caller.scope.coreProjectMain &&
+              caller.caller &&
+              caller.caller.projectId === target.projectId &&
+              isProjectWorker(caller.caller.id, target)
+            ) {
+              limits = { runtimeMode: caller.limits.runtimeMode, interactionMode: "default" };
+            }
+            yield* assertTargetWithinLimits(limits, target);
             yield* assertSameLink(caller, target);
           }
         }
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         return yield* handle(params).pipe(
-          Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
+          Effect.provideService(DispatchModeLimit, { ...limits, refused }),
           Effect.catch((error) =>
             Effect.flatMap(Ref.get(refused), (refusal) =>
               Effect.fail<E | OrchestratorMcpFailure>(
@@ -448,7 +462,10 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
-        if (scope.coreProjectMain && (name === "t3_thread_list" || name === "t3_thread_send"))
+        if (
+          scope.coreProjectMain &&
+          (name === "t3_thread_list" || name === "t3_thread_send" || name === "t3_pending_request")
+        )
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
             message: "项目负责人只能查找或续办当前环境中本项目的子对话。",
