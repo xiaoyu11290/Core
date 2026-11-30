@@ -1,4 +1,5 @@
-<h1><img src="assets/core/icon.svg" width="48" height="48" align="center" alt=""> Core</h1>
+<p align="center"><img src="assets/core/icon.svg" width="64" height="64" alt=""></p>
+<h1 align="center">Core</h1>
 
 **The main chat is your project manager. Each coding agent takes the part of the job it does best.**
 
@@ -36,3 +37,15 @@ Core is in beta and is being developed together with Astra. If you hit a bug, in
 Core builds on the open-source T3 Code project and its Simplified Chinese community edition. [T3 Code](https://github.com/pingdotgg/t3code) · [Community edition](https://github.com/ZhiweiXiao98/t3code)
 
 [MIT license](LICENSE) · [Privacy](docs/user/telemetry.md) · [Security reporting](.github/SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+## Project showcase · A 3D Christmas snow globe
+
+Both runs started with the same Chinese request to build a 3D Christmas snow globe in HTML. In Core, the main chat assigned the scene, lighting, and snow physics to one agent. A second agent built the page controls and music box.
+
+![The original request and the two assignments in Core’s main chat.](assets/core/snow-globe-dispatch.webp)
+
+| Core · two agents                                                                                                                                                       | Codex · one agent                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Night-blue globe with a decorated tree, a lit cabin, and controls for snow, lights, and music.](assets/core/snow-globe-core.webp)](assets/core/snow-globe-core.webp) | [![Green Christmas page with a red cabin inside the globe and controls to shake it or reset the view.](assets/core/snow-globe-solo.webp)](assets/core/snow-globe-solo.webp) |
+
+Both screenshots show the finished pages at 1280 × 800. Select either image to see it at full size.

@@ -1,4 +1,5 @@
-<h1><img src="assets/core/icon.svg" width="48" height="48" align="center" alt=""> Core</h1>
+<p align="center"><img src="assets/core/icon.svg" width="64" height="64" alt=""></p>
+<h1 align="center">Core</h1>
 
 **主对话担任项目经理，让不同 AI 各自负责擅长的部分，共同完成同一项任务。**
 
@@ -36,3 +37,15 @@ Core 由我们与 Astra 一起开发，目前处于测试阶段。遇到问题�
 感谢开源项目 T3 Code 及其简体中文社区版，Core 在这两个项目的基础上开发。[T3 Code](https://github.com/pingdotgg/t3code) · [简体中文社区版](https://github.com/ZhiweiXiao98/t3code)
 
 [MIT 许可](LICENSE) · [数据与隐私](docs/user/telemetry.md) · [安全问题反馈](.github/SECURITY.md) · [参与贡献](CONTRIBUTING.md)
+
+## 项目展示 · 3D 圣诞水晶球
+
+两次制作的需求相同，都是「请你做一个html网页的3d圣诞水晶球」。在 Core 里，主对话把三维场景、灯光和雪花物理交给一个 Agent，另一个 Agent 负责页面控件和八音盒音效。
+
+![Core 主对话里的原始需求，以及两个 Agent 各自负责的工作。](assets/core/snow-globe-dispatch.webp)
+
+| Core · 两个 Agent 协作                                                                                                                      | Codex · 单个 Agent                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [![深蓝夜景中的圣诞树和亮灯木屋，底部可以调整雪量、切换灯光和八音盒。](assets/core/snow-globe-core.webp)](assets/core/snow-globe-core.webp) | [![深绿色页面中的水晶球与红色小屋，左侧可以摇晃水晶球或重置视角。](assets/core/snow-globe-solo.webp)](assets/core/snow-globe-solo.webp) |
+
+两张图均为成品网页在 1280 × 800 窗口下的截图，点击可查看大图。
