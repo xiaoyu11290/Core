@@ -62,7 +62,28 @@ const gpt = {
 
 describe("native project coordination", () => {
   it("supplies project context to the main chat, delegated tasks and adopted conversations", () => {
-    const main = projectTurnText(config, rootThread, "检查");
+    const notes = {
+      modelUsageNotes: { writing: { editor: "Polish speaker notes", layout: null } },
+    };
+    const shared = { writing: { editor: "Superseded preference", layout: "Build slides" } };
+    const main = projectTurnText(
+      { ...config, ...notes },
+      rootThread,
+      "检查",
+      [],
+      "mixed",
+      false,
+      true,
+      undefined,
+      undefined,
+      shared,
+    );
+    expect(main).toContain("Polish speaker notes");
+    expect(main).toContain("Build slides");
+    expect(main).not.toContain("Superseded preference");
+    expect(projectTurnText({ ...config, ...notes }, childThread, "继续")).not.toContain(
+      "Polish speaker notes",
+    );
     const worker = projectTurnText(config, childThread, "追问");
     const existing = { ...rootThread, id: child };
     const adopted = projectTurnText(config, existing, "接着核对");
@@ -241,8 +262,8 @@ describe("native project coordination", () => {
       "",
       new Set([child, busy]),
     );
-    expect(brief).toContain("优先续办原负责人");
-    expect(brief).toContain("确需新建时调用 orchestrator_capabilities");
+    expect(brief).toContain("同一成果的修订和追问交回原负责人");
+    expect(brief).toContain("用 orchestrator_capabilities 核对接入和型号");
     expect(brief).toContain("算法优势对比 · child");
     expect(brief).toContain("taskId=comparison-task");
     expect(brief).toContain("进行中的续办 · busy");
@@ -459,7 +480,7 @@ describe("native project coordination", () => {
         },
       ],
     };
-    expect(projectDispatchIssue({ task, target }, [provider], 0)).toContain("effort");
+    expect(projectDispatchIssue({ task, target }, [provider], 0)).toBeUndefined();
     expect(
       projectDispatchIssue(
         { task, target: { ...target, options: [{ id: "effort", value: "low" }] } },

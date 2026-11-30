@@ -149,7 +149,7 @@ export function coreTaskRoutingBrief(context: CoreTaskRouting | null): string {
   const owners = describeOwners(context.owners);
   return context.steering
     ? `这是用户对当前工作的引导。把更新交回 ${owners}，用 t3_thread_send 保留原上下文。`
-    : `本轮或上轮的负责人：${owners}。对该成果的讲解、答疑和修订，使用 t3_thread_send 续办，由对应负责人直接向用户讲解；同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`;
+    : `本轮或上轮的负责人：${owners}。对该成果的讲解、答疑和修订，使用 t3_thread_send 续办，由对应负责人直接向用户讲解；使用旧成果制作另一份成品时，按用户的模型备注选负责人，附上原文件。新成品或同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`;
 }
 
 export function newCoreTaskIssue(

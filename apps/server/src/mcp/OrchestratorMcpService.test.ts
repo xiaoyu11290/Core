@@ -2239,16 +2239,18 @@ describe("OrchestratorMcpService provider resolution", () => {
                 levels("custom-model", "thinking_level", ["low", "balanced", "high"]),
                 levels("binary", "effort", ["low", "high"]),
                 levels("custom-budget", "budget", ["1024", "4096"]),
+                levels("without-high", "thinking_level", ["low", "balanced"]),
               ],
             },
           ]);
           assert.deepEqual(
             defaults.providers[0]?.models.map((m) => m.recommendedReasoning),
             [
-              { id: "effort", value: "medium" },
-              { id: "thinking_level", value: "balanced" },
-              { id: "effort", value: "low" },
+              { id: "effort", value: "high" },
+              { id: "thinking_level", value: "high" },
+              { id: "effort", value: "high" },
               undefined,
+              { id: "thinking_level", value: "balanced" },
             ],
           );
           const worker = yield* capabilitiesWith("补测试", false, providers);
@@ -5202,15 +5204,23 @@ describe("OrchestratorMcpService thread stop", () => {
         );
         const database = SqlitePersistence.layerMemory;
         const projectId = ProjectId.make("project:core-e2e");
+        const developerModel = scenario === "components" ? "gpt-6.2-sol" : "editor";
         const projectCoordinators = {
           [projectId]: {
             enabled: true,
             rootThreadId: threadId,
+            ...(scenario === "components"
+              ? { modelReasoning: { [instanceId]: { [developerModel]: "medium" } } }
+              : {}),
             workerPolicy: scenario === "components" ? ("inherit" as const) : ("mixed" as const),
           },
         };
-        const settings = ServerSettings.layerTest({ projectCoordinators });
-        const developerModel = scenario === "components" ? "gpt-6.2-sol" : "editor";
+        const settings = ServerSettings.layerTest({
+          projectCoordinators,
+          coreModelReasoning: {
+            [instanceId]: { [modelSelection.model]: "xhigh", [developerModel]: "low" },
+          },
+        });
         const componentOptions =
           scenario === "components"
             ? {
@@ -5442,8 +5452,8 @@ describe("OrchestratorMcpService thread stop", () => {
                   target: {
                     ...args.target,
                     model: more ? modelSelection.model : developerModel,
-                    ...(scenario === "components" && !more
-                      ? { options: [{ id: "effort", value: "xhigh" }] }
+                    ...(scenario === "components"
+                      ? { options: more ? [] : [{ id: "effort", value: "xhigh" }] }
                       : {}),
                   },
                   ...(scenario === "components"
@@ -5506,7 +5516,7 @@ describe("OrchestratorMcpService thread stop", () => {
                 assert.deepEqual(child.thread.modelSelection.options, [
                   {
                     id: "effort",
-                    value: task.childThreadId === firstAck.childThreadId ? "medium" : "xhigh",
+                    value: task.childThreadId === firstAck.childThreadId ? "xhigh" : "medium",
                   },
                 ]);
               }

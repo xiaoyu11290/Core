@@ -346,6 +346,7 @@ export function coreWorkerReasoning(
   return coreReasoningSelection(
     model,
     ...preferences,
+    "high",
     "medium",
     "balanced",
     "standard",
@@ -353,7 +354,6 @@ export function coreWorkerReasoning(
     descriptor.options.find((option) => option.isDefault)?.id,
     descriptor.currentValue,
     "low",
-    "high",
   );
 }
 

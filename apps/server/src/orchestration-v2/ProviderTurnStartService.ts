@@ -1085,6 +1085,7 @@ export const layer: Layer.Layer<
             showIndex,
             [routingBrief, index?.text].filter(Boolean).join("\n"),
             reusableChildThreads,
+            configuration.success.coreModelUsageNotes,
           ),
           index,
         };

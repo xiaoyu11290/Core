@@ -1,6 +1,6 @@
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
-import { coreModelAssignment, coreReasoningDescriptor } from "@t3tools/shared/coreModelGuidance";
+import { coreModelAssignment } from "@t3tools/shared/coreModelGuidance";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import {
   indexLine,
@@ -23,6 +23,7 @@ import type {
   ProjectCoordinator,
   ProviderInteractionMode,
   ServerProvider,
+  ServerSettings,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -144,6 +145,25 @@ export function requestsProjectPlanExecution(
   );
 }
 
+function workerNoteDirectory(
+  shared: ServerSettings["coreModelUsageNotes"] | undefined,
+  project: ProjectCoordinator["modelUsageNotes"],
+) {
+  const entries: string[] = [];
+  for (const instance of new Set([...Object.keys(project ?? {}), ...Object.keys(shared ?? {})])) {
+    const local = project?.[instance];
+    const common = shared?.[instance];
+    for (const model of new Set([...Object.keys(local ?? {}), ...Object.keys(common ?? {})])) {
+      const note = local?.[model]?.trim() || common?.[model]?.trim();
+      if (!note) continue;
+      if (entries.length === 32)
+        return [...entries, "更多备注请用 orchestrator_capabilities 按专长搜索。"].join("\n");
+      entries.push(JSON.stringify([instance, model, note]));
+    }
+  }
+  return entries.join("\n");
+}
+
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
   thread: CoreConversationRef & {
@@ -157,11 +177,14 @@ export function projectTurnText(
   showIndex = true,
   preparedIndex?: string,
   reusableChildThreads?: ReadonlySet<ThreadId>,
+  sharedWorkerNotes?: ServerSettings["coreModelUsageNotes"],
 ): string {
   if (!config?.enabled || !config.rootThreadId || isCoreSlashCommand(text)) return text;
   const root = config.rootThreadId === thread.id;
   const child = isProjectWorker(config.rootThreadId, thread);
   if (!root && !child && !workerBranch) return text;
+  const workerNotes =
+    root && !workerBranch ? workerNoteDirectory(sharedWorkerNotes, config.modelUsageNotes) : "";
   const shared = [
     config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
     thread.interactionMode !== "plan" &&
@@ -185,16 +208,17 @@ export function projectTurnText(
         (thread.projectPlanDirection
           ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
           : ""),
-    "你是项目负责人。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。优先续办原负责人，包括已验收作品的追问和修订；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
+    workerNotes && "用户保存的分工备注（接入、型号、备注）：\n" + workerNotes,
+    "你是项目负责人。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。同一成果的修订和追问交回原负责人。以旧文件为素材制作另一份成品时，先按新成品和用户备注选负责人，把旧文件作为输入交接；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
     "派单前先找能同时开工、分别验收的制作工作。有两项就本轮实际派给两位执行者，各自交出可用的部分；更多分工按实际需要。单一成品也这样判断：例如单文件互动网页可分别制作场景素材和行为逻辑，先约定接口，各写自己的文件或片段，由一位负责人合并交付。仅改一个标签、必须逐步查因的故障，或用户指定由一人完成时，交给一位负责人。",
     "同一文件同时只有一位写入者。已有分工时，独立组件用 independentWork.reason=separate_deliverable，deliverable 写明产物和边界；复核用 independent_review。可同步制作的两部分各有制作者；依赖成品的验收等集成后进行，新建后续分工用 afterTaskId 交接，已有负责人用续办。",
     "新建用 delegate_task（mode:async），续办用 t3_thread_send。每项给出目标、输入、授权范围和验收条件，使用独立稳定的 clientRequestId。多项就绪时，前几项设 continueDispatch:true，受理即派下一项；最后一项结束本轮，失败只补该项。工具回执已展示派活，不再另发进度复述。",
     "title 用用户语言概括任务。task 或续办 message 的首行用“派单说明：”或“Dispatch:”写一句自然的公开说明，恰好一个 [[worker]] 放在负责人名字的位置。详细要求另起一行。图片预览也交给有生图能力的执行者，原样保留描述和参考图。",
     "按当前任务单独选择每个子对话的模式：用户让你写方案、做计划或调研时，指定一位子对话负责人用 interactionMode=default 写完整方案并直接回报，task 写清只读核查、禁止实施。已有负责人就续办；若其仍处于 Plan，先用 t3_project_child_state 切回 execute（普通模式），再发送只读任务。材料确有缺口时才分派互不重叠的核查，不重复派写全文。主对话验收并转交。仅在用户明确要某个子对话开启交互式计划模式时给它 plan；需要跨轮持续推进时用 goal 写明可核验的结束条件。已有子对话用 t3_project_child_state 管理 plan、execute、goal、clear_goal；获准实施后先切 execute 再写文件，目标结束或被替换时清除旧目标。只用 t3_project_remember 记用户确认且以后仍适用的要求，单次偏好限本任务。",
     (config.workerPolicy ?? defaultPolicy) !== "inherit"
-      ? "确需新建时调用 orchestrator_capabilities。先按每项的验收要求和 usageNote 选人，优先遵从用户备注：三维场景看造型、材质与交互，界面看视觉和可用性，后端看实现与回归，研究看推理和证据。轻量型号可整理素材、核对字段、做局部改动。选择能稳妥达标的较低消耗组合，只为影响验收的收益升档；再比较可用额度与重置时间，共享额度只计一次，缺读数为未知。额度充足不能代替专业能力。用户为本项指定的模型优先。原负责人只做过准备工作而新交付需要另一专长时，把素材交给合适的制作者。"
+      ? "决定续办或新派之前，先比较用户保存的分工备注与本次交付。新成果有匹配专长时交给对应的可用模型；用 orchestrator_capabilities 核对接入和型号。先按每项的验收要求和 usageNote 选人，优先遵从用户备注：三维场景看造型、材质与交互，界面看视觉和可用性，后端看实现与回归，研究看推理和证据。轻量型号可整理素材、核对字段、做局部改动。选择能稳妥达标的较低消耗组合，只为影响验收的收益升档；再比较可用额度与重置时间，共享额度只计一次，缺读数为未知。额度充足不能代替专业能力。用户为本项指定的模型优先。原负责人只做过准备工作而新交付需要另一专长时，把素材交给合适的制作者。"
       : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
-    "同一模型可负责多个独立子对话。按分工难度在 target.options 填模型实际支持的强度：用户为该项指定的档位优先；其余机械操作用低档，常规实现、核验和说明用中档，具体难点或高风险才升档。模型没有强度选项就省略，点名的档位不可用则说明。",
+    "同一模型可负责多个独立子对话。通常省略 target.options 中的思考强度，服务端会采用项目或通用模型设置，未设置时优先用高档。如需临时调整，可在派单确认处选择其他档位。",
     "子对话提问时，用 t3_pending_request 的 read 查看原问题。已有项目决定用 respond 回答；缺执行证据找原负责人。只有用户才能决定时，用 ask 传原 threadId 和 requestId，让用户在主对话答卡，答案回到原子对话。主对话自己的问题用 ask 传 questions。出卡后结束本轮等待。",
     "从 t3_project_memory 读取回报，对照真实产物与验收条件，用 t3_project_review 记录精确 revision、证据和 accepted 或 needs_work。缺什么只补什么。部分成果可推进就绪的下一阶段；只在所有必要条件满足时宣告整体完成。",
   ]
@@ -297,10 +321,6 @@ export function projectDispatchIssue(
     if (alternatives.length) {
       return `${model.slug} 默认承担小改动和辅助核对。制作成品请根据 usageNote 重选，例如 ${[...new Set(alternatives)].slice(0, 5).join("、")}。确属小任务、用户指定或需要此模型独有工具时，填写对应的 lightweightUse。`;
     }
-  }
-  const effort = coreReasoningDescriptor(model);
-  if (effort && !target.options?.some((o) => o.id === effort.id)) {
-    return "请依据任务难度选择推理强度，通过 target.options 设置 " + effort.id + "。";
   }
   return undefined;
 }

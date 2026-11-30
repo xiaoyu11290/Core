@@ -316,6 +316,9 @@ export const McpToolUseCase = Schema.Struct({
     context: Schema.optional(Schema.String),
     /** Applies Core's project coordinator instructions to a top-level user turn. */
     coreProjectMain: Schema.optional(Schema.Boolean),
+    modelUsageNotes: Schema.optional(
+      Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
+    ),
     /** The delegated child works for a bound Core project coordinator. */
     coreProjectWorker: Schema.optional(Schema.Boolean),
     priorTurns: Schema.optional(
@@ -1110,7 +1113,13 @@ export const buildMessages = (sample: Sample) => {
   const projectPrompt =
     testCase.setup.coreProjectMain || testCase.setup.coreProjectWorker
       ? projectTurnText(
-          { enabled: true, rootThreadId },
+          {
+            enabled: true,
+            rootThreadId,
+            ...(testCase.setup.modelUsageNotes
+              ? { modelUsageNotes: testCase.setup.modelUsageNotes }
+              : {}),
+          },
           testCase.setup.coreProjectWorker
             ? {
                 id: ThreadId.make("core-worker:acme-project"),

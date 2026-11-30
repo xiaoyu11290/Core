@@ -4,6 +4,8 @@ import {
   coreModelAssignment,
   coreModelGuidance,
   coreModelVisible,
+  coreReasoningDescriptor,
+  coreReasoningSelection,
   coreWorkerReasoning,
 } from "@t3tools/shared/coreModelGuidance";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
@@ -430,11 +432,19 @@ function projectWorkerReasoning(
   projectId: ProjectId,
   instanceId: ServerProvider["instanceId"],
   model: ServerProviderModel,
+  requested?: ModelSelection["options"],
 ) {
-  return coreWorkerReasoning(
-    model,
+  const preferences = [
     settings.projectCoordinators[projectId]?.modelReasoning?.[instanceId]?.[model.slug],
     settings.coreModelReasoning?.[instanceId]?.[model.slug],
+  ];
+  if (requested?.length === 0) return coreReasoningSelection(model, ...preferences);
+  const effortId = coreReasoningDescriptor(model)?.id;
+  const requestedEffort = requested?.find((option) => option.id === effortId)?.value;
+  return coreWorkerReasoning(
+    model,
+    ...preferences,
+    typeof requestedEffort === "string" ? requestedEffort : undefined,
   );
 }
 
@@ -1731,12 +1741,13 @@ const make = Effect.gen(function* () {
         )
       : undefined;
     const workerEffort =
-      input.projectWorkerSettings && advertised && requestedOptions?.length !== 0
+      input.projectWorkerSettings && advertised
         ? projectWorkerReasoning(
             input.projectWorkerSettings,
             input.parent.thread.projectId,
             instanceId,
             advertised,
+            requestedOptions,
           )
         : undefined;
     if (requestedOptions !== undefined || workerEffort) {
@@ -1746,10 +1757,10 @@ const make = Effect.gen(function* () {
           selection,
         ]),
       );
-      if (workerEffort) selections.set(workerEffort.id, workerEffort);
       for (const selection of requestedOptions ?? []) {
         selections.set(selection.id, selection);
       }
+      if (workerEffort) selections.set(workerEffort.id, workerEffort);
       options = [...selections.values()];
     }
     return {
