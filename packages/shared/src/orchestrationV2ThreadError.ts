@@ -5,6 +5,47 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import type { ResolvedAppLocale } from "./appLocale.ts";
+
+export function promptInactivityMessage(agent: string, minutes: number) {
+  return `Core stopped this turn after ${minutes} ${minutes === 1 ? "minute" : "minutes"} without a progress update from ${agent}. Send a message in this chat to restart the agent and continue.`;
+}
+
+export function promptInactivityPresentation(
+  failure: OrchestrationV2ProviderFailure,
+  locale: ResolvedAppLocale,
+) {
+  if (failure.class !== "provider_error") return null;
+  let agent: string;
+  let minutes: number;
+  if (failure.code === "acp_prompt_inactive") {
+    const match =
+      /^Core stopped this turn after (\d+) minutes? without a progress update from (.+?)\. Send a message in this chat to restart the agent and continue\.$/u.exec(
+        failure.message,
+      );
+    if (!match) return null;
+    minutes = Number(match[1]);
+    agent = match[2]!;
+  } else {
+    // Older Antigravity adapters persisted the notice without a failure code.
+    if (
+      failure.code !== null ||
+      !/^Antigravity sent nothing for 15 minutes, so (?:T3 Code|Core) stopped the turn and restarted the agent\. Send a message to continue\.$/u.test(
+        failure.message,
+      )
+    )
+      return null;
+    minutes = 15;
+    agent = "Antigravity";
+  }
+  return locale === "zh-CN"
+    ? {
+        label: "等待 Agent 进展超时",
+        detail: `Core 已有 ${minutes} 分钟没有收到 ${agent} 的进展更新，已结束本轮。在本对话发送一条消息，即可重新启动 Agent 并继续。`,
+      }
+    : { label: "Agent progress timed out", detail: promptInactivityMessage(agent, minutes) };
+}
+
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */
 type FailureScanTurnItem =

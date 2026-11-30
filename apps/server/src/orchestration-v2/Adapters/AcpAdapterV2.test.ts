@@ -5028,7 +5028,9 @@ describe("AcpAdapterV2", () => {
       yield* harness.startTurn(2);
       const [silent, next] = yield* harness.terminals(2);
       assert.equal(silent?.status, "failed");
+      assert.equal(silent?.failure?.code, "acp_prompt_inactive");
       assert.include(silent?.failure?.message, "15 minutes");
+      assert.include(silent?.failure?.message, "Send a message in this chat to restart the agent");
       assert.equal(next?.status, "completed");
       assert.lengthOf(harness.natives, 2);
     }).pipe(Effect.provide(layerTest)),

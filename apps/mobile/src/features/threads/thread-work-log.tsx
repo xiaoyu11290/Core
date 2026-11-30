@@ -1,7 +1,8 @@
 import { mobileOutputFailure } from "../../i18n/threadDisplayMessages";
 import { mobileDisplayDate, mobileUsageLimitLabel } from "../../i18n/mobileDateDisplay";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
-import { localizeMobileString } from "../../i18n/mobileStrings";
+import { promptInactivityPresentation } from "@t3tools/shared/orchestrationV2ThreadError";
+import { localizeMobileString, MOBILE_LOCALE } from "../../i18n/mobileStrings";
 import { Button } from "../../components/ui/Button";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -904,10 +905,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     const warning = failureItem.failure.class === "usage_limit";
     const timestamp = new Date(row.createdAt);
     const resetAt = failureItem.failure.resetAt;
-    const label = warning ? mobileUsageLimitLabel(resetAt) : row.summary;
+    const inactivity = promptInactivityPresentation(failureItem.failure, MOBILE_LOCALE);
+    const label = warning ? mobileUsageLimitLabel(resetAt) : (inactivity?.label ?? row.summary);
+    const detail = inactivity?.detail ?? failureItem.failure.message;
     return (
       <WorkLogPressable
-        accessibilityLabel={warning ? label : `${row.summary}: ${failureItem.failure.message}`}
+        accessibilityLabel={warning ? label : `${label}: ${detail}`}
         accessibilityHint={localizeMobileString("Long press to copy.")}
         onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
       >
@@ -949,7 +952,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
           {!warning ? (
             <Text localize={false} selectable className="ml-7 text-sm text-foreground">
-              {failureItem.failure.message}
+              {detail}
             </Text>
           ) : null}
           {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&

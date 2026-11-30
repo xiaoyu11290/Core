@@ -67,7 +67,7 @@ export function presentTimelineWorkEntry<E extends WorkLogEntry>(
   if (!item) return entry;
   const text = (template: string, values: readonly string[] = []) =>
     timelineOwnedText(locale, template, values);
-  if (item.type === "error") return { ...entry, ...providerErrorPresentation(item, text) };
+  if (item.type === "error") return { ...entry, ...providerErrorPresentation(item, text, locale) };
   if (item.type === "thread_created") return { ...entry, label: text("Created thread") };
   if (item.type === "todo_list") {
     const done = item.steps.filter((step) => step.status === "completed").length;

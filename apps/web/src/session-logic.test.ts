@@ -399,6 +399,25 @@ describe("V2 session presentation", () => {
       "提供方已恢复（重试 2/10 次）",
     );
     expect(presentTimelineWorkEntry(recoveredEntry.entry, "en")).toBe(recoveredEntry.entry);
+    for (const brand of ["T3 Code", "Core"]) {
+      const message = `Antigravity sent nothing for 15 minutes, so ${brand} stopped the turn and restarted the agent. Send a message to continue.`;
+      const legacy = {
+        ...retryItem,
+        status: "failed" as const,
+        retry: undefined,
+        title: "Provider error",
+        failure: { ...retryItem.failure, code: null, message },
+      };
+      const report = providerErrorPresentation(legacy, undefined, "zh-CN");
+      expect(report.label).toBe("等待 Agent 进展超时");
+      expect(report.detail).toContain("15 分钟");
+      expect(report.detail).toContain("重新启动");
+      expect(providerErrorPresentation(legacy).detail).toContain(
+        "Send a message in this chat to restart",
+      );
+      const quoted = { ...legacy, failure: { ...legacy.failure, message: "Log: " + message } };
+      expect(providerErrorPresentation(quoted).detail).toBe(quoted.failure.message);
+    }
     const rawFailure = "Provider error · /raw/{0}/$&\n原文";
     expect(
       providerErrorPresentation(

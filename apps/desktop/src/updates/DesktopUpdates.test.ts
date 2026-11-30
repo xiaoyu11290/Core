@@ -502,6 +502,28 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("opens the offered Core Mac release for a manual DMG install", () => {
+    const harness = makeHarness({
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      appUpdateYml: "provider: github\nowner: xiaoyu11290\nrepo: Core",
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("menu");
+        const result = yield* updates.download;
+        assert.deepEqual(harness.openedUrls, [
+          "https://github.com/xiaoyu11290/Core/releases/tag/v1.2.4",
+        ]);
+        assert.equal(harness.downloadCount(), 0);
+        assert.isTrue(result.accepted);
+        assert.isFalse(result.completed);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("downloads the newest release published since the last check", () => {
     // electron-updater downloads the release its last checkForUpdates found.
     let published = "1.2.4";

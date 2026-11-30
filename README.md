@@ -17,7 +17,7 @@ Core 把这些协调工作放进一个项目主对话。你说一次需求，主
 
 **隔天回来，从上次卡住的地方继续。** 项目记忆保留任务回报、相关文件和验收结论。在这个示例里，取消保存的检查已经通过，代码块内嵌反引号的情况还要补测。点开待补项的来源对话，原来负责导出的 AI 就能接着处理。
 
-Core 基于开源的 T3 Code 及其简体中文社区版开发，可在 Mac 和 Windows 上使用。[T3 Code](https://github.com/pingdotgg/t3code) · [简体中文社区版](https://github.com/ZhiweiXiao98/t3code) · [MIT 许可](LICENSE)
+Core 基于开源的 T3 Code 及其简体中文社区版开发，当前提供 Apple Silicon Mac 安装包。[T3 Code](https://github.com/pingdotgg/t3code) · [简体中文社区版](https://github.com/ZhiweiXiao98/t3code) · [MIT 许可](LICENSE)
 
 <details>
 <summary>展开演示：从主对话派单到项目记忆验收</summary>
@@ -34,9 +34,11 @@ _成果对比图待补充。两张图将并排展示同一需求在两种方式�
 
 ## 在本机跑出第一单
 
-1. 下载 [macOS 安装包（Apple Silicon，0.3.4）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.4/Core-0.3.4-arm64.dmg) 或 [Windows 安装包（x64，0.3.2）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.2/Core-0.3.2-x64.exe)。Windows 安装时可自选目录。登录你要使用的 Agent，首次打开 Core 时选择「一键完成初始化」，即可识别本机工具。
+1. 从[最新发行版](https://github.com/xiaoyu11290/Core/releases/latest)下载 Apple Silicon Mac 的 DMG，打开后将 Core 拖入「应用程序」。登录你要使用的 Agent，首次打开 Core 时选择「一键完成初始化」，即可识别本机工具。
 2. 打开一个有代码的项目，点击侧栏项目名进入主对话。在「设置 → 提供方」可以补充接入 Codex、Claude Code、DeepSeek Harness、CodeBuddy、MiMo Code 等 Agent。
 3. 给主对话一项有明确验收条件的需求。派单后，点击回复里的负责人名称即可打开子对话。可以在项目的「交付文件」里查看已上报的文件。
+
+从 0.3.5 起，Core 会自动检查新版本，也可以在应用菜单点「检查更新」。发现新版后，点下载即可打开发行页，安装新的 DMG。
 
 <details>
 <summary>导入历史会话、配置派单偏好、接入 MiMo</summary>

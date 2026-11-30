@@ -34,6 +34,7 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
@@ -407,6 +408,7 @@ export const make = Effect.gen(function* () {
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
+  const electronShell = yield* ElectronShell.ElectronShell;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -417,6 +419,7 @@ export const make = Effect.gen(function* () {
   const mockUpdates = config.mockUpdates && policy.message === null;
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
+  const manualMacRelease = yield* Ref.make(false);
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -708,6 +711,19 @@ export const make = Effect.gen(function* () {
       }
       state = yield* Ref.get(updateStateRef);
       if (state.status !== "available") {
+        return { accepted: true, completed: false };
+      }
+      if ((yield* Ref.get(manualMacRelease)) && state.availableVersion) {
+        const opened = yield* electronShell.openExternal(
+          `https://github.com/xiaoyu11290/Core/releases/tag/v${encodeURIComponent(state.availableVersion)}`,
+        );
+        if (!opened)
+          yield* setState(
+            reduceDesktopUpdateStateOnDownloadFailure(
+              state,
+              "Could not open the Core release page.",
+            ),
+          );
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
@@ -1296,6 +1312,17 @@ export const make = Effect.gen(function* () {
 
       const appUpdateYmlConfig = yield* readAppUpdateYml;
       yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
+      const feed = Option.getOrUndefined(appUpdateYmlConfig);
+      // Core distributes locally signed Mac disk images, installed from the release page.
+      yield* Ref.set(
+        manualMacRelease,
+        environment.platform === "darwin" &&
+          !mockUpdates &&
+          policy.feedUrl === undefined &&
+          feed?.provider === "github" &&
+          feed.owner === "xiaoyu11290" &&
+          feed.repo === "Core",
+      );
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;
       yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
@@ -1322,7 +1349,10 @@ export const make = Effect.gen(function* () {
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-      yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
+      yield* Ref.set(
+        desktopState.canInstallUpdates,
+        Option.isNone(disabledReason) && !(yield* Ref.get(manualMacRelease)),
+      );
       yield* setState(
         yield* baseUpdateState(
           settings.updateChannel,

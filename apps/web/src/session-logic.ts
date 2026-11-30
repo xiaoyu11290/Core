@@ -1,3 +1,5 @@
+import type { ResolvedAppLocale } from "@t3tools/shared/appLocale";
+import { promptInactivityPresentation } from "@t3tools/shared/orchestrationV2ThreadError";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -310,16 +312,21 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   display?: (template: string, values: readonly string[]) => string,
+  locale: ResolvedAppLocale = "en",
 ): { readonly label: string; readonly detail: string } {
   const text = (template: string, values: readonly string[] = []) =>
     display?.(template, values) ??
     template.replace(/\{(\d+)\}/g, (source, index: string) => values[Number(index)] ?? source);
   if (item.retry === undefined) {
+    const inactivity = promptInactivityPresentation(item.failure, locale);
+    if (inactivity) return inactivity;
     return {
       label:
         item.failure.class === "usage_limit"
           ? text("Usage limit reached")
-          : item.title?.trim() || text("Provider error"),
+          : item.title?.trim() === "Provider error"
+            ? text("Provider error")
+            : item.title?.trim() || text("Provider error"),
       detail: item.failure.message,
     };
   }

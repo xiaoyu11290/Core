@@ -559,6 +559,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it.effect("resolves GitHub desktop publish config from Effect config", () =>
     Effect.gen(function* () {
+      const localMac = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.3.5",
+        false,
+        false,
+        undefined,
+        undefined,
+      ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
+      assert.deepEqual(localMac.publish, [
+        { provider: "github", owner: "xiaoyu11290", repo: "Core", releaseType: "release" },
+      ]);
       const latestConfig = yield* resolveGitHubPublishConfig("latest").pipe(
         Effect.provide(
           ConfigProvider.layer(

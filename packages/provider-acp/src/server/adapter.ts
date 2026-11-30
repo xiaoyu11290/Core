@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 
+import { promptInactivityMessage } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   type ChatAttachment,
   type ModelSelection,
@@ -8300,7 +8301,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 "failed",
                 makeProviderFailure({
                   class: "provider_error",
-                  message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so Core stopped the turn and restarted the agent. Send a message to continue.`,
+                  code: "acp_prompt_inactive",
+                  message: promptInactivityMessage(flavor.runtimeHarness ?? driver, minutes),
                 }),
               );
               return "retired" as const;

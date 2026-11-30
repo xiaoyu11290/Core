@@ -1317,6 +1317,44 @@ function usageLimitEntries(resetAt: string) {
   });
 }
 
+it("shows recovery instructions for an Antigravity timeout saved by an older build", async () => {
+  setup();
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const row = v2Item("error", {
+    status: "failed",
+    startedAt: at,
+    updatedAt: at,
+    completedAt: at,
+    title: "Provider error",
+    failure: {
+      class: "provider_error",
+      code: null,
+      retryable: null,
+      message:
+        "Antigravity sent nothing for 15 minutes, so T3 Code stopped the turn and restarted the agent. Send a message to continue.",
+    },
+  });
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [row],
+    optimisticMessages: [],
+  });
+  const locale = "zh-CN";
+  await using screen = await renderElement(
+    <WebI18nContext
+      value={{
+        locale,
+        appLocale: locale,
+        setAppLocale: () => {},
+        t: (key, values) => translateWebMessage(locale, key, values),
+      }}
+    >
+      <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+    </WebI18nContext>,
+  );
+  await expect.element(screen.getByText("等待 Agent 进展超时")).toBeVisible();
+  await expect.element(screen.getByText(/15 分钟没有收到 Antigravity 的进展更新/)).toBeVisible();
+});
+
 describe("MessagesTimeline usage limit notice", () => {
   it("labels the retry time with the viewer's timezone", async () => {
     await using screen = await renderTimeline(usageLimitEntries("2026-03-17T19:30:00.000Z"));
