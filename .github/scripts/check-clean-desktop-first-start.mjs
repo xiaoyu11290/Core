@@ -367,10 +367,15 @@ try {
     );
     report.windowsAgentSetup = "Saved a manual Codex instance using the provider wizard";
     await page
-      .getByRole("button", { name: /^(Complete setup|一键完成初始化)$/ })
+      .getByRole("button", { name: /^(Review projects|查看可导入的项目)$/ })
       .click({ timeout: 90000 });
     await page
-      .getByRole("heading", { name: /^(Connect your local agents|连接本机 Agent)$/ })
+      .getByRole("button", {
+        name: /^(Import 1 project and its conversations|导入 1 个项目及其会话)$/,
+      })
+      .click();
+    await page
+      .getByRole("heading", { name: /^(Import existing projects|导入已有项目)$/ })
       .waitFor({ state: "hidden", timeout: 90000 });
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(NodePath.join(t3Home, "userdata", "statev2.sqlite"), {
