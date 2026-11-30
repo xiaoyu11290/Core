@@ -5,6 +5,9 @@
 
 Built on T3 Code, Core draws on the Super-Agent architecture to coordinate a team of coding agents. Give the main chat a goal and tell it which models you trust for which jobs. It delegates the work and brings their reports back to you. You can review the project there or open any assignment to talk directly to its owner.
 
+> [!IMPORTANT]
+> **Core is currently in beta.** If a step feels awkward or you have an idea for making Core better, we’d love to hear it. Thanks for trying an early build and for your patience while we work out the rough edges. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
+
 [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/latest) · [简体中文](README.zh-CN.md)
 
 ![A dark Core project chat splits a type foundry website into a specimen page and a mobile review. The open agent conversation shows work on the live type tester.](assets/core/project-workspace.png)
@@ -51,7 +54,7 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 
 ## Beta and feedback
 
-Core is in beta and is being developed together with Astra. If you hit a bug, include your Core version, macOS version, and the steps that led to it. Ideas and workflow feedback are welcome too. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Suggest an improvement](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
+We’re developing Core together with Astra. If you hit a bug, include your Core version, macOS version, and the steps that led to it. Ideas and workflow feedback are welcome too. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Suggest an improvement](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
 Core builds on the open-source T3 Code project and its Simplified Chinese community edition. [T3 Code](https://github.com/pingdotgg/t3code) · [Community edition](https://github.com/ZhiweiXiao98/t3code)
 

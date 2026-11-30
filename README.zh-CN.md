@@ -5,6 +5,9 @@
 
 Core 基于 T3 Code 开发，借鉴 Super-Agent 架构来协调多个编程 Agent。你只需说明项目目标，主对话会拆解任务，参考你的模型备注分配工作，再汇总各方回报。你可以在这里验收整体成果，也可以点开某项任务，直接找负责它的 Agent 讨论细节。
 
+> [!IMPORTANT]
+> **Core 目前是测试版。** 如果哪个环节用起来不顺手，或者你有想让 Core 做得更好的点子，欢迎告诉我们。感谢大家愿意尝鲜，也请多多包容还在打磨的地方。 [反馈问题](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [提个建议](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
+
 [下载 Apple Silicon Mac 版](https://github.com/xiaoyu11290/Core/releases/latest) · [English](README.md)
 
 ![深色 Core 主对话将字体工作室网站分为样张页面和移动端检查两项任务，右侧的 Agent 正在实现字体试用器。](assets/core/project-workspace.png)
@@ -51,7 +54,7 @@ _Counterform 字体工作室网站示例。Codex 搭建字体样张页，Claude 
 
 ## 测试版与反馈
 
-Core 由我们与 Astra 一起开发，目前处于测试阶段。遇到问题时，请附上 Core 版本、macOS 版本和复现步骤。也欢迎告诉我们哪些协作环节还可以改进。[报告问题](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [提出建议](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
+Core 由我们与 Astra 一起开发。遇到问题时，请附上 Core 版本、macOS 版本和复现步骤。也欢迎告诉我们哪些协作环节还可以改进。[报告问题](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [提出建议](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
 感谢开源项目 T3 Code 及其简体中文社区版，Core 在这两个项目的基础上开发。[T3 Code](https://github.com/pingdotgg/t3code) · [简体中文社区版](https://github.com/ZhiweiXiao98/t3code)
 
