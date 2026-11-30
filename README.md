@@ -1,32 +1,42 @@
-# ![Core · 桌面多 Agent 协作框架](assets/core/agent-cover.svg)
+<p align="center">
+  <img src="assets/core/icon.svg" width="64" height="64" alt="">
+</p>
+<h1 align="center">Core</h1>
 
-Core 让你在一个项目主对话里调度已经接入的编程 Agent。比如让 Codex 写导出器、Claude Code 同时做保存窗口。点开任务可以单独和负责人讨论，回到主对话后一起验收两份改动。
+![Core 项目界面。主对话把 Markdown 导出分给两个 AI，右侧展开了负责序列化的子对话。](assets/core/project-workspace.png)
 
-**下载私有测试版**　[macOS · Apple Silicon](https://github.com/xiaoyu11290/Core/releases/download/v0.2.1-beta.3/Core-0.2.1-beta.3-arm64.dmg)　·　[Windows · x64](https://github.com/xiaoyu11290/Core/releases/download/v0.2.1-beta.3/Core-0.2.1-beta.3-x64.exe)　·　[发行说明](https://github.com/xiaoyu11290/Core/releases/tag/v0.2.1-beta.3)
+_示例项目「会话导出」：Codex 处理 Markdown 和代码块，Claude Code 负责保存窗口和取消逻辑。点击输入框上方的像素伙伴，就能和对应的 AI 继续讨论。_
 
-## 看一次派单与返工
+## 换一个 AI 接手，为什么还要从头讲一遍？
 
-```text
-给会话加 Markdown 导出。代码块要保留原格式，取消保存时不要留下空文件。
-```
+给应用加一个 Markdown 导出，本来是个小需求。聊了几十轮，接口定了，保存窗口也做好了。第二天你想换个 AI 补测试，它问：「取消保存时，应该留下一个空文件吗？」昨天明明讨论过，你还是得翻聊天记录、找出改过的文件，再把结论贴过去。如果两个 AI 同时开工，谁在改哪一块、最后该验收什么，也得由你来记。
 
-![Core 工作流演示：主对话并行派发序列化和保存窗口两项任务，点开子对话检查实现，再从项目记忆查看已验收与待补充的回报。](assets/core/agent-walkthrough.gif)
+Core 把这些协调工作放进一个项目主对话。你说一次需求，主对话就可以把导出格式交给 Codex，把保存窗口交给 Claude Code，分别约定验收条件。想追问代码块怎么处理，点开 Codex 的子对话；想知道整个功能能不能交付，回到主对话看两边的结果。这种分工借鉴了 Super-Agent 架构。
 
-_演示使用 Core 的实际界面及示例任务数据。_ [查看静态分镜](assets/core/agent-walkthrough.png)
+**让你熟悉的模型做它擅长的部分。** 如果你喜欢一个模型做界面、另一个模型写测试，可以在「设置 → 项目协作」给它们写备注、设置建议思考强度。偏好可以通用，也可以只对当前项目生效。主对话派单时会参考这些备注，你也可以直接点名。
 
-在这个例子里，保存窗口通过了取消写入的检查，导出器却漏掉了代码里嵌套反引号的情况。主对话可以分别记下「已验收」和「待补充」。从回报点「打开来源对话」，就能把失败用例交回写导出器的 Agent，继续用它已有的上下文修复。
+**隔天回来，从上次卡住的地方继续。** 项目记忆保留任务回报、相关文件和验收结论。在这个示例里，取消保存的检查已经通过，代码块内嵌反引号的情况还要补测。点开待补项的来源对话，原来负责导出的 AI 就能接着处理。
 
-## 主对话怎样带队
+Core 基于开源的 T3 Code 及其简体中文社区版开发，可在 Mac 和 Windows 上使用。[T3 Code](https://github.com/pingdotgg/t3code) · [简体中文社区版](https://github.com/ZhiweiXiao98/t3code) · [MIT 许可](LICENSE)
 
-- **能分别验收的工作，分别派单。** 主对话约定各自的文件、接口和验收条件。两项独立工作可以同时开始。需要联调时，后续任务可以引用前序任务，把已有文件和回报交给集成人。
-- **每份任务单独选模型。** 主对话参考项目启用的模型、能力备注及可读取的渠道额度。明确的实现任务优先用模型支持的中档思考强度，机械整理可以用低档。你可以给项目设偏好，也可以在派单倒计时内更换模型。
-- **验收跟着回报版本走。** 执行者提交结果、文件位置和未满足的条件。只有本项目的主对话可以登记验收结论。如果负责人已经提交新版，服务端会要求重新读取回报，防止把旧结论记到新成果上。
+<details>
+<summary>展开演示：从主对话派单到项目记忆验收</summary>
+
+![派发两个子任务、打开负责人对话并查看验收记录](assets/core/agent-walkthrough.gif)
+
+[查看静态分镜](assets/core/agent-walkthrough.png)
+
+</details>
+
+## 同一项任务，Core 多 AI 协作与单 AI 独立完成
+
+_成果对比图待补充。两张图将并排展示同一需求在两种方式下的最终效果。_
 
 ## 在本机跑出第一单
 
-1. 下载 Core，安装并登录你打算使用的 Agent。首次启动选择「一键完成初始化」，Core 会识别本机已有的工具。当前 **0.2.1-beta.3** 安装包需要 GitHub 仓库访问权限。
+1. 下载 [macOS 安装包（Apple Silicon，0.3.4）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.4/Core-0.3.4-arm64.dmg) 或 [Windows 安装包（x64，0.3.2）](https://github.com/xiaoyu11290/Core/releases/download/v0.3.2/Core-0.3.2-x64.exe)。登录你要使用的 Agent，首次打开 Core 时选择「一键完成初始化」，即可识别本机工具。
 2. 打开一个有代码的项目，点击侧栏项目名进入主对话。在「设置 → 提供方」可以补充接入 Codex、Claude Code、DeepSeek Harness、CodeBuddy、MiMo Code 等 Agent。
-3. 给主对话一项有明确验收条件的需求。派单后，点击回复里的负责人名称即可打开子对话。最终文件集中在项目的「交付文件」里。
+3. 给主对话一项有明确验收条件的需求。派单后，点击回复里的负责人名称即可打开子对话。可以在项目的「交付文件」里查看已上报的文件。
 
 <details>
 <summary>导入历史会话、配置派单偏好、接入 MiMo</summary>
@@ -55,5 +65,3 @@ pnpm dev:desktop
 </details>
 
 Core 关闭产品遥测和中继追踪。模型服务、远程连接和自行配置的诊断接收端按各自设置工作。[数据与隐私](docs/user/telemetry.md)
-
-Core 基于 T3 Code 及其简体中文社区版开发，采用 MIT 许可。[T3 Code](https://github.com/pingdotgg/t3code) · [简体中文社区版](https://github.com/ZhiweiXiao98/t3code) · [许可与上游版权声明](LICENSE)
