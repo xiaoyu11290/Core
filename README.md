@@ -1,6 +1,8 @@
-# Core
+<h1><img src="assets/core/icon.svg" width="48" height="48" align="center" alt=""> Core</h1>
 
-Core is a desktop workspace for building software with multiple coding agents. It builds on T3 Code and adds a main chat for each project, where you can assign work across models and review what they deliver.
+**The main chat is your project manager. Each coding agent takes the part of the job it does best.**
+
+Built on T3 Code, Core draws on the Super-Agent architecture to coordinate a team of coding agents. Give the main chat a goal and tell it which models you trust for which jobs. It delegates the work and brings their reports back to you. You can review the project there or open any assignment to talk directly to its owner.
 
 [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/latest) · [简体中文](README.zh-CN.md)
 
@@ -8,11 +10,11 @@ Core is a desktop workspace for building software with multiple coding agents. I
 
 _Counterform website example. Codex builds the type specimen and Claude Code checks the type tester and mobile navigation._
 
-## How project collaboration works
+## Why use Core for a team of agents?
 
-- **Give the project one brief.** The main chat can split a request into tasks, assign each to an agent, and collect their reports. You can see who owns each part and what still needs review.
-- **Talk to the agent doing the work.** Open an assignee from the main chat to discuss a detail in its own conversation. Return to the main chat to review the overall result.
-- **Pick up where you left off.** Project memory keeps reports, references to files, and review decisions together. If something needs another pass, follow the report back to the conversation that produced it.
+- **Combine model strengths on one task.** For a website, let the model you trust with typography build the page and a second model check keyboard navigation and phone layouts. You set the preferences that guide those assignments.
+- **Give feedback where it belongs.** Change a project requirement in the main chat, or open the assignee’s conversation for a specific fix. The assignee’s report comes back to the main chat for review.
+- **Keep track of what still needs work.** Project memory links reports, files, and review decisions to their source conversations. Reopen the relevant conversation to finish an outstanding item.
 
 ## Working with your models
 
