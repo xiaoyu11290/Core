@@ -1,0 +1,17 @@
+name: 功能建议
+description: 描述你在 Core 中想完成的工作，以及当前遇到的困难。
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 使用场景
+      description: 你想完成什么？现在怎样操作，哪一步最费力？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望的效果
+      description: 举一个例子说明，如果 Core 支持这个需求，你的操作会有什么变化。
+    validations:
+      required: true

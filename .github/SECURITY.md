@@ -1,8 +1,7 @@
-# Security policy
+# 向 Core 报告安全问题
 
-Report security vulnerabilities affecting T3 Code or T3 Tools-operated infrastructure to
-[security@t3.codes](mailto:security@t3.codes). Please do not disclose them publicly until we have had
-a reasonable opportunity to investigate and remediate them.
+如果你发现 Core 可能让他人读取项目文件、查看私人对话，或使用未经授权的 Agent 凭据，请私下联系 Core 仓库维护者。
 
-See the [full security policy](https://t3.codes/security-policy) for reporting details, scope,
-and safe harbor terms for good-faith research.
+如果你通过内测邀请或安装包分发渠道接触到 Core，可以通过原渠道私信维护者。没有私下联系方式时，可以在 [Core Issues](https://github.com/xiaoyu11290/Core/issues) 留一句「希望私下报告 Core 安全问题，请告知联系方式」，等维护者确认渠道后再提交细节。
+
+私下报告时，请附上 Core 版本、操作系统、受影响的功能，以及能重现现象的最少步骤。日志和截图请先移除访问令牌、配对链接、账号信息和私人项目内容。公开的 Issue、PR 和评论仅用于联系，请将复现细节留在私下沟通中。

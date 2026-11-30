@@ -1,5 +1,5 @@
-name: Bug report
-description: Report broken behavior, regressions, crashes, or reliability issues.
+name: 故障报告
+description: 报告 Core 的功能异常、崩溃或回归问题。
 title: "[Bug]: "
 labels:
   - bug
@@ -8,9 +8,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use this form for broken behavior, regressions, crashes, or reliability problems.
-        Feature requests belong in [Discussions](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-        Search existing issues first and keep the report focused on one problem.
+        请先搜索已有 Issue，每次报告一个问题。功能建议请使用[功能建议表单](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)。
+        涉及凭据或私人数据泄露时，请按[Core 安全报告指南](https://github.com/xiaoyu11290/Core/security/policy)联系维护者。
 
   - type: checkboxes
     id: checks

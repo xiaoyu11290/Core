@@ -1,34 +1,13 @@
-<!--
-Read CONTRIBUTING.md before opening a PR. Review capacity is limited, and meeting
-the requirements does not guarantee review or merging. Solve one underlying problem.
-The same requirements apply to drafts. Draft status does not defer triage or closure.
-Use a conventional commit title in plain language, such as "fix(web): new threads no longer spike CPU".
--->
+## 要解决的问题
 
-## Problem
+<!-- 描述 Core 中的实际表现和预期结果。有对应 Issue 时请附链接。 -->
 
-<!-- Explain the problem in a sentence or two. Include expected behavior and
-reproduction steps or environment where relevant. -->
+## 改动
 
-## Change
+<!-- 说明改了什么，以及它如何解决上述问题。 -->
 
-<!-- Explain how this fixes the problem. If it spans components or clients,
-explain why those changes are needed for the same fix. Split independent fixes. -->
+## 验证
 
-## Scope
+<!-- 写出验证步骤和观察到的结果。界面修改请附脱敏的前后截图，动画或时序变化可附短录屏。 -->
 
-<!-- We accept bug fixes, not features. Link the issue that shows the bug. For a
-small fix of an obvious bug, say why it needs no issue. If a maintainer asked for
-this PR, link the request. -->
-
-## Verification
-
-<!-- Describe the focused tests or manual checks you ran and the observed results
-for the changed behavior. State anything you could not check. "Tests pass" alone
-is insufficient; broad repo-wide checks are not required.
-
-For UI changes, include clear before/after screenshots. Include a short recording
-when motion, timing, transitions, or interaction details are needed to demonstrate
-the change. Upload evidence to GitHub and embed or link it here. Never commit PR-only assets. -->
-
-<!-- If you used an agent, end with the model and harness that did the work. -->
+<!-- 如使用 AI 辅助，请在末尾注明参与编写的模型和工具。 -->
