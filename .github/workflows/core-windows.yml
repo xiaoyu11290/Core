@@ -22,6 +22,14 @@ jobs:
         shell: pwsh
         run: |
           vp test run apps/server/src/provider/discoverCoreAgents.test.ts apps/server/src/orchestration-v2/CoreProjects.test.ts apps/server/src/project/AgentSessionImporter.test.ts apps/server/src/project/AgentSessionScanner.test.ts packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts packages/shared/src/path.test.ts -t "discovers Windows agents|initializes the main conversation|restores ACP history as a child|merges the same cwd seen by both agents|matches local extended-length|launches a Windows npm agent"
+      - name: Verify project coordination, memory, model guidance, quota and updates
+        shell: pwsh
+        run: >-
+          vp test run
+          apps/server/src/orchestration-v2/projectCoordinator.test.ts
+          packages/shared/src/coreModelGuidance.test.ts
+          apps/server/src/provider/antigravityUsageLimits.test.ts
+          apps/desktop/src/updates/DesktopUpdates.test.ts
       - name: Install MSVC Spectre libraries
         shell: pwsh
         run: |
@@ -31,9 +39,7 @@ jobs:
           if ($process.ExitCode -notin @(0, 3010)) { throw "VS installer exited $($process.ExitCode)" }
       - name: Build native Windows installer
         shell: pwsh
-        run: |
-          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
-          node scripts/build-desktop-artifact.ts --platform win --arch x64 --target nsis --build-version $version --output-dir candidate
+        run: ./scripts/build-desktop-windows-local.ps1 -OutputDir candidate
       - name: Checksum the Windows candidate
         shell: pwsh
         run: |

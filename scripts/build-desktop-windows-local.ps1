@@ -1,34 +1,29 @@
+[CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)]
   [string]$Version,
-  [string]$Distro = "Ubuntu-24.04",
-  [switch]$RefreshWslPrebuild
+  [string]$OutputDir = "release",
+  [string]$WslRuntime
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
+$repoRoot = Split-Path -Parent $PSScriptRoot
+if ($WslRuntime) {
+  $WslRuntime = (Resolve-Path -LiteralPath $WslRuntime).Path
+}
 
 Push-Location $repoRoot
 try {
-  $prebuildOutput = @(
-    & (Join-Path $PSScriptRoot "build-wsl-node-pty-prebuild.ps1") `
-      -Distro $Distro `
-      -Force:$RefreshWslPrebuild
+  if (!$Version) {
+    $Version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+  }
+  $buildArgs = @(
+    "scripts/build-desktop-artifact.ts", "--platform", "win", "--arch", "x64",
+    "--target", "nsis", "--build-version", $Version, "--output-dir", $OutputDir
   )
-  if ($LASTEXITCODE -ne 0 -or $prebuildOutput.Count -eq 0) {
-    throw "Unable to prepare the WSL node-pty prebuild."
+  if ($WslRuntime) {
+    $buildArgs += @("--wsl-runtime", $WslRuntime)
   }
-
-  $prebuildPath = [string]$prebuildOutput[-1]
-  if (-not (Test-Path -LiteralPath $prebuildPath)) {
-    throw "WSL node-pty prebuild was not found at $prebuildPath"
-  }
-
-  $env:T3CODE_DESKTOP_VERSION = $Version
-  $env:T3CODE_DESKTOP_WSL_PREBUILD = $prebuildPath
-  $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = "1"
-
-  & (Join-Path $repoRoot "node_modules\.bin\vp.cmd") run "dist:desktop:win:x64"
+  & node @buildArgs
   if ($LASTEXITCODE -ne 0) {
     throw "Windows desktop packaging failed with exit code $LASTEXITCODE."
   }
