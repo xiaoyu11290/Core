@@ -382,6 +382,7 @@ export function CoreWelcomePage({
                 </p>
               ) : (
                 <ProjectsSection
+                  reviewOnOpen
                   scan={scan}
                   projectImport={projectImport}
                   isImporting={isImporting}

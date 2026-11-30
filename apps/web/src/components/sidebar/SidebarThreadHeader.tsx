@@ -1,8 +1,7 @@
-import { translateWebSource } from "~/i18n/messages";
+import { useGT } from "gt-react";
 import { FolderPlusIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
-import { useI18n } from "~/i18n/WebI18nContext";
 import { Button } from "../ui/button";
 import { SidebarInput } from "../ui/sidebar";
 
@@ -34,7 +33,7 @@ export function SidebarThreadHeader({
   activeSearchResultIndex,
   onClearSearch,
 }: SidebarThreadHeaderProps) {
-  const { locale, t } = useI18n();
+  const gt = useGT();
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -42,11 +41,11 @@ export function SidebarThreadHeader({
     <div className="flex flex-col gap-0.5">
       <button type="button" className={actionClassName} onClick={onNewChat}>
         <SquarePenIcon className="size-4 shrink-0" />
-        {translateWebSource(locale, "New chat")}
+        {gt("New chat")}
       </button>
       <button type="button" className={actionClassName} onClick={onNewProject}>
         <FolderPlusIcon className="size-4 shrink-0" />
-        {t("sidebar.newProject")}
+        {gt("New project")}
       </button>
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-normal text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
@@ -57,8 +56,8 @@ export function SidebarThreadHeader({
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
           onKeyDown={onSearchKeyDown}
-          placeholder={translateWebSource(locale, "Search")}
-          aria-label={translateWebSource(locale, "Search threads")}
+          placeholder={gt("Search")}
+          aria-label={gt("Search threads")}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={resultsVisible}
@@ -76,7 +75,7 @@ export function SidebarThreadHeader({
             size="icon-micro"
             variant="ghost-muted"
             className="shrink-0"
-            aria-label={translateWebSource(locale, "Clear thread search")}
+            aria-label={gt("Clear thread search")}
             onClick={() => {
               onClearSearch();
               searchInputRef.current?.focus();

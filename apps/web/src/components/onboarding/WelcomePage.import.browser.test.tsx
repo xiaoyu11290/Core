@@ -786,6 +786,7 @@ it("reviews verified projects before importing their conversations", async () =>
   );
   await click("Review projects");
   expect(state.createProject).not.toHaveBeenCalled();
+  await expect.element(_screen.getByText("saved", { exact: true }).first()).toBeVisible();
   await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.createProject).toHaveBeenCalledOnce();

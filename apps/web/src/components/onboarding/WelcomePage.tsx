@@ -761,10 +761,12 @@ export function ProjectsSection({
   scan,
   projectImport,
   isImporting,
+  reviewOnOpen = false,
 }: {
   readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
   readonly projectImport: ReturnType<typeof useProjectImport>;
   readonly isImporting: boolean;
+  readonly reviewOnOpen?: boolean;
 }) {
   const { locale } = useI18n();
   const gt = useGT();
@@ -772,7 +774,7 @@ export function ProjectsSection({
   const IMPORT_SOURCES_LABEL = new Intl.ListFormat(useLocale() || locale, {
     type: "conjunction",
   }).format(AgentSessionSource.literals.map((source) => IMPORT_SOURCE_NAMES[source]));
-  const [reviewing, setReviewing] = useState(false);
+  const [reviewing, setReviewing] = useState(reviewOnOpen);
   const {
     canWrite,
     candidates,
@@ -906,6 +908,7 @@ export function ProjectsSection({
           <ScrollArea scrollFade className="mt-1 h-auto max-h-80">
             <div className="space-y-0.5 pr-3">
               <ImportCandidateList
+                expandFolders={reviewOnOpen}
                 candidates={candidates}
                 selectedKeys={selectedKeys}
                 onSelectionChange={setSelectedKeys}
@@ -1704,9 +1707,11 @@ type ImportCandidate = AgentSessionProjectCandidate & {
 
 function ImportCandidateList({
   candidates,
+  expandFolders,
   selectedKeys,
   onSelectionChange,
 }: {
+  readonly expandFolders: boolean;
   readonly candidates: ReadonlyArray<ImportCandidate>;
   readonly selectedKeys: ReadonlySet<string>;
   readonly onSelectionChange: (next: ReadonlySet<string>) => void;
@@ -1736,7 +1741,7 @@ function ImportCandidateList({
         />
       ))}
       {other.length > 0 ? (
-        <Collapsible>
+        <Collapsible defaultOpen={expandFolders}>
           <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40">
             <Checkbox
               checked={otherSelected === other.length}

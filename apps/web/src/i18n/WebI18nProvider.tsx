@@ -1,3 +1,5 @@
+import { useGT } from "gt-react";
+import sourceCatalog from "./translations/en.json";
 import type { AppLocalePreference } from "@t3tools/contracts/settings";
 import { resolveClientLanguage } from "@t3tools/contracts/settings";
 import { legacyLocaleForLanguage, resolvedWebLanguage } from "./localePreference";
@@ -7,6 +9,8 @@ import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
 import { readRuntimeLocales } from "./readRuntimeLocales";
 import { translateWebMessage } from "./messages";
 import { WebI18nContext, type WebI18nContextValue, type WebTranslate } from "./WebI18nContext";
+
+const catalogSources = new Set<string>(Object.values(sourceCatalog));
 
 function subscribeRuntimeLocale(onChange: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
@@ -23,6 +27,7 @@ function readServerLocale() {
 }
 
 export function WebI18nProvider({ children }: { readonly children: ReactNode }) {
+  const gt = useGT();
   const language = useClientSettings(resolveClientLanguage);
   const appLocale: AppLocalePreference =
     language === "system" ? "system" : legacyLocaleForLanguage(language);
@@ -43,7 +48,13 @@ export function WebI18nProvider({ children }: { readonly children: ReactNode }) 
 
   const setAppLocale = (nextLocale: AppLocalePreference) =>
     updateClientSettings({ appLocale: nextLocale });
-  const t: WebTranslate = (key, values) => translateWebMessage(locale, key, values);
+  const t: WebTranslate = (key, values) => {
+    if (activeLanguage !== "en" && activeLanguage !== "zh") {
+      const source = translateWebMessage("en", key);
+      if (catalogSources.has(source)) return gt(source, values);
+    }
+    return translateWebMessage(locale, key, values);
+  };
   const value: WebI18nContextValue = { appLocale, locale, setAppLocale, t };
 
   return <WebI18nContext value={value}>{children}</WebI18nContext>;
