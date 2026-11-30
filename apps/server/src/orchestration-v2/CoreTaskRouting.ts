@@ -156,6 +156,7 @@ export function newCoreTaskIssue(
   context: CoreTaskRouting | null,
   options: {
     readonly independent: boolean;
+    readonly specialistHandoff?: boolean | undefined;
     readonly title?: string | undefined;
     readonly revision?: MessageId;
   },
@@ -165,7 +166,7 @@ export function newCoreTaskIssue(
   if (!context?.owners.length) return;
   if (context.owners.some((owner) => owner.waitingForQuotaChoice))
     return "子任务已达到额度上限，正在等待用户选择恢复方式。";
-  if (context.steering)
+  if (context.steering && !(options.independent && options.specialistHandoff))
     return `这是当前工作的引导更新。请把新要求用 t3_thread_send 发给对应负责人：${describeOwners(context.owners)}。需要另起一项工作时，请让用户从主会话发送新任务。`;
   const title = options.title?.trim();
   if (context.continuingDispatch && title && context.owners.every((owner) => owner.title !== title))

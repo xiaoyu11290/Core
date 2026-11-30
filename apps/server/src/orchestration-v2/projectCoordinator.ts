@@ -145,23 +145,65 @@ export function requestsProjectPlanExecution(
   );
 }
 
-function workerNoteDirectory(
-  shared: ServerSettings["coreModelUsageNotes"] | undefined,
-  project: ProjectCoordinator["modelUsageNotes"],
-) {
-  const entries: string[] = [];
-  for (const instance of new Set([...Object.keys(project ?? {}), ...Object.keys(shared ?? {})])) {
-    const local = project?.[instance];
-    const common = shared?.[instance];
+type WorkerNotes = ProjectCoordinator["modelUsageNotes"];
+
+function* workerNotes(shared: WorkerNotes, project: WorkerNotes) {
+  for (const instanceId of new Set([...Object.keys(project ?? {}), ...Object.keys(shared ?? {})])) {
+    const local = project?.[instanceId];
+    const common = shared?.[instanceId];
     for (const model of new Set([...Object.keys(local ?? {}), ...Object.keys(common ?? {})])) {
       const note = local?.[model]?.trim() || common?.[model]?.trim();
-      if (!note) continue;
-      if (entries.length === 32)
-        return [...entries, "更多备注请用 orchestrator_capabilities 按专长搜索。"].join("\n");
-      entries.push(JSON.stringify([instance, model, note]));
+      if (note) yield { instanceId, model, note };
     }
   }
+}
+
+function workerNoteDirectory(shared: WorkerNotes, project: WorkerNotes) {
+  const entries: string[] = [];
+  for (const { instanceId, model, note } of workerNotes(shared, project)) {
+    if (entries.length === 32)
+      return [...entries, "更多备注请用 orchestrator_capabilities 按专长搜索。"].join("\n");
+    entries.push(JSON.stringify([instanceId, model, note]));
+  }
   return entries.join("\n");
+}
+
+export function isEditorialAssignment(text: string) {
+  const action =
+    /(?:写|撰写|起草|拟[一份篇]|提供|准备|生成|整理成|改成|改为|做|交付).{0,32}(?:演讲稿|讲稿|发言稿|口播稿|逐字稿)|(?:润色|改写|重写).{0,16}(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿)|(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿).{0,10}(?:润色|口语化|改写)|\b(?:write|draft|prepare|provide|create|produce|deliver)\b.{0,45}\b(?:speech|speaker notes|speaking script|talk script)\b|\b(?:polish|rewrite|copyedit|edit the prose of)\b.{0,24}\b(?:draft|prose|speech|manuscript|paper|abstract|document)\b/iu;
+  return text
+    .split(/[。；;！？!?\n]/u)
+    .some(
+      (clause) =>
+        action.test(clause) &&
+        !/(?:不用|不要|无需|不需要|禁止|不负责|do not|don't|no need to).{0,12}(?:写|润色|改写|提供|生成|write|draft|polish|rewrite)/iu.test(
+          clause,
+        ),
+    );
+}
+
+export function editorialWorker(
+  task: string,
+  shared: WorkerNotes,
+  project?: WorkerNotes,
+  available?: (instance: string, model: string) => boolean,
+) {
+  if (!isEditorialAssignment(task)) return undefined;
+  let match: { instanceId: string; model: string } | undefined;
+  for (const { instanceId, model, note } of workerNotes(shared, project)) {
+    const specializes = note
+      .split(/[，,。；;！!\n]/u)
+      .some(
+        (part) =>
+          /润色|文稿编辑|文案写作|论文写作|逻辑重组|演讲稿|讲稿写作|copyedit|proofread|editorial|speechwrit|(?:polish|edit|write|writing).{0,24}(?:prose|text|speech|manuscript|speaker notes|document)|academic writing/iu.test(
+            part,
+          ) && !/(?:不|勿|避免|禁止|排除|仅做排版|\b(?:not|never|avoid|except|no)\b)/iu.test(part),
+      );
+    if (!specializes || (available && !available(instanceId, model))) continue;
+    if (match) return undefined;
+    match = { instanceId, model };
+  }
+  return match;
 }
 
 export function projectTurnText(
@@ -183,8 +225,12 @@ export function projectTurnText(
   const root = config.rootThreadId === thread.id;
   const child = isProjectWorker(config.rootThreadId, thread);
   if (!root && !child && !workerBranch) return text;
-  const workerNotes =
+  const noteDirectory =
     root && !workerBranch ? workerNoteDirectory(sharedWorkerNotes, config.modelUsageNotes) : "";
+  const editor =
+    noteDirectory && (config.workerPolicy ?? defaultPolicy) === "mixed"
+      ? editorialWorker(text, sharedWorkerNotes, config.modelUsageNotes)
+      : undefined;
   const shared = [
     config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
     thread.interactionMode !== "plan" &&
@@ -208,7 +254,7 @@ export function projectTurnText(
         (thread.projectPlanDirection
           ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
           : ""),
-    workerNotes && "用户保存的分工备注（接入、型号、备注）：\n" + workerNotes,
+    noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
     "你是项目负责人。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。同一成果的修订和追问交回原负责人。以旧文件为素材制作另一份成品时，先按新成品和用户备注选负责人，把旧文件作为输入交接；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
     "派单前先找能同时开工、分别验收的制作工作。有两项就本轮实际派给两位执行者，各自交出可用的部分；更多分工按实际需要。单一成品也这样判断：例如单文件互动网页可分别制作场景素材和行为逻辑，先约定接口，各写自己的文件或片段，由一位负责人合并交付。仅改一个标签、必须逐步查因的故障，或用户指定由一人完成时，交给一位负责人。",
     "同一文件同时只有一位写入者。已有分工时，独立组件用 independentWork.reason=separate_deliverable，deliverable 写明产物和边界；复核用 independent_review。可同步制作的两部分各有制作者；依赖成品的验收等集成后进行，新建后续分工用 afterTaskId 交接，已有负责人用续办。",
@@ -286,6 +332,8 @@ export function projectTurnText(
     ...shared,
     `一批回执合并反馈。首个交付、重要变化、阻塞和需要决定的事主动告知。active_exchange 表示用户已参与子对话，普通修订或重复回报只返回 ${quietChildReceipt}。用户直接提问时始终作答。`,
     "给用户的正文从他眼下要做的事写起。只问哪天上线，就给日期；要看预览，就给能打开的入口、必要的访问条件和仍未实测之处。常规交付说清实际结果，把相关子对话返回的 Markdown link（标题和地址原样）或产物链接放在结果旁；派单卡上已有的信息不再列一遍，后台日志、验证清单和收尾套话省略，也不介绍子对话里有什么杂项。用户问为什么、要比较方案、作决定或指定详细格式时，把影响决定的依据、代价、不确定性和下一步写够，让他在这里就能判断。用户要在对话里查看对比或交互图时，有页面工具时用 html_preview 校验、html_render 展示，只有文本时用 Core 数据图表或 Mermaid。引用已核实的数据。按需要的内容决定篇幅。",
+    editor &&
+      `本轮文稿工作匹配用户备注中的 ${editor.instanceId} / ${editor.model}。如用户未另行点名且该模型可用，请由它负责文字，把原有素材交给它。`,
     text,
   ]
     .filter(Boolean)

@@ -23,6 +23,7 @@ import {
   childReportParticipation,
   prepareProjectIndex,
   projectDispatchIssue,
+  editorialWorker,
   projectTurnText,
   requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
@@ -61,6 +62,20 @@ const gpt = {
 };
 
 describe("native project coordination", () => {
+  it("recognizes the writing assignment on existing slides using only the user's effective notes", () => {
+    const shared = {
+      a: { layout: "Slide layout and rendering", writer: "学术润色、初稿逻辑重组" },
+    };
+    const request = "请用已交付的幻灯片另外写一份逐页演讲稿，语言口语化，术语准确。";
+    expect(editorialWorker(request, shared)).toEqual({ instanceId: "a", model: "writer" });
+    expect(
+      editorialWorker(request, shared, { a: { writer: "只做排版", layout: "负责文稿润色" } }),
+    ).toEqual({ instanceId: "a", model: "layout" });
+    expect(editorialWorker(request, shared, { a: { layout: "文稿润色" } })).toBeUndefined();
+    expect(editorialWorker("只调整演讲稿的版式，保留文字", shared)).toBeUndefined();
+    expect(editorialWorker("检查演讲稿里的数字", shared)).toBeUndefined();
+    expect(editorialWorker(request, { a: { layout: "不负责学术润色" } })).toBeUndefined();
+  });
   it("supplies project context to the main chat, delegated tasks and adopted conversations", () => {
     const notes = {
       modelUsageNotes: { writing: { editor: "Polish speaker notes", layout: null } },

@@ -5,7 +5,6 @@ import {
   coreModelGuidance,
   coreModelVisible,
   coreReasoningDescriptor,
-  coreReasoningSelection,
   coreWorkerReasoning,
 } from "@t3tools/shared/coreModelGuidance";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
@@ -17,7 +16,11 @@ import {
   type ProjectMemoryQuery,
 } from "@t3tools/shared/coreProjectMemory";
 import { CoreProjects, dispatchChoices } from "../orchestration-v2/CoreProjects.ts";
-import { projectDispatchIssue } from "../orchestration-v2/projectCoordinator.ts";
+import {
+  editorialWorker,
+  isEditorialAssignment,
+  projectDispatchIssue,
+} from "../orchestration-v2/projectCoordinator.ts";
 import {
   CommandId,
   type RunId,
@@ -438,7 +441,6 @@ function projectWorkerReasoning(
     settings.projectCoordinators[projectId]?.modelReasoning?.[instanceId]?.[model.slug],
     settings.coreModelReasoning?.[instanceId]?.[model.slug],
   ];
-  if (requested?.length === 0) return coreReasoningSelection(model, ...preferences);
   const effortId = coreReasoningDescriptor(model)?.id;
   const requestedEffort = requested?.find((option) => option.id === effortId)?.value;
   return coreWorkerReasoning(
@@ -1587,6 +1589,79 @@ const make = Effect.gen(function* () {
 
   const loadOrchestrationCapableInstanceIds = () =>
     providerAdapters.list().pipe(Effect.map((instanceIds) => new Set(instanceIds)));
+
+  const checkEditorialAssignment = Effect.fn("OrchestratorMcpService.checkEditorialAssignment")(
+    function* (
+      task: string,
+      parent: Pick<OrchestrationV2ThreadShell, "id" | "projectId">,
+      run: OrchestrationV2Run,
+      selected: ModelSelection,
+      settings: Settings,
+      providers: ReadonlyArray<ServerProvider>,
+    ) {
+      const coordinator = settings.projectCoordinators[parent.projectId];
+      if (
+        !coordinator?.enabled ||
+        coordinator.rootThreadId !== parent.id ||
+        (coordinator.workerPolicy ?? settings.coreDefaultWorkerPolicy) !== "mixed" ||
+        !isEditorialAssignment(task)
+      )
+        return false;
+      const capable = yield* loadOrchestrationCapableInstanceIds();
+      const writer = editorialWorker(
+        task,
+        settings.coreModelUsageNotes,
+        coordinator.modelUsageNotes,
+        (instance, slug) => {
+          const p = providers.find((provider) => provider.instanceId === instance);
+          const model = p?.models.find((entry) => entry.slug === slug);
+          return Boolean(
+            p &&
+            model &&
+            providerConstraints(p, capable.has(p.instanceId)).length === 0 &&
+            coreModelVisible(
+              model,
+              settings.providerModelPreferences?.[p.instanceId]?.hiddenModels,
+            ) &&
+            resolveProjectProviderInstanceEnabled(settings, parent.projectId, p.instanceId),
+          );
+        },
+      );
+      if (!writer) return false;
+      const messages = (yield* loadThreadRecords(parent.id, ["messages"], {
+        messageRunIds: [run.id],
+        messageRoles: ["user"],
+      })).messages.filter(
+        (m) => m.createdBy === "user" && !m.notification && !m.delegatedCompletion,
+      );
+      const selectedModel = selected.model.toLowerCase();
+      const shortName = selectedModel.split(/[-/]/u).at(-1);
+      if (writer.instanceId === selected.instanceId && writer.model === selected.model)
+        return messages.some((m) => isEditorialAssignment(m.text));
+      const names = [selectedModel, ...(shortName && shortName.length >= 3 ? [shortName] : [])]
+        .map((name) => RegExp.escape(name))
+        .join("|");
+      const explicit = new RegExp(
+        `(?:请让|交给|指定|用|让|由|assign (?:this )?to|use|have)\\s*(?:${names})(?![a-z0-9])`,
+        "iu",
+      );
+      if (
+        messages.some((m) =>
+          m.text
+            .split(/[，,。；;\n]/u)
+            .some(
+              (clause) =>
+                explicit.test(clause) && !/(?:不要|不用|别让|do not|don't)/iu.test(clause),
+            ),
+        )
+      )
+        return false;
+      return yield* failure(
+        "invalid_request",
+        `文稿工作匹配用户的模型备注。请用 delegate_task 交给 ${writer.instanceId} / ${writer.model}，附上原素材；单独的新成品可用 independentWork.reason=separate_deliverable。`,
+      );
+    },
+  );
 
   /** Background agents miss foreground-only health probes; re-probe once before refusing. */
   const assertTargetEnabledForProject = (
@@ -3176,6 +3251,18 @@ const make = Effect.gen(function* () {
           ? { projectWorkerSettings: coordinatorSettings }
           : {}),
       });
+      const writingHandoff =
+        isProjectManager &&
+        !isRetryOfAcceptedDelegation &&
+        input.lightweightUse !== "required_capability" &&
+        (yield* checkEditorialAssignment(
+          input.task,
+          parent.thread,
+          parentRun,
+          target.modelSelection,
+          coordinatorSettings,
+          visibleProviders,
+        ));
       if (isProjectManager && !isRetryOfAcceptedDelegation) {
         const p = providers.find(
           (provider) => provider.instanceId === target.modelSelection.instanceId,
@@ -3296,6 +3383,9 @@ const make = Effect.gen(function* () {
         const taskId = yield* gate.value
           .request(parent.thread.projectId, dispatch, choices, {
             independent: input.independentWork !== undefined || input.afterTaskId !== undefined,
+            ...(writingHandoff && input.independentWork?.reason === "separate_deliverable"
+              ? { specialistHandoff: true as const }
+              : {}),
           })
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         // Returning a terminal result as observed here would swallow the wake if the child finished during handoff.
@@ -4006,13 +4096,25 @@ const make = Effect.gen(function* () {
           return yield* failure("invalid_request", "本轮目标已更换或清除。");
         if (parent.thread.managedGoal?.status === "paused")
           return yield* failure("invalid_request", "项目目标已暂停，请等待用户恢复或更换目标。");
+        const writingHandoff =
+          isEditorialAssignment(input.message) &&
+          (yield* checkEditorialAssignment(
+            input.message,
+            parent.thread,
+            ownerRun,
+            target.thread.modelSelection,
+            yield* serverSettings.getSettings.pipe(
+              Effect.mapError(() => failure("orchestration_error", "无法读取项目设置。")),
+            ),
+            yield* loadProviders,
+          ));
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isSome(gate)) {
           const context = yield* gate.value
             .taskRouting(parent.thread.id, ownerRun.id)
             .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
           const issue = coreTaskSendIssue(context, input.threadId);
-          if (issue) return yield* failure("invalid_request", issue);
+          if (issue && !writingHandoff) return yield* failure("invalid_request", issue);
           if (context?.steering && context.owners.length && input.freshContext)
             return yield* failure(
               "invalid_request",

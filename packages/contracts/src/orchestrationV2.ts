@@ -3572,7 +3572,11 @@ export const OrchestrationV2Command = Schema.Union([
     task: TrimmedNonEmptyString,
     title: Schema.optional(TrimmedNonEmptyString),
     coreRouting: Schema.optional(
-      Schema.Struct({ revision: MessageId, independent: Schema.Boolean }),
+      Schema.Struct({
+        revision: MessageId,
+        independent: Schema.Boolean,
+        specialistHandoff: Schema.optional(Schema.Literal(true)),
+      }),
     ),
     modelSelection: ModelSelection,
     runtimeMode: RuntimeMode,

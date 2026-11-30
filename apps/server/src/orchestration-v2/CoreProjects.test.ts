@@ -555,6 +555,13 @@ it.effect(
         [owner],
       );
       assert.isUndefined(coreTaskSendIssue(route, owner));
+      assert.isUndefined(
+        newCoreTaskIssue(route, {
+          independent: true,
+          specialistHandoff: true,
+          title: "Draft a speech",
+        }),
+      );
       assert.include(coreTaskSendIssue(route, other) ?? "", owner);
       const duplicate = yield* Effect.flip(
         gate.request(projectId, command("steering-is-not-new"), choices, { independent: true }),

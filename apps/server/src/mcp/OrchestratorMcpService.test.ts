@@ -5217,6 +5217,9 @@ describe("OrchestratorMcpService thread stop", () => {
         };
         const settings = ServerSettings.layerTest({
           projectCoordinators,
+          ...(scenario === "stages"
+            ? { coreModelUsageNotes: { [instanceId]: { editor: "文稿编辑" } } }
+            : {}),
           coreModelReasoning: {
             [instanceId]: { [modelSelection.model]: "xhigh", [developerModel]: "low" },
           },
@@ -5793,6 +5796,27 @@ describe("OrchestratorMcpService thread stop", () => {
             1,
           );
           if (scenario === "stages") {
+            const task = "请基于现有幻灯片另写一份口语化演讲稿";
+            const wrongOwner = yield* Effect.flip(
+              mcp.sendToThread(
+                { ...scope, coreProjectMain: true },
+                {
+                  threadId: child.thread.id,
+                  message: task,
+                  clientRequestId: "wrong-writer",
+                },
+              ),
+            );
+            assert.include(wrongOwner.message, "editor");
+            const wrongAssignment = yield* Effect.flip(
+              mcp.delegateTask(scope, {
+                ...args,
+                task,
+                clientRequestId: "wrong-writing-model",
+                afterTaskId: ack.taskId,
+              }),
+            );
+            assert.include(wrongAssignment.message, "editor");
             const stage = yield* mcp
               .delegateTask(scope, {
                 ...args,

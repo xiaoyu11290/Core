@@ -145,6 +145,7 @@ const make = Effect.gen(function* () {
           const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
           const issue = newCoreTaskIssue(context, {
             independent: cmd.coreRouting?.independent ?? false,
+            specialistHandoff: cmd.coreRouting?.specialistHandoff,
             title: cmd.title,
             ...(cmd.coreRouting ? { revision: cmd.coreRouting.revision } : {}),
           });
@@ -284,7 +285,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     cmd: Dispatch,
     choices: ReadonlyArray<ModelSelection>,
-    routing?: { readonly independent: boolean },
+    routing?: { readonly independent: boolean; readonly specialistHandoff?: true },
   ) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -293,10 +294,21 @@ const make = Effect.gen(function* () {
           if (yield* row(cmd.commandId)) return;
           const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
           const independent = routing?.independent ?? false;
-          const issue = newCoreTaskIssue(context, { independent, title: cmd.title });
+          const issue = newCoreTaskIssue(context, {
+            independent,
+            specialistHandoff: routing?.specialistHandoff,
+            title: cmd.title,
+          });
           if (issue) return yield* err(issue);
           const checkedCommand = context
-            ? { ...cmd, coreRouting: { revision: context.revision, independent } }
+            ? {
+                ...cmd,
+                coreRouting: {
+                  revision: context.revision,
+                  independent,
+                  ...(routing?.specialistHandoff ? { specialistHandoff: true as const } : {}),
+                },
+              }
             : cmd;
           const config = yield* settings.getSettings;
           const seconds =
