@@ -1,69 +1,36 @@
-<p align="center">
-  <img src="assets/core/icon.svg" width="64" height="64" alt="">
-</p>
-<h1 align="center">Core</h1>
+# Core
 
-![Core 项目界面。主对话把 Markdown 导出分给两个 AI，右侧展开了负责序列化的子对话。](assets/core/project-workspace.png)
+Core is a desktop workspace for building software with multiple coding agents. It builds on T3 Code and adds a main chat for each project, where you can assign work across models and review what they deliver.
 
-_示例项目「会话导出」：Codex 处理 Markdown 和代码块，Claude Code 负责保存窗口和取消逻辑。点击输入框上方的像素伙伴，就能和对应的 AI 继续讨论。_
+[Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/latest) · [简体中文](README.zh-CN.md)
 
-## 换一个 AI 接手，为什么还要从头讲一遍？
+![A dark Core project chat splits a type foundry website into a specimen page and a mobile review. The open agent conversation shows work on the live type tester.](assets/core/project-workspace.png)
 
-给应用加一个 Markdown 导出，本来是个小需求。聊了几十轮，接口定了，保存窗口也做好了。第二天你想换个 AI 补测试，它问：「取消保存时，应该留下一个空文件吗？」昨天明明讨论过，你还是得翻聊天记录、找出改过的文件，再把结论贴过去。如果两个 AI 同时开工，谁在改哪一块、最后该验收什么，也得由你来记。
+_Counterform website example. Codex builds the type specimen and Claude Code checks the type tester and mobile navigation._
 
-Core 把这些协调工作放进一个项目主对话。你说一次需求，主对话就可以把导出格式交给 Codex，把保存窗口交给 Claude Code，分别约定验收条件。想追问代码块怎么处理，点开 Codex 的子对话；想知道整个功能能不能交付，回到主对话看两边的结果。这种分工借鉴了 Super-Agent 架构。
+## How project collaboration works
 
-**让你熟悉的模型做它擅长的部分。** 如果你喜欢一个模型做界面、另一个模型写测试，可以在「设置 → 项目协作」给它们写备注、设置建议思考强度。偏好可以通用，也可以只对当前项目生效。主对话派单时会参考这些备注，你也可以直接点名。
+- **Give the project one brief.** The main chat can split a request into tasks, assign each to an agent, and collect their reports. You can see who owns each part and what still needs review.
+- **Talk to the agent doing the work.** Open an assignee from the main chat to discuss a detail in its own conversation. Return to the main chat to review the overall result.
+- **Pick up where you left off.** Project memory keeps reports, references to files, and review decisions together. If something needs another pass, follow the report back to the conversation that produced it.
 
-**隔天回来，从上次卡住的地方继续。** 项目记忆保留任务回报、相关文件和验收结论。在这个示例里，取消保存的检查已经通过，代码块内嵌反引号的情况还要补测。点开待补项的来源对话，原来负责导出的 AI 就能接着处理。
+## Working with your models
 
-Core 基于开源的 T3 Code 及其简体中文社区版开发，当前提供 Apple Silicon Mac 安装包。[T3 Code](https://github.com/pingdotgg/t3code) · [简体中文社区版](https://github.com/ZhiweiXiao98/t3code) · [MIT 许可](LICENSE)
+Open **Settings → Project coordination** and give each model a short note about the work you like it to do. For example, give your preferred UI model the note “Use for page layouts and typography.” For a second model, try “Use for keyboard navigation and mobile layout checks.” The main chat consults these notes when assigning work. You can also name a model directly in your brief.
 
-<details>
-<summary>展开演示：从主对话派单到项目记忆验收</summary>
+Keep preferences you use everywhere as defaults. Override them for an individual project when needed. You can also set a preferred reasoning effort for a model.
 
-![派发两个子任务、打开负责人对话并查看验收记录](assets/core/agent-walkthrough.gif)
+## Download and get started
 
-[查看静态分镜](assets/core/agent-walkthrough.png)
+1. On an Apple Silicon Mac, open the [latest Core release](https://github.com/xiaoyu11290/Core/releases/latest). Under **Assets**, download the file ending in `-arm64.dmg`.
+2. Open the DMG, drag **Core** into **Applications**, and launch it. Have at least one supported coding agent, such as Codex or Claude Code, installed and signed in on your Mac.
+3. Choose **Complete setup** to detect your local tools, or **Customize setup** to choose projects and add model notes. You can manage connections later in **Settings → Agent connections**.
+4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a type tester. Update the preview as I type and keep the navigation usable at 375 px.”
 
-</details>
+## Beta and feedback
 
-## 同一项任务，Core 多 AI 协作与单 AI 独立完成
+Core is in beta and is being developed together with Astra. If you hit a bug, include your Core version, macOS version, and the steps that led to it. Ideas and workflow feedback are welcome too. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Suggest an improvement](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-_成果对比图待补充。两张图将并排展示同一需求在两种方式下的最终效果。_
+Core builds on the open-source T3 Code project and its Simplified Chinese community edition. [T3 Code](https://github.com/pingdotgg/t3code) · [Community edition](https://github.com/ZhiweiXiao98/t3code)
 
-## 在本机跑出第一单
-
-1. 从[最新发行版](https://github.com/xiaoyu11290/Core/releases/latest)下载 Apple Silicon Mac 的 DMG，打开后将 Core 拖入「应用程序」。登录你要使用的 Agent，首次打开 Core 时选择「一键完成初始化」，即可识别本机工具。
-2. 打开一个有代码的项目，点击侧栏项目名进入主对话。在「设置 → 提供方」可以补充接入 Codex、Claude Code、DeepSeek Harness、CodeBuddy、MiMo Code 等 Agent。
-3. 给主对话一项有明确验收条件的需求。派单后，点击回复里的负责人名称即可打开子对话。可以在项目的「交付文件」里查看已上报的文件。
-
-从 0.3.5 起，Core 会自动检查新版本，也可以在应用菜单点「检查更新」。发现新版后，点下载即可打开发行页，安装新的 DMG。
-
-<details>
-<summary>导入历史会话、配置派单偏好、接入 MiMo</summary>
-
-- **导入记录。** 初始化可将已确认项目的历史会话导入为子对话，支持 Codex、Claude Code、Pi、DeepSeek Harness、Antigravity、CodeBuddy Code 和 WorkBuddy 的本地记录。未归属项目的会话会跳过。「自定义初始化」可选择项目、设置主对话默认模型及填写模型备注。
-- **调整派单。** 在「设置 → 项目协作」编辑快捷按钮、模型备注和建议思考强度，或为单个项目覆盖默认配置。
-- **使用 MiMo。** 安装 MiMo Code，运行 `mimo auth login` 登录后在「设置 → 提供方 → 添加」选择 MiMo Code。Core 通过 ACP 读取可用模型。[小米 MiMo Code](https://github.com/XiaomiMiMo/MiMo-Code)
-
-</details>
-
-<details>
-<summary>开发者入口 · 分工规则、服务端校验与本地启动</summary>
-
-- 主 Agent 怎样拆任务、交接前序产物、决定思考强度？[协作规则](apps/server/src/orchestration-v2/projectCoordinator.ts)
-- 已有负责人时，什么情况会续办或另派？[任务归属与续办](apps/server/src/orchestration-v2/CoreTaskRouting.ts)
-- 派单倒计时结束后，服务端怎样校验模型并启动任务？[派单执行](apps/server/src/orchestration-v2/CoreProjects.ts)
-- 回报更新后，哪里校验验收版本？[回报版本](packages/shared/src/coreProjectMemory.ts) · [验收处理](apps/server/src/mcp/OrchestratorMcpService.ts)
-
-使用 Node.js 26.13.1 和 pnpm 12.14.0，在仓库根目录运行以下命令启动桌面开发环境。
-
-```sh
-pnpm install --frozen-lockfile
-pnpm dev:desktop
-```
-
-</details>
-
-Core 关闭产品遥测和中继追踪。模型服务、远程连接和自行配置的诊断接收端按各自设置工作。[数据与隐私](docs/user/telemetry.md)
+[MIT license](LICENSE) · [Privacy](docs/user/telemetry.md) · [Security reporting](.github/SECURITY.md) · [Contributing](CONTRIBUTING.md)
