@@ -2767,7 +2767,7 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
 
 export function resolveDesktopBuildIconAssets(_version: string): DesktopBuildIconAssets {
   return {
-    macIconPng: "assets/core/Core-1024.png",
+    macIconPng: "assets/core/Core-mac-1024.png",
     linuxIconPng: "assets/core/Core-1024.png",
     windowsIconIco: "assets/core/Core.ico",
   };

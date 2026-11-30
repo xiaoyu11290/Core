@@ -66,7 +66,11 @@ function resolveSourceTreeIconPath(
   ext: keyof DesktopIconPaths,
 ): string | undefined {
   if (environment.isPackaged) return undefined;
-  const fileName = { ico: "Core.ico", icns: "Core.icns", png: "Core-1024.png" }[ext];
+  const fileName = {
+    ico: "Core.ico",
+    icns: "Core.icns",
+    png: environment.platform === "darwin" ? "Core-mac-1024.png" : "Core-1024.png",
+  }[ext];
   return environment.path.join(environment.rootDir, "assets", "core", fileName);
 }
 

@@ -21,6 +21,13 @@ for (let y = 0; y < info.height; y++) {
   }
 }
 await NodeFSP.writeFile(NodePath.join(core, "Core-1024.png"), full);
+const macArtwork = await sharp(full).trim({ background: "#00000000", threshold: 0 }).toBuffer();
+const macIcon = await sharp(macArtwork)
+  .resize(824, 824)
+  .extend({ top: 100, bottom: 100, left: 100, right: 100, background: "#00000000" })
+  .png()
+  .toBuffer();
+await NodeFSP.writeFile(NodePath.join(core, "Core-mac-1024.png"), macIcon);
 for (const [size, file] of [
   [16, "favicon-16x16.png"],
   [32, "favicon-32x32.png"],
@@ -42,7 +49,13 @@ try {
   for (const size of [16, 32, 128, 256, 512]) {
     for (const scale of [1, 2]) {
       const name = `icon_${size}x${size}${scale === 2 ? "@2x" : ""}.png`;
-      await NodeFSP.writeFile(NodePath.join(iconset, name), await icon(size * scale));
+      await NodeFSP.writeFile(
+        NodePath.join(iconset, name),
+        await sharp(macIcon)
+          .resize(size * scale)
+          .png()
+          .toBuffer(),
+      );
     }
   }
   NodeChildProcess.execFileSync("/usr/bin/iconutil", [

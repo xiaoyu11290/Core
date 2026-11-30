@@ -6,7 +6,6 @@ import {
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   NodeRuntimeUnavailableError,
@@ -22,7 +21,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient } from "effect/http";
 import * as AcpErrors from "effect-acp/errors";
@@ -64,7 +62,11 @@ import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/Antigr
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
-import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
+import {
+  canUseAntigravityCliQuota,
+  makeAntigravityUsageProbe,
+  readAntigravityCliUsage,
+} from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -438,31 +440,14 @@ export const AntigravityDriver: ProviderDriver<
     const cliUsage = Effect.gen(function* () {
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment);
       if (executable.harnessPath !== null) return "";
-      yield* fileSystem.makeDirectory(profileDirectory, { recursive: true, mode: 0o700 });
-      const run = (args: string[]) =>
-        spawner.string(
-          ChildProcess.make(executable.executablePath, args, {
-            cwd: profileDirectory,
-            env: {
-              ...processEnvironment,
-              GEMINI_HOME: profileDirectory,
-              AGY_ACP_FORCE_FILE_STORAGE: "1",
-            },
-            extendEnv: false,
-            stdin: "ignore",
-            stderr: "ignore",
-          }),
-        );
-      const version = executable.version ?? (yield* run(["--version"])).trim();
-      if (!parseSemver(version) || compareSemverVersions(version, "1.5.13") < 0) return "";
-      return yield* run(["-p", "/usage"]);
+      return yield* readAntigravityCliUsage(executable, profileDirectory, processEnvironment).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
     }).pipe(Effect.orElseSucceed(() => ""));
     const usage = yield* makeAntigravityUsageProbe({
-      ...(instanceId === "antigravity" &&
-      auth.authMethod === "oauth-personal" &&
-      !Object.keys(environment ?? {}).length
-        ? { cliUsage }
-        : {}),
+      ...(canUseAntigravityCliQuota(instanceId, auth.authMethod, environment) ? { cliUsage } : {}),
       profileDirectory,
       authMethod: auth.authMethod,
     }).pipe(

@@ -166,6 +166,10 @@ it("shows active workers beside the selected model and follows effort, clicks an
   const workerLink = row.getByRole("link", { name: claude.title, exact: true });
   await expect.element(own).toBeVisible();
   await expect.element(workerLink).toBeVisible();
+  await screen.getByRole("button", { name: "View context usage" }).click();
+  await expect.element(page.getByRole("dialog", { name: "Context used" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
   expect(row.getByRole("link").elements()).toHaveLength(7);
   for (const { name, atlas } of [
     ...codeBuddyModels,

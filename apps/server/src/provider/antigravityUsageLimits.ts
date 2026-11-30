@@ -1,6 +1,9 @@
 import { antigravityGeminiPool } from "@t3tools/shared/coreRoutingQuota";
 import type { AntigravitySettings, ServerProviderUsageWindow } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -213,6 +216,55 @@ function modelWindows(models: typeof Models.Type) {
   }
   return [...windows.values()];
 }
+
+export function canUseAntigravityCliQuota(
+  instanceId: string,
+  method: AntigravitySettings["authMethod"],
+  environment: ReadonlyArray<{ readonly name: string }> | undefined,
+) {
+  return (
+    instanceId === "antigravity" &&
+    method === "oauth-personal" &&
+    (environment ?? []).every(
+      ({ name }) => name === "LANG" || name === "LC_ALL" || name === "LC_MESSAGES",
+    )
+  );
+}
+
+export const readAntigravityCliUsage = Effect.fn("AntigravityUsage.readCliUsage")(function* (
+  executable: { readonly executablePath: string; readonly version: string | null },
+  profileDirectory: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  yield* fs.makeDirectory(profileDirectory, { recursive: true, mode: 0o700 });
+  const env: NodeJS.ProcessEnv = {
+    ...environment,
+    GEMINI_HOME: profileDirectory,
+  };
+  if ((yield* HostProcess.Platform) === "darwin") {
+    // agy print mode calls macOS open directly on an auth challenge and ignores BROWSER.
+    const path = yield* Path.Path;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "core-agy-quota-" });
+    yield* fs.symlink("/usr/bin/true", path.join(bin, "open"));
+    env.PATH = bin + ":" + (env.PATH ?? "/usr/bin:/bin");
+    env.BROWSER = "/usr/bin/true";
+  }
+  const run = (args: string[]) =>
+    spawner.string(
+      ChildProcess.make(executable.executablePath, args, {
+        cwd: profileDirectory,
+        env,
+        extendEnv: false,
+        stdin: "ignore",
+        stderr: "ignore",
+      }),
+    );
+  const version = executable.version ?? (yield* run(["--version"])).trim();
+  if (!parseSemver(version) || compareSemverVersions(version, "1.5.13") < 0) return "";
+  return yield* run(["-p", "/usage"]);
+}, Effect.scoped);
 
 export function antigravityCliWindows(output: string): ServerProviderUsageWindow[] {
   const windows = new Map<string, ServerProviderUsageWindow>();

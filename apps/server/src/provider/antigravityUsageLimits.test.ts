@@ -10,7 +10,13 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
-import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  antigravityCliWindows,
+  canUseAntigravityCliQuota,
+  makeAntigravityUsageProbe,
+  readAntigravityCliUsage,
+} from "./antigravityUsageLimits.ts";
 
 const summary = {
   groups: [
@@ -137,6 +143,51 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
 });
 
 describe("Antigravity subscription limits", () => {
+  it("keeps native quota for locale overrides without sharing it with other identities", () => {
+    const locale = [{ name: "LANG" }];
+    expect(canUseAntigravityCliQuota("antigravity", "oauth-personal", locale)).toBe(true);
+    expect(
+      canUseAntigravityCliQuota("antigravity", "oauth-personal", [...locale, { name: "HOME" }]),
+    ).toBe(false);
+    expect(canUseAntigravityCliQuota("second-account", "oauth-personal", locale)).toBe(false);
+    expect(canUseAntigravityCliQuota("antigravity", "oauth-business", locale)).toBe(false);
+  });
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "reads native CLI quota without opening the macOS browser when credentials expire",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const cli = path.join(dir, "agy");
+        const opener = path.join(dir, "open");
+        const marker = path.join(dir, "browser-opened");
+        yield* fs.writeFileString(opener, '#!/bin/sh\ntouch "$GEMINI_HOME/browser-opened"\n', {
+          mode: 0o700,
+        });
+        yield* fs.writeFileString(
+          cli,
+          [
+            "#!/bin/sh",
+            'test "$1" = "-p" && test "$2" = "/usage" && test -z "$AGY_ACP_FORCE_FILE_STORAGE" || exit 2',
+            'if test -f "$GEMINI_HOME/expired"; then open https://example.invalid; exit 1; fi',
+            "printf 'Gemini Models\\tWeekly Limit Remaining\\t80%%\\n'",
+          ].join("\n"),
+          { mode: 0o700 },
+        );
+        const read = readAntigravityCliUsage({ executablePath: cli, version: "1.5.20" }, dir, {
+          PATH: dir + ":/usr/bin:/bin",
+        });
+        expect(antigravityCliWindows(yield* read)[0]?.usedPercent).toBe(20);
+        yield* fs.writeFileString(path.join(dir, "expired"), "");
+        yield* read.pipe(Effect.ignore);
+        expect(yield* fs.exists(marker)).toBe(false);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodeServices.layer),
+      ),
+  );
   // Oracle: the 10:16 UTC payload and its narrow Workaround rule.
   it.effect("omits rolling resets for untouched summary buckets and keeps used Gemini resets", () =>
     Effect.gen(function* () {

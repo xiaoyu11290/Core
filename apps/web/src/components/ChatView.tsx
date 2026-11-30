@@ -3901,7 +3901,7 @@ export default function ChatView(props: ChatViewProps) {
                                 companionWorking={isWorking}
                                 projectRole={projectRole}
                                 contextUsageControl={
-                                  !isMainConversation && isServerThread && activeThread ? (
+                                  isServerThread && activeThread ? (
                                     <ContextUsagePanel
                                       compact
                                       usage={activeContextWindow ?? activeThread.contextWindowUsage}

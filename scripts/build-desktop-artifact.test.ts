@@ -540,13 +540,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it("uses Core icons on every release channel", () => {
     assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.0.17"), {
-      macIconPng: "assets/core/Core-1024.png",
+      macIconPng: "assets/core/Core-mac-1024.png",
       linuxIconPng: "assets/core/Core-1024.png",
       windowsIconIco: "assets/core/Core.ico",
     });
 
     assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.0.17-nightly.20260413.42"), {
-      macIconPng: "assets/core/Core-1024.png",
+      macIconPng: "assets/core/Core-mac-1024.png",
       linuxIconPng: "assets/core/Core-1024.png",
       windowsIconIco: "assets/core/Core.ico",
     });

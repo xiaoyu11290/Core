@@ -184,7 +184,7 @@ def build(base, output, *, test_profile=None):
         if b"onSome: electronApp.setDockIcon" not in identity or b'if (environment.platform === "darwin")' not in identity:
             raise ValueError("Unsupported Dock icon loader")
         edits[host] = source[:begin] + identity + source[end:]
-        for filename, asset in (("icon.png","Core-1024.png"),("icon.icns","Core.icns")):
+        for filename, asset in (("icon.png","Core-mac-1024.png"),("icon.icns","Core.icns")):
             edits["apps/desktop/prod-resources/" + filename] = ROOT / "assets/core" / asset
         info["CFBundleDisplayName"] = "Core"
         meta["productName"] = "Core"
@@ -234,7 +234,7 @@ def build(base, output, *, test_profile=None):
                 shutil.copyfile(ROOT / "assets/core" / asset, app / "Contents/Resources" / asset)
             # DesktopAssets and the native About panel also probe the generic resource name.
             shutil.copyfile(ROOT / "assets/core/Core.icns", app / "Contents/Resources/icon.icns")
-            shutil.copyfile(ROOT / "assets/core/Core-1024.png", app / "Contents/Resources/icon.png")
+            shutil.copyfile(ROOT / "assets/core/Core-mac-1024.png", app / "Contents/Resources/icon.png")
             with (temp / "payload").open("wb") as payload:
                 def copy_original(node):
                     for child in node["files"].values():
