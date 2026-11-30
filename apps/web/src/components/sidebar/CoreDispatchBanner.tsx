@@ -60,14 +60,10 @@ function Proposal({
   }, [deadline]);
   async function answer(action: "accept" | "cancel" | "choose", selection?: ModelSelection) {
     setPending(true);
-    try {
-      await decide({
-        environmentId,
-        input: { threadId, id, action, ...(selection ? { selection } : {}) },
-      });
-    } finally {
-      setPending(false);
-    }
+    await decide({
+      environmentId,
+      input: { threadId, id, action, ...(selection ? { selection } : {}) },
+    }).finally(() => setPending(false));
   }
   const seconds = deadline === null ? null : Math.max(0, Math.ceil((deadline - now) / 1000));
   const available = proposal.choices.filter((choice) =>
