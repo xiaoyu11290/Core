@@ -19,7 +19,11 @@ _Counterform website example. Codex builds the type specimen and Claude Code che
 
 ## Working with your models
 
-Open **Settings → Project coordination** and give each model a short note about the work you like it to do. For example, give your preferred UI model the note “Use for page layouts and typography.” For a second model, try “Use for keyboard navigation and mobile layout checks.” The main chat consults these notes when assigning work. You can also name a model directly in your brief.
+On first launch, choose **Customize setup**. In the **Models** step, select the model you want to annotate and enter a task in **My note**.
+
+<p align="center"><img src="assets/core/model-notes-en.png" width="520" alt="Core’s Models setup page with a note assigning keyboard navigation and mobile layout checks to Claude Sonnet 4.6."></p>
+
+After setup, open **Settings → Project coordination** and give each model a short note about the work you like it to do. For example, give your preferred UI model the note “Use for page layouts and typography.” For a second model, try “Use for keyboard navigation and mobile layout checks.” The main chat consults these notes when assigning work. You can also name a model directly in your brief.
 
 Keep preferences you use everywhere as defaults. Override them for an individual project when needed. You can also set a preferred reasoning effort for a model.
 
