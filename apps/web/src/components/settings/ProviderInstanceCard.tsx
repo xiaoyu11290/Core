@@ -1,5 +1,6 @@
+"use client";
+
 import { useGT } from "gt-react";
-("use client");
 
 import { configuredProviderIcon } from "../../providerInstances";
 import { providerConnectionMethod, readConfigString } from "./providerDriverMeta";
