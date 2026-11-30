@@ -155,6 +155,7 @@ export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
 }
 
 export interface SetThreadInteractionModeInput extends ThreadCommandInput {
+  readonly dismissProposedPlans?: true;
   readonly interactionMode: ProviderInteractionMode;
 }
 
@@ -740,6 +741,9 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
   function* (input: SetThreadInteractionModeInput) {
     return yield* dispatch({
       type: "thread.interaction-mode.set",
+      ...(input.dismissProposedPlans
+        ? { dismissProposedPlans: true as const, expectedIdle: true }
+        : {}),
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       interactionMode: input.interactionMode,

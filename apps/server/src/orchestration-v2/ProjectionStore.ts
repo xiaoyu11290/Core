@@ -706,6 +706,9 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     providerTurnId: ProviderTurnId,
   ) => Effect.Effect<ProjectionPendingUserInputs, ProjectionStoreV2Error>;
+  readonly listActiveProposals: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2PlanArtifact>, ProjectionStoreV2Error>;
   readonly getPlan: (
     threadId: ThreadId,
     planId: PlanId,
@@ -5727,6 +5730,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const listActiveProposals: ProjectionStoreV2Shape["listActiveProposals"] = (threadId) =>
+      sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_plans
+        WHERE thread_id = ${threadId} AND kind = 'proposed_plan' AND status = 'active'`.pipe(
+        Effect.flatMap(decodeRows(decodePlanJson, threadId)),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getPlan: ProjectionStoreV2Shape["getPlan"] = (threadId, planId) =>
       sql
         .withTransaction(
@@ -9392,6 +9402,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
+      listActiveProposals: readOnReader(listActiveProposals),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),

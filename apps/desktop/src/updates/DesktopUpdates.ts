@@ -852,8 +852,9 @@ export const make = Effect.gen(function* () {
   );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
+    Effect.all([Ref.get(notAppliedVersionRef), Ref.get(manualMacRelease)]).pipe(
+      Effect.map(([notAppliedVersion, releasePageDownload]) => ({
+        ...(releasePageDownload ? { releasePageDownload: true as const } : {}),
         ...createBaseUpdateState(channel, disabledReason, environment),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&

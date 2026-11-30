@@ -13098,6 +13098,13 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Show pixel companions": "显示像素伙伴",
   "Review request": "处理请求",
   "Review plan": "查看计划",
+  "Download Mac installer": "下载 Mac 安装包",
+  "Core checks GitHub Releases automatically. Install new versions from the Mac disk image.":
+    "Core 会自动检查 GitHub Releases。有新版本时，下载 DMG 安装。",
+  "Last checked": "上次检查",
+  "Keep plan only": "仅保留方案",
+  "Keep the proposal and end Plan mode without starting work":
+    "保留方案正文，结束计划模式，不开始执行",
   "Reply to question": "回复问题",
   "Render math": "渲染公式",
   "Compact long idle Claude threads just before their prompt cache expires, so coming back costs less.":

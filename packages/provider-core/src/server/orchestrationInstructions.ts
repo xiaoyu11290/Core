@@ -99,7 +99,7 @@ export function t3AcpPromptWithInstructions(input: {
   const modeInstructions =
     input.state.interactionMode === "plan"
       ? input.state.coreProjectMain
-        ? "## T3 Code interaction mode: Plan (project director)\nKeep the project plan across turns. Give planning-only workers interactionMode plan. Once the user requests delivery, dispatch implementation workers with interactionMode default while you continue coordinating and reviewing."
+        ? "## T3 Code interaction mode: Plan (project director)\nKeep the project plan across turns. For a plan document, assign one worker interactionMode default with a read-only brief to return the proposal. Reserve worker Plan mode for an explicit request to put that worker in interactive Plan mode. Once the user requests delivery, dispatch implementation workers with interactionMode default while you continue coordinating and reviewing."
         : T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS;
   if (input.state.coreProjectMain) {

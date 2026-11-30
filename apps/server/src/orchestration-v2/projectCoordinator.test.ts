@@ -127,7 +127,9 @@ describe("native project coordination", () => {
     const request = "基于现有核验结果，制定接下来的计划";
     const brief = projectTurnText(config, rootThread, request);
     expect(brief).toContain("讲解已有交付物");
-    expect(brief).toContain("设计计划");
+    expect(brief).toContain("interactionMode=default");
+    expect(brief).toContain("一位子对话负责人");
+    expect(brief).not.toContain("只调研或出方案用 plan");
     expect(projectTurnText(config, childThread, request)).not.toContain("主会话直接工作的范围");
     expect(brief).not.toContain("已有可靠结论直接回答");
     expect(brief).toMatch(new RegExp(request + "$"));

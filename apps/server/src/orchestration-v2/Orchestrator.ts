@@ -5328,6 +5328,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (
+      command.type === "thread.interaction-mode.set" &&
+      command.interactionMode === "default" &&
+      command.dismissProposedPlans
+    ) {
+      const proposals = yield* projectionStore
+        .listActiveProposals(thread.id)
+        .pipe(mapDispatchError(command));
+      for (const plan of proposals) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "plan.updated",
+          threadId: thread.id,
+          ...(plan.runId === null ? {} : { runId: plan.runId }),
+          nodeId: plan.nodeId,
+          occurredAt: now,
+          payload: { ...plan, status: "superseded" },
+        });
+      }
+    }
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 

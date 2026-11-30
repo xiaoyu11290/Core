@@ -84,6 +84,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      readonly sessionRequiresAuth?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -99,6 +100,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        ...(options.sessionRequiresAuth ? ["export T3_ACP_REQUIRE_AUTH=1"] : []),
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -439,6 +441,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
+          expect((yield* h.readRequests).slice(requestsBefore).map((r) => r.method)).not.toContain(
+            "auth/login",
+          );
           expect(h.launches.at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
@@ -476,6 +481,17 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(snapshot.supportsTextGeneration).toBe(false);
         expect(h.acquisitions).toHaveLength(2);
         expect(h.releases).toEqual([h.first.version, h.signedOut.version]);
+        h.controls.selected = {
+          ...(yield* h.makeExecutable("signed out CLI", { sessionRequiresAuth: true })),
+          harnessPath: null,
+        };
+        const beforeCliRefresh = (yield* h.readRequests).length;
+        const cliError = yield* h.refresh().pipe(Effect.flip);
+        expect(cliError.detail).toContain("Sign in to Antigravity");
+        expect((yield* h.readRequests).slice(beforeCliRefresh).map((r) => r.method)).toEqual([
+          "initialize",
+          "session/new",
+        ]);
         yield* h.assertClosed;
       }),
   );

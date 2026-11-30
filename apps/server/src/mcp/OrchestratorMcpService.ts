@@ -2712,6 +2712,7 @@ const make = Effect.gen(function* () {
               commandId,
               expectedIdle: true,
               interactionMode: input.state === "plan" ? "plan" : "default",
+              ...(input.state === "execute" ? { dismissProposedPlans: true as const } : {}),
             })
             .pipe(Effect.mapError(threadManagementFailure));
           return { state: input.state };

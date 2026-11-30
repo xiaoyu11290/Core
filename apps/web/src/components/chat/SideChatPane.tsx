@@ -1,3 +1,4 @@
+import { FinishWorkerPlanButton } from "./FinishWorkerPlanButton";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 import { translateWebSource } from "~/i18n/messages";
@@ -53,7 +54,8 @@ export default function SideChatPane(props: {
   const environmentId = props.environmentId ?? parentRef.environmentId;
   const threadRef = scopeThreadRef(environmentId, threadId);
   const projection = useQuietThreadProjection(threadRef)?.projection;
-  const shell = useQuietThreadShell(threadRef) ?? projection?.thread ?? null;
+  const threadShell = useQuietThreadShell(threadRef);
+  const shell = threadShell ?? projection?.thread ?? null;
   const status = useThreadStatus(threadRef);
   const parent = useQuietThreadShell(parentRef);
   const host = useAtomValue(serverEnvironment.configValueAtom(parentRef.environmentId));
@@ -155,6 +157,18 @@ export default function SideChatPane(props: {
 
   return (
     <div data-side-chat-pane={threadId} className="flex h-full min-h-0 flex-col">
+      {projectPane &&
+        shell?.interactionMode === "plan" &&
+        (threadShell?.hasActionableProposedPlan ??
+          projection?.plans.some(
+            (plan) => plan.kind === "proposed_plan" && plan.status === "active",
+          )) &&
+        !threadRuntimeIsActive(threadShell?.runtime) &&
+        !shell.archivedAt && (
+          <div className="flex justify-end border-b border-border px-2 py-1">
+            <FinishWorkerPlanButton threadRef={threadRef} />
+          </div>
+        )}
       {!projectPane && (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
           <span className="min-w-0 flex-1 truncate text-xs font-medium">

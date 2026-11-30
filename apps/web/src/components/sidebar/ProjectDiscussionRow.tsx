@@ -19,6 +19,8 @@ import { openWorkerOnClick, WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { setThreadContextDragData } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 
+import { FinishWorkerPlanButton } from "../chat/FinishWorkerPlanButton";
+
 export function ProjectDiscussionRow({
   discussion: { thread, state, forkParentTitle },
   provider,
@@ -160,6 +162,11 @@ export function ProjectDiscussionRow({
                 : "Review request",
           )}
         </Link>
+      )}
+      {state.label === "Waiting for plan approval" && !thread.archivedAt && (
+        <FinishWorkerPlanButton
+          threadRef={{ environmentId: thread.environmentId, threadId: thread.id }}
+        />
       )}
       {(onArchive || onRest) && (
         <div className="pointer-events-none relative z-10 shrink-0 opacity-0 group-hover/discussion:pointer-events-auto group-hover/discussion:opacity-100 group-focus-within/discussion:pointer-events-auto group-focus-within/discussion:opacity-100 has-[button[aria-expanded=true]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">

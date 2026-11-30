@@ -7,7 +7,40 @@ import { act, render } from "../../../test/render";
 import { useSidebarPendingFileDropStore } from "../../sidebarPendingFileDropStore";
 import { makeThreadFixture } from "../../test-fixtures";
 import { ProjectDiscussionRow } from "./ProjectDiscussionRow";
+import { useEnvironmentScope } from "../../state/session";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { projectTaskState } from "./projectTaskState";
+
+vi.mock("../../state/session", { spy: true });
+vi.mock("../../state/use-orchestration-command", { spy: true });
+
+it("keeps a completed worker proposal without opening the discussion or starting a turn", async () => {
+  const thread = makeThreadFixture({ interactionMode: "plan", hasActionableProposedPlan: true });
+  const command = vi.fn().mockResolvedValue(undefined);
+  const open = vi.fn();
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+  await using screen = await render(
+    <ul>
+      <ProjectDiscussionRow
+        discussion={{ thread, state: projectTaskState(thread), forkParentTitle: undefined }}
+        provider={undefined}
+        onOpen={open}
+      />
+    </ul>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Keep plan only" }));
+  expect(command).toHaveBeenCalledExactlyOnceWith({
+    environmentId: thread.environmentId,
+    input: {
+      threadId: thread.id,
+      interactionMode: "default",
+      dismissProposedPlans: true,
+      createdAt: expect.any(String),
+    },
+  });
+  expect(open).not.toHaveBeenCalled();
+});
 
 it("exposes model and status on keyboard focus and keeps the row menu separate from opening the discussion", async () => {
   const thread = makeThreadFixture({ title: "Review the measurements" });

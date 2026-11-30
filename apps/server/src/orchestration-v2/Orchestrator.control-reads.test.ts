@@ -1184,6 +1184,35 @@ it.effect("implements a proposed plan that the command projection leaves out", (
     });
 
     assert.equal((yield* projections.getPlan(threadId, planId))?.status, "completed");
+
+    const pendingId = PlanId.make("plan:alternative");
+    yield* projections.apply({
+      id: EventId.make("alternative-plan"),
+      type: "plan.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: pendingId,
+        threadId,
+        runId: null,
+        nodeId: NodeId.make("alternative"),
+        kind: "proposed_plan",
+        status: "active",
+        markdown: "Alternative proposal",
+      },
+    });
+    const before = yield* projections.getThreadProjection(threadId);
+    yield* orchestrator.dispatch({
+      type: "thread.interaction-mode.set",
+      commandId: CommandId.make("close-proposal"),
+      threadId,
+      interactionMode: "default",
+      dismissProposedPlans: true,
+    });
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.equal((yield* projections.getPlan(threadId, pendingId))?.status, "superseded");
+    assert.equal(after.runs.length, before.runs.length);
+    assert.equal(after.messages.length, before.messages.length);
   }).pipe(Effect.provide(layerTest)),
 );
 

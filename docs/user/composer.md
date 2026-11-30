@@ -318,7 +318,7 @@ In a project's main chat, choose **Plan mode** to keep the director working from
 
 For an ongoing project objective, choose **Goal** and describe what counts as done. The main chat keeps the objective when workers report or the model changes. Open the objective to see the latest review. Use the goal actions to edit, pause, resume, complete or clear it. Pausing holds new assignments while work already accepted can finish. A completed objective can be reopened.
 
-Workers can have their own planning mode or ongoing objective. The director can change an idle worker's assignment and continue in the same child chat. A worker's completion wakes the director for review. It can mark the project goal complete after checking the overall result.
+Ask the director for a written plan to have one worker return the proposal in ordinary mode. To keep a proposal from a worker already in Plan mode, choose **Keep plan only** in the discussion list or child chat. This closes the approval reminder and preserves the text without starting implementation. Workers can have their own planning mode or ongoing objective. The director can change an idle worker's assignment and continue in the same child chat. A worker's completion wakes the director for review. It can mark the project goal complete after checking the overall result.
 
 ## Goals
 

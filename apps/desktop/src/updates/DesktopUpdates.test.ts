@@ -514,6 +514,7 @@ describe("DesktopUpdates", () => {
         yield* updates.configure;
         yield* updates.check("menu");
         const result = yield* updates.download;
+        assert.isTrue((yield* updates.getState).releasePageDownload);
         assert.deepEqual(harness.openedUrls, [
           "https://github.com/xiaoyu11290/Core/releases/tag/v1.2.4",
         ]);

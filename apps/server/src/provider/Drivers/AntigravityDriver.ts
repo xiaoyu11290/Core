@@ -275,6 +275,11 @@ export const AntigravityDriver: ProviderDriver<
         ...input,
         runtimeVersion: executable.version,
         authMethod: auth.authMethod,
+        // The native CLI opens the system browser itself on OAuth, bypassing the BROWSER helper.
+        authenticateOnAuthRequired:
+          executable.harnessPath !== null ||
+          !antigravityAuthUsesBrowser(auth.authMethod) ||
+          input.onAuthorizationUrl !== undefined,
         childProcessSpawner: spawner,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,

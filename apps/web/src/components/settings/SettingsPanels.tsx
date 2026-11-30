@@ -316,7 +316,9 @@ function AboutVersionSection() {
       : isDesktopUpdateButtonDisabled(updateState);
 
   const actionLabel: Record<string, string> = {
-    download: t("settings.about.action.download"),
+    download: updateState?.releasePageDownload
+      ? translateWebSource(locale, "Download Mac installer")
+      : t("settings.about.action.download"),
     install: t("settings.about.action.install"),
   };
   const statusLabel: Record<string, string> = {
@@ -339,7 +341,25 @@ function AboutVersionSection() {
       <SettingsRow
         id={searchableSetting("app-version").id}
         title={<AboutVersionTitle />}
-        description={description}
+        description={
+          updateState?.releasePageDownload && !updatesDenial ? (
+            <>
+              {translateWebSource(
+                locale,
+                "Core checks GitHub Releases automatically. Install new versions from the Mac disk image.",
+              )}
+              {updateState.checkedAt && (
+                <>
+                  {" "}
+                  {translateWebSource(locale, "Last checked")}{" "}
+                  {new Date(updateState.checkedAt).toLocaleString(locale)}
+                </>
+              )}
+            </>
+          ) : (
+            description
+          )
+        }
         managed={updatesDenial}
         control={
           <Tooltip>

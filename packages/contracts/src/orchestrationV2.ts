@@ -3361,6 +3361,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.interaction-mode.set"),
+    dismissProposedPlans: Schema.optional(Schema.Literal(true)),
     expectedIdle: Schema.optional(Schema.Boolean),
     commandId: CommandId,
     threadId: ThreadId,

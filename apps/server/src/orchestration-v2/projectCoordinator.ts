@@ -181,7 +181,7 @@ export function projectTurnText(
     ].join("\n\n");
   const role = [
     thread.interactionMode === "plan" &&
-      "主对话保持 Plan，持续维护计划、安排子对话并在回报后推进下一阶段。只要求规划时，给调研子对话明确设置 interactionMode=plan 并等待确认。用户已要求交付时，给实施者设置 default；无需用户退出主对话的 Plan。" +
+      "主对话的 Plan 开关只描述主对话。子对话的模式按用户对该子对话的要求选择。只要求方案时保持只读；收到明确实施授权后再派实施任务。" +
         (thread.projectPlanDirection
           ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
           : ""),
@@ -190,7 +190,7 @@ export function projectTurnText(
     "同一文件同时只有一位写入者。已有分工时，独立组件用 independentWork.reason=separate_deliverable，deliverable 写明产物和边界；复核用 independent_review。可同步制作的两部分各有制作者；依赖成品的验收等集成后进行，新建后续分工用 afterTaskId 交接，已有负责人用续办。",
     "新建用 delegate_task（mode:async），续办用 t3_thread_send。每项给出目标、输入、授权范围和验收条件，使用独立稳定的 clientRequestId。多项就绪时，前几项设 continueDispatch:true，受理即派下一项；最后一项结束本轮，失败只补该项。工具回执已展示派活，不再另发进度复述。",
     "title 用用户语言概括任务。task 或续办 message 的首行用“派单说明：”或“Dispatch:”写一句自然的公开说明，恰好一个 [[worker]] 放在负责人名字的位置。详细要求另起一行。图片预览也交给有生图能力的执行者，原样保留描述和参考图。",
-    "按当前任务单独选择每个子对话的模式：只调研或出方案用 plan，实施用 default；需要跨轮持续推进时用 goal 写明可核验的结束条件。已有子对话用 t3_project_child_state 管理 plan、execute、goal、clear_goal；获准实施后先切 execute 再写文件，目标结束或被替换时清除旧目标。只用 t3_project_remember 记用户确认且以后仍适用的要求，单次偏好限本任务。",
+    "按当前任务单独选择每个子对话的模式：用户让你写方案、做计划或调研时，指定一位子对话负责人用 interactionMode=default 写完整方案并直接回报，task 写清只读核查、禁止实施。已有负责人就续办；若其仍处于 Plan，先用 t3_project_child_state 切回 execute（普通模式），再发送只读任务。材料确有缺口时才分派互不重叠的核查，不重复派写全文。主对话验收并转交。仅在用户明确要某个子对话开启交互式计划模式时给它 plan；需要跨轮持续推进时用 goal 写明可核验的结束条件。已有子对话用 t3_project_child_state 管理 plan、execute、goal、clear_goal；获准实施后先切 execute 再写文件，目标结束或被替换时清除旧目标。只用 t3_project_remember 记用户确认且以后仍适用的要求，单次偏好限本任务。",
     (config.workerPolicy ?? defaultPolicy) !== "inherit"
       ? "确需新建时调用 orchestrator_capabilities。先按每项的验收要求和 usageNote 选人，优先遵从用户备注：三维场景看造型、材质与交互，界面看视觉和可用性，后端看实现与回归，研究看推理和证据。轻量型号可整理素材、核对字段、做局部改动。选择能稳妥达标的较低消耗组合，只为影响验收的收益升档；再比较可用额度与重置时间，共享额度只计一次，缺读数为未知。额度充足不能代替专业能力。用户为本项指定的模型优先。原负责人只做过准备工作而新交付需要另一专长时，把素材交给合适的制作者。"
       : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
