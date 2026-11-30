@@ -116,7 +116,14 @@ if (windowsHistory) {
   const rows = [
     { type: "session_meta", payload: { id, cwd: NodePath.toNamespacedPath(fixtureWorkspace) } },
     { type: "event_msg", payload: { type: "user_message", message: "Windows history acceptance" } },
-    { type: "event_msg", payload: { type: "agent_message", message: "Imported answer" } },
+    {
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Imported answer" }],
+      },
+    },
   ];
   NodeFS.writeFileSync(
     NodePath.join(sessions, `rollout-2026-01-02T12-00-00-${id}.jsonl`),
@@ -400,7 +407,16 @@ try {
       NodeAssert.equal(lineage.parentThreadId, roots[0].thread_id);
       NodeAssert.equal(lineage.rootThreadId, roots[0].thread_id);
       NodeAssert.equal(lineage.relationshipToParent, "subagent");
+      const route = new URL(page.url());
+      route.hash = route.hash.replace(/[^/]+$/, encodeURIComponent(child.thread_id));
+      await page.goto(route.href);
+      const conversation = page.getByRole("region", { name: "Conversation" }).filter({
+        has: page.getByRole("button", { name: "Open parent thread" }),
+      });
+      await conversation.getByText("Windows history acceptance", { exact: true }).waitFor();
+      await conversation.getByText("Imported answer", { exact: true }).waitFor();
       report.windowsProjectHistory = {
+        verifiedMessages: ["user", "assistant"],
         mainConversations: roots.length,
         importedTitle: child.title,
       };

@@ -2846,7 +2846,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (!coreBeta && !isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(
       updateChannel,
-      platform === "mac" && !mockUpdates && updateChannel === "latest" ? "xiaoyu11290/Core" : "",
+      (platform === "mac" || platform === "win") && !mockUpdates && updateChannel === "latest"
+        ? "xiaoyu11290/Core"
+        : "",
     );
     if (publishConfig) {
       buildConfig.publish = [publishConfig];

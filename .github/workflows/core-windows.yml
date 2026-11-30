@@ -53,6 +53,8 @@ jobs:
           path: |
             candidate/*.exe
             candidate/*.exe.sha256
+            candidate/*.exe.blockmap
+            candidate/latest.yml
           if-no-files-found: error
           retention-days: 2
           compression-level: 0

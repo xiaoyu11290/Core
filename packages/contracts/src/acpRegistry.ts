@@ -397,9 +397,9 @@ export function codeBuddyConnectionKind(
     "commandArgs" in config &&
     Array.isArray(config.commandArgs) &&
     typeof config.commandArgs[0] === "string" &&
-    config.commandArgs[0].endsWith(
-      "/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
-    ) &&
+    config.commandArgs[0]
+      .replaceAll("\\", "/")
+      .endsWith("/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy") &&
     instance.environment?.some(
       ({ name, value }) => name === "CODEBUDDY_HOST" && value === "workbuddy-desktop",
     )

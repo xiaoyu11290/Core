@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - exercise real macOS permission bits in an isolated directory.
 import { it, expect } from "vite-plus/test";
 import * as NodeFSP from "node:fs/promises";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
@@ -16,10 +17,13 @@ it("discovers an executable in a user's Applications folder without a shell or T
     );
     await NodeFSP.mkdir(NodePath.dirname(binary), { recursive: true });
     await NodeFSP.writeFile(binary, "#!/bin/sh\n", { mode: 0o644 });
-    const unavailable = await discoverCoreAgents(home, "", "darwin", [directory]);
-    expect(unavailable["deepseek-harness"]?.config).not.toEqual(
-      expect.objectContaining({ commandPath: binary }),
-    );
+    // Windows does not implement the POSIX execute bit.
+    if (HostProcess.Platform.defaultValue() !== "win32") {
+      const unavailable = await discoverCoreAgents(home, "", "darwin", [directory]);
+      expect(unavailable["deepseek-harness"]?.config).not.toEqual(
+        expect.objectContaining({ commandPath: binary }),
+      );
+    }
     await NodeFSP.chmod(binary, 0o755);
     const found = await discoverCoreAgents(home, "", "darwin", [directory]);
     expect(
