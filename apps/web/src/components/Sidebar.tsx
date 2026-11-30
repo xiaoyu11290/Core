@@ -38,7 +38,7 @@ import {
   type DragStartEvent,
   type Modifier,
 } from "@dnd-kit/core";
-import { SortableContext } from "@dnd-kit/sortable";
+import { arrayMove, SortableContext } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   canSnooze,
@@ -322,6 +322,7 @@ const sidebarProviderEntriesAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
+const DirectoryOrders = Schema.Record(Schema.String, Schema.Array(Schema.String));
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 
 const SETTLED_TAIL_INITIAL_COUNT = 10;
@@ -1247,6 +1248,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (bucket) bucket.push(thread);
     else buckets.set(key, [thread]);
   }
+  const [directoryOrders, setDirectoryOrders] = useLocalStorage(
+    "core:sidebar-conversation-order:v1",
+    {},
+    DirectoryOrders,
+  );
   const [directoryLimits, setDirectoryLimits] = useState<Record<string, number>>({});
   const expandedProjects = useUiStateStore((state) => state.projectExpandedById);
   const directory = [
@@ -1278,12 +1284,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? scopedThreadKey({ environmentId: member.environmentId, threadId: rootId })
       : null;
     const allRows = listProjectConversations(member, rootId, projectThreads);
+    const orderKey = JSON.stringify([member.environmentId, member.id]);
+    const preference = directoryOrders[orderKey];
+    if (preference?.length) {
+      const ranks = new Map(preference.map((key, rank) => [key, rank]));
+      allRows.sort(
+        (a, b) => (ranks.get(threadShellKey(a)) ?? -1) - (ranks.get(threadShellKey(b)) ?? -1),
+      );
+    }
     const limit = directoryLimits[member.physicalProjectKey] ?? taskPageSize;
     const rows = allRows.slice(0, limit);
     const activeIndex = allRows.findIndex((thread) => threadShellKey(thread) === routeRowThreadKey);
     if (activeIndex >= limit) rows.push(allRows[activeIndex]!);
     return {
       ...entry,
+      orderKey,
       config,
       projectThreads,
       allRows,
@@ -3364,6 +3379,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 rootId,
                 mainThread,
                 rows,
+                allRows,
+                orderKey,
                 projectThreads,
                 moreCount,
                 limit,
@@ -3388,6 +3405,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   newConversation={() => void startThreadInProjectFolder(group, member)}
                   hasDraft={draftCountsByProject.has(`${member.environmentId}:${member.id}`)}
                   conversations={rows}
+                  onReorderConversation={(source, target) => {
+                    const keys = allRows.map(threadShellKey);
+                    const from = keys.indexOf(source);
+                    const to = keys.indexOf(target);
+                    if (from < 0 || to < 0 || from === to) return;
+                    setDirectoryOrders((previous) => ({
+                      ...previous,
+                      [orderKey]: arrayMove(keys, from, to),
+                    }));
+                  }}
                   projectThreads={projectThreads}
                   moreCount={moreCount}
                   showMore={() =>

@@ -197,12 +197,8 @@ import {
   environmentContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
-import {
-  THREAD_CONTEXT_DROP_EVENT,
-  useThreadContextDrop,
-  threadContextDropTargetProps,
-} from "./threadContextDrag";
-import { droppedThreadContextRecord, type ThreadContextDropRef } from "./threadContextDrop.logic";
+import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
+import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -312,7 +308,6 @@ export interface ChatComposerHandle {
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
   addDroppedFolders: (folders: File[]) => void;
-  addDroppedThreadReferences: (refs: ReadonlyArray<ThreadContextDropRef>) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
     text: string,
@@ -3233,10 +3228,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       addDroppedFolders: addComposerFoldersStable,
-      addDroppedThreadReferences: (refs) =>
-        composerFormRef.current?.dispatchEvent(
-          new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: refs }),
-        ),
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),

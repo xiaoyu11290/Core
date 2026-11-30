@@ -3369,7 +3369,6 @@ export default function ChatView(props: ChatViewProps) {
       const drop = consumePendingFileDrop(composerDraftTarget);
       if (!drop) return;
       if (drop.files.length) composer.addDroppedFiles(drop.files);
-      if (drop.references.length) composer.addDroppedThreadReferences(drop.references);
     };
     if (!composerRef.current) {
       const raf = window.requestAnimationFrame(deliver);

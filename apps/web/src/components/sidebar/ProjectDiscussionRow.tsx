@@ -16,7 +16,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { ProjectDiscussion } from "./projectTaskState";
 import type { SidebarProviderEntry } from "./SidebarThreadRow";
 import { openWorkerOnClick, WorkerStatusRing } from "../chat/ProjectWorkerLink";
-import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
+import { setThreadContextDragData } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 
 export function ProjectDiscussionRow({
@@ -42,10 +42,6 @@ export function ProjectDiscussionRow({
   onRest?: (() => void) | undefined;
   onArchive?: (() => void) | undefined;
 }) {
-  const referenceDrop = useThreadReferenceRowDrop({
-    environmentId: thread.environmentId,
-    threadId: thread.id,
-  });
   const { locale, t } = useI18n();
   const copy = (source: string) => translateWebSource(locale, source);
   const selection = thread.modelSelection;
@@ -76,7 +72,6 @@ export function ProjectDiscussionRow({
   return (
     <li
       ref={revealRef}
-      {...referenceDrop}
       draggable
       onDragStart={(event) => setThreadContextDragData(event.dataTransfer, thread)}
       data-task-group={state.group}

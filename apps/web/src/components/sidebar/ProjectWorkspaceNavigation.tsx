@@ -9,7 +9,7 @@ import {
   PinIcon,
   SquarePenIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
@@ -22,10 +22,16 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Kbd } from "../ui/kbd";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
+import { setThreadContextDragData } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { type projectActivityLabel, taskPageSize } from "./projectTaskState";
+
+function conversationRowKey(target: EventTarget | null) {
+  return target instanceof Element
+    ? (target.closest<HTMLElement>("[data-thread-item]")?.dataset.threadItem ?? null)
+    : null;
+}
 
 export function ProjectWorkspaceNavigation({
   project,
@@ -51,6 +57,7 @@ export function ProjectWorkspaceNavigation({
   onDragEnd,
   onDrop,
   renderRow,
+  onReorderConversation,
 }: {
   project: SidebarProjectGroupMember;
   conversations: readonly EnvironmentThreadShell[];
@@ -74,11 +81,10 @@ export function ProjectWorkspaceNavigation({
   onDragStart?: (() => void) | undefined;
   onDragEnd: () => void;
   onDrop: () => void;
+  onReorderConversation: (source: string, target: string) => void;
   renderRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
-  const referenceDrop = useThreadReferenceRowDrop(
-    mainThread ? { environmentId: mainThread.environmentId, threadId: mainThread.id } : null,
-  );
+  const draggedConversation = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState(false);
   const { locale, t } = useI18n();
   const copy = (source: string) => translateWebSource(locale, source);
@@ -120,11 +126,11 @@ export function ProjectWorkspaceNavigation({
           active && "core-directory-selected",
           dropTarget && "ring-1 ring-inset ring-primary/50 bg-sidebar-row-hover",
         )}
-        {...referenceDrop}
-        draggable={!!onDragStart}
+        draggable={!!onDragStart || !!mainThread}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
+          if (onDragStart)
+            event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
           if (mainThread) setThreadContextDragData(event.dataTransfer, mainThread);
           onDragStart?.();
         }}
@@ -202,12 +208,6 @@ export function ProjectWorkspaceNavigation({
                 ? "font-medium text-sidebar-foreground"
                 : "font-normal text-sidebar-foreground/80",
             )}
-            draggable={!!mainThread}
-            onDragStart={(event) => {
-              if (!mainThread) return;
-              event.stopPropagation();
-              setThreadContextDragData(event.dataTransfer, mainThread);
-            }}
             onClick={openMain}
           >
             {!hasChildren && (
@@ -283,7 +283,28 @@ export function ProjectWorkspaceNavigation({
       </div>
       {hasChildren && (
         <CollapsiblePanel inert={!expanded}>
-          <ul className={cn("mb-1", !project.isScratch && "ps-4")}>
+          <ul
+            className={cn("mb-1", !project.isScratch && "ps-4")}
+            onDragStart={(event) => {
+              draggedConversation.current = conversationRowKey(event.target);
+            }}
+            onDragEnd={() => {
+              draggedConversation.current = null;
+            }}
+            onDragOver={(event) => {
+              if (!draggedConversation.current || !conversationRowKey(event.target)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+            }}
+            onDrop={(event) => {
+              const source = draggedConversation.current;
+              const target = conversationRowKey(event.target);
+              draggedConversation.current = null;
+              if (!source || !target) return;
+              event.preventDefault();
+              onReorderConversation(source, target);
+            }}
+          >
             {drafts}
             {conversations.map(renderRow)}
             {(moreCount > 0 || older.failed || older.loading || more) && (

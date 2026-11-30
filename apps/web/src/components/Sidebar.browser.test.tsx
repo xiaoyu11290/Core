@@ -499,3 +499,43 @@ describe("sidebar settled pagination", () => {
     expect(nav.querySelectorAll("[data-sidebar-row]").length).toBeGreaterThan(before);
   });
 });
+
+it("reorders conversations within a project without opening the dropped conversation", async () => {
+  const folder = project("drag-order");
+  const first = threadShell(folder.id, 1);
+  const second = threadShell(folder.id, 2);
+  using stack = new DisposableStack();
+  stack.defer(() => {
+    vi.mocked(useProjects).mockReset();
+    vi.mocked(useQuietThreadShells).mockReset();
+    vi.mocked(useEnvironmentScope).mockReset();
+    localStorage.removeItem("core:sidebar-conversation-order:v1");
+  });
+  vi.mocked(useProjects).mockReturnValue([folder]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([first, second]);
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const nav = screen.getByRole("navigation", { name: folder.title }).element();
+  const rows = () => [...nav.querySelectorAll("[data-thread-item] [data-sidebar-row]")];
+  expect(rows()).toHaveLength(2);
+  const [from, to] = rows();
+  const transfer = new DataTransfer();
+  const path = screen.router!.state.location.pathname;
+  for (const [type, el] of [
+    ["dragstart", from],
+    ["dragover", to],
+    ["drop", to],
+  ] as const) {
+    await act(() => {
+      el!.dispatchEvent(
+        new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }),
+      );
+    });
+  }
+  expect(rows()).toEqual([to, from]);
+  expect(screen.router!.state.location.pathname).toBe(path);
+});

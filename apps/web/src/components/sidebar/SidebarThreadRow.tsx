@@ -1,5 +1,5 @@
 import { projectTaskState } from "./projectTaskState";
-import { setThreadContextDragData, useThreadReferenceRowDrop } from "../chat/threadContextDrag";
+import { setThreadContextDragData } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { localizeSnoozePresetLabel } from "../threadActionMenu.logic";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -684,7 +684,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     variantAction,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-  const referenceDrop = useThreadReferenceRowDrop(threadRef);
   const threadKey = scopedThreadKey(threadRef);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(props.isActive);
@@ -1253,7 +1252,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     const inFolder = variant === "folder" || multiline;
     return (
       <li
-        {...referenceDrop}
         data-thread-item={threadKey}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
@@ -1506,7 +1504,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   return (
     <li
-      {...referenceDrop}
       data-thread-item={threadKey}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}

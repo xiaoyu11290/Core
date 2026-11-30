@@ -82,7 +82,7 @@ it("offers a direct link to the full approval interface on compact discussion ro
     .toHaveAttribute("href", `/${thread.environmentId}/${thread.id}`);
 });
 
-it("drops a discussion into another discussion's input queue", async () => {
+it("leaves other discussion rows outside the composer drop target", async () => {
   const source = makeThreadFixture({ id: ThreadId.make("source"), title: "Measurements" });
   const target = makeThreadFixture({ id: ThreadId.make("target"), title: "Report" });
   await using screen = await render(
@@ -113,8 +113,5 @@ it("drops a discussion into another discussion's input queue", async () => {
   const store = useSidebarPendingFileDropStore.getState();
   expect(
     store.consumePendingFileDrop({ environmentId: target.environmentId, threadId: target.id }),
-  ).toEqual({
-    files: [],
-    references: [{ environmentId: source.environmentId, threadId: source.id, title: source.title }],
-  });
+  ).toBeNull();
 });

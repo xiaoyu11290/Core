@@ -1,4 +1,3 @@
-import type { ThreadContextDropRef } from "./components/chat/threadContextDrop.logic";
 import { create } from "zustand";
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -12,7 +11,6 @@ export interface SidebarPendingFileDrop {
   id: string;
   threadRef: ScopedThreadRef;
   files: File[];
-  references?: ReadonlyArray<ThreadContextDropRef>;
 }
 
 interface SidebarPendingFileDropStoreState {
@@ -20,9 +18,7 @@ interface SidebarPendingFileDropStoreState {
   queuePendingFileDrop: (entry: Omit<SidebarPendingFileDrop, "id">) => string;
   clearPendingFileDrop: (id: string) => void;
   clearPendingFileDropsForThread: (threadRef: ScopedThreadRef) => void;
-  consumePendingFileDrop: (
-    threadRef: ScopedThreadRef,
-  ) => { files: File[]; references: ThreadContextDropRef[] } | null;
+  consumePendingFileDrop: (threadRef: ScopedThreadRef) => { files: File[] } | null;
 }
 
 let nextPendingFileDropId = 0;
@@ -54,7 +50,6 @@ export const useSidebarPendingFileDropStore = create<SidebarPendingFileDropStore
       set((state) => ({ pending: state.pending.filter((drop) => !matchedIds.has(drop.id)) }));
       return {
         files: matches.flatMap((drop) => drop.files),
-        references: matches.flatMap((drop) => drop.references ?? []),
       };
     },
   }),
