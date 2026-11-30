@@ -189,11 +189,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
           source: "local",
           commandPath: "dsh",
           commandArgs: ["--profile", "acp"],
-          customModels: ["deepseek-account", "deepseek-official"].flatMap((route) =>
-            ["deepseek-flash", "deepseek-v4-pro"].map((model) =>
-              expect.objectContaining({ slug: JSON.stringify([route, model]) }),
-            ),
-          ),
         },
       },
     });

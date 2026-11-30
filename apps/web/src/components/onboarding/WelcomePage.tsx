@@ -1,3 +1,4 @@
+import { useGT, useLocale } from "gt-react";
 import { formatProviderAccountUsage } from "../usage/providerAccountUsage";
 import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { formatUsageWindowLabel, remainingPercent } from "@t3tools/shared/usageLimits";
@@ -395,7 +396,8 @@ export function AgentsSection({
   readonly onChecked?: (ok: boolean) => void;
 }) {
   const { locale } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
+  const gt = useGT();
+  const tx = (source: string) => translateWebSource(locale, gt(source));
   const { providers, serverConfig, checking, found, available } = useWelcomeAgents(environmentId);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -509,10 +511,7 @@ export function AgentsSection({
         const cause = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title:
-            locale === "zh-CN"
-              ? `无法启用 ${agentName(provider)}`
-              : `Could not turn on ${agentName(provider)}`,
+          title: gt("Could not turn on {agent}", { agent: agentName(provider) }),
           ...(cause instanceof Error ? { description: cause.message } : {}),
         });
       }
@@ -624,7 +623,7 @@ export function AgentsSection({
       ))}
       {checking && found.length === 0 ? (
         <p className="text-sm leading-10 text-muted-foreground">
-          {locale === "zh-CN" ? `正在检查 ${label}…` : `Checking ${label}…`}
+          {gt("Checking {device}…", { device: label })}
         </p>
       ) : null}
       {notes.map((note) => (
@@ -768,8 +767,9 @@ export function ProjectsSection({
   readonly isImporting: boolean;
 }) {
   const { locale } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
-  const IMPORT_SOURCES_LABEL = new Intl.ListFormat(locale, {
+  const gt = useGT();
+  const tx = (source: string) => translateWebSource(locale, gt(source));
+  const IMPORT_SOURCES_LABEL = new Intl.ListFormat(useLocale() || locale, {
     type: "conjunction",
   }).format(AgentSessionSource.literals.map((source) => IMPORT_SOURCE_NAMES[source]));
   const [reviewing, setReviewing] = useState(false);
@@ -788,9 +788,7 @@ export function ProjectsSection({
     return (
       <WelcomeSection title={tx("Projects")}>
         <p className="text-sm leading-10 text-muted-foreground">
-          {locale === "zh-CN"
-            ? `正在从 ${IMPORT_SOURCES_LABEL} 历史记录中查找项目…`
-            : `Looking for projects in your ${IMPORT_SOURCES_LABEL} history…`}
+          {gt("Looking for projects in your {sources} history…", { sources: IMPORT_SOURCES_LABEL })}
         </p>
       </WelcomeSection>
     );
@@ -808,7 +806,7 @@ export function ProjectsSection({
           className="flex min-h-10 items-center justify-between gap-3 text-sm text-muted-foreground"
         >
           <span>
-            {locale === "zh-CN" ? "无法检查项目。" : "Could not check projects."} {scan.error}
+            {tx("Could not check projects.")} {scan.error}
           </span>
           {retry}
         </div>
@@ -854,15 +852,13 @@ export function ProjectsSection({
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium text-foreground">
               {canWrite && selected.length > 0
-                ? locale === "zh-CN"
-                  ? `导入 ${selected.length} 个项目及其会话`
-                  : `Import ${selected.length} ${selected.length === 1 ? "project" : "projects"} and their threads`
+                ? selected.length === 1
+                  ? gt("Import 1 project and their threads")
+                  : gt("Import {count} projects and their threads", { count: selected.length })
                 : tx("Import projects and their threads")}
             </span>
             <span className="block text-xs text-muted-foreground">
-              {locale === "zh-CN"
-                ? `来自 ${IMPORT_SOURCES_LABEL} 历史记录`
-                : `From your ${IMPORT_SOURCES_LABEL} history`}
+              {gt("From your {sources} history", { sources: IMPORT_SOURCES_LABEL })}
             </span>
           </span>
         </label>
@@ -873,11 +869,7 @@ export function ProjectsSection({
             aria-expanded={reviewing}
             onClick={() => setReviewing((open) => !open)}
           >
-            {reviewing
-              ? tx("Hide")
-              : locale === "zh-CN"
-                ? `查看全部 ${candidates.length} 项`
-                : `Review all ${candidates.length}`}
+            {reviewing ? tx("Hide") : gt("Review all {count}", { count: candidates.length })}
             <ChevronDownIcon className={cn("size-3.5", reviewing && "rotate-180")} />
           </Button>
         ) : null}
@@ -887,9 +879,10 @@ export function ProjectsSection({
         <fieldset className="-mx-1.5 mt-1 min-w-0" disabled={isImporting}>
           <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
             <span role="status">
-              {locale === "zh-CN"
-                ? `已选择 ${selected.length} / ${candidates.length} 项`
-                : `${selected.length} of ${candidates.length} selected`}
+              {gt("{selected} of {total} selected", {
+                selected: selected.length,
+                total: candidates.length,
+              })}
             </span>
             <div className="flex items-center gap-1">
               <Button
@@ -932,8 +925,7 @@ export function ProjectsSection({
           className="flex items-center justify-between gap-3 pl-8 text-sm text-muted-foreground"
         >
           <span>
-            {locale === "zh-CN" ? "无法重新检查项目。" : "Could not check projects again."}{" "}
-            {scan.error}
+            {tx("Could not check projects again.")} {scan.error}
           </span>
           {retry}
         </div>
@@ -1027,7 +1019,8 @@ function TerminalAction({
   readonly onClick: () => void;
 }) {
   const { locale } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
+  const gt = useGT();
+  const tx = (source: string) => translateWebSource(locale, gt(source));
   const label = signIn ? tx("Sign in") : tx("Install");
   return (
     <Button
@@ -1058,7 +1051,8 @@ function AgentRow({
   readonly compact?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
+  const gt = useGT();
+  const tx = (source: string) => translateWebSource(locale, gt(source));
   const name = agentName(provider);
   // Claude Code and Codex tiles show Install or Set up; other agents that are on say why not.
   const brokenMessage = isBrokenVersion(provider)
@@ -1119,9 +1113,7 @@ function AgentRow({
         state === "ready" &&
         !provider.accountUsage &&
         !provider.usageLimits?.windows.length ? (
-          <div className="text-xs text-muted-foreground">
-            {locale === "zh-CN" ? "暂无可读取的额度" : "Quota unavailable"}
-          </div>
+          <div className="text-xs text-muted-foreground">{tx("Quota unavailable")}</div>
         ) : null}
         {detail ? (
           <p className="line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
@@ -1720,7 +1712,8 @@ function ImportCandidateList({
   readonly onSelectionChange: (next: ReadonlySet<string>) => void;
 }) {
   const { locale } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
+  const gt = useGT();
+  const tx = (source: string) => translateWebSource(locale, gt(source));
   const { repositories, other } = groupOnboardingProjects(candidates);
   const setKeys = (keys: ReadonlyArray<string>, checked: boolean) => {
     const next = new Set(selectedKeys);

@@ -3,7 +3,7 @@ import { it, expect } from "vite-plus/test";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import { discoverCoreAgents, addNewlyDiscoveredAgents } from "./discoverCoreAgents.ts";
 
 it("discovers an executable in a user's Applications folder without a shell or T3 profile", async () => {
@@ -78,10 +78,21 @@ it("discovers an executable in a user's Applications folder without a shell or T
     };
     const upgraded = addNewlyDiscoveredAgents(legacy, withWorkBuddy);
     expect(upgraded.providerInstances).toMatchObject({
-      workbuddy: { displayName: "CodeBuddy", enabled: false },
+      workbuddy: { displayName: "CodeBuddy (WorkBuddy)", enabled: false },
     });
     expect(upgraded.providerInstances).not.toHaveProperty("codebuddy");
     expect(addNewlyDiscoveredAgents(upgraded, withWorkBuddy)).toBe(upgraded);
+
+    const laterInstall = addNewlyDiscoveredAgents(upgraded, withStandalone);
+    expect(
+      laterInstall.providerInstances[ProviderInstanceId.make("codebuddy-cli")]?.config,
+    ).toMatchObject({
+      commandPath: codeBuddy,
+    });
+    expect(laterInstall.providerInstances[ProviderInstanceId.make("workbuddy")]).toEqual(
+      upgraded.providerInstances[ProviderInstanceId.make("workbuddy")],
+    );
+    expect(addNewlyDiscoveredAgents(laterInstall, withStandalone)).toBe(laterInstall);
 
     const registered = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, found);
     const removed = { ...registered, providerInstances: {} };

@@ -9,6 +9,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { harnessModels } from "@t3tools/shared/deepSeekHarness";
 import { toCustomModelSetting } from "@t3tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -504,6 +505,42 @@ describe("acpRegistrySnapshotReadiness", () => {
         expect(effort("unconfirmed")).toBeUndefined();
       }),
   );
+
+  it("offers native Harness routes as models that users can hide, including older configurations", () => {
+    const snapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({
+        source: "local",
+        commandPath: "/bin/dsh",
+        commandArgs: ["--profile", "acp"],
+        customModels: [...harnessModels, "my-model"],
+      }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "local", version: "1", distribution: "npx" },
+    });
+    for (const { slug } of harnessModels)
+      expect(snapshot.models.find((model) => model.slug === slug)?.isCustom).toBe(false);
+    expect(snapshot.models.find((model) => model.slug === "my-model")?.isCustom).toBe(true);
+    const live = applyAcpRegistryLiveConfiguration(
+      snapshot,
+      {
+        models: harnessModels.map(({ slug }) => ({
+          id: slug,
+          name: "DeepSeek",
+          description: null,
+        })),
+        currentModelId: harnessModels[0]!.slug,
+        configOptions: [],
+        modelsFromModelSelect: true,
+      },
+      [],
+      snapshot.models,
+      true,
+    );
+    expect(live.models.map((model) => model.name)).toEqual(
+      harnessModels.map((model) => model.name),
+    );
+  });
 
   it("projects discovery without claiming authentication when no login methods are advertised", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({

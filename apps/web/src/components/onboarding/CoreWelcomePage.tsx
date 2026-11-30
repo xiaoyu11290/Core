@@ -13,8 +13,7 @@ import {
   coreReasoningDescriptor,
 } from "@t3tools/shared/coreModelGuidance";
 import { useId, useState } from "react";
-import { translateWebSource } from "../../i18n/messages";
-import { useI18n } from "../../i18n/WebI18nContext";
+import { useGT } from "gt-react";
 import { isHarnessConfig, projectModelName } from "../../deepSeekHarness";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import { useProjectScans } from "../../onboarding/useProjectScans";
@@ -56,7 +55,7 @@ function EffortSelect({
   onChange: (value: string) => void;
 }) {
   const id = useId();
-  const { locale } = useI18n();
+  const gt = useGT();
   return (
     <div className="grid gap-2">
       <label className="text-sm font-medium" htmlFor={id}>
@@ -69,10 +68,10 @@ function EffortSelect({
         value={descriptor.options.some((option) => option.id === value) ? value : ""}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="">{locale === "zh-CN" ? "自动" : "Automatic"}</option>
+        <option value="">{gt("Automatic")}</option>
         {descriptor.options.map((option) => (
           <option key={option.id} value={option.id}>
-            {translateWebSource(locale, option.label)}
+            {gt(option.label)}
           </option>
         ))}
       </select>
@@ -87,11 +86,11 @@ export function CoreWelcomePage({
   environmentId: EnvironmentId;
   onDone: (project?: ScopedProjectRef) => Promise<void>;
 }) {
-  const { locale } = useI18n();
-  const zh = locale === "zh-CN";
+  const gt = useGT();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [projectSelection, setProjectSelection] = useWelcomeImportSelection(environmentId);
   const [isImporting, setIsImporting] = useState(false);
+  const [customSetup, setCustomSetup] = useState(false);
   const [importWarning, setImportWarning] = useState("");
   const holdPageRef = useWelcomeNavigationGuard();
   const [chosenProfile, setChosenProfile] = useState<CoreWorkProfile | null>(null);
@@ -150,11 +149,11 @@ export function CoreWelcomePage({
           effort: coreReasoningDescriptor(model),
           label:
             model.slug === "default"
-              ? agentName(p) + (zh ? " · 默认模型" : " · Default model")
+              ? `${agentName(p)} · ${gt("Default model")}`
               : projectModelName(model.slug, model.name),
           saved:
             configured?.[model.slug] === undefined
-              ? (coreModelGuidance(p.driver, model, harness, profile) ?? "")
+              ? (coreModelGuidance(p.driver, model, harness, profile, gt) ?? "")
               : (configured[model.slug] ?? ""),
         })),
       };
@@ -277,54 +276,38 @@ export function CoreWelcomePage({
     }
   }
 
-  const steps = zh
-    ? [
-        {
-          label: "连接 Agent",
-          title: "连接本机 Agent",
-          detail: "Core 会检测本机 Agent 和账号额度，并把已有项目的历史记录导入为子对话。",
-        },
-        {
-          label: "导入项目",
-          title: "导入已有项目",
-          detail: "已有项目的历史记录会作为子对话导入。没有项目归属的对话会跳过。",
-        },
-        {
-          label: "模型",
-          title: "选择主对话模型",
-          detail:
-            "选好主对话的模型和思考强度。也可以给子任务指定建议强度，注明每个模型适合做什么。",
-        },
-      ]
-    : [
-        {
-          label: "Connect agents",
-          title: "Connect your local agents",
-          detail:
-            "Detect local agents and their account quotas, then import project conversations as child threads.",
-        },
-        {
-          label: "Import projects",
-          title: "Import existing projects",
-          detail:
-            "Import conversations as child threads in their projects. Conversations without a project are skipped.",
-        },
-        {
-          label: "Models",
-          title: "Choose your main chat model",
-          detail:
-            "Choose a model and reasoning effort for your main chat. You can also suggest an effort and describe suitable tasks for each worker model.",
-        },
-      ];
+  const steps = [
+    {
+      label: gt("Connect agents"),
+      title: gt("Connect your local agents"),
+      detail: gt(
+        "Check your local agents, then choose which projects and conversations to import.",
+      ),
+    },
+    {
+      label: gt("Import projects"),
+      title: gt("Import existing projects"),
+      detail: gt(
+        "Import conversations as child threads in their projects. Conversations without a project are skipped.",
+      ),
+    },
+    {
+      label: gt("Models"),
+      title: gt("Choose your main chat model"),
+      detail: gt(
+        "Choose a model and reasoning effort for your main chat. You can also suggest an effort and describe suitable tasks for each worker model.",
+      ),
+    },
+  ];
   const orderedSteps = [steps[0]!, steps[2]!, steps[1]!];
   const currentStep = orderedSteps[step - 1]!;
-  const nextLabel = zh ? "下一步" : "Next";
+  const nextLabel = gt("Open Core");
   const continueLabel =
     selectedProjects.length === 0
       ? nextLabel
-      : zh
-        ? `导入 ${selectedProjects.length} 个项目及其会话`
-        : `Import ${selectedProjects.length} projects and their conversations`;
+      : selectedProjects.length === 1
+        ? gt("Import 1 project and its conversations")
+        : gt("Import {count} projects and their conversations", { count: selectedProjects.length });
 
   function continueWithProjects() {
     if (selectedProjects.length === 0) {
@@ -344,7 +327,7 @@ export function CoreWelcomePage({
             </span>
             <span className="text-xl font-semibold tracking-tight">Core</span>
           </div>
-          <ol aria-label={zh ? "配置进度" : "Setup progress"} className="mt-8 flex gap-3">
+          <ol aria-label={gt("Setup progress")} className="mt-8 flex gap-3">
             {orderedSteps.map(({ label }, i) => (
               <li key={label} className="flex-1" aria-current={step === i + 1 ? "step" : undefined}>
                 <div
@@ -372,7 +355,7 @@ export function CoreWelcomePage({
                   key={agentCheck}
                   onChecked={setAgentsChecked}
                   onImportSourceEnabled={() => scan?.refresh()}
-                  label={zh ? "本机" : "this computer"}
+                  label={gt("this computer")}
                 />
                 <div className="grid gap-1.5">
                   <CoreWorkProfileSelect
@@ -381,18 +364,21 @@ export function CoreWelcomePage({
                     disabled={!writable || saving || isImporting}
                   />
                   <p className="text-xs text-muted-foreground">
-                    {zh
-                      ? "建议按你平时的工作给常用模型写备注，主对话派单时会参考。现在可选「自定义初始化」，也可稍后在「设置 → 项目协作」中填写。"
-                      : "Add a note about the work you trust each model with. The main chat uses these notes when assigning tasks. Choose Customize setup now, or add notes later in Settings → Project collaboration."}
+                    {gt(
+                      "Add notes about each model now with Customize setup, or later in Settings → Project coordination. The main chat uses them when assigning work.",
+                    )}
                   </p>
                 </div>
               </div>
             ) : step === 3 ? (
-              projectImport.candidates.length === 0 && !scanning && scan?.error === null ? (
+              projectImport.candidates.length === 0 &&
+              !scan?.data?.truncated &&
+              !scanning &&
+              scan?.error === null ? (
                 <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
-                  {zh
-                    ? "没有发现可导入的项目或会话。进入 Core 后也可以添加项目文件夹。"
-                    : "No projects or conversations were found. You can add a project folder after opening Core."}
+                  {gt(
+                    "No projects or conversations were found. You can add a project folder after opening Core.",
+                  )}
                 </p>
               ) : (
                 <ProjectsSection
@@ -405,7 +391,7 @@ export function CoreWelcomePage({
               <div className="space-y-5 rounded-xl border border-border p-5">
                 <div className="grid gap-2">
                   <label className="text-sm font-medium" htmlFor="core-setup-main">
-                    {zh ? "主对话默认模型" : "Default main chat model"}
+                    {gt("Default main chat model")}
                   </label>
                   <select
                     id="core-setup-main"
@@ -427,7 +413,7 @@ export function CoreWelcomePage({
                 </div>
                 {mainModel?.effort?.type === "select" && mainModel.effort.options.length > 0 && (
                   <EffortSelect
-                    label={zh ? "主对话思考强度" : "Main chat reasoning effort"}
+                    label={gt("Main chat reasoning effort")}
                     descriptor={mainModel.effort}
                     value={
                       mainEfforts[mainModel.key] ??
@@ -441,7 +427,7 @@ export function CoreWelcomePage({
                 )}
                 <div className="grid gap-2">
                   <label className="text-sm font-medium" htmlFor="core-setup-model">
-                    {zh ? "选择要备注的模型" : "Model to annotate"}
+                    {gt("Model to annotate")}
                   </label>
                   <select
                     id="core-setup-model"
@@ -463,7 +449,7 @@ export function CoreWelcomePage({
                 </div>
                 {current.effort?.type === "select" && current.effort.options.length > 0 && (
                   <EffortSelect
-                    label={zh ? "子对话建议强度" : "Worker reasoning effort"}
+                    label={gt("Worker reasoning effort")}
                     descriptor={current.effort}
                     value={
                       workerEfforts[current.key] ??
@@ -478,7 +464,7 @@ export function CoreWelcomePage({
                 )}
                 <div className="grid gap-2">
                   <label htmlFor="core-setup-note" className="text-sm font-medium">
-                    {zh ? "我的备注" : "My note"}
+                    {gt("My note")}
                   </label>
                   <Textarea
                     id="core-setup-note"
@@ -486,11 +472,9 @@ export function CoreWelcomePage({
                     maxLength={240}
                     disabled={!writable || saving}
                     value={edits[current.key]?.text ?? current.saved}
-                    placeholder={
-                      zh
-                        ? "例如：润色论文摘要时保留术语和数据"
-                        : "For example, polish research abstracts while keeping terminology and numbers intact"
-                    }
+                    placeholder={gt(
+                      "For example, polish research abstracts while keeping terminology and numbers intact",
+                    )}
                     onChange={(e) => {
                       const text = e.target.value;
                       setSelected(current.key);
@@ -509,28 +493,20 @@ export function CoreWelcomePage({
                   />
                   <p className="text-xs text-muted-foreground">
                     {count
-                      ? zh
-                        ? `已编辑 ${count} 个模型的备注，完成时保存。`
-                        : `Notes edited for ${count} model(s). Finish to save.`
-                      : zh
-                        ? "可留空，也可以切换模型继续填写。"
-                        : "Optional. Switch models to add another note."}
+                      ? gt("Notes edited for {count} model(s). Finish to save.", { count })
+                      : gt("Optional. Switch models to add another note.")}
                   </p>
                 </div>
               </div>
             ) : (
               <p className="rounded-xl border border-dashed border-border p-5 text-sm text-muted-foreground">
-                {zh
-                  ? "暂时没有可备注的模型。你可以返回连接 Agent，或先进入 Core。"
-                  : "No models are ready yet. Go back to connect an agent or continue into Core."}
+                {gt("No models are ready yet. Go back to connect an agent or continue into Core.")}
               </p>
             )}
           </div>
           {error && (
             <p role="alert" className="mt-4 text-sm text-destructive">
-              {zh
-                ? "配置未能保存，请重试。填写的备注已保留在此页。"
-                : "Setup could not be saved. Your edits are still here. Try again."}
+              {gt("Setup could not be saved. Your edits are still here. Try again.")}
             </p>
           )}
           {importWarning && step === 3 && (
@@ -543,9 +519,9 @@ export function CoreWelcomePage({
               <Button
                 variant="ghost-muted"
                 disabled={saving || isImporting}
-                onClick={() => setStep(step === 3 ? 2 : 1)}
+                onClick={() => setStep(step === 3 && customSetup ? 2 : 1)}
               >
-                {zh ? "上一步" : "Back"}
+                {gt("Back")}
               </Button>
             ) : (
               <span />
@@ -558,14 +534,14 @@ export function CoreWelcomePage({
                     disabled={isImporting || saving}
                     onClick={() => void finish()}
                   >
-                    {zh ? "稍后导入" : "Skip import"}
+                    {gt("Skip import")}
                   </Button>
                 )}
                 <Button
                   disabled={isImporting || saving || scanning || Boolean(scan?.error && !scan.data)}
                   onClick={continueWithProjects}
                 >
-                  {isImporting ? (zh ? "正在导入…" : "Importing…") : continueLabel}
+                  {isImporting ? gt("Importing…") : continueLabel}
                 </Button>
               </div>
             ) : step === 1 ? (
@@ -574,10 +550,11 @@ export function CoreWelcomePage({
                   variant="ghost-muted"
                   disabled={saving || isImporting}
                   onClick={() => {
+                    setCustomSetup(true);
                     setStep(2);
                   }}
                 >
-                  {zh ? "自定义初始化" : "Customize setup"}
+                  {gt("Customize setup")}
                 </Button>
                 {!projectImport.canWrite ? (
                   <Button
@@ -586,50 +563,33 @@ export function CoreWelcomePage({
                       if (await saveModelPreferences(false)) await finish();
                     }}
                   >
-                    {zh ? "跳过导入，进入 Core" : "Open Core without importing"}
-                  </Button>
-                ) : agentsChecked === false ? (
-                  <Button
-                    onClick={() => {
-                      setAgentsChecked(null);
-                      setAgentCheck((previous) => previous + 1);
-                    }}
-                  >
-                    {zh ? "重新检测 Agent" : "Retry agent check"}
-                  </Button>
-                ) : scan?.error ? (
-                  <Button onClick={() => scan.refresh()}>
-                    {zh ? "重新扫描项目" : "Retry project scan"}
+                    {gt("Open Core without importing")}
                   </Button>
                 ) : (
-                  <Button
-                    disabled={saving || isImporting || scanning || agentsChecked !== true}
-                    onClick={async () => {
-                      if (!(await saveModelPreferences(false))) return;
-                      if (scan?.data?.truncated) {
-                        setStep(3);
-                        return;
-                      }
-                      if (selectedProjects.length) void projectImport.runImport(selectedProjects);
-                      else void finish();
-                    }}
-                  >
-                    {isImporting
-                      ? zh
-                        ? "正在导入…"
-                        : "Importing…"
-                      : agentsChecked === null
-                        ? zh
-                          ? "正在检测 Agent…"
-                          : "Checking agents…"
-                        : scanning
-                          ? zh
-                            ? "正在扫描项目…"
-                            : "Scanning projects…"
-                          : zh
-                            ? "一键完成初始化"
-                            : "Complete setup"}
-                  </Button>
+                  <>
+                    {agentsChecked === false && (
+                      <Button
+                        variant="ghost-muted"
+                        onClick={() => {
+                          setAgentsChecked(null);
+                          setAgentCheck((previous) => previous + 1);
+                        }}
+                      >
+                        {gt("Retry agent check")}
+                      </Button>
+                    )}
+                    <Button
+                      disabled={saving || isImporting}
+                      onClick={async () => {
+                        if (await saveModelPreferences(false)) {
+                          setCustomSetup(false);
+                          setStep(3);
+                        }
+                      }}
+                    >
+                      {gt("Review projects")}
+                    </Button>
+                  </>
                 )}
               </div>
             ) : (
@@ -639,7 +599,7 @@ export function CoreWelcomePage({
                   if (await saveModelPreferences(true)) setStep(3);
                 }}
               >
-                {saving ? (zh ? "正在保存…" : "Saving…") : zh ? "下一步" : "Next"}
+                {saving ? gt("Saving…") : gt("Next")}
               </Button>
             )}
           </div>

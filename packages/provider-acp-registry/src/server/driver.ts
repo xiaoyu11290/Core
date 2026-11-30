@@ -12,7 +12,7 @@ import {
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
+import { harnessModels, isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import { readDeepSeekAccountUsage, readWorkBuddyAccountUsage } from "./accountUsage.ts";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -105,6 +105,7 @@ export function updateAcpRegistryEnrichmentCache(input: {
   readonly configuration: AcpRegistryLiveConfiguration;
   readonly customModels: ReadonlyArray<CustomModelSetting>;
   readonly now: number;
+  readonly harness?: boolean;
 }): AcpRegistryEnrichmentCache {
   const { cache, configuration, customModels, now } = input;
   if (cache.entry === null) {
@@ -117,6 +118,8 @@ export function updateAcpRegistryEnrichmentCache(input: {
     cache.entry.provider,
     configuration,
     customModels,
+    cache.entry.provider.models,
+    input.harness,
   );
   if (Equal.equals(provider, cache.entry.provider)) return cache;
   return {
@@ -165,6 +168,7 @@ function modelsFromDiscovery(
     | undefined,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = [],
+  harness = false,
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
   const capabilities =
@@ -178,7 +182,10 @@ function modelsFromDiscovery(
     (descriptor) => !modelOptionIds.has(descriptor.id),
   );
   const sharedIds = new Set(shared.map((descriptor) => descriptor.id));
-  const capabilitiesFor = ({ id: slug, reasoningEffort }: AcpRegistryProbeModel) => {
+  const capabilitiesFor = ({
+    id: slug,
+    reasoningEffort,
+  }: Pick<AcpRegistryProbeModel, "id" | "reasoningEffort">) => {
     if (slug === discovery?.currentModelId) return capabilities;
     // The levels a model advertises replace the ones an earlier session reported.
     const own = (
@@ -208,7 +215,9 @@ function modelsFromDiscovery(
         ]
       : discovered.map((model) => ({
           slug: model.id,
-          name: model.name,
+          name:
+            (harness ? harnessModels.find(({ slug }) => slug === model.id)?.name : undefined) ??
+            model.name,
           isCustom: false,
           ...(model.creditMultiplier !== undefined
             ? { creditMultiplier: model.creditMultiplier }
@@ -216,7 +225,19 @@ function modelsFromDiscovery(
           ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
           capabilities: capabilitiesFor(model),
         }));
-  return providerModelsFromSettings(builtInModels, customModels, capabilities);
+  const nativeModels = harness
+    ? [
+        ...builtInModels,
+        ...harnessModels
+          .filter(({ slug }) => !builtInModels.some((m) => m.slug === slug))
+          .map((model) => ({
+            ...model,
+            isCustom: false,
+            capabilities: capabilitiesFor({ id: model.slug }),
+          })),
+      ]
+    : builtInModels;
+  return providerModelsFromSettings(nativeModels, customModels, capabilities);
 }
 
 function acpRegistrySnapshotReadiness(
@@ -329,7 +350,12 @@ function baseSnapshot(
             : input.settings.agentId.length > 0),
     },
     ...(input.message ? { message: input.message } : {}),
-    models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+    models: modelsFromDiscovery(
+      input.probe?.probe,
+      input.settings.customModels,
+      [],
+      isHarnessConfig(input.settings),
+    ),
     ...(input.probe === undefined
       ? {}
       : {
@@ -361,6 +387,7 @@ export function applyAcpRegistryLiveConfiguration(
   configuration: AcpRegistryLiveConfiguration,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = provider.models,
+  harness = false,
 ): ServerProvider {
   const { message: _staleProbeMessage, ...snapshot } = provider;
   // session/load may omit models (Kimi returns `{}`); keep the probed list
@@ -406,6 +433,7 @@ export function applyAcpRegistryLiveConfiguration(
             discovery,
             customModels,
             previousModels.filter((model) => !model.isCustom),
+            harness,
           ),
   };
 }
@@ -744,6 +772,7 @@ export const AcpRegistryDriver: ProviderDriver<
           configuration,
           effectiveConfig.customModels,
           learned.length > 0 ? learned : provider.models,
+          isHarness,
         );
         return [next, next.models === provider.models ? learned : next.models];
       });
@@ -982,6 +1011,7 @@ export const AcpRegistryDriver: ProviderDriver<
                           configuration,
                           customModels: effectiveConfig.customModels,
                           now,
+                          harness: isHarness,
                         }),
                       ),
                     ),

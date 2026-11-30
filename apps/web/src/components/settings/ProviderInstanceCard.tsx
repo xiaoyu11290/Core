@@ -1,4 +1,5 @@
-"use client";
+import { useGT } from "gt-react";
+("use client");
 
 import { configuredProviderIcon } from "../../providerInstances";
 import { providerConnectionMethod, readConfigString } from "./providerDriverMeta";
@@ -33,6 +34,7 @@ import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import {
   codeBuddyDisplayName,
+  codeBuddyConnectionKind,
   isProviderDriverKind,
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
@@ -52,6 +54,7 @@ import {
   readCustomModelEntries,
   toCustomModelSetting,
 } from "@t3tools/shared/model";
+import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -800,27 +803,30 @@ function useCustomModelSaves(
   return [current, update] as const;
 }
 
-/** Unknown drivers stay read-only to preserve fork config. projectOverride switches affect only the
- * project, not instance.enabled. */
-function RefreshAntigravityModels({
+function RefreshProviderDetails({
+  target,
   environmentId,
   instanceId,
 }: {
   environmentId: EnvironmentId;
   instanceId: ProviderInstanceId;
+  target: "models" | "balance";
 }) {
+  const gt = useGT();
+  const label = target === "models" ? gt("Refresh models") : gt("Check balance");
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, {
-    label: "刷新 Antigravity 模型",
+    label,
     reportFailure: true,
   });
   const [pending, setPending] = useState(false);
   async function reload() {
     if (pending || !canRefresh) return;
     setPending(true);
-    await refresh({ environmentId, input: { instanceId, refreshModels: true } }).finally(() =>
-      setPending(false),
-    );
+    await refresh({
+      environmentId,
+      input: { instanceId, refreshModels: target === "models" },
+    }).finally(() => setPending(false));
   }
   return (
     <Button
@@ -829,11 +835,13 @@ function RefreshAntigravityModels({
       disabled={!canRefresh || pending}
       onClick={() => void reload()}
     >
-      {pending ? "正在读取模型…" : "刷新模型"}
+      {pending ? gt("Checking…") : label}
     </Button>
   );
 }
 
+/** Unknown drivers stay read-only to preserve fork config. projectOverride switches affect only the
+ * project, not instance.enabled. */
 export function ProviderInstanceCard({
   instanceId,
   instance,
@@ -866,6 +874,7 @@ export function ProviderInstanceCard({
   projectOverride,
 }: ProviderInstanceCardProps) {
   const { locale, t } = useI18n();
+  const gt = useGT();
   const [driverBefore, driverAfter] = splitWebTranslation(
     t,
     "settingsResidual.unavailableDriver",
@@ -1019,6 +1028,7 @@ export function ProviderInstanceCard({
     );
   };
   const accountUsage = liveProvider?.accountUsage;
+  const harness = isHarnessConfig(instance.config);
   const updateWorkBuddyCredits = (next: string) => {
     const value = next.trim();
     if (value && !/^\d+(?:\.\d{1,2})?$/.test(value)) return;
@@ -1445,15 +1455,12 @@ export function ProviderInstanceCard({
         icon={titleIconNode}
         headerAction={editorHeaderAction}
       >
-        <SettingsRow title={translateWebSource(locale, "Status")} status={statusContent} />
-        <SettingsRow
-          title={translateWebSource(locale, "Connection method")}
-          description={connectionMethod}
-        />
+        <SettingsRow title={gt("Status")} status={statusContent} />
+        <SettingsRow title={gt("Connection method")} description={connectionMethod} />
       </SettingsSection>
 
       {setup || environmentFields.length > 0 ? (
-        <SettingsSection title={translateWebSource(locale, "Account and connection")}>
+        <SettingsSection title={gt("Account and connection")}>
           {setup}
           {environmentFields.length > 0 ? (
             <div
@@ -1485,32 +1492,26 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      {accountUsage ? (
+      {accountUsage || harness ? (
         <SettingsRow
-          title={
-            accountUsage.kind === "credits"
-              ? locale === "zh-CN"
-                ? "剩余积分"
-                : "Remaining credits"
-              : locale === "zh-CN"
-                ? "账户余额"
-                : "Account balance"
-          }
+          title={accountUsage?.kind === "credits" ? gt("Remaining credits") : gt("Account balance")}
           description={
-            accountUsage.kind === "credits" && !accountUsage.balanceUrl
-              ? locale === "zh-CN"
-                ? "填写 CodeBuddy 账号中显示的余额"
-                : "Record the balance shown in your CodeBuddy account"
-              : undefined
+            accountUsage?.kind === "credits" && !accountUsage.balanceUrl
+              ? gt("Record the balance shown in your CodeBuddy account")
+              : harness && accountUsage?.kind === "money" && accountUsage.amounts.length === 0
+                ? gt(
+                    "Check that you are signed in to DeepSeek Harness, then check the balance again.",
+                  )
+                : undefined
           }
           status={
-            accountUsage.kind === "credits" && accountUsage.recordedAt
+            accountUsage?.kind === "credits" && accountUsage.recordedAt
               ? (locale === "zh-CN" ? "记录于 " : "Recorded ") +
                 new Date(accountUsage.recordedAt).toLocaleString(locale)
               : undefined
           }
           control={
-            accountUsage.kind === "credits" ? (
+            accountUsage?.kind === "credits" ? (
               accountUsage.balanceUrl ? (
                 <ProviderCreditsLink url={accountUsage.balanceUrl} />
               ) : (
@@ -1518,23 +1519,34 @@ export function ProviderInstanceCard({
                   className="w-32"
                   inputMode="decimal"
                   value={accountUsage.amount?.toString() ?? ""}
-                  placeholder={locale === "zh-CN" ? "输入积分" : "Enter credits"}
-                  aria-label={locale === "zh-CN" ? "剩余积分" : "Remaining credits"}
+                  placeholder={gt("Enter credits")}
+                  aria-label={gt("Remaining credits")}
                   disabled={readOnly || instanceLocks?.configKeys.has("workBuddyCreditSnapshot")}
                   onCommit={updateWorkBuddyCredits}
                 />
               )
             ) : (
-              <span className="text-sm tabular-nums">
-                {formatProviderAccountUsage(accountUsage, locale)}
-              </span>
+              <div className="flex items-center gap-2">
+                {accountUsage && (
+                  <span className="text-sm tabular-nums">
+                    {formatProviderAccountUsage(accountUsage, locale)}
+                  </span>
+                )}
+                {harness && environmentId && enabled && (
+                  <RefreshProviderDetails
+                    target="balance"
+                    environmentId={environmentId}
+                    instanceId={instanceId}
+                  />
+                )}
+              </div>
             )
           }
         />
       ) : null}
 
       {driverOption !== undefined ? (
-        <SettingsSection title={translateWebSource(locale, "Models")}>
+        <SettingsSection title={gt("Models")}>
           <div className="px-3 py-3 sm:px-4">
             <p className="mb-3 text-xs text-muted-foreground">
               {translateWebSource(
@@ -1542,14 +1554,17 @@ export function ProviderInstanceCard({
                 "Model preferences and custom models are saved on the selected environment and shared across connected devices.",
               )}
             </p>
-            {driverKind === "antigravity" && environmentId && enabled && (
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">
-                  从当前 Antigravity 账号读取可用模型
-                </span>
-                <RefreshAntigravityModels environmentId={environmentId} instanceId={instanceId} />
-              </div>
-            )}
+            {(driverKind === "antigravity" || codeBuddyConnectionKind(instance)) &&
+              environmentId &&
+              enabled && (
+                <div className="mb-3">
+                  <RefreshProviderDetails
+                    target="models"
+                    environmentId={environmentId}
+                    instanceId={instanceId}
+                  />
+                </div>
+              )}
             <ProviderModelsSection
               canManageCustomModels={!readOnly}
               canWritePreferences={canWriteSettings}

@@ -58,6 +58,11 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
+  it("links directly to project coordination beside agent connections", () => {
+    const agents = SETTINGS_NAV_GROUPS.find((group) => group.paths.includes("/settings/providers"));
+    expect(agents?.paths.slice(0, 2)).toEqual(["/settings/providers", "/settings/core"]);
+  });
+
   it("omits mobile installation from Core settings search", () => {
     expect(SETTINGS_SEARCH_ITEMS.map((item) => item.id as string).includes("mobile-app")).toBe(
       false,

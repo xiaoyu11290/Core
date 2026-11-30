@@ -67,8 +67,8 @@ vi.mock("./SettingsScopeContext", () => ({
 it("saves the worker confirmation time for the selected project", async () => {
   update.mockReset().mockResolvedValue({ _tag: "Success" });
   await using screen = await render(<CoreSettings />);
-  await screen.getByLabelText("模型确认时间").click();
-  await screen.getByRole("option", { name: "20 秒", exact: true }).click();
+  await screen.getByLabelText("Model confirmation time").click();
+  await screen.getByRole("option", { name: "20 seconds", exact: true }).click();
   expect(update).toHaveBeenCalledWith({
     environmentId: "local",
     input: { patch: { projectCoordinators: { research: { confirmationSeconds: 20 } } } },
@@ -79,9 +79,12 @@ it("saves advertised reasoning levels at the selected scope", async () => {
   update.mockReset().mockResolvedValue({ _tag: "Success" });
   await using screen = await render(<CoreSettings />);
   await screen.getByText("Codex · 2").click();
-  const effort = screen.getByRole("combobox", { name: /Sol 建议强度/i });
   await expect
-    .element(screen.getByRole("combobox", { name: /Simple 建议强度/ }))
+    .element(screen.getByRole("textbox", { name: /Sol/ }))
+    .toHaveValue(expect.stringContaining("Interactive 3D"));
+  const effort = screen.getByRole("combobox", { name: /Sol suggested effort/i });
+  await expect
+    .element(screen.getByRole("combobox", { name: /Simple suggested effort/ }))
     .not.toBeInTheDocument();
   await effort.click();
   await screen.getByRole("option", { name: "Low", exact: true }).click();
@@ -89,8 +92,8 @@ it("saves advertised reasoning levels at the selected scope", async () => {
     environmentId: "local",
     input: { patch: { coreModelReasoning: { codex: { "gpt-6.2-sol": "low" } } } },
   });
-  await screen.getByLabelText("设置范围").click();
-  await screen.getByRole("option", { name: "仅当前项目", exact: true }).click();
+  await screen.getByLabelText("Settings scope").click();
+  await screen.getByRole("option", { name: "This project only", exact: true }).click();
   await effort.click();
   await screen.getByRole("option", { name: "High", exact: true }).click();
   expect(update).toHaveBeenLastCalledWith({

@@ -15,7 +15,6 @@ import {
   isHarnessConfig,
   harnessDisplayName,
   harnessInstanceId,
-  harnessModels,
 } from "@t3tools/shared/deepSeekHarness";
 
 const WORKBUDDY_ID = "workbuddy";
@@ -129,7 +128,6 @@ export async function discoverCoreAgents(
         source: "local",
         commandPath: dsh,
         commandArgs: ["--profile", "acp"],
-        customModels: harnessModels,
       },
     };
   if (codeBuddy)
@@ -144,7 +142,7 @@ export async function discoverCoreAgents(
     const configDir = NodePath.join(home, ".workbuddy");
     instances[CODEBUDDY_ID] = {
       driver: ProviderDriverKind.make("acpRegistry"),
-      displayName: "CodeBuddy",
+      displayName: "CodeBuddy (WorkBuddy)",
       enabled: true,
       config: {
         source: "local",
@@ -186,7 +184,20 @@ export function addNewlyDiscoveredAgents(
   found: Record<string, ProviderInstanceConfig>,
 ): ServerSettings {
   const seen = new Set(settings.coreDiscoveredAgentIds ?? []);
-  const additions = Object.entries(found).filter(([id]) => !seen.has(id));
+  const hasDesktopCodeBuddy = Object.values(settings.providerInstances).some(
+    (instance) => codeBuddyConnectionKind(instance) === "desktop-cli",
+  );
+  const additions = Object.entries(found)
+    .map(
+      ([id, instance]) =>
+        [
+          id === CODEBUDDY_ID && hasDesktopCodeBuddy && codeBuddyConnectionKind(instance) === "cli"
+            ? "codebuddy-cli"
+            : id,
+          instance,
+        ] as const,
+    )
+    .filter(([id]) => !seen.has(id));
   const instances: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
   let renamed = false;
   for (const [id, instance] of Object.entries(instances)) {
@@ -203,6 +214,7 @@ export function addNewlyDiscoveredAgents(
       if (existing.driver !== instance.driver) return false;
       if (id === harnessInstanceId) return isHarnessConfig(existing.config);
       if (id === "mimo-code") return isMiMoCodeCli(existing);
+      if (id === "codebuddy-cli") return codeBuddyConnectionKind(existing) === "cli";
       if (id === CODEBUDDY_ID) return Boolean(codeBuddyConnectionKind(existing));
       return true;
     });

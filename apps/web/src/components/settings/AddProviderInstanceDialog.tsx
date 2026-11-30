@@ -38,7 +38,7 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { harnessDisplayName, harnessInstanceId, harnessModels } from "../../deepSeekHarness";
+import { harnessDisplayName, harnessInstanceId } from "../../deepSeekHarness";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
@@ -79,7 +79,6 @@ const localAgentPresets = [
     label: harnessDisplayName,
     commandPath: "dsh",
     commandArgs: ["--profile", "acp"],
-    customModels: harnessModels,
   },
   { id: "zcode", label: "ZCode", commandPath: "zcode-acp-server", commandArgs: [] },
 ] as const;

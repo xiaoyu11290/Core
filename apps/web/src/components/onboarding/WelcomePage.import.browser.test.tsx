@@ -485,7 +485,10 @@ it.each(["legacy", "Core"])(
       },
     );
     await using screen = await mountWelcome(mode === "Core" ? CoreWelcomePage : WelcomePage);
-    await click(mode === "Core" ? "Complete setup" : "Import 2 projects and start");
+    if (mode === "Core") await click("Review projects");
+    await click(
+      mode === "Core" ? "Import 2 projects and their conversations" : "Import 2 projects and start",
+    );
 
     // A blocked navigation never settles, so it is not awaited.
     const leave = () =>
@@ -770,7 +773,7 @@ it.each(["legacy", "Core"])(
   },
 );
 
-it("completes Core setup in one click and imports only verified project children", async () => {
+it("reviews verified projects before importing their conversations", async () => {
   using _now = setup();
   state.candidates = Atom.make([
     { ...candidate("/saved"), verifiedProject: true },
@@ -781,7 +784,9 @@ it("completes Core setup in one click and imports only verified project children
       <CoreWelcomePage environmentId={primaryId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
-  await click("Complete setup");
+  await click("Review projects");
+  expect(state.createProject).not.toHaveBeenCalled();
+  await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.createProject).toHaveBeenCalledOnce();
   expect(state.openMain).toHaveBeenCalledOnce();
@@ -868,7 +873,7 @@ it("saves the chosen main model before importing history in custom Core setup", 
     },
   });
   expect(state.createProject).not.toHaveBeenCalled();
-  await click("Import 1 projects and their conversations");
+  await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.importThreads).toHaveBeenCalledOnce();
 });
@@ -884,7 +889,8 @@ it("stops before reading history when access changes while Core opens the projec
     return AsyncResult.success("root");
   });
   await using _screen = await mountWelcome(CoreWelcomePage);
-  await click("Complete setup");
+  await click("Review projects");
+  await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.openMain).toHaveBeenCalledOnce());
   await act(async () => {
     setGrant(primaryId, false);
@@ -894,7 +900,7 @@ it("stops before reading history when access changes while Core opens the projec
   expect(state.importThreads).not.toHaveBeenCalled();
   expect(state.onDone).not.toHaveBeenCalled();
   await act(async () => setGrant(primaryId, true));
-  await click("Complete setup");
+  await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.createProject).toHaveBeenCalledOnce();
 });
@@ -914,10 +920,12 @@ it("retries a quick setup profile save before importing and leaves manual settin
   await using screen = await mountWelcome(CoreWelcomePage);
   const input = screen.getByLabelText("Type of work");
   await input.selectOptions("product");
-  await click("Complete setup");
+  await click("Review projects");
   await expect.element(screen.getByRole("alert")).toBeVisible();
   expect(state.createProject).not.toHaveBeenCalled();
-  await click("Complete setup");
+  await click("Review projects");
+  expect(state.createProject).not.toHaveBeenCalled();
+  await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.updateSettings).toHaveBeenCalledTimes(2);
   expect(state.updateSettings).toHaveBeenLastCalledWith({

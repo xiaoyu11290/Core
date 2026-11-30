@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { CoreProposal, EnvironmentId, ModelSelection, ThreadId } from "@t3tools/contracts";
 import { GitBranchIcon } from "lucide-react";
@@ -17,6 +18,7 @@ function Proposal({
   environmentId: EnvironmentId;
   proposal: CoreProposal;
 }) {
+  const gt = useGT();
   const decide = useAtomCommand(serverEnvironment.coreDecision, { reportFailure: true });
   const [now, setNow] = useState(() => Date.now());
   const [query, setQuery] = useState("");
@@ -76,31 +78,33 @@ function Proposal({
   );
   return (
     <section
-      aria-label="新建子对话模型确认"
+      aria-label={gt("Confirm the worker model")}
       className="mx-auto mb-2 w-full max-w-(--chat-content-max-width) rounded-xl border border-border bg-card px-3 py-2 text-sm shadow-sm"
     >
       <div className="flex items-center gap-2">
         <GitBranchIcon className="size-4 text-icon-muted" />
         <strong className="truncate font-medium">{proposal.title}</strong>
         <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
-          {seconds === null ? "等待模型确认" : `${seconds} 秒后采用推荐`}
+          {seconds === null
+            ? gt("Waiting for model confirmation")
+            : gt("Using the recommendation in {seconds}s", { seconds })}
         </span>
       </div>
       <div className="mt-1 text-xs text-muted-foreground">
-        新建子对话 · {label(proposal.recommendation)}
+        {gt("New worker chat")} · {label(proposal.recommendation)}
       </div>
       <div className="mt-2 flex items-center gap-1">
         <Button size="xs" disabled={pending} onClick={() => void answer("accept")}>
-          立即开始
+          {gt("Start now")}
         </Button>
         <Popover>
           <PopoverTrigger render={<Button size="xs" variant="outline" disabled={pending} />}>
-            更换模型
+            {gt("Change model")}
           </PopoverTrigger>
           <PopoverPopup className="w-80" padding="compact">
             <input
-              aria-label="搜索模型或思考强度"
-              placeholder="搜索模型或思考强度…"
+              aria-label={gt("Search models or reasoning levels")}
+              placeholder={gt("Search models or reasoning levels")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="mb-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
@@ -108,7 +112,7 @@ function Proposal({
             <div className="max-h-64 overflow-y-auto">
               {available.length === 0 && (
                 <p role="status" className="px-2 py-3 text-sm text-muted-foreground">
-                  没有匹配的模型或思考强度
+                  {gt("No matching models or reasoning levels")}
                 </p>
               )}
               {available.map((c) => (
@@ -130,7 +134,7 @@ function Proposal({
           </PopoverPopup>
         </Popover>
         <Button size="xs" variant="ghost" disabled={pending} onClick={() => void answer("cancel")}>
-          取消
+          {gt("Cancel")}
         </Button>
       </div>
     </section>

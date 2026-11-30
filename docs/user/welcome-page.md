@@ -41,7 +41,7 @@ The setup terminal uses the home directory and environment configured for the
 provider instance. Sensitive values remain redacted in Settings and
 terminal metadata while the terminal process can use them.
 
-**Complete setup** imports the selected projects once a local agent is ready.
+**Review projects** opens the import list. Confirm the projects you want, or continue with an empty workspace.
 Choose **Customize setup** to choose the main chat model and its reasoning effort, set a suggested effort for each worker model, or review the projects first. Effort choices come from the connected agent. Automatic keeps the default, and you can return to this setup from Settings → About.
 
 ## Model notes for your work

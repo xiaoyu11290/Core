@@ -31,7 +31,7 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 
 1. On an Apple Silicon Mac, open the [latest Core release](https://github.com/xiaoyu11290/Core/releases/latest). Under **Assets**, download the file ending in `-arm64.dmg`.
 2. Open the DMG, drag **Core** into **Applications**, and launch it. Have at least one supported coding agent, such as Codex or Claude Code, installed and signed in on your Mac.
-3. Choose **Complete setup** to detect your local tools, or **Customize setup** to choose projects and add model notes. You can manage connections later in **Settings → Agent connections**.
+3. Choose **Review projects** to select the local projects and conversations to import. Choose **Customize setup** to add model notes first. You can manage connections later in **Settings → Agent connections**.
 4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a type tester. Update the preview as I type and keep the navigation usable at 375 px.”
 
 ## Beta and feedback

@@ -2,11 +2,7 @@ export { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import harnessIcon from "./assets/deepseek-whale.svg";
 
 export { harnessIcon };
-export {
-  harnessDisplayName,
-  harnessInstanceId,
-  harnessModels,
-} from "@t3tools/shared/deepSeekHarness";
+export { harnessDisplayName, harnessInstanceId } from "@t3tools/shared/deepSeekHarness";
 import { harnessRoutes } from "@t3tools/shared/deepSeekHarness";
 
 // Earlier Harness versions can still advertise this API model during discovery.

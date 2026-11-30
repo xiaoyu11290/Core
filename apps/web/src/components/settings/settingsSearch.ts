@@ -140,7 +140,12 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   },
   {
     heading: msg("Agents"),
-    paths: ["/settings/providers", "/settings/threads", "/settings/scheduled-tasks"],
+    paths: [
+      "/settings/providers",
+      "/settings/core",
+      "/settings/threads",
+      "/settings/scheduled-tasks",
+    ],
   },
   {
     heading: msg("Projects & code"),

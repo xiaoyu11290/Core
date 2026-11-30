@@ -412,7 +412,10 @@ export function codeBuddyDisplayName(instance: ProviderInstanceConfig): string |
   const kind = codeBuddyConnectionKind(instance);
   if (!kind) return undefined;
   const label = instance.displayName?.trim();
-  return !label || label === "CodeBuddy Code" || (kind === "desktop-cli" && label === "WorkBuddy")
-    ? "CodeBuddy"
-    : label;
+  if (
+    kind === "desktop-cli" &&
+    (!label || ["CodeBuddy", "CodeBuddy Code", "WorkBuddy"].includes(label))
+  )
+    return "CodeBuddy (WorkBuddy)";
+  return !label || label === "CodeBuddy Code" ? "CodeBuddy" : label;
 }

@@ -1,5 +1,4 @@
-import { useI18n } from "~/i18n/WebI18nContext";
-import { translateWebSource } from "~/i18n/messages";
+import { useGT } from "gt-react";
 import {
   coreModelGuidance,
   coreModelVisible,
@@ -31,15 +30,6 @@ import { CoreWorkProfileSelect } from "../CoreWorkProfileSelect";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
-
-const policies = [
-  { value: "mixed", label: "由主会话按任务选择" },
-  { value: "inherit", label: "优先沿用主会话模型" },
-] as const;
-const durations = CORE_CONFIRMATION_SECONDS.map((seconds) => ({
-  value: String(seconds),
-  label: `${seconds} 秒`,
-}));
 
 function Choice({
   label,
@@ -78,7 +68,16 @@ function Choice({
 }
 
 function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
-  const { locale } = useI18n();
+  const gt = useGT();
+  const policies = [
+    { value: "mixed", label: gt("Choose by task") },
+    { value: "inherit", label: gt("Prefer the main chat model") },
+  ] as const;
+  const durations = CORE_CONFIRMATION_SECONDS.map((seconds) => ({
+    value: String(seconds),
+    label: gt("{seconds} seconds", { seconds }),
+  }));
+
   const { settings, projectId, environmentId } = target;
   const project = projectId === null ? undefined : settings.projectCoordinators[projectId];
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
@@ -90,7 +89,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(false);
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const disabled = !writable || saving;
   const savedInstructions = project?.instructions ?? "";
@@ -98,12 +97,12 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   const defaultSeconds = settings.coreConfirmationSeconds ?? 10;
   async function save(patch: ServerSettingsPatch) {
     setSaving(true);
-    setError("");
+    setError(false);
     const saved = await update({ environmentId, input: { patch } }).then(
       (result) => result._tag !== "Failure",
       () => false,
     );
-    if (!saved) setError("设置未保存，请检查环境连接和设置权限后重试。");
+    if (!saved) setError(true);
     setSaving(false);
     return saved;
   }
@@ -113,19 +112,31 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   const defaultPolicyLabel = policies.find((item) => item.value === defaultPolicy)!.label;
   return (
     <>
-      <SettingsSection title={projectId === null ? "默认派单设置" : "项目派单设置"}>
+      <SettingsSection
+        title={
+          projectId === null ? gt("Default assignment settings") : gt("Project assignment settings")
+        }
+      >
         <SettingsRow
           id="core-worker-policy"
-          title="子对话模型选择"
-          description="主会话按任务、模型专长和渠道剩余额度选择模型与思考强度。复杂交付可分阶段协作。"
+          title={gt("Worker model selection")}
+          description={gt(
+            "The main chat assigns work based on the task, model strengths and remaining quota.",
+          )}
           control={
             <Choice
-              label="子对话模型选择"
+              label={gt("Worker model selection")}
               disabled={disabled}
               items={
                 projectId === null
                   ? policies
-                  : [{ value: "default", label: `跟随默认（${defaultPolicyLabel}）` }, ...policies]
+                  : [
+                      {
+                        value: "default",
+                        label: gt("Default ({value})", { value: defaultPolicyLabel }),
+                      },
+                      ...policies,
+                    ]
               }
               value={projectId === null ? defaultPolicy : (project?.workerPolicy ?? "default")}
               onChange={(value) => {
@@ -138,16 +149,26 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
         />
         <SettingsRow
           id="core-confirmation"
-          title="模型确认时间"
-          description="主会话派单时开始计时，到时自动执行。倒计时内可更换模型、取消或立即开始。"
+          title={gt("Model confirmation time")}
+          description={gt(
+            "Before the timer ends, you can change the model, cancel or start immediately.",
+          )}
           control={
             <Choice
-              label="模型确认时间"
+              label={gt("Model confirmation time")}
               disabled={disabled}
               items={
                 projectId === null
                   ? durations
-                  : [{ value: "default", label: `跟随默认（${defaultSeconds} 秒）` }, ...durations]
+                  : [
+                      {
+                        value: "default",
+                        label: gt("Default ({value})", {
+                          value: gt("{seconds} seconds", { seconds: defaultSeconds }),
+                        }),
+                      },
+                      ...durations,
+                    ]
               }
               value={
                 projectId === null
@@ -165,23 +186,25 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
       </SettingsSection>
       {projectId === null ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
-          在上方选择一个项目，可为它单独设置派单规则和长期要求。
+          {gt("Select a project above to set its assignment rules and instructions.")}
         </p>
       ) : (
-        <SettingsSection id="core-instructions" title="长期项目要求">
+        <SettingsSection id="core-instructions" title={gt("Project instructions")}>
           <div className="space-y-3 px-4 py-3">
             <label
               htmlFor="core-project-instructions"
               className="block text-sm text-muted-foreground"
             >
-              主会话会在后续轮次中读取这些要求，并将相关内容交代给子对话。
+              {gt(
+                "The main chat keeps these instructions and shares relevant details with workers.",
+              )}
             </label>
             <Textarea
               id="core-project-instructions"
-              aria-label="长期项目要求"
+              aria-label={gt("Project instructions")}
               rows={3}
               maxLength={4000}
-              placeholder="例如：引用项目资料时，附上文件名和页码。"
+              placeholder={gt("For example, cite the file name and page number.")}
               disabled={disabled}
               value={draft ?? savedInstructions}
               onChange={(event) => setDraft(event.target.value)}
@@ -196,24 +219,24 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                     setDraft(null);
                 }}
               >
-                保存项目要求
+                {gt("Save instructions")}
               </Button>
             </div>
           </div>
         </SettingsSection>
       )}
-      <SettingsSection title="子模型建议与备注">
+      <SettingsSection title={gt("Worker model preferences and notes")}>
         <div className="space-y-3 px-4 py-3">
           {projectId !== null && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">设置范围</span>
+              <span className="text-sm font-medium">{gt("Settings scope")}</span>
               <Choice
-                label="设置范围"
+                label={gt("Settings scope")}
                 value={noteScope}
                 disabled={saving}
                 items={[
-                  { value: "shared", label: "所有项目通用" },
-                  { value: "project", label: "仅当前项目" },
+                  { value: "shared", label: gt("All projects") },
+                  { value: "project", label: gt("This project only") },
                 ]}
                 onChange={(value) => setNoteScope(value === "project" ? "project" : "shared")}
               />
@@ -228,12 +251,12 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
           )}
           <p className="text-sm text-muted-foreground">
             {editingProjectNotes
-              ? "本项目可以单独设置建议强度和调用备注，默认跟随通用设置。"
-              : "此环境中的所有项目共用这些设置，主会话派单时会参考它们。"}
+              ? gt("This project can override shared reasoning preferences and model notes.")
+              : gt("The main chat uses these preferences for all projects in this environment.")}
           </p>
           <Input
-            aria-label="查找模型"
-            placeholder="查找模型或提供方"
+            aria-label={gt("Find models")}
+            placeholder={gt("Find a model or provider")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
@@ -302,6 +325,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                         model,
                         nativeHarness,
                         settings.coreWorkProfile,
+                        gt,
                       );
                       const descriptor = coreReasoningDescriptor(model);
                       const sharedEffort = coreReasoningSelection(
@@ -319,10 +343,12 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                         descriptor?.type === "select"
                           ? descriptor.options.map((option) => ({
                               value: option.id,
-                              label: translateWebSource(locale, option.label),
+                              label: gt(option.label),
                             }))
                           : [];
-                      const defaultLabel = editingProjectNotes ? "跟随通用" : "自动";
+                      const defaultLabel = editingProjectNotes
+                        ? gt("Use shared setting")
+                        : gt("Automatic");
                       const inheritedLabel = levels.find(
                         (level) => level.value === inherited?.value,
                       )?.label;
@@ -355,7 +381,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                               {displayModel(model)}{" "}
                               {editingProjectNotes && (
                                 <small className="text-muted-foreground">
-                                  {own ? "项目专用" : "跟随通用"}
+                                  {own ? gt("Project override") : gt("Use shared setting")}
                                 </small>
                               )}{" "}
                               <small className="text-muted-foreground">
@@ -364,16 +390,20 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                             </label>
                             {levels.length > 0 && (
                               <div className="flex items-center gap-2">
-                                <span className="text-xs text-muted-foreground">建议强度</span>
+                                <span className="text-xs text-muted-foreground">
+                                  {gt("Suggested effort")}
+                                </span>
                                 <Choice
-                                  label={`${displayModel(model)} 建议强度`}
+                                  label={gt("{model} suggested effort", {
+                                    model: displayModel(model),
+                                  })}
                                   value={effort?.value ?? ""}
                                   disabled={disabled}
                                   items={[
                                     {
                                       value: "",
                                       label: inheritedLabel
-                                        ? `${defaultLabel}（${inheritedLabel}）`
+                                        ? `${defaultLabel} (${inheritedLabel})`
                                         : defaultLabel,
                                     },
                                     ...levels,
@@ -396,7 +426,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                               value={value}
                               maxLength={240}
                               disabled={disabled}
-                              placeholder="例如：整理多篇文献时优先考虑"
+                              placeholder={gt("For example, use for literature reviews")}
                               onChange={(event) =>
                                 setNoteDrafts({ ...noteDrafts, [key]: event.target.value })
                               }
@@ -407,7 +437,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                               disabled={disabled || value.trim() === saved}
                               onClick={() => void saveNote(value)}
                             >
-                              保存
+                              {gt("Save")}
                             </Button>
                             {editingProjectNotes && own && (
                               <Button
@@ -416,7 +446,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                                 disabled={disabled}
                                 onClick={() => void saveNote("")}
                               >
-                                恢复通用
+                                {gt("Restore shared setting")}
                               </Button>
                             )}
                           </div>
@@ -428,10 +458,14 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
             })}
         </div>
       </SettingsSection>
-      {!writable && <p className="text-sm text-muted-foreground">当前连接仅可查看协作设置。</p>}
+      {!writable && (
+        <p className="text-sm text-muted-foreground">
+          {gt("This connection has read-only access to coordination settings.")}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {gt("Could not save settings. Check your connection and permissions, then try again.")}
         </p>
       )}
     </>
@@ -439,9 +473,14 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
 }
 
 export function CoreSettings() {
+  const gt = useGT();
   const { targets, scope } = useSettingsScope();
   if (scope.kind === "project" && scope.members.length > 1) {
-    return <SettingsScopeNotice target="checkout">选择要设置的项目目录。</SettingsScopeNotice>;
+    return (
+      <SettingsScopeNotice target="checkout">
+        {gt("Choose a project directory.")}
+      </SettingsScopeNotice>
+    );
   }
   const target = targets[0];
   return (
@@ -452,7 +491,9 @@ export function CoreSettings() {
           target={target}
         />
       ) : (
-        <p className="text-sm text-muted-foreground">连接项目所在的环境后，即可修改协作设置。</p>
+        <p className="text-sm text-muted-foreground">
+          {gt("Connect to the project environment to edit coordination settings.")}
+        </p>
       )}
     </SettingsPageContainer>
   );
