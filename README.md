@@ -8,7 +8,9 @@ Built on T3 Code, Core draws on the Super-Agent architecture to coordinate a tea
 > [!IMPORTANT]
 > **Core is currently in beta.** If a step feels awkward or you have an idea for making Core better, we’d love to hear it. Thanks for trying an early build and for your patience while we work out the rough edges. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-[Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/latest) · [简体中文](README.zh-CN.md)
+[Download Core for Apple Silicon Mac or Windows x64](https://github.com/xiaoyu11290/Core/releases/latest) · [简体中文](README.zh-CN.md)
+
+**Windows x64 users are welcome to test Core.** Feedback on installation, Agent connections, and project import is especially helpful.
 
 ![A dark Core project chat splits a type foundry website into a specimen page and a mobile review. The open agent conversation shows work on the live type tester.](assets/core/project-workspace.png)
 
@@ -47,14 +49,14 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 
 ## Download and get started
 
-1. On an Apple Silicon Mac, open the [latest Core release](https://github.com/xiaoyu11290/Core/releases/latest). Under **Assets**, download the file ending in `-arm64.dmg`.
-2. Open the DMG, drag **Core** into **Applications**, and launch it. Have at least one supported coding agent, such as Codex or Claude Code, installed and signed in on your Mac.
+1. Open the [latest Core release](https://github.com/xiaoyu11290/Core/releases/latest). Under **Assets**, download `-arm64.dmg` for Apple Silicon Mac or `-x64.exe` for Windows x64.
+2. On Mac, open the DMG and drag **Core** into **Applications**. On Windows, run the EXE installer. Before opening Core, install and sign in to at least one supported coding agent, such as Codex or Claude Code.
 3. Choose **Review projects** to select the local projects and conversations to import. Choose **Customize setup** to add model notes first. You can manage connections later in **Settings → Agent connections**.
 4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a type tester. Update the preview as I type and keep the navigation usable at 375 px.”
 
 ## Beta and feedback
 
-We’re developing Core together with Astra. If you hit a bug, include your Core version, macOS version, and the steps that led to it. Ideas and workflow feedback are welcome too. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Suggest an improvement](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
+We’re developing Core together with Astra. If you hit a bug, include your Core version, Windows or macOS version, and the steps that led to it. Ideas and workflow feedback are welcome too. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Suggest an improvement](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
 Core builds on the open-source T3 Code project and its Simplified Chinese community edition. [T3 Code](https://github.com/pingdotgg/t3code) · [Community edition](https://github.com/ZhiweiXiao98/t3code)
 
