@@ -122,7 +122,7 @@ export function ProviderAuthenticationSection({
               ? `在 ${environmentLabel} 上登录。`
               : `Sign in on ${environmentLabel}.`;
   const statusMessage =
-    auth?.phase === "failed" ? translateProviderAuthMessage(sourceLocale, auth) : null;
+    auth?.phase === "failed" && !signedIn ? translateProviderAuthMessage(sourceLocale, auth) : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};

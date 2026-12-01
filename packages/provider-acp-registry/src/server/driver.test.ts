@@ -39,9 +39,24 @@ import {
   acpRegistryProbeResult,
   readModelEfforts,
   normalizeAcpRegistryLiveConfiguration,
+  parseMiMoAccountStatus,
 } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
+
+it("recognizes MiMo's saved Xiaomi credentials independently of ACP readiness", () => {
+  expect(
+    parseMiMoAccountStatus("┌ Credentials\n●  \x1b[36mXiaomi\x1b[0m api\n└  1 credentials\n"),
+  ).toEqual(Option.some(true));
+  expect(
+    parseMiMoAccountStatus("┌ Credentials\r\n●  Xiaomi oauth\r\n└  1 credentials\r\n"),
+  ).toEqual(Option.some(true));
+  expect(parseMiMoAccountStatus("┌ Credentials\n●  OpenCode oauth\n└  1 credentials\n")).toEqual(
+    Option.some(false),
+  );
+  expect(parseMiMoAccountStatus("┌ Credentials\n└  0 credentials\n")).toEqual(Option.some(false));
+  expect(parseMiMoAccountStatus("Could not read configuration")).toEqual(Option.none());
+});
 const identity = {
   instanceId: ProviderInstanceId.make("acpRegistry_test"),
   displayName: "Test ACP",

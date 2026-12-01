@@ -31,6 +31,7 @@ import {
   CommandId,
   AuthOrchestrationOperateScope,
   isManagedDriverAllowed,
+  isMiMoCodeCli,
   ProviderDriverKind,
 } from "@t3tools/contracts";
 import { Link, useBlocker } from "@tanstack/react-router";
@@ -420,7 +421,17 @@ export function AgentsSection({
   const iconFor = (provider: ServerProvider) =>
     configuredProviderIcon(serverConfig?.settings.providerInstances[provider.instanceId]) ??
     provider.iconUrl;
-  const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, serverConfig?.settings);
+  const stateOf = (provider: ServerProvider) => {
+    const state = welcomeAgentState(provider, serverConfig?.settings);
+    const instance = serverConfig?.settings.providerInstances[provider.instanceId];
+    return state === "ready" &&
+      canManageProviders &&
+      provider.auth.status === "unknown" &&
+      instance &&
+      isMiMoCodeCli(instance)
+      ? "signIn"
+      : state;
+  };
   const needsInstallOrSignIn = (provider: ServerProvider) => {
     const state = stateOf(provider);
     return (
@@ -580,7 +591,7 @@ export function AgentsSection({
       const label =
         !provider.installed && (recipe?.install || recipe?.installUrl || recipe?.registryAgent)
           ? tx("Install")
-          : provider.installed && provider.auth.status === "unauthenticated"
+          : provider.installed && state === "signIn"
             ? tx("Sign in")
             : tx("Set up");
       return (

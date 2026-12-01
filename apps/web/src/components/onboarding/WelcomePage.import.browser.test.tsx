@@ -750,6 +750,44 @@ it("installs a local CodeBuddy CLI on the selected Windows host and rechecks the
   });
 });
 
+it("offers terminal sign-in for MiMo when ACP is ready without an account status", async () => {
+  using _now = setup();
+  const instanceId = ProviderInstanceId.make("mimo-code");
+  const driver = ProviderDriverKind.make("acpRegistry");
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthProvidersManageScope, AuthTerminalOperateScope])),
+  );
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: {
+      providerInstances: {
+        [instanceId]: {
+          driver,
+          config: { source: "local", commandPath: "mimo", commandArgs: ["acp"] },
+        },
+      },
+      projectSettingsOverrides: {},
+    },
+  });
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+    { ...readyClaude, instanceId, driver, displayName: "MiMo Code", auth: { status: "unknown" } },
+  ]);
+  await using screen = await mountWelcome(CoreWelcomePage);
+  await screen.getByRole("button", { name: "Sign in: MiMo Code" }).click();
+  await screen.getByRole("button", { name: "Sign in via CLI" }).click();
+  await vi.waitFor(() =>
+    expect(state.writeTerminal).toHaveBeenCalledWith({
+      environmentId: primaryId,
+      input: expect.objectContaining({
+        data: 'PATH="${PATH:+$PATH:}$HOME/.mimocode/bin" mimo auth login',
+      }),
+    }),
+  );
+});
+
 it("checks an agent again once its install command finishes in the setup terminal", async () => {
   using _now = setup();
   appAtomRegistry.set(

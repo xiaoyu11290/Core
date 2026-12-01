@@ -349,6 +349,30 @@ it.each([
   },
 );
 
+it("clears a stale sign-in error after the provider verifies an external login", async () => {
+  setup();
+  fixture.auth = {
+    ...fixture.auth!,
+    phase: "failed",
+    message: "Internal error",
+    messageDescriptor: undefined,
+  };
+  const surface = (status: ServerProvider["auth"]["status"]) => (
+    <ProviderAuthenticationSection
+      environmentId={environmentId}
+      environmentLabel="Local"
+      instanceId={instanceId}
+      provider={{ ...provider, auth: { status } }}
+      readOnly={false}
+    />
+  );
+  await using screen = await render(localized("en", surface("unknown")));
+  await expect.element(screen.getByText("Internal error")).toBeVisible();
+  await screen.rerender(localized("en", surface("authenticated")));
+  await expect.element(screen.getByText("Signed in.")).toBeVisible();
+  await expect.element(screen.getByText("Internal error")).not.toBeInTheDocument();
+});
+
 it.each(["provider", "settings", "onboarding"] as const)(
   "keeps owned %s command fallback current and raw collisions literal",
   async (presentation) => {

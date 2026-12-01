@@ -220,7 +220,7 @@ const makeHarness = (
         .subscribe("owner")
         .pipe(Stream.filter(predicate), Stream.runHead, Effect.map(Option.getOrThrow));
     const phase = (phase: ProviderAuthState["phase"]) => state((value) => value.phase === phase);
-    yield* state((value) => (value.methods?.length ?? 0) > 0);
+    yield* state((value) => value.methods !== undefined);
     return {
       controller,
       verify,
@@ -261,6 +261,27 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
       owner: "provider",
       key: "acp:local:test-agent",
     });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("hides the obsolete OpenCode login advertised by MiMo", () =>
+  Effect.gen(function* () {
+    const method = {
+      id: "opencode-login",
+      name: "OpenCode login",
+      description: "Run opencode auth login in your terminal",
+    };
+    const mimo = yield* makeHarness(
+      method,
+      false,
+      decodeSettings({ source: "local", commandPath: "/tools/mimo", commandArgs: ["acp"] }),
+    );
+    assert.deepEqual((yield* mimo.state((state) => state.methods !== undefined)).methods, []);
+    const opencode = yield* makeHarness(method);
+    assert.equal(
+      (yield* opencode.state((state) => state.methods !== undefined)).methods?.[0]?.id,
+      "opencode-login",
+    );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

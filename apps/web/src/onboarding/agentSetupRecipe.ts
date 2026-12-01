@@ -5,7 +5,10 @@ import {
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
-import { resolveOnboardingProviderInstallCommand } from "./providerReadiness.logic";
+import {
+  quoteProviderBinary,
+  resolveOnboardingProviderInstallCommand,
+} from "./providerReadiness.logic";
 
 export interface AgentSetupRecipe {
   install?: string;
@@ -13,6 +16,33 @@ export interface AgentSetupRecipe {
   registryAgent?: string;
   login?: string;
   hint?: string;
+}
+
+export function agentSetupLoginCommand(
+  login: string | undefined,
+  instance: ProviderInstanceConfig,
+  platform: ExecutionEnvironmentPlatformOs,
+): string | undefined {
+  if (!login || !instance.config || typeof instance.config !== "object") return login;
+  const config = instance.config;
+  const binary =
+    instance.driver === "acpRegistry" && "commandPath" in config
+      ? config.commandPath
+      : "binaryPath" in config
+        ? config.binaryPath
+        : undefined;
+  if (typeof binary !== "string" || !binary.trim()) return login;
+
+  const [name, ...args] = login.split(" ");
+  const command = [quoteProviderBinary(binary, name!, platform), ...args].join(" ");
+  if (!isMiMoCodeCli(instance)) return command;
+  if (platform === "windows" && /^mimo(?:\.exe)?$/i.test(binary.trim())) {
+    return `if (Get-Command ${binary.trim()} -ErrorAction SilentlyContinue) { ${binary.trim()} auth login } else { & "$env:USERPROFILE\\.mimocode\\bin\\mimo.exe" auth login }`;
+  }
+  if ((platform === "darwin" || platform === "linux") && binary.trim() === "mimo") {
+    return 'PATH="${PATH:+$PATH:}$HOME/.mimocode/bin" mimo auth login';
+  }
+  return command;
 }
 
 export function agentSetupRecipe(

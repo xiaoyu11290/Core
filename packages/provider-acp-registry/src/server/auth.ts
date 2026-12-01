@@ -25,6 +25,7 @@ import {
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryWebUrl,
   readCodeBuddyAccountStatus,
+  supportedAcpRegistryAuthMethods,
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -145,7 +146,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       const initialized = yield* runtime
         .initialize()
         .pipe(Effect.mapError((cause) => failure("methods", "acp.discoverFailed", cause)));
-      const advertised = normalizeAcpRegistryAuthMethods(initialized.authMethods)
+      const advertised = normalizeAcpRegistryAuthMethods(
+        supportedAcpRegistryAuthMethods(options.settings, initialized.authMethods),
+      )
         .filter(
           (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
         )
@@ -300,7 +303,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const initialized = yield* runtime
           .initialize()
           .pipe(Effect.mapError((cause) => failure("start", "acp.initializeFailed", cause)));
-        const method = initialized.authMethods?.find((method) => method.id === methodId);
+        const method = supportedAcpRegistryAuthMethods(
+          options.settings,
+          initialized.authMethods,
+        )?.find((method) => method.id === methodId);
         if (!method) return yield* failure("start", "acp.methodGone");
         if (method.type === "terminal") {
           yield* Scope.close(runtimeScope, Exit.void);

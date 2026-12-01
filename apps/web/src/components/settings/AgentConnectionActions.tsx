@@ -2,17 +2,15 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   AuthTerminalOperateScope,
+  isMiMoCodeCli,
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { lazy, Suspense, useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
-import { agentSetupRecipe } from "../../onboarding/agentSetupRecipe";
-import {
-  quoteProviderBinary,
-  resolveOnboardingProviderLoginCommand,
-} from "../../onboarding/providerReadiness.logic";
+import { agentSetupLoginCommand, agentSetupRecipe } from "../../onboarding/agentSetupRecipe";
+import { resolveOnboardingProviderLoginCommand } from "../../onboarding/providerReadiness.logic";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -75,22 +73,12 @@ export function AgentConnectionActions({
     });
   };
   const missing = !provider.installed;
-  let loginCommand = recipe.login;
-  if (loginCommand && instance.config && typeof instance.config === "object") {
-    const binary =
-      provider.driver === "acpRegistry" && "commandPath" in instance.config
-        ? instance.config.commandPath
-        : "binaryPath" in instance.config
-          ? instance.config.binaryPath
-          : undefined;
-    if (typeof binary === "string" && binary.trim()) {
-      const [name, ...args] = loginCommand.split(" ");
-      loginCommand = [
-        quoteProviderBinary(binary, name!, config.environment.platform.os),
-        ...args,
-      ].join(" ");
-    }
-  } else if ((provider.driver === "codex" || provider.driver === "claudeAgent") && !recipe.hint) {
+  let loginCommand = agentSetupLoginCommand(recipe.login, instance, config.environment.platform.os);
+  if (
+    !loginCommand &&
+    (provider.driver === "codex" || provider.driver === "claudeAgent") &&
+    !recipe.hint
+  ) {
     loginCommand = resolveOnboardingProviderLoginCommand(
       provider,
       config.settings,
@@ -99,7 +87,8 @@ export function AgentConnectionActions({
   }
   const needsLogin =
     provider.auth.status === "unauthenticated" ||
-    (provider.auth.status === "unknown" && provider.status !== "ready");
+    (provider.auth.status === "unknown" &&
+      (provider.status !== "ready" || isMiMoCodeCli(instance)));
   if (!missing && !needsLogin && !session) return null;
   const action = missing ? recipe.install : loginCommand;
   return (

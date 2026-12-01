@@ -1,9 +1,12 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import * as NodeUtil from "node:util";
 import {
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
   AcpRegistryListSessionsResult,
   AcpRegistryProbeResult,
+  isMiMoCodeCli,
+  ProviderDriverKind,
   type AcpRegistryProbeAuthMethod,
   type AcpRegistryProbeModel,
   type AcpRegistryUrlAuthAction,
@@ -21,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -145,6 +149,35 @@ export const readCodeBuddyAccountStatus = Effect.fn("AcpRegistry.readCodeBuddyAc
   },
 );
 
+export function parseMiMoAccountStatus(output: string): Option.Option<boolean> {
+  const text = NodeUtil.stripVTControlCharacters(output);
+  if (!/^└[ \t]+\d+[ \t]+credentials?[ \t]*\r?$/imu.test(text)) return Option.none();
+  return Option.some(/^●[ \t]+Xiaomi[ \t]+(?:api|oauth)[ \t]*\r?$/imu.test(text));
+}
+
+const isMiMoLaunch = (settings: AcpRegistrySettings) =>
+  isMiMoCodeCli({ driver: ProviderDriverKind.make("acpRegistry"), config: settings });
+
+const readMiMoAccountStatus = Effect.fn("AcpRegistry.readMiMoAccountStatus")(function* (
+  input: AcpRegistryConfigurationProbeInput,
+  spawn: AcpSessionRuntime.AcpSpawnInput,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Local Windows npm launchers prepend their script path to the configured ACP arguments.
+  const launcherArgs = spawn.args.slice(0, -input.settings.commandArgs.length);
+  const output = yield* spawner
+    .string(
+      ChildProcess.make(spawn.command, [...launcherArgs, "--pure", "auth", "list"], {
+        cwd: input.cwd,
+        env: { ...input.environment, ...spawn.env },
+        stdin: "ignore",
+        stderr: "ignore",
+      }),
+    )
+    .pipe(Effect.timeoutOption("5 seconds"), Effect.orElseSucceed(Option.none));
+  return Option.flatMap(output, parseMiMoAccountStatus);
+});
+
 export function normalizeAcpRegistryWebUrl(value: string): string | undefined {
   if (value.length > 2_048 || !URL.canParse(value)) return undefined;
   const url = new URL(value);
@@ -188,6 +221,19 @@ function normalizeModels(
 export interface AcpRegistryAuthSpawnContext {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+}
+
+export function supportedAcpRegistryAuthMethods(
+  settings: AcpRegistrySettings,
+  methods: ReadonlyArray<EffectAcpSchema.AuthMethod> | undefined,
+) {
+  if (!isMiMoLaunch(settings)) return methods;
+  return methods?.filter(
+    (method) =>
+      method.id !== "opencode-login" ||
+      (method.type !== undefined && method.type !== "agent") ||
+      !method.description?.includes("opencode auth login"),
+  );
 }
 
 const SHELL_SAFE_TOKEN = /^[A-Za-z0-9_@%+=:,./-]+$/u;
@@ -381,6 +427,7 @@ export function acpRegistryProbeResult(
   icon: string | null = null,
   spawn?: AcpRegistryAuthSpawnContext,
   liveConfiguration?: AcpRegistryLiveConfiguration,
+  settings?: AcpRegistrySettings,
 ): AcpRegistryProbeResult {
   const configuration =
     liveConfiguration ??
@@ -396,7 +443,12 @@ export function acpRegistryProbeResult(
     ...(started.initializeResult.agentInfo?.version?.trim()
       ? { agentVersion: boundedText(started.initializeResult.agentInfo.version, MAX_ID_LENGTH) }
       : {}),
-    authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
+    authMethods: normalizeAcpRegistryAuthMethods(
+      settings
+        ? supportedAcpRegistryAuthMethods(settings, started.initializeResult.authMethods)
+        : started.initializeResult.authMethods,
+      spawn,
+    ),
     sessionManagement: {
       canList: started.initializeResult.agentCapabilities?.sessionCapabilities?.list != null,
       canLoad: started.initializeResult.agentCapabilities?.loadSession === true,
@@ -494,10 +546,10 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           onInitialized: (initializeResult) =>
             Ref.set(
               authMethodsRef,
-              normalizeAcpRegistryAuthMethods(initializeResult.authMethods, {
-                command: resolved.spawn.command,
-                args: resolved.spawn.args,
-              }),
+              normalizeAcpRegistryAuthMethods(
+                supportedAcpRegistryAuthMethods(input.settings, initializeResult.authMethods),
+                resolved.spawn,
+              ),
             ),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
@@ -620,7 +672,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
       const account = isCodeBuddyCli
         ? yield* readCodeBuddyAccountStatus(runtime.requestExtension)
-        : Option.none();
+        : isMiMoLaunch(input.settings)
+          ? yield* readMiMoAccountStatus(input, resolved.spawn)
+          : Option.none();
       return {
         resolved,
         started,
@@ -655,11 +709,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         input.instanceId,
         result.started,
         result.resolved.agent?.icon ?? null,
-        {
-          command: result.resolved.spawn.command,
-          args: result.resolved.spawn.args,
-        },
+        result.resolved.spawn,
         result.liveConfiguration,
+        input.settings,
       ),
       ...(result.accountAuthenticated === undefined
         ? {}

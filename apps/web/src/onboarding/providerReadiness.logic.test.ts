@@ -1,4 +1,4 @@
-import { agentSetupRecipe } from "./agentSetupRecipe";
+import { agentSetupLoginCommand, agentSetupRecipe } from "./agentSetupRecipe";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
@@ -220,5 +220,28 @@ describe("ACP install actions", () => {
         "darwin",
       )?.install,
     ).toBeUndefined();
+  });
+});
+
+describe("MiMo CLI sign-in", () => {
+  const driver = ProviderDriverKind.make("acpRegistry");
+
+  it.each([
+    ["darwin", "mimo", 'PATH="${PATH:+$PATH:}$HOME/.mimocode/bin" mimo auth login'],
+    ["darwin", "/opt/MiMo Code/mimo", "'/opt/MiMo Code/mimo' auth login"],
+    [
+      "windows",
+      "C:\\Program Files\\MiMo\\mimo.exe",
+      "& 'C:\\Program Files\\MiMo\\mimo.exe' auth login",
+    ],
+    [
+      "windows",
+      "mimo",
+      'if (Get-Command mimo -ErrorAction SilentlyContinue) { mimo auth login } else { & "$env:USERPROFILE\\.mimocode\\bin\\mimo.exe" auth login }',
+    ],
+  ] as const)("runs the MiMo login command on %s using %s", (platform, commandPath, expected) => {
+    const instance = { driver, config: { source: "local", commandPath, commandArgs: ["acp"] } };
+    const recipe = agentSetupRecipe(instance, platform);
+    expect(agentSetupLoginCommand(recipe?.login, instance, platform)).toBe(expected);
   });
 });
