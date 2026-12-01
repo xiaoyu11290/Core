@@ -89,7 +89,7 @@ async function waitForWelcome(page) {
     .getByRole("heading", { name: /^(Connect your local agents|连接本机 Agent)$/ })
     .waitFor({ state: "visible", timeout: 60_000 });
   await page
-    .getByRole("button", { name: /^(Customize setup|自定义初始化)$/ })
+    .getByRole("button", { name: /^(Next|下一步)$/ })
     .waitFor({ state: "visible", timeout: 60_000 });
 }
 const windowsHistory =
@@ -372,6 +372,10 @@ try {
           instance.config?.setupMode === "existing",
       ),
     );
+    await page.getByRole("button", { name: /^(Next|下一步)$/ }).click();
+    await page
+      .getByRole("heading", { name: /^(Choose models and add notes|选择模型并填写备注)$/ })
+      .waitFor();
     report.windowsAgentSetup = "Saved a manual Codex instance using the provider wizard";
     await page
       .getByRole("button", { name: /^(Review projects|查看可导入的项目)$/ })

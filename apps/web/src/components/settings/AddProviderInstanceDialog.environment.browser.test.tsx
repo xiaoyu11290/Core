@@ -176,7 +176,8 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await act(async () => radio("DeepSeek Harness")!.click());
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
     await click("Next");
-    await click("Add instance");
+    await click("Continue to sign-in");
+    await expect.element(page.getByRole("region", { name: "Sign-in step" })).toBeVisible();
 
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -244,7 +245,8 @@ describe("AddProviderInstanceDialog environment routing", () => {
       await screen.getByRole("radio", { name: label, exact: true }).click();
       expect(settingsHooks.mutate).not.toHaveBeenCalled();
       await click("Next");
-      await click("Add instance");
+      await click("Continue to sign-in");
+      await expect.element(page.getByRole("region", { name: "Sign-in step" })).toBeVisible();
       expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
       expect(settingsHooks.mutate.mock.calls[0]![0]).toMatchObject({
         operation: "create",
@@ -316,13 +318,13 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
-  it("keeps fx and the ACP Registry under Show more", async () => {
+  it("shows the ACP catalog immediately and keeps additional built-in choices under Show more", async () => {
     setup();
     await page.viewport(820, 600);
     await using _screen = await render(dialog());
     expect(radio("Codex")).toBeDefined();
     expect(radio("fx")).toBeUndefined();
-    expect(document.body.textContent).not.toContain("Use Kilo Code");
+    await expect.element(page.getByRole("button", { name: "Use Kilo Code" })).toBeVisible();
 
     await click("Show more");
     button("Use Kilo Code");
@@ -376,7 +378,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("creates a local command in the selected environment without a sign-in step", async () => {
+  it("creates a local command in the selected environment and opens its sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
     await click("Show more");
@@ -403,7 +405,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await type('input[aria-label="Environment variable value 1"]', "work");
     await click("Next");
     await type("#add-provider-label", "Deepseek Harness");
-    await click("Add instance");
+    await click("Continue to sign-in");
 
     expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
@@ -419,8 +421,9 @@ describe("AddProviderInstanceDialog environment routing", () => {
         ],
       },
     });
+    expect(signInStep()?.textContent).toContain("remote-device/acpRegistry_deepseek_harness");
+    await click("Finish sign-in");
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
-    expect(signInStep()).toBeNull();
   });
 
   it("can keep Antigravity's other ACP arguments when switching to the default agent", async () => {
@@ -437,7 +440,8 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(input('input[aria-label="Argument 2"]').value).toBe("--sandbox");
     await click("Next");
     await type("#add-provider-label", "Gemini");
-    await click("Add instance");
+    await click("Continue to sign-in");
+    await expect.element(page.getByRole("region", { name: "Sign-in step" })).toBeVisible();
     expect(settingsHooks.mutate).toHaveBeenCalledWith(
       expect.objectContaining({
         instance: expect.objectContaining({

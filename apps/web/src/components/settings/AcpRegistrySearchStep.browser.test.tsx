@@ -113,7 +113,7 @@ it("rechecks the grant before preparing an agent", async () => {
   await using _screen = await render(<Step onPrepared={onPrepared} />);
   state.canManage = false;
 
-  await page.getByRole("button", { name: "Add Gemini CLI" }).click();
+  await page.getByRole("button", { name: "Install Gemini CLI" }).click();
 
   expect(state.prepare).not.toHaveBeenCalled();
   expect(onPrepared).not.toHaveBeenCalled();
@@ -136,13 +136,14 @@ it("bounds pasted registry searches before debounce and submission", async () =>
   await expect.element(searchbox).toHaveValue("agent".repeat(24));
 });
 
-it("leaves out Registry agents that Core supports as their own providers", async () => {
+it("can install an ACP adapter independently of the built-in provider", async () => {
   setup();
   state.result = { agents: [gemini, { ...gemini, id: "codex-acp", name: "Codex" }] };
   await using _screen = await render(<Step />);
 
-  expect(page.getByRole("button", { name: "Add Gemini CLI" }).query()).not.toBeNull();
-  expect(page.getByRole("button", { name: "Add Codex" }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Install Gemini CLI" }).query()).not.toBeNull();
+  await page.getByRole("button", { name: "Install Codex" }).click();
+  expect(state.prepare).toHaveBeenCalledWith({ environmentId, input: { agentId: "codex-acp" } });
 });
 
 it("localizes search transitions and counts while retaining registry identities", async () => {
@@ -174,12 +175,12 @@ it("localizes search transitions and counts while retaining registry identities"
   state.isPending = false;
   await screen.rerender(localized("zh-CN"));
   await expect.element(screen.getByText("找到 1 个兼容智能体。", { exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "添加 Gemini CLI" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "安装 Gemini CLI" })).toBeVisible();
   state.result = { agents: [gemini, { ...gemini, id: "custom-agent", name: "Custom Agent" }] };
   await screen.rerender(localized("en"));
   await expect
     .element(screen.getByText("2 compatible agents found.", { exact: true }))
     .toBeVisible();
-  await page.getByRole("button", { name: "Add Custom Agent" }).click();
+  await page.getByRole("button", { name: "Install Custom Agent" }).click();
   expect(state.prepare).toHaveBeenCalled();
 });

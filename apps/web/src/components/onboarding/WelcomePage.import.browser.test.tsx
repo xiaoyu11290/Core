@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthTerminalOperateScope,
   AuthSettingsWriteScope,
   EnvironmentId,
@@ -485,7 +486,10 @@ it.each(["legacy", "Core"])(
       },
     );
     await using screen = await mountWelcome(mode === "Core" ? CoreWelcomePage : WelcomePage);
-    if (mode === "Core") await click("Review projects");
+    if (mode === "Core") {
+      await click("Next");
+      await click("Review projects");
+    }
     await click(
       mode === "Core" ? "Import 2 projects and their conversations" : "Import 2 projects and start",
     );
@@ -682,6 +686,64 @@ it("offers Update for a signed-in agent whose version is broken, and keeps Start
   expect(button("Import 2 projects and start").disabled).toBe(true);
 });
 
+it("installs a local CodeBuddy CLI on the selected Windows host and rechecks the instance", async () => {
+  using _now = setup();
+  const instanceId = ProviderInstanceId.make("work-codebuddy");
+  const driver = ProviderDriverKind.make("acpRegistry");
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(
+      session([AuthProvidersManageScope, AuthTerminalOperateScope, AuthOrchestrationReadScope]),
+    ),
+  );
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "C:\\work",
+    environment: { platform: { os: "windows" } },
+    keybindings: [],
+    settings: {
+      providerInstances: {
+        [instanceId]: {
+          driver,
+          enabled: true,
+          config: { source: "local", commandPath: "codebuddy", commandArgs: ["--acp"] },
+        },
+      },
+      projectSettingsOverrides: {},
+    },
+  });
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+    {
+      ...readyClaude,
+      instanceId,
+      driver,
+      displayName: "CodeBuddy CLI",
+      installed: false,
+      status: "error",
+      auth: { status: "unknown" },
+    },
+  ]);
+  await using screen = await mountWelcome(CoreWelcomePage);
+  await screen.getByRole("button", { name: "Install: CodeBuddy CLI" }).click();
+  await screen.getByRole("button", { name: "Install", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(state.writeTerminal).toHaveBeenCalledWith({
+      environmentId: primaryId,
+      input: expect.objectContaining({
+        data: "irm https://www.codebuddy.cn/cli/install.ps1 | iex",
+      }),
+    }),
+  );
+  expect(state.openTerminal).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: expect.objectContaining({ cwd: "C:\\work", providerInstanceId: instanceId }),
+  });
+  await screen.getByRole("button", { name: "Check connection" }).click();
+  expect(state.refreshProviders).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: { instanceId, refreshModels: true, reloadSecrets: true },
+  });
+});
+
 it("checks an agent again once its install command finishes in the setup terminal", async () => {
   using _now = setup();
   appAtomRegistry.set(
@@ -703,7 +765,10 @@ it("checks an agent again once its install command finishes in the setup termina
   await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
   const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
   const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
-  const recheck = { environmentId: primaryId, input: { instanceId: readyClaude.instanceId } };
+  const recheck = {
+    environmentId: primaryId,
+    input: { instanceId: readyClaude.instanceId, reloadSecrets: true },
+  };
 
   await act(async () => appAtomRegistry.set(runningTerminalIds, [terminalId]));
   expect(state.refreshProviders).not.toHaveBeenCalledWith(recheck);
@@ -767,6 +832,7 @@ it.each(["legacy", "Core"])(
     await using _screen = await mountWelcome(mode === "Core" ? CoreWelcomePage : WelcomePage);
     expect(pageText()).not.toContain("Review all");
 
+    if (mode === "Core") await click("Next");
     await click(mode === "Core" ? "Open Core without importing" : "Start");
     await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
     expect(state.createProject).not.toHaveBeenCalled();
@@ -784,6 +850,7 @@ it("reviews verified projects before importing their conversations", async () =>
       <CoreWelcomePage environmentId={primaryId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
+  await click("Next");
   await click("Review projects");
   expect(state.createProject).not.toHaveBeenCalled();
   await expect.element(_screen.getByText("saved", { exact: true }).first()).toBeVisible();
@@ -802,7 +869,7 @@ it("reviews verified projects before importing their conversations", async () =>
   expect(state.completeOnboarding).toHaveBeenCalledOnce();
 });
 
-it("saves the chosen main model before importing history in custom Core setup", async () => {
+it("saves the chosen main model before importing history during normal Core setup", async () => {
   using _now = setup();
   state.sessions.set(
     primaryId,
@@ -846,7 +913,7 @@ it("saves the chosen main model before importing history in custom Core setup", 
     </RegistryContext.Provider>,
   );
   await screen.getByLabelText("Type of work").selectOptions("research");
-  await click("Customize setup");
+  await click("Next");
   await screen
     .getByLabelText("Default main chat model")
     .selectOptions(JSON.stringify([readyClaude.instanceId, "logic"]));
@@ -857,7 +924,7 @@ it("saves the chosen main model before importing history in custom Core setup", 
     .getByLabelText("Model to annotate")
     .selectOptions(JSON.stringify([readyClaude.instanceId, "plain"]));
   await expect.element(screen.getByLabelText("Worker reasoning effort")).not.toBeInTheDocument();
-  await click("Next");
+  await click("Review projects");
   expect(state.updateSettings).toHaveBeenCalledWith({
     environmentId: primaryId,
     input: {
@@ -890,6 +957,7 @@ it("stops before reading history when access changes while Core opens the projec
     return AsyncResult.success("root");
   });
   await using _screen = await mountWelcome(CoreWelcomePage);
+  await click("Next");
   await click("Review projects");
   await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.openMain).toHaveBeenCalledOnce());
@@ -921,6 +989,7 @@ it("retries a quick setup profile save before importing and leaves manual settin
   await using screen = await mountWelcome(CoreWelcomePage);
   const input = screen.getByLabelText("Type of work");
   await input.selectOptions("product");
+  await click("Next");
   await click("Review projects");
   await expect.element(screen.getByRole("alert")).toBeVisible();
   expect(state.createProject).not.toHaveBeenCalled();

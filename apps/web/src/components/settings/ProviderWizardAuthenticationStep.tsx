@@ -1,3 +1,5 @@
+import { useEnvironmentScope } from "../../state/session";
+import { AgentConnectionActions } from "./AgentConnectionActions";
 import {
   providerAuthFailureValue,
   translateProviderAuthMessage,
@@ -5,7 +7,11 @@ import {
 import { translateWebSource } from "../../i18n/messages";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -27,11 +33,14 @@ export function ProviderWizardAuthenticationStep({
   readonly onFinish: () => void;
 }) {
   const { locale: sourceLocale } = useI18n();
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const provider = providers.find((candidate) => candidate.instanceId === instanceId);
   const query = useEnvironmentQuery(
-    serverEnvironment.providerAuthState({ environmentId, input: { instanceId } }),
+    provider?.installed !== false
+      ? serverEnvironment.providerAuthState({ environmentId, input: { instanceId } })
+      : null,
   );
   const auth = query.data;
   const active =
@@ -39,14 +48,24 @@ export function ProviderWizardAuthenticationStep({
   const signedIn =
     provider?.auth.status === "authenticated" ||
     (provider?.auth.status === "unknown" && auth?.phase === "succeeded");
-  const isDiscovering = !signedIn && !query.error && auth?.methods === undefined;
+  const connected =
+    signedIn || (provider?.status === "ready" && provider.auth.status !== "unauthenticated");
+  const isDiscovering =
+    !connected &&
+    !query.error &&
+    auth?.methods === undefined &&
+    (query.isPending || !query.isSuccess);
   const canAuthenticate = (auth?.methods?.length ?? 0) > 0;
 
   return (
     <>
       <WizardPanel className="min-h-72">
         <SettingsGroup variant="plain">
-          {provider && (canAuthenticate || signedIn) ? (
+          {provider && <AgentConnectionActions environmentId={environmentId} provider={provider} />}
+          {provider && !provider.installed ? null : provider &&
+            (canAuthenticate ||
+              signedIn ||
+              (provider.driver !== "acpRegistry" && provider.setup?.canAuthenticate)) ? (
             <ProviderAuthenticationSection
               environmentId={environmentId}
               environmentLabel={environmentLabel}
@@ -56,29 +75,31 @@ export function ProviderWizardAuthenticationStep({
                 setup: {
                   ...provider.setup,
                   canInstall: provider.setup?.canInstall ?? false,
-                  canAuthenticate,
+                  canAuthenticate: canAuthenticate || provider.setup?.canAuthenticate === true,
                 },
               }}
-              readOnly={false}
+              readOnly={!canManage}
             />
           ) : (
             <SettingsRow
               title={translateWebSource(sourceLocale, "Account")}
               description={
                 <span>
-                  {isDiscovering
-                    ? translateWebSource(sourceLocale, "Discovering sign-in methods…")
-                    : ((query.error === null
-                        ? null
-                        : translateProviderAuthMessage(
-                            sourceLocale,
-                            providerAuthFailureValue(query.failure, query.error),
-                          )) ??
-                      translateProviderAuthMessage(sourceLocale, auth) ??
-                      translateWebSource(
-                        sourceLocale,
-                        "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
-                      ))}
+                  {connected
+                    ? translateWebSource(sourceLocale, "Ready")
+                    : isDiscovering
+                      ? translateWebSource(sourceLocale, "Discovering sign-in methods…")
+                      : ((query.error === null
+                          ? null
+                          : translateProviderAuthMessage(
+                              sourceLocale,
+                              providerAuthFailureValue(query.failure, query.error),
+                            )) ??
+                        translateProviderAuthMessage(sourceLocale, auth) ??
+                        translateWebSource(
+                          sourceLocale,
+                          "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
+                        ))}
                 </span>
               }
               control={
@@ -101,15 +122,23 @@ export function ProviderWizardAuthenticationStep({
             />
           )}
         </SettingsGroup>
+        {connected && provider?.driver === "acpRegistry" && (
+          <p className="text-sm text-muted-foreground">
+            {translateWebSource(
+              sourceLocale,
+              "To import available conversations, review projects during initial setup or open Advanced provider settings → Native sessions.",
+            )}
+          </p>
+        )}
       </WizardPanel>
       <WizardFooter>
         <Button
           size="sm"
-          variant={signedIn ? "default" : "outline"}
+          variant={connected ? "default" : "outline"}
           disabled={active}
           onClick={onFinish}
         >
-          {signedIn
+          {connected
             ? translateWebSource(sourceLocale, "Done")
             : translateWebSource(sourceLocale, "Skip for now")}
         </Button>

@@ -964,6 +964,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
         "**/node_modules/.bin",
         "**/node_modules/.bin/**",
+        "**/patches",
+        "**/patches/**",
+        "**/*.pdb",
+        "**/node_modules/**/*.d.ts",
+        "**/node_modules/**/*.d.cts",
+        "**/node_modules/**/*.d.mts",
         "**/*.map",
       ]);
       assert.deepStrictEqual(mac.dmg, {

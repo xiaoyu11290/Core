@@ -1,3 +1,4 @@
+import { AgentConnectionActions } from "./AgentConnectionActions";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { translateWebSource } from "../../i18n/messages";
 import { SettingsGroup } from "./SettingsGroup";
@@ -1453,27 +1454,26 @@ function ProviderInstanceRow({
               })
             }
           />
-        ) : mode === "editor" &&
-          !readOnly &&
-          liveProvider &&
-          (liveProvider.setup?.canAuthenticate ||
-            (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
-          <ProviderAuthenticationSection
-            key={`${environmentId}:${instanceId}`}
-            environmentId={environmentId}
-            environmentLabel={environmentLabel}
-            instanceId={instanceId}
-            provider={liveProvider}
-            readOnly={readOnly}
-          />
-        ) : mode === "editor" &&
-          !readOnly &&
-          driver === "cursor" &&
-          liveProvider?.setup?.canAuthenticate === false ? (
-          <SettingsRow
-            title="Cursor account"
-            description="Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in."
-          />
+        ) : mode === "editor" && !readOnly && liveProvider ? (
+          <>
+            <AgentConnectionActions environmentId={environmentId} provider={liveProvider} />
+            {liveProvider.installed &&
+            (liveProvider.setup?.canAuthenticate || liveProvider.driver === "acpRegistry") ? (
+              <ProviderAuthenticationSection
+                key={`${environmentId}:${instanceId}`}
+                environmentId={environmentId}
+                environmentLabel={environmentLabel}
+                instanceId={instanceId}
+                provider={liveProvider}
+                readOnly={readOnly}
+              />
+            ) : driver === "cursor" && liveProvider?.setup?.canAuthenticate === false ? (
+              <SettingsRow
+                title="Cursor account"
+                description="Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in."
+              />
+            ) : null}
+          </>
         ) : null
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}

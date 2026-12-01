@@ -7,14 +7,16 @@ test("The work profile survives opening setup again", WEB, async ({ t3, app, scr
   const profile = screen.getByRole("combobox", "Type of work");
   await expect(profile).toHaveValue("general");
   await profile.selectOption({ value: "research" });
-  await screen.getByRole("button", "Customize setup").tap();
   await screen.getByRole("button", "Next", { exact: true }).tap();
+  await expect(screen.getByRole("heading", "Choose models and add notes")).toBeVisible();
+  await screen.getByRole("button", "Review projects").tap();
   await expect(screen.getByRole("heading", "Import existing projects")).toBeVisible();
   await app.open("/welcome");
   await expect(profile).toHaveValue("research");
   await app.screenshot("restored-work-profile");
   await profile.selectOption({ value: "general" });
-  await screen.getByRole("button", "Customize setup").tap();
   await screen.getByRole("button", "Next", { exact: true }).tap();
+  await expect(screen.getByRole("heading", "Choose models and add notes")).toBeVisible();
+  await screen.getByRole("button", "Review projects").tap();
   await expect(screen.getByRole("heading", "Import existing projects")).toBeVisible();
 });

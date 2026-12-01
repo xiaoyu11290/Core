@@ -5,9 +5,7 @@ T3 Code can run installed ACP commands or coding agents from the official
 own models, tools, and sign-in, while T3 Code provides projects, threads, checkpoints, and task
 delegation.
 
-Agents that T3 Code supports as their own providers, such as Codex, Claude, Cursor, Grok, OpenCode,
-Pi, and [Antigravity](./providers-antigravity.md), don't appear in the Registry list. Enable them in
-**Settings → Agent connections** instead.
+You can install an ACP adapter even if Core also offers a built-in connection for the same agent. The adapter is saved as a separate connection.
 
 T3 Code prefers the current ACP v2 preview protocol and uses its richer messages, usage, plans,
 configuration, compaction, and agent-terminal updates when the agent supports them. It also
@@ -21,14 +19,16 @@ provider instance's environment overrides to use ACP v1.
 ## Add an agent
 
 1. Open **Settings → Agent connections**.
-2. Select **Add provider → Show more**.
-3. Search the ACP Registry for the agent and select **Add** on its result.
+2. Select **Add provider → Download an ACP adapter**.
+3. Search the ACP Registry for the agent and select **Install** on its result.
 4. Confirm the name and instance ID, then complete the agent's sign-in step.
 
 Search only shows agents that can run on the connected server. Registry agents are third-party
 code; review an agent's source and license before adding it.
 
-Under **Show more**, select **MiMo Code**, **CodeBuddy CLI**, **DeepSeek Harness**, or **ZCode** to prefill a local command. Check its path and arguments, choose **Next**, then confirm the instance name. MiMo, CodeBuddy and DeepSeek use their installed CLIs. ZCode uses the installed ZCode CLI and the community [ZCode ACP bridge](https://github.com/william0wang/zcode-acp#install).
+Under **Show more**, choose **MiMo Code**, **CodeBuddy CLI**, **DeepSeek Harness**, or **ZCode**. Confirm the command and instance name, then select **Continue to sign-in**. If the CLI or bridge is missing, select **Install** and press Enter in the setup terminal on the selected computer. ZCode uses its desktop credentials and the community [ACP bridge](https://github.com/william0wang/zcode-acp#install).
+
+Complete the offered sign-in method, then select **Check connection** if you signed in outside Core. During first-run setup, continue to **Models and notes**, where you can add a note for each model, then **Review projects** to choose which available conversations to import.
 
 **DeepSeek API** and **Doubao · Ark Coding Plan** use Claude Code on the selected host. Enter the provider key in the authentication step. For Doubao, use a [Volcengine Ark Coding Plan key](https://console.volcengine.com/ark/region%3Acn-beijing/docs/coding-plan-personal-ai-claude-code).
 

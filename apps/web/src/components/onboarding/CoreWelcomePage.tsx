@@ -1,3 +1,5 @@
+import { useI18n } from "../../i18n/WebI18nContext";
+import { translateWebSource } from "../../i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -87,10 +89,11 @@ export function CoreWelcomePage({
   onDone: (project?: ScopedProjectRef) => Promise<void>;
 }) {
   const gt = useGT();
+  const { locale } = useI18n();
+  const tx = (source: string) => translateWebSource(locale, source);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [projectSelection, setProjectSelection] = useWelcomeImportSelection(environmentId);
   const [isImporting, setIsImporting] = useState(false);
-  const [customSetup, setCustomSetup] = useState(false);
   const [importWarning, setImportWarning] = useState("");
   const holdPageRef = useWelcomeNavigationGuard();
   const [chosenProfile, setChosenProfile] = useState<CoreWorkProfile | null>(null);
@@ -179,7 +182,7 @@ export function CoreWelcomePage({
       ? existingMain?.options?.find((o) => o.id === mainModel.effort?.id)?.value
       : undefined;
 
-  async function saveModelPreferences(custom: boolean) {
+  async function saveModelPreferences() {
     const changedProfile =
       chosenProfile !== null && chosenProfile !== (settings?.coreWorkProfile ?? "general");
     const mainDraft = mainModel && mainEfforts[mainModel.key];
@@ -190,9 +193,7 @@ export function CoreWelcomePage({
       mainDraft !== (savedMainEffort ?? "") &&
       (mainDraft === "" || mainDescriptor.options.some((o) => o.id === mainDraft));
     const selectedMain =
-      custom &&
-      mainModel &&
-      (!existingMain || (mainModel.key === mainModelKey && !sameMain) || changedMainEffort)
+      mainModel && ((mainModel.key === mainModelKey && !sameMain) || changedMainEffort)
         ? mainModel
         : undefined;
     const mainOptions = sameMain ? (existingMain?.options ?? []) : [];
@@ -203,40 +204,37 @@ export function CoreWelcomePage({
         ]
       : mainOptions;
     const reasoning: Record<string, Record<string, string | null>> = {};
-    if (custom)
-      for (const choice of choices) {
-        const value = workerEfforts[choice.key];
-        if (
-          value === undefined ||
-          choice.effort?.type !== "select" ||
-          value === (settings?.coreModelReasoning?.[choice.instanceId]?.[choice.slug] ?? "") ||
-          (value !== "" && !choice.effort.options.some((o) => o.id === value))
-        )
-          continue;
-        const instance = reasoning[choice.instanceId] ?? {};
-        instance[choice.slug] = value || null;
-        reasoning[choice.instanceId] = instance;
-      }
+    for (const choice of choices) {
+      const value = workerEfforts[choice.key];
+      if (
+        value === undefined ||
+        choice.effort?.type !== "select" ||
+        value === (settings?.coreModelReasoning?.[choice.instanceId]?.[choice.slug] ?? "") ||
+        (value !== "" && !choice.effort.options.some((o) => o.id === value))
+      )
+        continue;
+      const instance = reasoning[choice.instanceId] ?? {};
+      instance[choice.slug] = value || null;
+      reasoning[choice.instanceId] = instance;
+    }
     const changedWorkers = Object.keys(reasoning).length > 0;
-    if (!writable || (!changedProfile && !selectedMain && !changedWorkers && !(custom && count)))
-      return true;
+    if (!writable || (!changedProfile && !selectedMain && !changedWorkers && !count)) return true;
     setSaving(true);
     setError(false);
     holdPageRef.current = true;
     const notes: Record<string, Record<string, string | null>> = {};
-    if (custom)
-      for (const edit of Object.values(edits)) {
-        const instance = notes[edit.instanceId] ?? {};
-        instance[edit.slug] = edit.text.trim() || null;
-        notes[edit.instanceId] = instance;
-      }
+    for (const edit of Object.values(edits)) {
+      const instance = notes[edit.instanceId] ?? {};
+      instance[edit.slug] = edit.text.trim() || null;
+      notes[edit.instanceId] = instance;
+    }
     const ok = await update({
       environmentId,
       input: {
         patch: {
           ...(changedWorkers ? { coreModelReasoning: reasoning } : {}),
           ...(changedProfile ? { coreWorkProfile: profile } : {}),
-          ...(custom && count ? { coreModelUsageNotes: notes } : {}),
+          ...(count ? { coreModelUsageNotes: notes } : {}),
           ...(selectedMain
             ? {
                 defaultModelSelection: {
@@ -285,22 +283,21 @@ export function CoreWelcomePage({
       ),
     },
     {
+      label: tx("Models and notes"),
+      title: tx("Choose models and add notes"),
+      detail: gt(
+        "Choose a model and reasoning effort for your main chat. You can also suggest an effort and describe suitable tasks for each worker model.",
+      ),
+    },
+    {
       label: gt("Import projects"),
       title: gt("Import existing projects"),
       detail: gt(
         "Import conversations as child threads in their projects. Conversations without a project are skipped.",
       ),
     },
-    {
-      label: gt("Models"),
-      title: gt("Choose your main chat model"),
-      detail: gt(
-        "Choose a model and reasoning effort for your main chat. You can also suggest an effort and describe suitable tasks for each worker model.",
-      ),
-    },
   ];
-  const orderedSteps = [steps[0]!, steps[2]!, steps[1]!];
-  const currentStep = orderedSteps[step - 1]!;
+  const currentStep = steps[step - 1]!;
   const nextLabel = gt("Open Core");
   const continueLabel =
     selectedProjects.length === 0
@@ -328,7 +325,7 @@ export function CoreWelcomePage({
             <span className="text-xl font-semibold tracking-tight">Core</span>
           </div>
           <ol aria-label={gt("Setup progress")} className="mt-8 flex gap-3">
-            {orderedSteps.map(({ label }, i) => (
+            {steps.map(({ label }, i) => (
               <li key={label} className="flex-1" aria-current={step === i + 1 ? "step" : undefined}>
                 <div
                   className={`h-1 rounded-full motion-safe:transition-colors ${i < step ? "bg-primary" : "bg-muted"}`}
@@ -363,11 +360,6 @@ export function CoreWelcomePage({
                     onChange={setChosenProfile}
                     disabled={!writable || saving || isImporting}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {gt(
-                      "Add notes about each model now with Customize setup, or later in Settings → Project coordination. The main chat uses them when assigning work.",
-                    )}
-                  </p>
                 </div>
               </div>
             ) : step === 3 ? (
@@ -520,7 +512,7 @@ export function CoreWelcomePage({
               <Button
                 variant="ghost-muted"
                 disabled={saving || isImporting}
-                onClick={() => setStep(step === 3 && customSetup ? 2 : 1)}
+                onClick={() => setStep(step === 3 ? 2 : 1)}
               >
                 {gt("Back")}
               </Button>
@@ -547,60 +539,35 @@ export function CoreWelcomePage({
               </div>
             ) : step === 1 ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="ghost-muted"
-                  disabled={saving || isImporting}
-                  onClick={() => {
-                    setCustomSetup(true);
-                    setStep(2);
-                  }}
-                >
-                  {gt("Customize setup")}
-                </Button>
-                {!projectImport.canWrite ? (
+                {agentsChecked === false && (
                   <Button
-                    disabled={saving || isImporting}
-                    onClick={async () => {
-                      if (await saveModelPreferences(false)) await finish();
+                    variant="ghost-muted"
+                    onClick={() => {
+                      setAgentsChecked(null);
+                      setAgentCheck((previous) => previous + 1);
                     }}
                   >
-                    {gt("Open Core without importing")}
+                    {gt("Retry agent check")}
                   </Button>
-                ) : (
-                  <>
-                    {agentsChecked === false && (
-                      <Button
-                        variant="ghost-muted"
-                        onClick={() => {
-                          setAgentsChecked(null);
-                          setAgentCheck((previous) => previous + 1);
-                        }}
-                      >
-                        {gt("Retry agent check")}
-                      </Button>
-                    )}
-                    <Button
-                      disabled={saving || isImporting}
-                      onClick={async () => {
-                        if (await saveModelPreferences(false)) {
-                          setCustomSetup(false);
-                          setStep(3);
-                        }
-                      }}
-                    >
-                      {gt("Review projects")}
-                    </Button>
-                  </>
                 )}
+                <Button disabled={saving || isImporting} onClick={() => setStep(2)}>
+                  {gt("Next")}
+                </Button>
               </div>
             ) : (
               <Button
                 disabled={saving}
                 onClick={async () => {
-                  if (await saveModelPreferences(true)) setStep(3);
+                  if (!(await saveModelPreferences())) return;
+                  if (projectImport.canWrite) setStep(3);
+                  else await finish();
                 }}
               >
-                {saving ? gt("Saving…") : gt("Next")}
+                {saving
+                  ? gt("Saving…")
+                  : projectImport.canWrite
+                    ? gt("Review projects")
+                    : gt("Open Core without importing")}
               </Button>
             )}
           </div>

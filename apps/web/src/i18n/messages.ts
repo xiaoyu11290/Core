@@ -14129,6 +14129,37 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   Install: "安装",
 
   "in this terminal.": "此终端中运行。",
+  "Models and notes": "模型与备注",
+  "Choose models and add notes": "选择模型并填写备注",
+  "To import available conversations, review projects during initial setup or open Advanced provider settings → Native sessions.":
+    "要导入可用的历史会话，请在首次设置中查看可导入的项目，或打开此连接的「高级提供商设置 → 原生会话」。",
+  "Agent installation": "安装 Agent 组件",
+  "Check connection": "重新检测连接",
+  "Download an ACP adapter": "下载 ACP 适配器",
+  "Get uv": "安装 uv",
+  "Install the prerequisite on the selected computer, then retry this adapter.":
+    "在所选电脑上安装依赖后，再点击此适配器的安装按钮。",
+  "Get Node.js": "下载 Node.js",
+  Connection: "连接",
+  "Open installer": "打开安装页面",
+  "Sign in via CLI": "在终端登录",
+  "Core needs this agent’s CLI or ACP bridge on the selected computer.":
+    "Core 需要在所选电脑上安装此 Agent 的命令行工具或 ACP 连接组件。",
+  "This installer requires Node.js and npm.": "此安装命令需要 Node.js 和 npm。",
+  "After signing in, check the connection to load your account and models.":
+    "完成登录后，点击「重新检测连接」以加载账号和模型。",
+  "Use the gateway API key configured for this connection.": "此连接使用已配置的网关 API 密钥。",
+  "In Pi, enter /login and choose your provider.": "在 Pi 中输入 /login，再选择提供商。",
+  "For a mainland China CodeBuddy account, choose the mainland sign-in method (internal).":
+    "使用国内版 CodeBuddy 账号时，请选择中国站登录方式（internal）。",
+  "Sign in to WorkBuddy on this computer, then check the connection again.":
+    "在这台电脑上的 WorkBuddy 中登录，然后重新检测连接。",
+  "The CLI requires Node.js 24.9 or later. Use the acp profile in DeepSeek Harness. Connect your account under its model settings.":
+    "命令行版本需要 Node.js 24.9 或更高版本。在 DeepSeek Harness 的模型设置中连接账号，并使用 acp 配置启动。",
+  "Install Node.js 22 or later for the bridge. Open ZCode and connect a model provider, then check the connection again.":
+    "连接组件需要 Node.js 22 或更高版本。打开 ZCode，连接模型提供商后，回到 Core 重新检测。",
+  "Install the executable specified for this connection on the selected computer, then check its path.":
+    "请在所选电脑上安装此连接配置的可执行程序，并检查程序路径。",
   "Review the command, then press Enter to run it.": "请检查命令，然后按 Enter 运行。",
   "Could not open the setup terminal.": "无法打开设置终端。",
   "Preparing command...": "正在准备命令...",

@@ -51,7 +51,6 @@ import { WizardPanel, WizardPopup, WizardHeader, WizardFooter } from "../ui/wiza
 import {
   ADD_PROVIDER_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
-  LOCAL_ACP_WIZARD_STEPS,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
   updateProviderIdentityDraft,
@@ -181,7 +180,6 @@ interface AddProviderInstanceDialogProps {
   readonly environmentLabel: string;
   readonly onOpenChange: (open: boolean) => void;
   readonly onCreated?: (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => void;
-  /** Opens with "Show more" expanded, so the ACP Registry search is in view. */
   readonly showMoreProviders?: boolean;
 }
 
@@ -251,7 +249,6 @@ export function AddProviderInstanceDialog({
     !addingChatGptAccount &&
     wizardStep === 0 &&
     !(isAcpRegistry && isManualAcpConfiguration);
-  // Searches while Show more is closed, so the fold opens on results.
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
   const defaultIdentity: ProviderIdentityDraft = {
@@ -332,7 +329,7 @@ export function AddProviderInstanceDialog({
     if (navigation.kind === "blocked") {
       setHasAttemptedSubmit(true);
     }
-    if (isAcpRegistry && !isLocalAcp && navigation.kind === "navigate" && navigation.step === 2) {
+    if (isAcpRegistry && navigation.kind === "navigate" && navigation.step === 2) {
       void handleSave();
       return;
     }
@@ -342,15 +339,10 @@ export function AddProviderInstanceDialog({
   const navigateToStep = (requestedStep: number) => {
     applyWizardNavigation(
       isAcpRegistry
-        ? isLocalAcp
-          ? resolveWizardNavigation(wizardStep, requestedStep, LOCAL_ACP_WIZARD_STEPS.length, {
-              instanceIdError,
-              prerequisite: { step: 0, error: acpSelectionError },
-            })
-          : resolveAcpRegistryWizardNavigation(wizardStep, requestedStep, {
-              instanceIdError,
-              selectionError: acpSelectionError,
-            })
+        ? resolveAcpRegistryWizardNavigation(wizardStep, requestedStep, {
+            instanceIdError,
+            selectionError: acpSelectionError,
+          })
         : resolveWizardNavigation(wizardStep, requestedStep, ADD_PROVIDER_WIZARD_STEPS.length, {
             instanceIdError,
           }),
@@ -549,7 +541,7 @@ export function AddProviderInstanceDialog({
     if (!(await createInstance(brandedId, nextInstance))) return;
     setGatewayKey("");
     onCreated?.(brandedId, driver);
-    if (isAcpRegistry && !isLocalAcp) {
+    if (isAcpRegistry) {
       setCreatedInstanceId(brandedId);
       setIsSaving(false);
       setWizardStep(2);
@@ -589,7 +581,7 @@ export function AddProviderInstanceDialog({
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
-              steps={isLocalAcp ? LOCAL_ACP_WIZARD_STEPS : ACP_REGISTRY_WIZARD_STEPS}
+              steps={ACP_REGISTRY_WIZARD_STEPS}
               disabled={isSaving || isPreparingRegistryAgent || createdInstanceId !== null}
               identityStep={1}
               prerequisite={{ step: 0, error: acpSelectionError }}
@@ -635,7 +627,7 @@ export function AddProviderInstanceDialog({
                 </div>
               )}
 
-              {wizardStep === 0 && (extraChoices.length > 0 || acpRegistryAllowed) ? (
+              {wizardStep === 0 && extraChoices.length > 0 ? (
                 <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
                   <div className="flex pt-2">
                     <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
@@ -665,87 +657,86 @@ export function AddProviderInstanceDialog({
                         }}
                         aria-label={translateWebSource(translationLocale, "More providers")}
                       />
-                      {!acpRegistryAllowed ? null : (
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                          <div aria-hidden className="flex-1 border-t border-border/70" />
-                          <span>
-                            {translateWebSource(translationLocale, "Or choose from ACP Registry")}
-                          </span>
-                          <div aria-hidden className="flex-1 border-t border-border/70" />
-                        </div>
-                      )}
-                      {!acpRegistryAllowed ? null : isAcpRegistry && isManualAcpConfiguration ? (
-                        <div className="grid gap-4">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <h3 className="text-sm font-medium text-foreground">
-                                {isLocalAcp
-                                  ? translateWebSource(translationLocale, "Local ACP command")
-                                  : translateWebSource(translationLocale, "Enter manually")}
-                              </h3>
-                              <p className="mt-0.5 text-xs text-muted-foreground">
-                                {isLocalAcp
-                                  ? t("providers.add.localAcpDescription", {
-                                      environment: environmentLabel,
-                                    })
-                                  : translateWebSource(
-                                      translationLocale,
-                                      "Enter an official registry ID and any local executable or auth override.",
-                                    )}
-                              </p>
-                            </div>
-                            <Button
-                              onClick={() => {
-                                setIsManualAcpConfiguration(false);
-                                setHasAttemptedSubmit(false);
-                              }}
-                              size="xs"
-                              variant="ghost"
-                            >
-                              {translateWebSource(translationLocale, "Search registry")}
-                            </Button>
-                          </div>
-                          <SettingsGroup variant="plain">
-                            <ProviderSettingsForm
-                              definition={driverOption}
-                              value={configDraft}
-                              idPrefix="add-provider-acpRegistry-manual"
-                              variant="settings"
-                              onChange={setConfigDraft}
-                              environmentId={environmentId}
-                            />
-                            {isLocalAcp ? (
-                              <ProviderEnvironmentSection
-                                environment={localEnvironment}
-                                onChange={setLocalEnvironment}
-                                secretSources={secretSources}
-                                environmentId={environmentId}
-                              />
-                            ) : null}
-                          </SettingsGroup>
-                          {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p className="text-2xs text-destructive">{acpSelectionError}</p>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <>
-                          <AcpRegistrySearchStep
-                            environmentId={environmentId}
-                            registry={registry}
-                            providerInstances={settings.providerInstances}
-                            onPrepared={handleAcpPrepared}
-                            onManualConfiguration={handleManualAcpConfiguration}
-                            onLocalConfiguration={handleLocalAcpConfiguration}
-                          />
-                          {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>
-                          ) : null}
-                        </>
-                      )}
                     </div>
                   </CollapsiblePanel>
                 </Collapsible>
               ) : null}
+
+              {wizardStep === 0 && acpRegistryAllowed && (
+                <div className="mt-3 space-y-3 border-t pt-4">
+                  <h3 className="text-sm font-medium">
+                    {translateWebSource(translationLocale, "Download an ACP adapter")}
+                  </h3>
+                  {isAcpRegistry && isManualAcpConfiguration ? (
+                    <div className="grid gap-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-medium text-foreground">
+                            {isLocalAcp
+                              ? translateWebSource(translationLocale, "Local ACP command")
+                              : translateWebSource(translationLocale, "Enter manually")}
+                          </h3>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {isLocalAcp
+                              ? t("providers.add.localAcpDescription", {
+                                  environment: environmentLabel,
+                                })
+                              : translateWebSource(
+                                  translationLocale,
+                                  "Enter an official registry ID and any local executable or auth override.",
+                                )}
+                          </p>
+                        </div>
+                        <Button
+                          onClick={() => {
+                            setIsManualAcpConfiguration(false);
+                            setHasAttemptedSubmit(false);
+                          }}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          {translateWebSource(translationLocale, "Search registry")}
+                        </Button>
+                      </div>
+                      <SettingsGroup variant="plain">
+                        <ProviderSettingsForm
+                          definition={driverOption}
+                          value={configDraft}
+                          idPrefix="add-provider-acpRegistry-manual"
+                          variant="settings"
+                          onChange={setConfigDraft}
+                          environmentId={environmentId}
+                        />
+                        {isLocalAcp ? (
+                          <ProviderEnvironmentSection
+                            environment={localEnvironment}
+                            onChange={setLocalEnvironment}
+                            secretSources={secretSources}
+                            environmentId={environmentId}
+                          />
+                        ) : null}
+                      </SettingsGroup>
+                      {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
+                        <p className="text-2xs text-destructive">{acpSelectionError}</p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <>
+                      <AcpRegistrySearchStep
+                        environmentId={environmentId}
+                        registry={registry}
+                        providerInstances={settings.providerInstances}
+                        onPrepared={handleAcpPrepared}
+                        onManualConfiguration={handleManualAcpConfiguration}
+                        onLocalConfiguration={handleLocalAcpConfiguration}
+                      />
+                      {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
+                        <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              )}
 
               {isAcpRegistry && wizardStep === 1 && selectedAcp ? (
                 <div className="mb-4 flex items-start justify-between gap-3 border-b border-border/70 pb-3">
@@ -963,7 +954,7 @@ export function AddProviderInstanceDialog({
                 >
                   {isSaving
                     ? translateWebSource(translationLocale, "Adding...")
-                    : isAcpRegistry && !isLocalAcp
+                    : isAcpRegistry
                       ? translateWebSource(translationLocale, "Continue to sign-in")
                       : translateWebSource(translationLocale, "Add instance")}
                 </Button>

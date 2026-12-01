@@ -1,6 +1,5 @@
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
-import { pipe } from "effect/Function";
 import {
   ACP_REGISTRY_MAX_AGENTS,
   ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
@@ -32,7 +31,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { providerClients } from "./providerDriverMeta";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message.trim()
@@ -41,10 +39,6 @@ function errorMessage(error: unknown): string {
 }
 
 const ACP_REGISTRY_SEARCH_DEBOUNCE_MS = 300;
-const FIRST_CLASS_REGISTRY_AGENT_IDS = new Set(
-  providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
-);
-
 function applyAcpRegistryPrepareResult(
   agent: AcpRegistrySearchAgent,
   prepared: AcpRegistryPrepareResult,
@@ -74,7 +68,10 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
   );
   const submittedQuery = typingSettled ? input.text.trim() : input.submitted;
   const [preparingId, setPreparingId] = useState<string | null>(null);
-  const [prepareError, setPrepareError] = useState<string | null>(null);
+  const [prepareError, setPrepareError] = useState<{
+    message: string;
+    manager: "npm" | "uv" | null;
+  } | null>(null);
   const search = useEnvironmentQuery(
     enabled
       ? serverEnvironment.searchAcpRegistry({
@@ -125,7 +122,24 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        pipe(squashAtomCommandFailure(result), errorMessage, setPrepareError);
+        const error = squashAtomCommandFailure(result);
+        const message = errorMessage(error);
+        const missingRunner =
+          (error &&
+            typeof error === "object" &&
+            "reason" in error &&
+            error.reason === "runner_unavailable") ||
+          message.includes("not available on this environment's PATH");
+        setPrepareError({
+          message,
+          manager: missingRunner
+            ? agent.distribution === "npx"
+              ? "npm"
+              : agent.distribution === "uvx"
+                ? "uv"
+                : null
+            : null,
+        });
       }
     },
   };
@@ -163,8 +177,7 @@ export function AcpRegistrySearchStep({
     void registry.prepare(agent, onPrepared);
   };
 
-  const results =
-    search.data?.agents.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
+  const results = search.data?.agents ?? null;
   const isInitialSearch = search.isPending && results === null;
   const isRefreshing = search.isPending && results !== null;
   const resultCount = results?.length ?? 0;
@@ -230,7 +243,39 @@ export function AcpRegistrySearchStep({
 
       {search.error || prepareError ? (
         <Alert variant="error" role="status" aria-live="polite">
-          <AlertDescription>{prepareError ?? search.error}</AlertDescription>
+          <AlertDescription>
+            {prepareError?.message ?? search.error}
+            {prepareError?.manager && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span>
+                  {translateWebSource(
+                    sourceLocale,
+                    "Install the prerequisite on the selected computer, then retry this adapter.",
+                  )}
+                </span>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  render={
+                    <a
+                      href={
+                        prepareError.manager === "npm"
+                          ? "https://nodejs.org/en/download"
+                          : "https://docs.astral.sh/uv/getting-started/installation/"
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                    />
+                  }
+                >
+                  {translateWebSource(
+                    sourceLocale,
+                    prepareError.manager === "npm" ? "Get Node.js" : "Get uv",
+                  )}
+                </Button>
+              </div>
+            )}
+          </AlertDescription>
         </Alert>
       ) : null}
 
@@ -331,7 +376,7 @@ function AcpRegistryAgentRow({
             aria-label={t("audit6.agentAction", {
               action: translateWebSource(
                 sourceLocale,
-                alreadyAdded ? "Already added" : isPreparing ? progressLabel : "Add",
+                alreadyAdded ? "Already added" : isPreparing ? progressLabel : "Install",
               ),
               name: agent.name,
             })}
@@ -342,7 +387,7 @@ function AcpRegistryAgentRow({
           >
             {translateWebSource(
               sourceLocale,
-              alreadyAdded ? "Added" : isPreparing ? progressLabel : "Add",
+              alreadyAdded ? "Added" : isPreparing ? progressLabel : "Install",
             )}
           </Button>
         </div>

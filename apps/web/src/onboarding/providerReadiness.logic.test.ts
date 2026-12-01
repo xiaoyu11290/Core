@@ -1,3 +1,4 @@
+import { agentSetupRecipe } from "./agentSetupRecipe";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
@@ -183,5 +184,41 @@ describe("resolveOnboardingProviderLoginCommand", () => {
         "unknown",
       ),
     ).toBe("codex login");
+  });
+});
+
+describe("ACP install actions", () => {
+  const driver = ProviderDriverKind.make("acpRegistry");
+
+  it.each([
+    ["mimo", ["acp"], "npm.cmd install -g @mimo-ai/cli"],
+    ["dsh", ["--profile", "acp"], "npm.cmd install -g @deepseek-ai/dsh"],
+    ["zcode-acp-server", [], "npm.cmd install -g zcode-acp-server"],
+  ])(
+    "offers the Windows installer for %s even with a custom instance name",
+    (commandPath, commandArgs, install) => {
+      expect(
+        agentSetupRecipe(
+          {
+            driver,
+            displayName: "My account",
+            config: { source: "local", commandPath, commandArgs },
+          },
+          "windows",
+        )?.install,
+      ).toBe(install);
+    },
+  );
+
+  it("prepares registry entries by id and never constructs a shell install from a custom command", () => {
+    expect(agentSetupRecipe({ driver, config: { agentId: "gemini" } }, "darwin")).toEqual({
+      registryAgent: "gemini",
+    });
+    expect(
+      agentSetupRecipe(
+        { driver, config: { source: "local", commandPath: "my-agent", commandArgs: ["--acp"] } },
+        "darwin",
+      )?.install,
+    ).toBeUndefined();
   });
 });
