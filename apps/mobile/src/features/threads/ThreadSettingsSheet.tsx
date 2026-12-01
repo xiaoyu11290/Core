@@ -81,6 +81,9 @@ import {
 } from "../../state/use-model-option-memory";
 import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useThreadShell } from "../../state/entities";
+import { threadEnvironment } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadReportedModelSelection } from "../../state/entities";
@@ -215,12 +218,13 @@ function DisclosureRow(props: {
   readonly label: string;
   readonly localize?: boolean;
   readonly value: string | undefined;
-  readonly onPress: () => void;
+  readonly onPress?: (() => void) | undefined;
   readonly isLast?: boolean;
 }) {
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={props.onPress ? "button" : "text"}
+      disabled={!props.onPress}
       onPress={props.onPress}
       className={cn(
         "flex-row items-center gap-2 bg-grouped-card px-4 py-2 active:bg-subtle",
@@ -237,12 +241,14 @@ function DisclosureRow(props: {
           {props.value}
         </Text>
       ) : null}
-      <SymbolView
-        name="chevron.right"
-        size={12}
-        tintColorClassName="accent-icon-subtle"
-        type="monochrome"
-      />
+      {props.onPress && (
+        <SymbolView
+          name="chevron.right"
+          size={12}
+          tintColorClassName="accent-icon-subtle"
+          type="monochrome"
+        />
+      )}
     </Pressable>
   );
 }
@@ -293,6 +299,7 @@ type ThreadSettingsSessionProps = {
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
   readonly optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
+  readonly projectPermissions?: "main" | "inherited" | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
 };
@@ -315,6 +322,7 @@ type ThreadSettingsSessionValue = {
   readonly pendingHiddenKeys: ReadonlySet<string>;
   readonly manageHidden: boolean;
   readonly setManageHidden: (value: boolean) => void;
+  readonly projectPermissions?: "main" | "inherited" | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
@@ -524,7 +532,9 @@ function ThreadSettingsSessionProvider(
     props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
     null;
   const runtimeModeChoices = withManagedRuntimeModeLimits(
-    runtimeModeChoicesForSupportedModes(displayedModel?.supportedRuntimeModes),
+    runtimeModeChoicesForSupportedModes(
+      props.projectPermissions ? undefined : displayedModel?.supportedRuntimeModes,
+    ),
     [config?.managedPolicy],
   );
   const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
@@ -633,6 +643,7 @@ function ThreadSettingsSessionProvider(
     setManageHidden,
     toggleHidden,
     pendingHiddenKeys,
+    projectPermissions: props.projectPermissions,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
@@ -941,12 +952,22 @@ function ThreadSettingsOptionsItem(props: {
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
             isLast
-            label="Runtime"
+            label={
+              session.projectPermissions === "inherited"
+                ? "Managed in the project main chat"
+                : session.projectPermissions === "main"
+                  ? "Project permissions"
+                  : "Conversation permissions"
+            }
             value={
               session.runtimeModeChoices.find((choice) => choice.mode === session.runtimeMode)
                 ?.label
             }
-            onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
+            onPress={
+              session.projectPermissions === "inherited"
+                ? undefined
+                : () => props.onOpenSubmenu({ kind: "runtime" })
+            }
           />
         </Animated.View>
       </Animated.View>
@@ -1316,7 +1337,9 @@ function ThreadSettingsModelsScreen() {
           onOpenSubmenu={(submenu) => {
             const title =
               submenu.kind === "runtime"
-                ? localizeMobileString("Runtime")
+                ? localizeMobileString(
+                    session.projectPermissions ? "Project permissions" : "Conversation permissions",
+                  )
                 : (session.displayedDescriptors.find(
                     (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
                   )?.label ?? localizeMobileString("Option"));
@@ -1405,6 +1428,21 @@ export function ExistingThreadSettingsRouteScreen({
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const prompt = useComposerDraft(draftKey).text;
 
+  const binding =
+    selectedThread &&
+    selectedEnvironmentRuntime?.serverConfig?.settings.projectCoordinators?.[
+      selectedThread.projectId
+    ];
+  const root = useThreadShell(
+    binding?.enabled && binding.rootThreadId
+      ? scopeThreadRef(route.params.environmentId, binding.rootThreadId)
+      : null,
+  );
+  const owner =
+    root && !root.archivedAt && !root.deletedAt && root.projectId === selectedThread?.projectId
+      ? root
+      : null;
+  const saveMode = useAtomCommand(threadEnvironment.setRuntimeMode, "project permissions");
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
   }
@@ -1464,8 +1502,18 @@ export function ExistingThreadSettingsRouteScreen({
         rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
         updateModelSelection({ ...modelSelection, options });
       }}
-      runtimeMode={draftSettings.runtimeMode ?? selectedThread.runtimeMode}
-      onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      projectPermissions={
+        owner ? (owner.id === selectedThread.id ? "main" : "inherited") : undefined
+      }
+      runtimeMode={owner?.runtimeMode ?? draftSettings.runtimeMode ?? selectedThread.runtimeMode}
+      onUpdateRuntimeMode={(runtimeMode) => {
+        if (!owner) updateComposerDraftSettings(threadKey, { runtimeMode });
+        else if (owner.id === selectedThread.id)
+          void saveMode({
+            environmentId: route.params.environmentId,
+            input: { threadId: owner.id, runtimeMode },
+          });
+      }}
       onClose={() => navigation.goBack()}
     />
   );
@@ -1494,6 +1542,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       restoreSelection={withRememberedModelOptions}
       optionDescriptors={optionDescriptors}
       onUpdateOptionSelections={flow.setSelectedModelOptions}
+      projectPermissions={flow.projectPermissions ? "inherited" : undefined}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
       onClose={() => navigation.goBack()}

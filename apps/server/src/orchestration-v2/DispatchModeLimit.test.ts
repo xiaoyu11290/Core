@@ -42,14 +42,17 @@ const layerTest = Layer.mergeAll(
 
 const supervised = { runtimeMode: "approval-required", interactionMode: "default" } as const;
 
-const createThread = (threadId: ThreadId) =>
+const createThread = (
+  threadId: ThreadId,
+  projectId = ProjectId.make("project:dispatch-mode-limit"),
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make(`create:${threadId}`),
       threadId,
-      projectId: ProjectId.make("project:dispatch-mode-limit"),
+      projectId,
       title: "Before",
       modelSelection: { instanceId, model: "gpt-5" },
       ...supervised,
@@ -354,6 +357,91 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         (run) => run.id === waiting!.id,
       );
       assert.notEqual(started?.status, "queued");
+    }),
+  );
+});
+
+const projectMain = ThreadId.make("thread:project-permissions");
+const projectPermissionsLayer = ProviderReplayHarness.layerWithRegistry(
+  { name: "project-permissions" },
+  ProviderAdapterRegistry.layerFromAdapters([adapter]),
+  {
+    runEffectWorker: false,
+    projectCoordinators: {
+      [ProjectId.make("project:dispatch-mode-limit")]: { enabled: true, rootThreadId: projectMain },
+    },
+  },
+);
+it.layer(projectPermissionsLayer)("Project chat permissions", (it) => {
+  it.effect("applies the main chat mode to existing and future conversations", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sibling = ThreadId.make("thread:existing-chat");
+      const next = ThreadId.make("thread:future-chat");
+      yield* createThread(sibling);
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("legacy-mode"),
+        threadId: sibling,
+        runtimeMode: "auto-accept-edits",
+      });
+      yield* createThread(projectMain);
+      assert.equal((yield* orchestrator.getThreadShell(sibling))?.runtimeMode, "approval-required");
+      assert.equal(
+        (yield* orchestrator.getThreadRecords(sibling, ["runs"])).thread.runtimeMode,
+        "approval-required",
+      );
+      const other = ThreadId.make("thread:other-project");
+      yield* createThread(other, ProjectId.make("project:other"));
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("project-raise"),
+        threadId: projectMain,
+        runtimeMode: "full-access",
+      });
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(other)).thread.runtimeMode,
+        "approval-required",
+      );
+      const restricted = yield* createThread(ThreadId.make("thread:limited-child")).pipe(
+        Effect.provideService(DispatchModeLimit, supervised),
+        Effect.flip,
+      );
+      assert.equal(restricted._tag, "OrchestratorThreadAboveModeLimitError");
+      yield* createThread(next);
+      for (const id of [sibling, next]) {
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(id)).thread.runtimeMode,
+          "full-access",
+        );
+      }
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("child-override"),
+          threadId: next,
+          runtimeMode: "auto",
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorDispatchError");
+      const concurrent = ThreadId.make("thread:concurrent-child");
+      yield* Effect.all(
+        [
+          createThread(concurrent),
+          orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("project-lower"),
+            threadId: projectMain,
+            runtimeMode: "auto",
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(concurrent)).thread.runtimeMode,
+        "auto",
+      );
+      assert.equal((yield* orchestrator.getThreadProjection(next)).thread.runtimeMode, "auto");
     }),
   );
 });

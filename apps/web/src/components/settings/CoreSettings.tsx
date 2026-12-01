@@ -1,3 +1,7 @@
+import { CheckIcon, LayersIcon } from "lucide-react";
+import { useI18n } from "../../i18n/WebI18nContext";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { projectScopeMenuGroups, settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 import { useGT } from "gt-react";
 import {
   coreModelGuidance,
@@ -67,7 +71,7 @@ function Choice({
   );
 }
 
-function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
+function CollaborationSettings({ target, title }: { target: ScopedSettingsTarget; title: string }) {
   const gt = useGT();
   const policies = [
     { value: "mixed", label: gt("Choose by task") },
@@ -83,8 +87,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const [draft, setDraft] = useState<string | null>(null);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
-  const [noteScope, setNoteScope] = useState<"shared" | "project">("shared");
-  const editingProjectNotes = projectId !== null && noteScope === "project";
+  const editingProjectNotes = projectId !== null;
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
@@ -112,136 +115,8 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
   const defaultPolicyLabel = policies.find((item) => item.value === defaultPolicy)!.label;
   return (
     <>
-      <SettingsSection
-        title={
-          projectId === null ? gt("Default assignment settings") : gt("Project assignment settings")
-        }
-      >
-        <SettingsRow
-          id="core-worker-policy"
-          title={gt("Worker model selection")}
-          description={gt(
-            "The main chat assigns work based on the task, model strengths and remaining quota.",
-          )}
-          control={
-            <Choice
-              label={gt("Worker model selection")}
-              disabled={disabled}
-              items={
-                projectId === null
-                  ? policies
-                  : [
-                      {
-                        value: "default",
-                        label: gt("Default ({value})", { value: defaultPolicyLabel }),
-                      },
-                      ...policies,
-                    ]
-              }
-              value={projectId === null ? defaultPolicy : (project?.workerPolicy ?? "default")}
-              onChange={(value) => {
-                const policy = policies.find((item) => item.value === value)?.value;
-                if (projectId !== null) void forProject({ workerPolicy: policy ?? null });
-                else if (policy) void save({ coreDefaultWorkerPolicy: policy });
-              }}
-            />
-          }
-        />
-        <SettingsRow
-          id="core-confirmation"
-          title={gt("Model confirmation time")}
-          description={gt(
-            "Before the timer ends, you can change the model, cancel or start immediately.",
-          )}
-          control={
-            <Choice
-              label={gt("Model confirmation time")}
-              disabled={disabled}
-              items={
-                projectId === null
-                  ? durations
-                  : [
-                      {
-                        value: "default",
-                        label: gt("Default ({value})", {
-                          value: gt("{seconds} seconds", { seconds: defaultSeconds }),
-                        }),
-                      },
-                      ...durations,
-                    ]
-              }
-              value={
-                projectId === null
-                  ? String(defaultSeconds)
-                  : String(project?.confirmationSeconds ?? "default")
-              }
-              onChange={(value) => {
-                const seconds = CORE_CONFIRMATION_SECONDS.find((item) => String(item) === value);
-                if (projectId !== null) void forProject({ confirmationSeconds: seconds ?? null });
-                else if (seconds) void save({ coreConfirmationSeconds: seconds });
-              }}
-            />
-          }
-        />
-      </SettingsSection>
-      {projectId === null ? (
-        <p className="px-3 text-sm text-muted-foreground sm:px-4">
-          {gt("Select a project above to set its assignment rules and instructions.")}
-        </p>
-      ) : (
-        <SettingsSection id="core-instructions" title={gt("Project instructions")}>
-          <div className="space-y-3 px-4 py-3">
-            <label
-              htmlFor="core-project-instructions"
-              className="block text-sm text-muted-foreground"
-            >
-              {gt(
-                "The main chat keeps these instructions and shares relevant details with workers.",
-              )}
-            </label>
-            <Textarea
-              id="core-project-instructions"
-              aria-label={gt("Project instructions")}
-              rows={3}
-              maxLength={4000}
-              placeholder={gt("For example, cite the file name and page number.")}
-              disabled={disabled}
-              value={draft ?? savedInstructions}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled || draft === null || draft.trim() === savedInstructions}
-                onClick={async () => {
-                  if (draft !== null && (await forProject({ instructions: draft.trim() })))
-                    setDraft(null);
-                }}
-              >
-                {gt("Save instructions")}
-              </Button>
-            </div>
-          </div>
-        </SettingsSection>
-      )}
-      <SettingsSection title={gt("Worker model preferences and notes")}>
+      <SettingsSection id="core-model-notes" title={title}>
         <div className="space-y-3 px-4 py-3">
-          {projectId !== null && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">{gt("Settings scope")}</span>
-              <Choice
-                label={gt("Settings scope")}
-                value={noteScope}
-                disabled={saving}
-                items={[
-                  { value: "shared", label: gt("All projects") },
-                  { value: "project", label: gt("This project only") },
-                ]}
-                onChange={(value) => setNoteScope(value === "project" ? "project" : "shared")}
-              />
-            </div>
-          )}
           {!editingProjectNotes && (
             <CoreWorkProfileSelect
               value={settings.coreWorkProfile ?? "general"}
@@ -319,7 +194,7 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
                   </summary>
                   {expanded[provider.instanceId] &&
                     models.map((model) => {
-                      const key = JSON.stringify([noteScope, provider.instanceId, model.slug]);
+                      const key = JSON.stringify([projectId, provider.instanceId, model.slug]);
                       const guidance = coreModelGuidance(
                         provider.driver,
                         model,
@@ -458,6 +333,115 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
             })}
         </div>
       </SettingsSection>
+      <SettingsSection
+        title={
+          projectId === null ? gt("Default assignment settings") : gt("Project assignment settings")
+        }
+      >
+        <SettingsRow
+          id="core-worker-policy"
+          title={gt("Worker model selection")}
+          description={gt(
+            "The main chat assigns work based on the task, model strengths and remaining quota.",
+          )}
+          control={
+            <Choice
+              label={gt("Worker model selection")}
+              disabled={disabled}
+              items={
+                projectId === null
+                  ? policies
+                  : [
+                      {
+                        value: "default",
+                        label: gt("Default ({value})", { value: defaultPolicyLabel }),
+                      },
+                      ...policies,
+                    ]
+              }
+              value={projectId === null ? defaultPolicy : (project?.workerPolicy ?? "default")}
+              onChange={(value) => {
+                const policy = policies.find((item) => item.value === value)?.value;
+                if (projectId !== null) void forProject({ workerPolicy: policy ?? null });
+                else if (policy) void save({ coreDefaultWorkerPolicy: policy });
+              }}
+            />
+          }
+        />
+        <SettingsRow
+          id="core-confirmation"
+          title={gt("Model confirmation time")}
+          description={gt(
+            "Before the timer ends, you can change the model, cancel or start immediately.",
+          )}
+          control={
+            <Choice
+              label={gt("Model confirmation time")}
+              disabled={disabled}
+              items={
+                projectId === null
+                  ? durations
+                  : [
+                      {
+                        value: "default",
+                        label: gt("Default ({value})", {
+                          value: gt("{seconds} seconds", { seconds: defaultSeconds }),
+                        }),
+                      },
+                      ...durations,
+                    ]
+              }
+              value={
+                projectId === null
+                  ? String(defaultSeconds)
+                  : String(project?.confirmationSeconds ?? "default")
+              }
+              onChange={(value) => {
+                const seconds = CORE_CONFIRMATION_SECONDS.find((item) => String(item) === value);
+                if (projectId !== null) void forProject({ confirmationSeconds: seconds ?? null });
+                else if (seconds) void save({ coreConfirmationSeconds: seconds });
+              }}
+            />
+          }
+        />
+      </SettingsSection>
+      {projectId !== null && (
+        <SettingsSection id="core-instructions" title={gt("Project instructions")}>
+          <div className="space-y-3 px-4 py-3">
+            <label
+              htmlFor="core-project-instructions"
+              className="block text-sm text-muted-foreground"
+            >
+              {gt(
+                "The main chat keeps these instructions and shares relevant details with workers.",
+              )}
+            </label>
+            <Textarea
+              id="core-project-instructions"
+              aria-label={gt("Project instructions")}
+              rows={3}
+              maxLength={4000}
+              placeholder={gt("For example, cite the file name and page number.")}
+              disabled={disabled}
+              value={draft ?? savedInstructions}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled || draft === null || draft.trim() === savedInstructions}
+                onClick={async () => {
+                  if (draft !== null && (await forProject({ instructions: draft.trim() })))
+                    setDraft(null);
+                }}
+              >
+                {gt("Save instructions")}
+              </Button>
+            </div>
+          </div>
+        </SettingsSection>
+      )}
       {!writable && (
         <p className="text-sm text-muted-foreground">
           {gt("This connection has read-only access to coordination settings.")}
@@ -474,20 +458,84 @@ function CollaborationSettings({ target }: { target: ScopedSettingsTarget }) {
 
 export function CoreSettings() {
   const gt = useGT();
-  const { targets, scope } = useSettingsScope();
-  if (scope.kind === "project" && scope.members.length > 1) {
-    return (
-      <SettingsScopeNotice target="checkout">
-        {gt("Choose a project directory.")}
-      </SettingsScopeNotice>
-    );
-  }
+  const { t } = useI18n();
+  const { targets, scope, groups, search, selectScope } = useSettingsScope();
   const target = targets[0];
+  const selected = scope.kind === "checkout" || scope.kind === "project" ? scope.group : null;
+  const shared = !search.project;
   return (
     <SettingsPageContainer>
-      {target ? (
+      <SettingsSection title={t("coordination.notes")}>
+        <div className="space-y-3 p-4">
+          <p className="text-sm text-muted-foreground">{t("coordination.chooseNotesProject")}</p>
+          <div
+            role="group"
+            aria-label={t("coordination.notes")}
+            className="flex max-h-48 flex-wrap gap-2 overflow-y-auto p-1"
+          >
+            <Button
+              size="sm"
+              variant={shared ? "default" : "outline"}
+              aria-pressed={shared}
+              onClick={() => selectScope({ machine: search.machine })}
+            >
+              {shared ? <CheckIcon /> : <LayersIcon />}
+              {t("coordination.sharedNotes")}
+            </Button>
+            {projectScopeMenuGroups(groups, search).flatMap((group) => {
+              const members = group.memberProjects.filter(
+                (member) => !search.machine || member.environmentId === search.machine,
+              );
+              return members.map((member) => {
+                const active =
+                  selected?.projectKey === group.projectKey &&
+                  scope.members.length === 1 &&
+                  scope.members[0]?.physicalProjectKey === member.physicalProjectKey;
+                return (
+                  <Button
+                    key={member.physicalProjectKey}
+                    variant={active ? "default" : "outline"}
+                    size="sm"
+                    aria-pressed={active}
+                    title={member.workspaceRoot}
+                    onClick={() =>
+                      selectScope({
+                        project: group.projectKey,
+                        machine: member.environmentId,
+                        checkout: member.physicalProjectKey,
+                      })
+                    }
+                  >
+                    {active ? (
+                      <CheckIcon />
+                    ) : (
+                      <ProjectFavicon project={group} className="size-4 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {group.displayName}
+                      {members.length > 1
+                        ? ` · ${settingsScopeCheckoutLabel(member, members)}`
+                        : ""}
+                    </span>
+                  </Button>
+                );
+              });
+            })}
+          </div>
+        </div>
+      </SettingsSection>
+      {scope.kind === "project" && scope.members.length > 1 ? (
+        <SettingsScopeNotice target="checkout">
+          {gt("Choose a project directory.")}
+        </SettingsScopeNotice>
+      ) : target ? (
         <CollaborationSettings
           key={JSON.stringify([target.environmentId, target.projectId])}
+          title={
+            selected
+              ? t("coordination.projectNotes", { project: selected.displayName })
+              : t("coordination.sharedNotes")
+          }
           target={target}
         />
       ) : (

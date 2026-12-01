@@ -10,6 +10,11 @@ unlock prompt if one appears.
 This is a one-time copy. Later login changes stay separate between the two browsers, and some
 sites may still require you to sign in again.
 
+To sign in while an agent is working, right-click the site link in that thread and choose
+**Open in integrated browser**. If the agent already has the sign-in page open in the
+browser panel, use that tab. Select **Take control** if prompted, sign in, then select
+**Release control** if shown. Leave the tab open and continue in the same thread.
+
 On macOS, Safari imports need Full Disk Access. Choose **Allow**, drag T3 Code into the
 System Settings permission list, and turn access on. **Continue** becomes available when access
 is detected. macOS may require you to quit and reopen T3 Code before the grant applies; reopen

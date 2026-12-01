@@ -2362,6 +2362,27 @@ it.layer(
     }),
   );
 
+  it.effect(
+    "supplies a UTF-8 character locale for macOS terminals without a configured locale",
+    () =>
+      Effect.gen(function* () {
+        for (const [platform, env, runtimeEnv, expected] of [
+          ["darwin", {}, {}, "en_US.UTF-8"],
+          ["darwin", { LANG: "zh_CN.UTF-8" }, {}, undefined],
+          ["darwin", {}, { LC_ALL: "C" }, undefined],
+          ["darwin", {}, { LC_CTYPE: "C" }, "C"],
+          ["linux", {}, {}, undefined],
+          ["win32", {}, {}, undefined],
+        ] as const) {
+          const { manager, ptyAdapter } = yield* createManager(5, { env }).pipe(
+            Effect.provide(layerWithHostPlatform(platform)),
+          );
+          yield* manager.open(openInput({ env: runtimeEnv }));
+          expect(ptyAdapter.spawnInputs[0]!.env.LC_CTYPE).toBe(expected);
+        }
+      }),
+  );
+
   it.effect("turns off fish terminal queries unless the user chose query-term", () =>
     Effect.gen(function* () {
       for (const [platform, env, runtimeEnv, expected] of [

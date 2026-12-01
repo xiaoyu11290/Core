@@ -46,7 +46,11 @@ import {
   startModelPreferencesMigration,
   subscribeClientSettings,
 } from "./hooks/useSettings";
-import { syncBrowserChromeTheme } from "./hooks/useTheme";
+import {
+  getRenderedAppearance,
+  subscribeRenderedAppearance,
+  syncBrowserChromeTheme,
+} from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import {
@@ -72,6 +76,7 @@ function startClientAppearance(): void {
   const root = document.documentElement;
   let applied: ClientSettings | null = null;
   let appliedSeparateFonts: boolean | null = null;
+  let appliedChatAccent: string | null | undefined;
   const apply = () => {
     const settings = getClientSettings();
     const previous = applied;
@@ -89,9 +94,12 @@ function startClientAppearance(): void {
     if (previous?.chatWidth !== settings.chatWidth) {
       root.dataset.chatWidth = settings.chatWidth;
     }
-    if (previous?.chatAccentColor !== settings.chatAccentColor) {
-      if (settings.chatAccentColor) {
-        root.style.setProperty("--custom-chat-accent", settings.chatAccentColor);
+    const chatAccent =
+      getRenderedAppearance() === "dark" ? settings.darkChatAccentColor : settings.chatAccentColor;
+    if (appliedChatAccent !== chatAccent) {
+      appliedChatAccent = chatAccent;
+      if (chatAccent) {
+        root.style.setProperty("--custom-chat-accent", chatAccent);
         root.dataset.customChatAccent = "";
       } else {
         root.style.removeProperty("--custom-chat-accent");
@@ -132,6 +140,7 @@ function startClientAppearance(): void {
     }
   };
   subscribeClientSettings(apply);
+  subscribeRenderedAppearance(apply);
   subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
   apply();
 }

@@ -1,3 +1,4 @@
+import { highlightConversation } from "./chat/ConversationHighlight";
 import { reportCommandFailure } from "../lib/commandFailure";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -6,6 +7,7 @@ import {
   taskPageSize,
 } from "./sidebar/projectTaskState";
 import { useArchiveThreadWithConfirmation } from "../hooks/useArchiveThreadWithConfirmation";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useOpenNewChat } from "../hooks/useOpenNewChat";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useCoreProject } from "../hooks/useCoreProject";
@@ -82,7 +84,7 @@ import {
   type OlderSettledScope,
 } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -244,6 +246,7 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { Button } from "./ui/button";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1267,7 +1270,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             member,
             value: member.physicalProjectKey,
             label:
-              translateWebSource(releaseLocale, "Chats without a project") +
+              translateWebSource(releaseLocale, "Conversations") +
               (showProjectEnvironments ? " · " + member.environmentLabel : ""),
           })),
       ),
@@ -1353,6 +1356,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
   const navigateToThread = (threadRef: ScopedThreadRef) => {
+    highlightConversation(scopedThreadKey(threadRef));
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -1369,6 +1373,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const openCoreProject = useCoreProject(navigateToThread);
   const newChat = useNewThreadHandler();
   const openNewChat = useOpenNewChat();
+  const scratchHost = useScratchProject().scratchEnvironmentId(
+    routeThreadRef?.environmentId ?? null,
+  );
+  const canCreateStandalone = useEnvironmentScope(scratchHost, AuthOrchestrationOperateScope);
+
   const startThreadInProjectFolder = useStableCallback(
     async (
       group: SidebarProjectSnapshot,
@@ -1465,6 +1474,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     : []),
                 ],
               },
+              { id: "project-notes", label: t("coordination.notes") },
               {
                 id: "project-settings",
                 label: translateWebSource(releaseLocale, "Project settings"),
@@ -1572,6 +1582,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "pin":
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "project-notes":
+            if (isMobile) setOpenMobile(false);
+            void router.navigate({
+              to: "/settings/core",
+              search: {
+                project: getSidebarProjectSettingsKey(
+                  group,
+                  projectGroupingSettings,
+                  projects,
+                  member && { environmentId: member.environmentId, projectId: member.id },
+                ),
+                machine: member?.environmentId,
+                checkout: member?.physicalProjectKey,
+              },
+            });
             return;
           case "project-settings":
             openProjectSettings(
@@ -1773,6 +1799,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const navigateToDraft = (draftId: DraftId) => {
+    highlightConversation(`draft:${draftId}`);
     clearSelection();
     if (isMobile) {
       setOpenMobile(false);
@@ -3470,6 +3497,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onDragEnd={() => setDraggedProject(null)}
                 />
               ),
+            )}
+          {!isSearchingThreads &&
+            !directory.some(({ member }) => member.isScratch) &&
+            scratchHost &&
+            canCreateStandalone && (
+              <div className="mt-4 flex h-8 items-center justify-between px-2 text-xs font-medium text-sidebar-muted-foreground">
+                {translateWebSource(releaseLocale, "Conversations")}
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={translateWebSource(releaseLocale, "New standalone chat")}
+                  onClick={() => {
+                    if (isMobile) setOpenMobile(false);
+                    void openNewChat(true);
+                  }}
+                >
+                  <PlusIcon aria-hidden />
+                </Button>
+              </div>
             )}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (

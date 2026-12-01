@@ -78,7 +78,14 @@ export async function discoverCoreAgents(
     firstExecutable(search("pi", [])),
     firstExecutable(search("agy", [], [NodePath.join(home, ".gemini", "bin")])),
     firstExecutable(search("dsh", ["DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"])),
-    firstExecutable([...search("codebuddy", []), ...search("cbc", [])]),
+    firstExecutable([
+      ...search(
+        "codebuddy",
+        [],
+        windows ? [NodePath.join(home, "AppData", "Local", "codebuddy", "bin")] : [],
+      ),
+      ...search("cbc", []),
+    ]),
     firstExecutable(search("mimo", [], [NodePath.join(home, ".mimocode", "bin")])),
     Promise.all(
       bundleRoots.map(async (root) => {
@@ -197,7 +204,11 @@ export function addNewlyDiscoveredAgents(
           instance,
         ] as const,
     )
-    .filter(([id]) => !seen.has(id));
+    .filter(
+      ([id]) =>
+        !seen.has(id) &&
+        !settings.removedDefaultProviderInstances?.some((removed) => removed === id),
+    );
   const instances: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
   let renamed = false;
   for (const [id, instance] of Object.entries(instances)) {

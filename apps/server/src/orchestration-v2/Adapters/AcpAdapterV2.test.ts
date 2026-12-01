@@ -4998,6 +4998,36 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("retires a prompt blocked before dispatch and runs the next message once", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let sends = 0;
+      const harness = yield* makePromptInactivityHarness({
+        environment: () => ({}),
+        wrapPrompt: (prompt) => (payload, options) =>
+          Effect.gen(function* () {
+            if (!(yield* Deferred.isDone(entered))) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
+            sends += 1;
+            return yield* prompt(payload, options);
+          }),
+      });
+      yield* harness.startTurn(1);
+      yield* Deferred.await(entered);
+      yield* TestClock.adjust("15 minutes");
+      yield* harness.startTurn(2);
+      yield* Deferred.succeed(release, undefined);
+      const [blocked, next] = yield* harness.terminals(2);
+      assert.equal(blocked?.failure?.code, "acp_prompt_inactive");
+      assert.equal(next?.status, "completed");
+      assert.lengthOf(harness.natives, 2);
+      assert.equal(sends, 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("fails a prompt its agent leaves silent past the inactivity timeout", () =>
     Effect.gen(function* () {
       const harness = yield* makePromptInactivityHarness({
@@ -5020,6 +5050,10 @@ describe("AcpAdapterV2", () => {
       yield* harness.emitUpdate({
         sessionId: "mock-session-1",
         update: { sessionUpdate: "available_commands_update", availableCommands: [] },
+      });
+      yield* harness.emitUpdate({
+        sessionId: "mock-session-1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
       });
       yield* TestClock.adjust(Duration.millis(10 * 60_000 - 1));
       assert.isTrue(yield* harness.nextTurnRejected(2));

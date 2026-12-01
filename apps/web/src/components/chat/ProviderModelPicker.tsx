@@ -336,8 +336,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         setIsMenuOpen(open);
       }}
       onOpenChangeComplete={(open) => {
-        const requested = takeOpenToPermissions(triggerRef.current);
-        if (open && docked && requested) openPermissions();
+        if (open && docked && takeOpenToPermissions(triggerRef.current)) openPermissions();
       }}
     >
       <PopoverTrigger

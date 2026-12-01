@@ -1,3 +1,4 @@
+import { ConversationHighlight } from "./chat/ConversationHighlight";
 import { ProjectQuotaDecisions, WorkerQuotaRecovery } from "./chat/WorkerQuotaRecovery";
 import { PluginCatalogContext } from "./chat/PluginChip";
 import { ContextUsagePanel } from "./chat/ContextUsagePanel";
@@ -308,6 +309,7 @@ import {
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { ProjectPermissionContext } from "./chat/projectPermissionContext";
 import { projectReportActivity } from "./chat/coreProjectTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
@@ -1008,10 +1010,6 @@ export default function ChatView(props: ChatViewProps) {
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
     .settings.defaultRuntimeMode;
-  const runtimeMode =
-    composerRuntimeMode ??
-    (isServerThread ? activeThread?.runtimeMode : undefined) ??
-    defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -1300,6 +1298,23 @@ export default function ChatView(props: ChatViewProps) {
   const coordination =
     activeProject && serverConfig?.settings.projectCoordinators?.[activeProject.id];
   const mainConversationId = coordination?.enabled ? coordination.rootThreadId : undefined;
+  const permissionOwner = useQuietThreadShell(
+    mainConversationId ? scopeThreadRef(environmentId, mainConversationId) : null,
+  );
+  const projectPermissionScope =
+    mainConversationId &&
+    permissionOwner &&
+    !permissionOwner.archivedAt &&
+    !permissionOwner.deletedAt &&
+    permissionOwner.projectId === activeProject?.id
+      ? activeThread?.id === mainConversationId
+        ? "main"
+        : "inherited"
+      : null;
+  const runtimeMode =
+    (projectPermissionScope ? permissionOwner?.runtimeMode : composerRuntimeMode) ??
+    (isServerThread ? activeThread?.runtimeMode : undefined) ??
+    defaultRuntimeMode;
   const forkParent = useQuietThreadShell(
     activeThread?.lineage.relationshipToParent === "fork" && activeThread.lineage.parentThreadId
       ? scopeThreadRef(environmentId, activeThread.lineage.parentThreadId)
@@ -1541,6 +1556,7 @@ export default function ChatView(props: ChatViewProps) {
     onAdvanceActivePendingUserInputStable,
     onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
   } = usePendingThreadRequests({
+    projectQuestionDialog: isMainConversation,
     environmentId,
     activeThreadId,
     serverProjection,
@@ -2248,7 +2264,7 @@ export default function ChatView(props: ChatViewProps) {
       }
     }
 
-    if (input.runtimeMode !== serverThread.runtimeMode) {
+    if (!projectPermissionScope && input.runtimeMode !== serverThread.runtimeMode) {
       result = mapAtomCommandResult(
         await setThreadRuntimeMode({
           environmentId,
@@ -3050,7 +3066,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const {
     getModelDisabledReason,
-    handleRuntimeModeChangeStable,
+    handleRuntimeModeChangeStable: changeDraftRuntimeMode,
     onEnvModeChangeStable,
     onProviderModelSelectStable,
     onStartFromOriginChange,
@@ -3073,6 +3089,18 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
+  });
+  const handleRuntimeModeChangeStable = useStableCallback(async (mode: RuntimeMode) => {
+    if (!projectPermissionScope) return changeDraftRuntimeMode(mode);
+    if (projectPermissionScope !== "main" || !mainConversationId || mode === runtimeMode) return;
+    const result = await setThreadRuntimeMode({
+      environmentId,
+      input: { threadId: mainConversationId, runtimeMode: mode },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      setThreadError(mainConversationId, error instanceof Error ? error.message : String(error));
+    }
   });
   const { onResume, isResuming } = useComposerResume({
     environmentId,
@@ -3605,6 +3633,10 @@ export default function ChatView(props: ChatViewProps) {
         )}
 
         <div data-chat-pane-body className="relative flex min-h-0 min-w-0 flex-1">
+          <ConversationHighlight
+            conversation={draftId ? `draft:${draftId}` : routeThreadKey}
+            embedded={embedded}
+          />
           <ThreadFindCanvas
             inert={projectOverviewOpen}
             findOptions={{
@@ -4028,7 +4060,9 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 onComposerOverlayHeightChange={publishComposerOverlayHeightStable}
                                 permissionsShownInStrip={
-                                  showComposerContextStrip && !isServerThread
+                                  showComposerContextStrip &&
+                                  !isServerThread &&
+                                  !projectPermissionScope
                                 }
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
@@ -4117,7 +4151,7 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
-                                  {...(isServerThread
+                                  {...(isServerThread || projectPermissionScope
                                     ? {}
                                     : {
                                         trailing: (
@@ -4405,7 +4439,9 @@ export default function ChatView(props: ChatViewProps) {
       <PluginCatalogContext
         value={activeProviderStatus?.workspaceSnapshots?.find((s) => s.cwd === gitCwd)?.plugins}
       >
-        {content}
+        <ProjectPermissionContext value={projectPermissionScope}>
+          {content}
+        </ProjectPermissionContext>
       </PluginCatalogContext>
     </FileMetadataThreadProvider>
   );

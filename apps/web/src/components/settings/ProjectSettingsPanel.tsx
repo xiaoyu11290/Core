@@ -52,6 +52,7 @@ import {
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectFoldersDialog } from "./ProjectFoldersDialog";
+import { ProjectAgentResources } from "./ProjectAgentResources";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import {
   defaultProjectIcon,
@@ -741,6 +742,15 @@ function ProjectDetail({
           ) : null}
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
+        <SettingsSection title={locale === "zh-CN" ? "项目 Agent 资源" : "Project agent resources"}>
+          {group.memberProjects.map((member) => (
+            <ProjectAgentResources
+              key={member.physicalProjectKey}
+              environmentId={member.environmentId}
+              cwd={member.workspaceRoot}
+            />
+          ))}
+        </SettingsSection>
         <ProjectActionsSettings />
         {checkoutChoices}
         <SettingsSection title={t("projectSettings.section.danger")}>

@@ -7,7 +7,7 @@ import {
   ChevronRightIcon,
   FolderOpenIcon,
   PinIcon,
-  SquarePenIcon,
+  PlusIcon,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -104,7 +104,7 @@ export function ProjectWorkspaceNavigation({
     unloaded > 0 && older.environments.get(project.environmentId)?.pages.frontier != null;
 
   const hasChildren = conversations.length > 0 || hasDraft || unloaded > 0;
-  if (!canRead || (project.isScratch && !hasChildren)) return null;
+  if (!canRead) return null;
   const folderIcon =
     project.projectIcon || project.faviconPath ? (
       <ProjectFavicon project={project} className="size-4" fallbackIcon={FolderOpenIcon} />
@@ -194,6 +194,11 @@ export function ProjectWorkspaceNavigation({
             {project.isScratch && <span className="truncate">{label}</span>}
           </CollapsibleTrigger>
         )}
+        {project.isScratch && !hasChildren && (
+          <span className="min-w-0 flex-1 truncate px-2 text-xs font-medium text-sidebar-muted-foreground">
+            {label}
+          </span>
+        )}
         {!project.isScratch && (
           <button
             type="button"
@@ -263,19 +268,33 @@ export function ProjectWorkspaceNavigation({
           </Button>
         )}
         <div className="relative flex shrink-0 items-center">
-          <div className="flex items-center opacity-0 group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity">
+          <div
+            className={cn(
+              "flex items-center",
+              !project.isScratch &&
+                "opacity-0 group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity",
+            )}
+          >
             {actions}
-            {!project.isScratch && canOpenNew && (
+            {canOpenNew && (
               <Button
                 type="button"
                 size="icon-xs"
                 variant="ghost-muted"
                 data-sidebar-action-for={rowId}
-                aria-label={t("sidebar.newThreadInProject", { project: label })}
-                title={t("sidebar.newThreadInProject", { project: label })}
+                aria-label={
+                  project.isScratch
+                    ? copy("New standalone chat")
+                    : t("sidebar.newThreadInProject", { project: label })
+                }
+                title={
+                  project.isScratch
+                    ? copy("New standalone chat")
+                    : t("sidebar.newThreadInProject", { project: label })
+                }
                 onClick={newConversation}
               >
-                <SquarePenIcon aria-hidden />
+                <PlusIcon aria-hidden />
               </Button>
             )}
           </div>

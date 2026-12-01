@@ -222,7 +222,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   const completions = new Map<RunId, Extract<Item, { type: "notification" }>["source"]>();
   const candidates = new Map<RunId | null, TurnItemId>();
   const replies = new Set<TurnItemId>();
-  for (const { item } of rows) {
+  for (const [index, { item }] of rows.entries()) {
     if (item.type === "user_message") {
       if (
         item.runId &&
@@ -238,6 +238,20 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
       if (prior) replies.add(prior);
       candidates.delete(item.runId);
       if (item.runId) completions.delete(item.runId);
+    } else if (item.type === "user_input_request") {
+      // A provider may emit the decision rationale as commentary before calling the question tool.
+      for (let i = index - 1; i >= 0; i--) {
+        const prior = rows[i]!.item;
+        if (prior.runId !== item.runId) break;
+        if (
+          prior.type === "reasoning" ||
+          (prior.type === "dynamic_tool" &&
+            /(?:t3_pending_request|request_user_input)$/u.test(prior.toolName ?? ""))
+        )
+          continue;
+        if (prior.type === "assistant_message") replies.add(prior.id);
+        break;
+      }
     } else if (item.type === "assistant_message") {
       if (item.phase === undefined || item.phase === "final_answer")
         candidates.set(item.runId, item.id);
@@ -357,8 +371,9 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         )
           return [];
         return item.outcome === "failed" || item.source.kind === "delegated_task" ? [row] : [];
-      case "approval_request":
       case "user_input_request":
+        return [];
+      case "approval_request":
         return item.status === "waiting" || item.status === "pending" || item.status === "running"
           ? [row]
           : [];

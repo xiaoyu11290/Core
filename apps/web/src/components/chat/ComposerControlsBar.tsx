@@ -1,3 +1,5 @@
+import { use } from "react";
+import { ProjectPermissionContext } from "./projectPermissionContext";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import { getTraitsSectionVisibility } from "./TraitsPicker";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -135,6 +137,7 @@ export function ComposerControlsBar(props: {
     modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
+  const permissionScope = use(ProjectPermissionContext);
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
@@ -144,7 +147,7 @@ export function ComposerControlsBar(props: {
     overflowShowsPermissions,
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
-    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    matchesDefault: !permissionScope && (accessMatchesDefault || props.permissionsShownInStrip),
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
@@ -236,6 +239,7 @@ export function ComposerControlsBar(props: {
       footer={
         <ComposerPickerFooter
           traits={traitsInput}
+          showPermissions={!permissionScope}
           runtimeMode={compatibleRuntimeMode}
           runtimeModeOptions={compatibleRuntimeModeOptions}
           onRuntimeModeChange={handleRuntimeModeChange}

@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
+import { applyProviderInstanceMutation, ServerSettingsService } from "../serverSettings.ts";
 import {
   DEV_REPLAY_INSTANCE_ID,
   deriveProviderInstanceConfigMap,
@@ -33,6 +33,21 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("keeps a removed default out of the registry until the owner adds it again", () => {
+    const id = ProviderInstanceId.make("claudeAgent");
+    const removed = applyProviderInstanceMutation(settingsWith({}), {
+      operation: "remove",
+      instanceId: id,
+      suppressDefault: true,
+    });
+    expect(deriveProviderInstanceConfigMap(removed)[id]).toBeUndefined();
+    const restored = applyProviderInstanceMutation(removed, {
+      operation: "create",
+      instanceId: id,
+      instance: { driver: ProviderDriverKind.make("claudeAgent") },
+    });
+    expect(deriveProviderInstanceConfigMap(restored)[id]?.driver).toBe("claudeAgent");
+  });
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {

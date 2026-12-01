@@ -1595,6 +1595,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
+  const projectPermissionChanges = yield* KeyedLock.make<ProjectId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -1660,6 +1661,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+
+  const projectPermissionOwner = Effect.fn("Orchestrator.projectPermissionOwner")(function* (
+    projectId: ProjectId,
+  ) {
+    const binding = (yield* serverSettings.getSettings).projectCoordinators[projectId];
+    if (!binding?.enabled || !binding.rootThreadId) return null;
+    const root = yield* projectionStore.getThreadShell(binding.rootThreadId);
+    return root && root.projectId === projectId && !root.deletedAt && !root.archivedAt
+      ? root
+      : null;
+  });
+
+  const withProjectPermissions = Effect.fn("Orchestrator.withProjectPermissions")(function* <
+    T extends { readonly projectId: ProjectId; readonly runtimeMode: RuntimeMode },
+  >(thread: T) {
+    const root = yield* projectPermissionOwner(thread.projectId);
+    return root && root.runtimeMode !== thread.runtimeMode
+      ? { ...thread, runtimeMode: root.runtimeMode }
+      : thread;
+  });
+
+  const creationRuntimeMode = Effect.fn("Orchestrator.creationRuntimeMode")(function* (
+    command: OrchestrationV2ServerCommand,
+    projectId: ProjectId,
+    threadId: ThreadId,
+    runtimeMode: RuntimeMode,
+    interactionMode: ProviderInteractionMode,
+  ) {
+    const owner = yield* projectPermissionOwner(projectId).pipe(mapDispatchError(command));
+    if (!owner || owner.id === threadId) return runtimeMode;
+    yield* refuseAboveDispatchModeLimit(command, threadId, {
+      runtimeMode: owner.runtimeMode,
+      interactionMode,
+    });
+    return owner.runtimeMode;
+  });
 
   const approvesProjectPlan = Effect.fn("Orchestrator.approvesProjectPlan")(function* (
     thread: OrchestrationV2AppThread,
@@ -3805,7 +3842,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       title: command.title,
       providerInstanceId: command.modelSelection.instanceId,
       modelSelection: command.modelSelection,
-      runtimeMode: command.runtimeMode,
+      runtimeMode: yield* creationRuntimeMode(
+        command,
+        command.projectId,
+        command.threadId,
+        command.runtimeMode,
+        command.interactionMode,
+      ),
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
@@ -5685,7 +5728,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
+      payload: {
+        ...thread,
+        projectId: command.projectId,
+        runtimeMode: yield* creationRuntimeMode(
+          command,
+          command.projectId,
+          thread.id,
+          thread.runtimeMode,
+          thread.interactionMode,
+        ),
+        worktreePath: null,
+        updatedAt: now,
+      },
     });
   });
 
@@ -5696,15 +5751,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modes: {
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
+        readonly projectId?: ProjectId;
       },
     ) {
       const limit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
-      const exceeded = limit === undefined ? undefined : exceededDispatchModeLimit(limit, modes);
-      if (limit === undefined || exceeded === undefined) return;
+      if (limit === undefined) return;
+      const effective =
+        modes.projectId === undefined
+          ? modes
+          : yield* withProjectPermissions({ ...modes, projectId: modes.projectId }).pipe(
+              mapDispatchError(command),
+            );
+      const exceeded = exceededDispatchModeLimit(limit, effective);
+      if (exceeded === undefined) return;
       const refusal = {
         threadId,
         mode: exceeded,
-        runtimeMode: modes.runtimeMode,
+        runtimeMode: effective.runtimeMode,
         interactionMode: modes.interactionMode,
       };
       if (limit.refused !== undefined) yield* Ref.set(limit.refused, refusal);
@@ -5728,7 +5791,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
-      if (thread !== null) runtimeModes.set(threadId, thread.runtimeMode);
+      if (thread !== null)
+        runtimeModes.set(
+          threadId,
+          (yield* withProjectPermissions(thread).pipe(mapDispatchError(command))).runtimeMode,
+        );
     }
     const refusal = runtimeModeCeilingRefusal(
       runtimeModeCeiling.maxRuntimeMode,
@@ -5839,7 +5906,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "fork",
       }),
     );
-    const { targetThread, transfer } = yield* threadForkService
+    const { targetThread: forkedThread, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
         sourceRun,
@@ -5862,6 +5929,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       })
       .pipe(mapDispatchError(command));
 
+    const targetThread = {
+      ...forkedThread,
+      runtimeMode: yield* creationRuntimeMode(
+        command,
+        forkedThread.projectId,
+        forkedThread.id,
+        forkedThread.runtimeMode,
+        forkedThread.interactionMode,
+      ),
+    };
     yield* emitEvent({
       type: "thread.created",
       threadId: command.targetThreadId,
@@ -9722,7 +9799,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           createdBy: command.createdBy,
           creationSource: command.creationSource,
         }),
-        runtimeMode: command.runtimeMode,
+        runtimeMode: yield* creationRuntimeMode(
+          command,
+          parentProjection.thread.projectId,
+          childThreadId,
+          command.runtimeMode,
+          command.interactionMode,
+        ),
         interactionMode: command.interactionMode,
         ...(command.goal
           ? {
@@ -15586,12 +15669,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
-      case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
       case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
         break;
+      case "thread.runtime-mode.set": {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        const owner = yield* projectPermissionOwner(thread.projectId).pipe(
+          mapDispatchError(command),
+        );
+        if (owner && owner.id !== thread.id && command.runtimeMode !== owner.runtimeMode) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "请在项目主对话中修改整个项目的权限。",
+          });
+        }
+        yield* dispatchThreadMutation(command, events, effects);
+        if (owner?.id === thread.id) {
+          const peers = yield* projectionStore
+            .projectPermissionTargets(thread.projectId, owner.id, command.runtimeMode)
+            .pipe(mapDispatchError(command));
+          for (const threadId of peers) {
+            if (threadId !== thread.id)
+              yield* dispatchThreadMutation({ ...command, threadId }, events, effects);
+          }
+        }
+        break;
+      }
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
         if (continuation !== undefined) yield* refuseNativeSubagentMessage(command);
@@ -16154,12 +16262,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "queued-run.start" ||
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
-      yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, {
-          userStarted: command.type !== "thread.runtime-mode.set",
-          ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
-        }),
-      );
+      const affected = new Set([command.threadId]);
+      if (command.type === "thread.runtime-mode.set") {
+        for (const { event } of committed.storedEvents) {
+          if (event.type === "thread.runtime-mode-updated") affected.add(event.threadId);
+        }
+      }
+      for (const id of affected) {
+        yield* mapDispatchError(command)(
+          startNextQueuedRun(id, {
+            userStarted: command.type !== "thread.runtime-mode.set",
+            ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+          }),
+        );
+      }
     }
     if (
       command.type === "notification.delivery.accept" ||
@@ -16199,7 +16315,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+  const dispatchWithThreadLocks = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+  ) {
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
@@ -16247,6 +16365,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)
       : dispatch;
+  });
+
+  const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+    if (
+      command.type !== "thread.create" &&
+      command.type !== "thread.fork" &&
+      command.type !== "delegated_task.request" &&
+      command.type !== "thread.runtime-mode.set" &&
+      command.type !== "thread.project.adopt-folder"
+    )
+      return yield* dispatchWithThreadLocks(command);
+    const projectId =
+      command.type === "thread.create" || command.type === "thread.project.adopt-folder"
+        ? command.projectId
+        : (yield* projectionStore
+            .getThreadShell(
+              command.type === "thread.fork"
+                ? command.sourceThreadId
+                : command.type === "delegated_task.request"
+                  ? command.parentThreadId
+                  : command.threadId,
+            )
+            .pipe(mapDispatchError(command)))?.projectId;
+    if (!projectId) return yield* dispatchWithThreadLocks(command);
+    return yield* projectPermissionChanges.withLock(
+      projectId,
+      Effect.gen(function* () {
+        if (command.type !== "thread.runtime-mode.set")
+          return yield* dispatchWithThreadLocks(command);
+        const owner = yield* projectPermissionOwner(projectId).pipe(mapDispatchError(command));
+        if (owner?.id !== command.threadId) return yield* dispatchWithThreadLocks(command);
+        // Acquire parents before children. Deletion can lock siblings in reverse order.
+        const peers = yield* projectionStore
+          .projectPermissionTargets(projectId, owner.id, command.runtimeMode)
+          .pipe(mapDispatchError(command));
+        const locked = peers.reduceRight(
+          (operation, id) => threadDispatch.withLock(id, operation),
+          dispatchWithReceiptEffect(command),
+        );
+        return yield* threadDispatch.withDeletionLock(locked);
+      }),
+    );
   });
 
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
@@ -16821,9 +16981,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(
       function (threadId, fields, filter) {
-        return projectionStore
-          .getThreadRecords(threadId, fields, filter)
-          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+        return projectionStore.getThreadRecords(threadId, fields, filter).pipe(
+          Effect.flatMap((records) =>
+            withProjectPermissions(records.thread).pipe(
+              Effect.map((thread) =>
+                thread === records.thread ? records : { ...records, thread },
+              ),
+            ),
+          ),
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        );
       },
     ),
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
@@ -16902,9 +17069,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
     }),
     getThreadShell: Effect.fn("OrchestratorV2.getThreadShell")(function (threadId) {
-      return projectionStore
-        .getThreadShell(threadId)
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      return projectionStore.getThreadShell(threadId).pipe(
+        Effect.flatMap((shell) => (shell ? withProjectPermissions(shell) : Effect.succeed(null))),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      );
     }),
     findGuestShareThreadId: Effect.fn("OrchestratorV2.findGuestShareThreadId")(function (shareId) {
       return projectionStore

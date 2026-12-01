@@ -2,6 +2,7 @@ import { localizeMobileString } from "../../i18n/mobileStrings";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { Animated, Platform, Pressable, View } from "react-native";
 
+import { useReducedMotion } from "react-native-reanimated";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -14,7 +15,7 @@ import {
 } from "./workspace-connection-status";
 
 const STATUS_SHOW_DELAY_MS = 800;
-const FADE_IN_MS = 250;
+const FADE_IN_MS = 160;
 
 type ConnectionStatus = WorkspaceConnectionStatusPresentation & {
   /** Only while the status first appears. A header that shows it later shows it at once. */
@@ -61,7 +62,8 @@ function StatusFadeIn(props: {
   readonly grow?: boolean;
   readonly maxWidth?: number;
 }) {
-  const { animate } = props;
+  const reduceMotion = useReducedMotion();
+  const animate = props.animate && !reduceMotion;
   const [opacity] = useState(() => new Animated.Value(0));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the Animated opacity fade-in and stops it on cleanup
   useEffect(() => {

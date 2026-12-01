@@ -344,7 +344,7 @@ export function CoreWelcomePage({
           </ol>
           <h1 className="mt-9 text-2xl font-semibold tracking-tight">{currentStep.title}</h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{currentStep.detail}</p>
-          <div className="mt-6">
+          <div key={step} className="surface-reveal mt-6">
             {step === 1 ? (
               <div className="space-y-5" aria-busy={isImporting || saving}>
                 <AgentsSection

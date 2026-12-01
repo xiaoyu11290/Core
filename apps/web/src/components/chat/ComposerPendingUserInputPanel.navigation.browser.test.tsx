@@ -81,12 +81,20 @@ interface ProbeProps {
   projection: OrchestrationV2ThreadProjection;
   loading?: boolean;
   draftTarget?: DraftId;
+  projectQuestionDialog?: boolean;
 }
 
-function useProbeRequests({ environmentId, projection, loading = false, draftTarget }: ProbeProps) {
+function useProbeRequests({
+  environmentId,
+  projection,
+  loading = false,
+  draftTarget,
+  projectQuestionDialog = false,
+}: ProbeProps) {
   const promptRef = useRef("");
   const composerRef = useRef(null);
   const requests = usePendingThreadRequests({
+    projectQuestionDialog,
     environmentId,
     activeThreadId: projection.thread.id,
     serverProjection: loading ? null : projection,
@@ -150,6 +158,30 @@ it("retains answers, selections and question position after leaving chat, includ
   expect(requests.activePendingUserInput).toBeNull();
   await screen.rerender(probe());
   expect(requests).toMatchObject(expected);
+});
+
+it("keeps a project dialog’s custom answer separate from the conversation draft", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("project-dialog"),
+    threadId: threadRef.threadId,
+  };
+  useComposerDraftStore.getState().setPrompt(target, "Unsent chat message");
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={target.environmentId}
+      projection={questionProjection(target.threadId)}
+      projectQuestionDialog
+    />,
+  );
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", ""));
+  expect(requests.activePendingProgress?.canAdvance).toBe(false);
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "My rollout"));
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  expect(requests.activePendingProgress?.selectedOptionValues).toEqual(["Incremental"]);
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe(
+    "Unsent chat message",
+  );
 });
 
 it("tells the user when an option click moves their typed answer into the hidden composer draft", async () => {

@@ -44,7 +44,8 @@ describe("JPEG screenshot dimensions", () => {
 describe("snapshot deadline diagnostics", () => {
   const never = () => new Promise<never>(() => {});
   const stalledSnapshot = async (options: {
-    readonly stalled?: "metrics";
+    readonly stalled?: "metrics" | "screenshot";
+    readonly metadataOnly?: boolean;
     readonly page?: Partial<Record<keyof Page, unknown>>;
     readonly advanceMs: number;
   }) => {
@@ -69,14 +70,18 @@ describe("snapshot deadline diagnostics", () => {
       const cdp = {
         send: async (method: string) => {
           if (options.stalled === "metrics") return never();
-          if (method === "Page.captureScreenshot") return { data: "" };
+          if (method === "Page.captureScreenshot")
+            return options.stalled === "screenshot" ? never() : { data: "" };
           if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
           if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
           if (method === "Runtime.evaluate") return { result: { value: [] } };
           throw new Error(`Unexpected command: ${method}`);
         },
       } as unknown as CDPSession;
-      const captured = ServerBrowserPage.snapshot({
+      const snapshot = options.metadataOnly
+        ? ServerBrowserPage.snapshotMetadata
+        : ServerBrowserPage.snapshot;
+      const captured = snapshot({
         page,
         cdp,
         renderScale: options.stalled === "metrics" ? "display" : 1,
@@ -90,6 +95,19 @@ describe("snapshot deadline diagnostics", () => {
       vi.useRealTimers();
     }
   };
+
+  it("returns the login form and its element refs when a text snapshot gets no screenshot frame", async () => {
+    const result = await stalledSnapshot({
+      stalled: "screenshot",
+      metadataOnly: true,
+      page: { ariaSnapshot: async () => '- button "Sign in" [ref=e1]' },
+      advanceMs: 6_000,
+    });
+    expect(result).toMatchObject({
+      accessibilityTree: expect.stringMatching(/button "Sign in" \[ref=t3-/),
+      screenshot: { width: 1280, height: 800 },
+    });
+  });
 
   it("identifies a stalled metrics read", async () => {
     expect(await stalledSnapshot({ stalled: "metrics", advanceMs: 10_000 })).toMatchObject({

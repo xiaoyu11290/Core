@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { FolderPlusIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { FolderPlusIcon, SearchIcon, PlusIcon, XIcon } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import { Button } from "../ui/button";
@@ -39,8 +39,15 @@ export function SidebarThreadHeader({
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
   return (
     <div className="flex flex-col gap-0.5">
-      <button type="button" className={actionClassName} onClick={onNewChat}>
-        <SquarePenIcon className="size-4 shrink-0" />
+      <button
+        type="button"
+        className={
+          actionClassName +
+          " border border-sidebar-border bg-sidebar-control-surface font-medium text-sidebar-foreground"
+        }
+        onClick={onNewChat}
+      >
+        <PlusIcon className="size-4 shrink-0" />
         {gt("New chat")}
       </button>
       <button type="button" className={actionClassName} onClick={onNewProject}>

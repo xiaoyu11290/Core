@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/web",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "private": true,
   "type": "module",
   "scripts": {
@@ -85,6 +85,7 @@
     "remark-parse": "catalog:",
     "remark-rehype": "catalog:",
     "saxes": "6.0.0",
+    "smol-toml": "1.9.1",
     "sql.js": "1.15.0",
     "tailwind-merge": "^3.4.0",
     "tiff": "7.1.3",

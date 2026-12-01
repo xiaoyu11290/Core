@@ -1208,6 +1208,22 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("reports permission denial for readability checks and keeps completion empty", () =>
+      Effect.gen(function* () {
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-browse-permission-" });
+        const path = yield* Path.Path;
+        const input = { partialPath: cwd + path.sep };
+        const denied = Object.assign(new Error("Permission denied"), { code: "EACCES" });
+        vi.mocked(NodeFSP.readdir).mockRejectedValueOnce(denied).mockRejectedValueOnce(denied);
+        expect((yield* workspaceEntries.browse(input)).entries).toEqual([]);
+        const failure = yield* workspaceEntries
+          .browse({ ...input, requireReadable: true })
+          .pipe(Effect.flip);
+        expect(failure._tag).toBe("WorkspaceEntriesReadDirectoryError");
+      }),
+    );
+
     it.effect("marks only a missing directory as missing when browsing fails", () =>
       Effect.gen(function* () {
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;

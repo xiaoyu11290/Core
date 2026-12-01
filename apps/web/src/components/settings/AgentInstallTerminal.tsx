@@ -3,6 +3,7 @@ import {
   AuthTerminalOperateScope,
   ThreadId,
   type EnvironmentId,
+  type ExecutionEnvironmentPlatformOs,
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -15,7 +16,7 @@ import { useI18n } from "../../i18n/WebI18nContext";
 import { randomUUID } from "../../lib/utils";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
-import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { Button } from "../ui/button";
@@ -27,6 +28,7 @@ export interface AgentTerminalSession {
   readonly providerInstanceId: ServerProvider["instanceId"];
   readonly cwd: string;
   readonly command: string;
+  readonly installPlatform?: ExecutionEnvironmentPlatformOs;
   readonly keybindings: ServerConfig["keybindings"];
 }
 
@@ -36,7 +38,7 @@ export function AgentInstallTerminal({
   onClose,
 }: {
   readonly session: AgentTerminalSession;
-  readonly onCommandFinished: () => void;
+  readonly onCommandFinished: () => boolean | void | Promise<boolean | void>;
   readonly onClose: () => void;
 }) {
   const { locale } = useI18n();
@@ -57,6 +59,9 @@ export function AgentInstallTerminal({
   const closeTerminal = useAtomCommand(terminalEnvironment.close, {
     reportFailure: false,
   });
+  const openSession = useEffectEvent(openTerminal);
+  const writeSession = useEffectEvent(writeTerminal);
+  const closeSession = useEffectEvent(closeTerminal);
   const setupQueueRef = useRef(Promise.resolve());
   const setupGenerationRef = useRef(0);
   const activeSetupGenerationRef = useRef<number | null>(null);
@@ -67,22 +72,44 @@ export function AgentInstallTerminal({
     "preparing" | "ready" | "openFailed" | "writeFailed"
   >("preparing");
   const terminalReady = setupState === "ready" || setupState === "writeFailed";
-  const commandRunning = useThreadRunningTerminalIds({
+  const terminal = useKnownTerminalSessions({
     environmentId,
     threadId: AGENT_ONBOARDING_THREAD_ID,
-  }).includes(terminalId);
+  })?.find((item) => item.target.terminalId === terminalId)?.state;
+  const commandRunning = terminal?.hasRunningSubprocess ?? false;
+  const install = session.installPlatform !== undefined;
+  const [verification, setVerification] = useState<"checking" | "found" | "missing" | null>(null);
+  const completedRef = useRef(false);
   const commandStartedRef = useRef(false);
   const handleCommandFinished = useEffectEvent(onCommandFinished);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shell stays open after an install or sign-in, so its command exiting is the only signal to check the agent again
   useEffect(() => {
+    if (install) return;
     if (commandRunning) {
       commandStartedRef.current = true;
     } else if (commandStartedRef.current) {
       commandStartedRef.current = false;
       handleCommandFinished();
     }
-  }, [commandRunning]);
+  }, [commandRunning, install]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- verify the installed CLI after the dedicated installer shell exits
+  useEffect(() => {
+    if (
+      !install ||
+      terminal?.status !== "exited" ||
+      terminal.summary?.exitCode !== 0 ||
+      completedRef.current
+    )
+      return;
+    completedRef.current = true;
+    setVerification("checking");
+    void Promise.resolve(handleCommandFinished()).then(
+      (found) => setVerification(found === true ? "found" : "missing"),
+      () => setVerification("missing"),
+    );
+  }, [install, terminal?.status, terminal?.summary?.exitCode]);
 
   // StrictMode can finish a cancelled open after replacement setup; it must not close or pre-type into that
   // session.
@@ -100,7 +127,7 @@ export function AgentInstallTerminal({
         setSetupState("openFailed");
         return;
       }
-      const opened = await openTerminal({
+      const opened = await openSession({
         environmentId,
         input: {
           threadId: AGENT_ONBOARDING_THREAD_ID,
@@ -120,12 +147,16 @@ export function AgentInstallTerminal({
         return;
       }
 
-      const wrote = await writeTerminal({
+      const wrote = await writeSession({
         environmentId,
         input: {
           threadId: AGENT_ONBOARDING_THREAD_ID,
           terminalId,
-          data: command,
+          data: !install
+            ? command
+            : session.installPlatform === "windows"
+              ? `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; try { ${command}; if (!$?) { exit 1 }; exit 0 } catch { exit 1 }\r`
+              : `exec bash -o pipefail -c '${command.replaceAll("'", "'\\''")}'\r`,
         },
       });
       if (activeSetupGenerationRef.current !== generation) return;
@@ -139,7 +170,7 @@ export function AgentInstallTerminal({
       }
       setupQueueRef.current = setupQueueRef.current.then(async () => {
         if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
-        await closeTerminal({
+        await closeSession({
           environmentId,
           input: {
             threadId: AGENT_ONBOARDING_THREAD_ID,
@@ -150,18 +181,57 @@ export function AgentInstallTerminal({
       });
     };
   }, [
-    closeTerminal,
     command,
     cwd,
+    install,
+    session.installPlatform,
     environmentId,
-    openTerminal,
     providerInstanceId,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry bumps setupAttempt to open the terminal again.
     setupAttempt,
     terminalId,
-    writeTerminal,
   ]);
 
+  if (install) {
+    const zh = locale === "zh-CN";
+    const failed =
+      !canOperateTerminal ||
+      setupState === "openFailed" ||
+      setupState === "writeFailed" ||
+      terminal?.status === "error" ||
+      (terminal?.status === "exited" && terminal.summary?.exitCode !== 0);
+    const label = failed
+      ? zh
+        ? "安装程序失败。请检查网络和安装依赖后重试。"
+        : "Installer failed. Check network access and prerequisites, then retry."
+      : verification === "missing"
+        ? zh
+          ? "安装程序已退出，但此环境仍未检测到 CLI。请检查程序路径。"
+          : "Installer finished, but the CLI was not detected. Check its executable path."
+        : verification === "found"
+          ? zh
+            ? "已检测到安装的 CLI"
+            : "Installed CLI detected"
+          : verification === "checking"
+            ? zh
+              ? "正在检测 CLI…"
+              : "Checking the CLI…"
+            : zh
+              ? "正在下载并安装…"
+              : "Downloading and installing…";
+    const done = failed || verification === "found" || verification === "missing";
+    return (
+      <div className="grid gap-2 px-3 py-2" role="status">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm">{label}</span>
+          <Button size="xs" variant="ghost" onClick={onClose}>
+            {tx(done ? "Close" : "Cancel")}
+          </Button>
+        </div>
+        {!done && <progress aria-label={label} className="w-full" />}
+      </div>
+    );
+  }
   return (
     <div
       data-thread-terminal-drawer

@@ -134,13 +134,17 @@ const make = Effect.gen(function* () {
       Effect.mapError(errorOf),
     );
   const notice = (id: ThreadId) => PubSub.publish(changes, id);
+  const failDispatch = (r: Row, message: string) =>
+    sql`UPDATE core_dispatch SET state='failed', error=${message}, command_json='{}', choices_json='[]' WHERE id=${r.id} AND state=${r.state}`;
   const execute = Effect.fn("core.execute")(function* (id: CommandId) {
     const r = yield* row(id);
     if (!r || r.state !== "accepted") return;
-    const cmd = yield* readCommand(r);
-    const choice = yield* Schema.decodeUnknownEffect(selectionJson)(r.picked_json);
     const outcome = yield* Effect.result(
       Effect.gen(function* () {
+        const cmd = yield* readCommand(r).pipe(Effect.mapError(() => err("派单记录无效。")));
+        const choice = yield* Schema.decodeUnknownEffect(selectionJson)(r.picked_json).pipe(
+          Effect.mapError(() => err("无法读取已确认的模型，请重新派单。")),
+        );
         if (!(yield* threads.hasReceipt(id))) {
           const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
           const issue = newCoreTaskIssue(context, {
@@ -211,8 +215,7 @@ const make = Effect.gen(function* () {
     );
     if (outcome._tag === "Success")
       yield* sql`UPDATE core_dispatch SET state='done', task_id=${outcome.success}, command_json='{}', choices_json='[]' WHERE id=${id}`;
-    else
-      yield* sql`UPDATE core_dispatch SET state='failed', error=${errorOf(outcome.failure).message}, command_json='{}', choices_json='[]' WHERE id=${id}`;
+    else yield* failDispatch(r, errorOf(outcome.failure).message);
     yield* notice(r.thread_id);
   });
   const decide = Effect.fn("core.decide")(function* (input: CoreDecision) {
@@ -275,10 +278,16 @@ const make = Effect.gen(function* () {
   });
   const restore = Effect.gen(function* () {
     const pending =
-      yield* sql<Row>`SELECT * FROM core_dispatch WHERE state='accepted' OR (state='pending' AND deadline IS NOT NULL)`;
+      yield* sql<Row>`SELECT * FROM core_dispatch WHERE state IN ('accepted','pending')`;
     for (const r of pending) {
-      if (r.state === "accepted") yield* lock.withLock(r.id, execute(r.id));
-      else yield* schedule(r, r.deadline!);
+      if (r.state === "accepted") {
+        yield* lock.withLock(r.id, execute(r.id));
+      } else if (yield* Effect.isFailure(card(r))) {
+        yield* failDispatch(r, "无法读取待确认的派单，请重新派单。");
+        yield* notice(r.thread_id);
+      } else if (r.deadline !== null) {
+        yield* schedule(r, r.deadline);
+      }
     }
   });
   const request = Effect.fn("core.request")(function* (

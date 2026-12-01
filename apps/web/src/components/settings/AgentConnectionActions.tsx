@@ -41,10 +41,13 @@ export function AgentConnectionActions({
   const canUseTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const refresh = useAtomCommand(serverEnvironment.refreshProviders);
-  const prepare = useAtomCommand(serverEnvironment.prepareAcpRegistryAgent);
+  const prepare = useAtomCommand(serverEnvironment.prepareAcpRegistryAgent, {
+    reportFailure: true,
+  });
   const input = { instanceId: provider.instanceId };
   const refreshAuth = useAtomRefresh(serverEnvironment.providerAuthState({ environmentId, input }));
-  const [pending, setPending] = useState(false);
+  const [operation, setOperation] = useState<"install" | "check" | null>(null);
+  const pending = operation !== null;
   const [session, setSession] = useState<AgentTerminalSession | null>(null);
   if (!config || !recipe || !provider.enabled) return null;
   const check = async () => {
@@ -54,11 +57,16 @@ export function AgentConnectionActions({
     });
     if (result._tag === "Success") {
       refreshAuth();
+      return result.value.providers.some(
+        (item) => item.instanceId === provider.instanceId && item.installed,
+      );
     }
+    return false;
   };
   const open = (command: string) => {
     setSession({
       command,
+      ...(provider.installed ? {} : { installPlatform: config.environment.platform.os }),
       environmentId,
       providerInstanceId: provider.instanceId,
       cwd: config.cwd,
@@ -133,10 +141,10 @@ export function AgentConnectionActions({
                 variant="outline"
                 disabled={!canManage || pending}
                 onClick={async () => {
-                  setPending(true);
+                  setOperation("install");
                   await prepare({ environmentId, input: { agentId: recipe.registryAgent! } })
                     .then((result) => (result._tag === "Success" ? check() : undefined))
-                    .finally(() => setPending(false));
+                    .finally(() => setOperation(null));
                 }}
               >
                 {tx("Install")}
@@ -153,7 +161,7 @@ export function AgentConnectionActions({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={!canUseTerminal || session !== null}
+                disabled={!canUseTerminal || session !== null || pending}
                 onClick={() => open(action)}
               >
                 {tx(missing ? "Install" : "Sign in via CLI")}
@@ -164,20 +172,26 @@ export function AgentConnectionActions({
               variant="outline"
               disabled={pending}
               onClick={async () => {
-                setPending(true);
-                await check().finally(() => setPending(false));
+                setOperation("check");
+                await check().finally(() => setOperation(null));
               }}
             >
-              {tx(pending ? "Checking…" : "Check connection")}
+              {tx(operation === "check" ? "Checking…" : "Check connection")}
             </Button>
           </div>
         }
       />
+      {operation === "install" && (
+        <div role="status" className="grid gap-2 px-3 py-2 text-sm">
+          {locale === "zh-CN" ? "正在安装 ACP 组件…" : "Installing ACP components…"}
+          <progress aria-label={tx("Install")} className="w-full" />
+        </div>
+      )}
       {session ? (
         <Suspense>
           <AgentInstallTerminal
             session={session}
-            onCommandFinished={() => void check()}
+            onCommandFinished={check}
             onClose={() => {
               setSession(null);
               void check();

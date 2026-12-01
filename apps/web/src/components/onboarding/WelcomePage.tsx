@@ -459,6 +459,7 @@ export function AgentsSection({
       driver: provider.driver,
       providerInstanceId: provider.instanceId,
       cwd: serverConfig.cwd,
+      ...(provider.installed ? {} : { installPlatform: serverConfig.environment.platform.os }),
       command: provider.installed
         ? resolveOnboardingProviderLoginCommand(
             provider,
@@ -736,11 +737,18 @@ export function AgentsSection({
           key={`${terminalSession.environmentId}:${terminalSession.providerInstanceId}:${terminalSession.driver}`}
           session={terminalSession}
           onCommandFinished={() =>
-            void refreshProviders({
+            refreshProviders({
               environmentId,
               input: { instanceId: terminalSession.providerInstanceId, reloadSecrets: true },
             }).then((result) => {
-              if (result._tag === "Success") onImportSourceEnabled?.();
+              if (result._tag === "Success") {
+                onImportSourceEnabled?.();
+                return result.value.providers.some(
+                  (item) =>
+                    item.instanceId === terminalSession.providerInstanceId && item.installed,
+                );
+              }
+              return false;
             })
           }
           onClose={() => {

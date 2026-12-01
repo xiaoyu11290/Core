@@ -256,10 +256,17 @@ it.effect("restores a persisted accepted choice and releases a retried caller", 
     const sql = yield* SqlClient.SqlClient,
       gate = yield* CoreProjects,
       cmd = command("restore");
+    const invalid = command("invalid-choice");
+    const pending = command("invalid-pending");
+    yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created) VALUES(${pending.commandId},${threadId},${projectId},${JSON.stringify(pending)},'{}','pending',0)`;
+    yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${invalid.commandId},${threadId},${projectId},${JSON.stringify(invalid)},${JSON.stringify(choices)},'accepted','{}',0)`;
     yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${cmd.commandId},${threadId},${projectId},${JSON.stringify(cmd)},${JSON.stringify(choices)},'accepted',${JSON.stringify(alternate)},0)`;
     yield* gate.restore;
     yield* gate.restore;
     assert.equal(yield* gate.request(projectId, cmd, choices), taskId);
+    assert.isTrue(yield* Effect.isFailure(gate.request(projectId, invalid, choices)));
+    assert.deepStrictEqual(yield* gate.watch(threadId).pipe(Stream.runHead), Option.some([]));
+    assert.isTrue(yield* Effect.isFailure(gate.request(projectId, pending, choices)));
     assert.deepStrictEqual(dispatched, [alternate]);
   }).pipe(Effect.provide(testLayer(dispatched)));
 });

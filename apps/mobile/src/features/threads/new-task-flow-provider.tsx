@@ -154,6 +154,7 @@ type NewTaskFlowContextValue = {
   readonly branchesLoading: boolean;
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
+  readonly projectPermissions: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly expandedProvider: string | null;
   readonly environments: ReadonlyArray<{
@@ -423,13 +424,29 @@ export function NewTaskFlowProvider(
   const draftStartFromOrigin = selectedProjectDraft.workspaceSelection?.startFromOrigin;
   const startFromOrigin =
     isGitRepo && (draftStartFromOrigin ?? projectSettings.settings.newWorktreesStartFromOrigin);
+  const binding =
+    selectedProject &&
+    selectedEnvironmentServerConfig?.settings?.projectCoordinators?.[selectedProject.id];
+  const owner =
+    binding?.enabled && binding.rootThreadId
+      ? threads.find(
+          (thread) =>
+            thread.id === binding.rootThreadId &&
+            thread.environmentId === selectedProject?.environmentId &&
+            thread.projectId === selectedProject.id &&
+            !thread.archivedAt &&
+            !thread.deletedAt,
+        )
+      : undefined;
   const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
   const managedPolicy = selectedEnvironmentServerConfig?.managedPolicy;
-  const runtimeMode = resolveNewThreadRuntimeMode(
-    selectedProjectDraft.runtimeMode,
-    defaultRuntimeMode,
-    managedPolicy,
-  );
+  const runtimeMode =
+    owner?.runtimeMode ??
+    resolveNewThreadRuntimeMode(
+      selectedProjectDraft.runtimeMode,
+      defaultRuntimeMode,
+      managedPolicy,
+    );
 
   // Antigravity keeps unavailable selections so sign-out or a catalog change
   // cannot switch the user's model.
@@ -725,6 +742,7 @@ export function NewTaskFlowProvider(
   };
 
   const setRuntimeMode = (value: RuntimeMode) => {
+    if (owner) return;
     if (selectedProjectDraftKey) {
       updateComposerDraftSettings(selectedProjectDraftKey, { runtimeMode: value });
     }
@@ -769,11 +787,9 @@ export function NewTaskFlowProvider(
       attachments: draft.attachments,
       context: draft.context,
       modelSelection: draftModelSelection,
-      runtimeMode: resolveNewThreadRuntimeMode(
-        draft.runtimeMode,
-        defaultRuntimeMode,
-        managedPolicy,
-      ),
+      runtimeMode:
+        owner?.runtimeMode ??
+        resolveNewThreadRuntimeMode(draft.runtimeMode, defaultRuntimeMode, managedPolicy),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       creation: {
         projectId: selectedProject.id,
@@ -922,6 +938,7 @@ export function NewTaskFlowProvider(
       updateFlow({ submitting: value });
     },
     loadBranches,
+    projectPermissions: Boolean(owner),
     setRuntimeMode,
     setSelectedModelOptions,
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),

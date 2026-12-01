@@ -382,6 +382,21 @@ describe("AcpRegistrySupport", () => {
       });
       expect(resolved.agent).toBeUndefined();
 
+      const npmShim = "C:\\Users\\tester\\AppData\\Roaming\\npm\\mimo.cmd";
+      const npmResolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(SpawnExecutableResolution, (command) =>
+          command === "mimo" ? npmShim : undefined,
+        ),
+      );
+      const shimFailure = yield* npmResolver
+        .resolve(decodeAcpRegistrySettings({ source: "local", commandPath: "mimo" }), "/workspace")
+        .pipe(Effect.flip);
+      expect(shimFailure.detail).toContain("node.exe");
       for (const extension of [".cmd", ".BAT"]) {
         const windowsResolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
           cacheDir,

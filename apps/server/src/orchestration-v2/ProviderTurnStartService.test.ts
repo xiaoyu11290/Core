@@ -393,6 +393,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly projectIndex?: boolean;
+  readonly projectOwnerMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
   readonly text: string;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -1088,7 +1089,7 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined || input.projectIndex
+    input.sideChat !== undefined || input.projectIndex || input.projectOwnerMode !== undefined
       ? Effect.succeed(sideChatSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
@@ -1124,7 +1125,7 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined || input.projectIndex
+    input.sideChat !== undefined || input.projectIndex || input.projectOwnerMode !== undefined
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -1262,12 +1263,12 @@ function makeLocalCommandHarness(input: {
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         layerWorktreeLocation(
           input.worktreesDir,
-          input.projectIndex
+          input.projectIndex || input.projectOwnerMode
             ? {
                 projectCoordinators: {
                   [projection.thread.projectId]: {
                     enabled: true,
-                    rootThreadId: threadId,
+                    rootThreadId: input.projectOwnerMode ? parentThreadId : threadId,
                     decisions: {
                       entry: { text: "核对导入账本", sourceThreadId: threadId },
                     },
@@ -1293,6 +1294,16 @@ function makeLocalCommandHarness(input: {
             } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: (id) =>
+            Effect.succeed(
+              id === parentThreadId && input.projectOwnerMode
+                ? {
+                    ...ProjectionStore.threadShellFromProjection(projection),
+                    id,
+                    runtimeMode: input.projectOwnerMode,
+                  }
+                : null,
+            ),
           getThreadRecords,
           getTurnStartContext,
           getRuntimeRecoveryProjection,
@@ -2124,6 +2135,26 @@ effectIt.effect(
       expect(harness.projection().runs.at(-1)?.status).toBe("running");
       expect(harness.startRootRun).toHaveBeenCalledOnce();
     }),
+);
+
+effectIt.effect("resolves a queued worker turn against the current main chat permissions", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      projectOwnerMode: "approval-required",
+    });
+    const previous = harness.projection();
+    harness.setProjection({
+      ...previous,
+      thread: { ...previous.thread, runtimeMode: "full-access" },
+    });
+    yield* harness.start;
+    expect(harness.resolveRuntimePolicy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
+  }),
 );
 
 effectIt.effect(

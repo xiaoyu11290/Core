@@ -1539,6 +1539,7 @@ interface ActiveAcpTurn {
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
   lastProgressAt: number;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
+  promptFiber?: Fiber.Fiber<void>;
 }
 
 type AcpRuntimeTeardownState =
@@ -2506,12 +2507,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
             if (promptInactivityTimeoutMillis === undefined) return;
-            if (
-              notification !== undefined &&
-              !ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)
-            ) {
+            const update = notification?.update;
+            if (update !== undefined && !ACP_PROMPT_ACTIVITY_UPDATES.has(update.sessionUpdate))
               return;
-            }
+            if (
+              (update?.sessionUpdate === "agent_message_chunk" ||
+                update?.sessionUpdate === "agent_thought_chunk") &&
+              update.content.type === "text" &&
+              update.content.text.length === 0
+            )
+              return;
             const context = yield* Ref.get(activeTurn);
             if (
               context === null ||
@@ -8311,6 +8316,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (Option.isNone(retired) || retired.value !== "retired") {
             return Option.getOrElse(retired, () => "done" as const);
           }
+          if (context.promptFiber && !(yield* Deferred.isDone(context.promptDispatched))) {
+            yield* Fiber.interrupt(context.promptFiber).pipe(
+              Effect.forkDetach({ startImmediately: true }),
+            );
+          }
           yield* Effect.logWarning("orchestration-v2.acp-prompt-inactive", {
             driver,
             providerSessionId: input.providerSessionId,
@@ -8328,8 +8338,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           generation: number,
           timeoutMillis: number,
         ) {
-          yield* Deferred.await(context.promptDispatched);
-          context.lastProgressAt = yield* Clock.currentTimeMillis;
           while (true) {
             const remaining =
               context.lastProgressAt + timeoutMillis - (yield* Clock.currentTimeMillis);
@@ -8846,6 +8854,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
             context.promptSentAt = yield* Clock.currentTimeMillis;
             if (promptInactivityTimeoutMillis !== undefined) {
+              // A previous native prompt can hold the serialization permit before this one reaches the wire.
+              context.lastProgressAt = context.promptSentAt;
               context.inactivityWatchdog = yield* watchPromptInactivity(
                 context,
                 promptGeneration,
@@ -8855,7 +8865,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const compactSession = isCompactionMessage(turnInput.message)
               ? flavor.compactSession
               : undefined;
-            yield* (
+            const promptFiber = yield* (
               compactSession === undefined
                 ? sendPromptWhenIdle(context, () =>
                     runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
@@ -9029,6 +9039,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
               Effect.forkIn(sessionScope),
             );
+            if (context.inactivityWatchdog !== undefined) context.promptFiber = promptFiber;
           },
           (effect, turnInput) =>
             effect.pipe(

@@ -1,3 +1,5 @@
+import { use, useState } from "react";
+import { ProjectPermissionContext } from "./chat/projectPermissionContext";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import type { EnvironmentId, RuntimeMode } from "@t3tools/contracts";
@@ -29,16 +31,19 @@ export function ComposerContextPermissions(props: {
     useAtomValue(primaryServerKeybindingsAtom),
     "composer.mode",
   );
+  const scope = use(ProjectPermissionContext);
+  const [open, setOpen] = useState(false);
   const { mode, modes } = resolveCompatibleRuntimeMode(
     props.runtimeMode,
-    props.supportedRuntimeModes,
+    scope ? undefined : props.supportedRuntimeModes,
   );
   const options = resolveRuntimeModeOptions(modes, useManagedPolicy(props.environmentId), t);
   const composerMenuProps = useComposerMenuProps();
   const { icon: Icon, label } = runtimeModeConfig[mode];
+  const section = translateWebSource(copyLocale, scope ? "Project permissions" : "Permissions");
   return (
-    <Menu>
-      <Tooltip>
+    <Menu open={open} onOpenChange={setOpen}>
+      <Tooltip disabled={open}>
         <TooltipTrigger
           render={
             <MenuTrigger
@@ -46,7 +51,7 @@ export function ComposerContextPermissions(props: {
                 <ComposerControl
                   size="xs"
                   className="ms-auto min-w-0 shrink-0"
-                  aria-label={`${translateWebSource(copyLocale, "Permissions")}: ${translateWebSource(copyLocale, label)}`}
+                  aria-label={`${section}: ${translateWebSource(copyLocale, label)}`}
                   data-composer-context-control
                 />
               }
@@ -57,7 +62,7 @@ export function ComposerContextPermissions(props: {
           <ComposerContextLabel>{translateWebSource(copyLocale, label)}</ComposerContextLabel>
         </TooltipTrigger>
         <TooltipPopup>
-          {translateWebSource(copyLocale, "Permissions")}
+          {section}
           {shortcutLabel ? ` · ${shortcutLabel}` : null}
         </TooltipPopup>
       </Tooltip>

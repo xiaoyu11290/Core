@@ -34,12 +34,16 @@ const state = vi.hoisted(() => ({
   thread: {
     environmentId: "secondary",
     id: "thread",
+    projectId: "project",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
     runtimeMode: "full-access",
     interactionMode: "default",
     session: null,
   },
   config: {
+    settings: {
+      projectCoordinators: {} as Record<string, { enabled: boolean; rootThreadId: string }>,
+    },
     shellThreadFamilies: false,
     providers: [{ instanceId: "codex", driver: "codex", models: [] }],
     environment: { capabilities: {} },
@@ -94,7 +98,15 @@ vi.mock("./threads", async () => {
       setRuntimeMode: state.runtime,
       setInteractionMode: state.interaction,
     },
-    environmentThreadShells: { threadShellsAtom: state.threadShells },
+    environmentThreadShells: {
+      threadShellsAtom: state.threadShells,
+      threadShellAtom: ({ threadId }: { threadId: string }) =>
+        Atom.make((get) =>
+          get(state.threadShells).find(
+            (row) => typeof row === "object" && row !== null && "id" in row && row.id === threadId,
+          ),
+        ),
+    },
     threadFamilies: {
       mount: state.familyMount,
       familyAtom: () => Atom.make(AsyncResult.success({})),
@@ -213,6 +225,7 @@ beforeEach(() => {
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
+  state.config.settings.projectCoordinators = {};
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
@@ -387,6 +400,32 @@ describe("queued task operation access", () => {
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
   });
+
+  it.each([true, false])(
+    "sends queued work with the project mode after reconnect (main shell cached: %s)",
+    async (cached) => {
+      setOperateGrant("secondary", true);
+      state.config.settings.projectCoordinators = {
+        project: { enabled: true, rootThreadId: "main" },
+      };
+      if (cached)
+        appAtomRegistry.set(state.threadShells, [
+          state.thread,
+          { ...state.thread, id: "main", runtimeMode: "auto" },
+        ]);
+      await state.manager.enqueue(message({ runtimeMode: "auto-accept-edits" }));
+      await runDrain();
+      expect(state.runtime).not.toHaveBeenCalled();
+      expect(state.start).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            runtimeMode: cached ? "auto" : "approval-required",
+          }),
+        }),
+      );
+      expect(remaining()).toEqual([]);
+    },
+  );
 
   it("stops the remaining settings and turn commands when an earlier update loses access", async () => {
     setOperateGrant("secondary", true);

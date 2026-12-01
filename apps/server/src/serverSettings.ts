@@ -196,7 +196,16 @@ export function applyProviderInstanceMutation(
   } else {
     delete providerInstances[mutation.instanceId];
   }
-  return { ...settings, providerInstances };
+  const removed = new Set(settings.removedDefaultProviderInstances);
+  if (mutation.operation === "remove" && mutation.suppressDefault) removed.add(mutation.instanceId);
+  else removed.delete(mutation.instanceId);
+  return {
+    ...settings,
+    providerInstances,
+    ...(settings.removedDefaultProviderInstances || removed.size
+      ? { removedDefaultProviderInstances: [...removed] }
+      : {}),
+  };
 }
 
 const secretProviderConfigGuards = new Map(
@@ -474,7 +483,11 @@ function migrateLegacyProviderSettings(
     if (Array.isArray(blob)) continue;
     const driver = kind;
     const instanceId = defaultInstanceIdForDriver(driver);
-    if (Object.hasOwn(providerInstances, instanceId)) continue;
+    if (
+      Object.hasOwn(providerInstances, instanceId) ||
+      settings.removedDefaultProviderInstances?.includes(instanceId)
+    )
+      continue;
 
     const { enabled: rawEnabled, ...config } = blob as Record<string, unknown>;
     const explicitEnabled = typeof rawEnabled === "boolean" ? rawEnabled : undefined;

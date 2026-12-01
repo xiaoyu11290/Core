@@ -443,6 +443,7 @@ export const ClientSettingsSchema = Schema.Struct({
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("bars" as const))),
   chatAccentColor: ChatAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  darkChatAccentColor: ChatAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   appearanceContrast: AppearanceContrast.pipe(
@@ -1655,6 +1656,7 @@ export const ServerSettings = Schema.Struct({
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
+  removedDefaultProviderInstances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   coreDiscoveredAgentIds: Schema.optionalKey(Schema.Array(Schema.String)),
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 
@@ -2271,6 +2273,7 @@ export const ClientSettingsPatch = Schema.Struct({
   chatWidth: Schema.optionalKey(ChatWidth),
   effortDisplay: Schema.optionalKey(EffortDisplay),
   chatAccentColor: Schema.optionalKey(ChatAccentColor),
+  darkChatAccentColor: Schema.optionalKey(ChatAccentColor),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),

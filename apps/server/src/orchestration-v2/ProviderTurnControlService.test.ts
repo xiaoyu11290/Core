@@ -210,6 +210,7 @@ it.effect(
       const layerProjection = Layer.succeed(
         ProjectionStore.ProjectionStoreV2,
         ProjectionStore.ProjectionStoreV2.of({
+          projectPermissionTargets: () => Effect.succeed([]),
           getCoreTaskRouting: () => Effect.succeed(null),
           apply: () => Effect.void,
           getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),

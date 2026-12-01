@@ -239,6 +239,7 @@ function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
 }
 
 function makePendingCustomAnswerSetter(input: {
+  readonly projectQuestionDialog?: boolean | undefined;
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingRequestKey: string;
   readonly writePrompt: (prompt: string) => void;
@@ -264,7 +265,7 @@ function makePendingCustomAnswerSetter(input: {
         ...existing[activePendingRequestKey],
         [questionId]: setPendingUserInputCustomAnswer(
           question,
-          existing[activePendingRequestKey]?.[questionId],
+          input.projectQuestionDialog ? undefined : existing[activePendingRequestKey]?.[questionId],
           value,
         ),
       },
@@ -274,6 +275,7 @@ function makePendingCustomAnswerSetter(input: {
 }
 
 export function usePendingThreadRequests(input: {
+  readonly projectQuestionDialog?: boolean;
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
   readonly serverProjection: ThreadStructure | null;
@@ -554,7 +556,7 @@ export function usePendingThreadRequests(input: {
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
-    if (nextPrompt !== currentPrompt) {
+    if (!input.projectQuestionDialog && nextPrompt !== currentPrompt) {
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
       displacedAnswers.current.push({
         draft: displacedDraftKey,
@@ -645,6 +647,7 @@ export function usePendingThreadRequests(input: {
     if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
   });
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
+    projectQuestionDialog: input.projectQuestionDialog,
     activePendingUserInput,
     activePendingRequestKey,
     writePrompt,

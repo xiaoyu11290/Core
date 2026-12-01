@@ -17,6 +17,7 @@ import {
 } from "./composerEventScope";
 import { ComposerFooterModeControls, ComposerPermissionsSection } from "./ComposerFooterControls";
 import { ComposerPickerFooter } from "./ComposerModelEffort";
+import { ProjectPermissionContext } from "./projectPermissionContext";
 import { runtimeModeConfig, runtimeModeOptions } from "./runtimeModeConfig";
 
 const options = runtimeModeOptions.map((mode) => ({ mode, ...runtimeModeConfig[mode] }));
@@ -79,6 +80,39 @@ it("marks the current mode as checked and closes on Escape", async () => {
   await userEvent.keyboard("{Escape}");
   await expect.element(fullAccess).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "More" })).toHaveFocus();
+});
+
+it("shows the project scope on demand and leaves inherited permissions read-only", async () => {
+  const change = vi.fn();
+  const controls = (
+    <ComposerFooterModeControls
+      runtimeMode="full-access"
+      runtimeModeOptions={options}
+      onRuntimeModeChange={change}
+    />
+  );
+  await using screen = await render(
+    <ProjectPermissionContext value="main">{controls}</ProjectPermissionContext>,
+  );
+  await screen.getByRole("button", { name: "Project permissions: Full access" }).click();
+  await expect
+    .element(page.getByText("Applies to all conversations in this project."))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  expect(change).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Project permissions: Full access" }).click();
+  await page.getByRole("menuitemradio", { name: "Supervised" }).click();
+  expect(change).toHaveBeenCalledExactlyOnceWith("approval-required");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await screen.rerender(
+    <ProjectPermissionContext value="inherited">{controls}</ProjectPermissionContext>,
+  );
+  await screen.getByRole("button", { name: "Project permissions: Full access" }).click();
+  await expect
+    .element(page.getByText("Managed in the project main chat.", { exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+  expect(change).toHaveBeenCalledTimes(1);
 });
 
 // The real composer menu focus rule (useComposerMenuProps), with a stub composer handle.

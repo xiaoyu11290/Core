@@ -278,7 +278,7 @@ describe("native project coordination", () => {
       "mixed",
       false,
       true,
-      "",
+      { text: "" },
       new Set([child, busy]),
     );
     expect(brief).toContain("同一成果的修订和追问交回原负责人");
@@ -287,6 +287,57 @@ describe("native project coordination", () => {
     expect(brief).toContain("taskId=comparison-task");
     expect(brief).toContain("进行中的续办 · busy");
     expect(brief).not.toMatch(/旧题目|已归档题目|上次的交付|Private transcript/);
+    const recent = Array.from({ length: 5 }, (_, i) => ({
+      ...completed,
+      id: NodeId.make("budget-" + i),
+      childThreadId: ThreadId.make("budget-owner-" + i),
+      title: "预算核对 " + i,
+      updatedAt: DateTime.makeUnsafe(10 + i),
+    }));
+    const eligible = new Set([child, ...recent.map((task) => task.childThreadId)]);
+    const history = [...recent, completed];
+    const roster = projectTurnText(
+      config,
+      rootThread,
+      "继续修改算法优势对比",
+      history,
+      "mixed",
+      false,
+      true,
+      undefined,
+      eligible,
+    );
+    expect(roster).toContain("算法优势对比 · child");
+    expect(roster.match(/taskId=/g)).toHaveLength(4);
+    const report = { ...completed, result: "交付见 `C:\\artifacts\\comparison.pdf#L12-L16`" };
+    expect(
+      prepareProjectIndex(config, [...recent, report], "修改 comparison.pdf", undefined, eligible)
+        .referencedOwner,
+    ).toBe(child);
+    expect(
+      prepareProjectIndex(
+        config,
+        [report, { ...recent[0]!, result: report.result }],
+        "修改 comparison.pdf",
+        undefined,
+        eligible,
+      ).referencedOwner,
+    ).toBeUndefined();
+    for (const query of ["按新的预算继续核对", "开始新的任务"]) {
+      expect(
+        projectTurnText(
+          config,
+          rootThread,
+          query,
+          history,
+          "mixed",
+          false,
+          true,
+          undefined,
+          eligible,
+        ),
+      ).not.toContain("算法优势对比 · child");
+    }
   });
 
   it("briefs a new worker on an older sibling's matching files and reads only the chosen record", () => {
@@ -399,7 +450,9 @@ describe("native project coordination", () => {
     expect(delta.text).toContain("已移出");
     expect(delta.text).not.toContain("metrics.json");
     expect(prepareProjectIndex(changed, [], "继续", delta.receipt).text).toBe("");
-    const followup = projectTurnText(changed, childThread, "再核对", [], "mixed", false, true, "");
+    const followup = projectTurnText(changed, childThread, "再核对", [], "mixed", false, true, {
+      text: "",
+    });
     expect(followup).toContain("引用页码");
     expect(followup).not.toContain("项目记忆索引（");
   });

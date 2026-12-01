@@ -1,3 +1,4 @@
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AgentConnectionActions } from "./AgentConnectionActions";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { translateWebSource } from "../../i18n/messages";
@@ -613,6 +614,7 @@ export function EnvironmentProviderSettings({
   const acceptAcpRegistryUrlAuth = useAtomCommand(serverEnvironment.acceptAcpRegistryUrlAuth, {
     reportFailure: false,
   });
+  const [installationFilter, setInstallationFilter] = useState("all");
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
@@ -786,6 +788,7 @@ export function EnvironmentProviderSettings({
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
     if (
       hasDefaultSlot &&
+      !settings.removedDefaultProviderInstances?.includes(defaultInstanceId) &&
       (driver === "codex" ||
         driver === "claudeAgent" ||
         isDirty ||
@@ -839,9 +842,28 @@ export function EnvironmentProviderSettings({
     targetInstanceId !== undefined &&
     selectedInstanceId === targetInstanceId &&
     !rows.some((row) => row.instanceId === targetInstanceId);
+  const reported = new Map(serverProviders.map((provider) => [provider.instanceId, provider]));
+  const installationState = (row: InstanceRow) => {
+    const provider = reported.get(row.instanceId);
+    if (provider?.installed) return "installed";
+    return provider?.enabled && provider.availability !== "unavailable" ? "missing" : "unknown";
+  };
+  const filteredRows =
+    installationFilter === "all"
+      ? rows
+      : rows.filter((row) => installationState(row) === installationFilter);
+  const filterLabels =
+    translationLocale === "zh-CN"
+      ? { all: "全部 Agent", installed: "已安装", missing: "未检测到安装", unknown: "未确认" }
+      : {
+          all: "All agents",
+          installed: "Installed",
+          missing: "Installation not detected",
+          unknown: "Unverified",
+        };
   const selectedRow =
-    rows.find((row) => row.instanceId === selectedInstanceId) ??
-    (targetInstanceMissing ? null : (rows[0] ?? null));
+    filteredRows.find((row) => row.instanceId === selectedInstanceId) ??
+    (targetInstanceMissing ? null : (filteredRows[0] ?? null));
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,
@@ -908,6 +930,9 @@ export function EnvironmentProviderSettings({
       if (!confirmed) return;
       const updateResult = await persistProviderInstance({
         operation: "remove",
+        ...(instanceId === defaultInstanceIdForDriver(instance.driver)
+          ? { suppressDefault: true }
+          : {}),
         instanceId,
       });
       if (updateResult._tag === "Failure") {
@@ -1069,6 +1094,31 @@ export function EnvironmentProviderSettings({
         headerAction={
           // The ghost button's padding would inset its label, so pull the text to the card edge.
           <div className="-me-2 flex min-w-0 items-center gap-2">
+            {canWriteSettings &&
+              !readOnly &&
+              settings.removedDefaultProviderInstances?.includes(
+                defaultInstanceIdForDriver(ProviderDriverKind.make("claudeAgent")),
+              ) && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={async () => {
+                    const driver = ProviderDriverKind.make("claudeAgent");
+                    const instanceId = defaultInstanceIdForDriver(driver);
+                    const result = await persistProviderInstance({
+                      operation: "create",
+                      instanceId,
+                      instance: { driver, enabled: true },
+                    });
+                    if (result._tag === "Success") {
+                      setInstallationFilter("all");
+                      setSelectedInstanceId(instanceId);
+                    }
+                  }}
+                >
+                  {translationLocale === "zh-CN" ? "重新添加 Claude" : "Add Claude again"}
+                </Button>
+              )}
             <ProviderUpdatesAction />
             <Tooltip>
               <TooltipTrigger
@@ -1118,38 +1168,72 @@ export function EnvironmentProviderSettings({
           )}
         >
           <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+            <div className="border-b border-border/50 px-3 py-2">
+              <Select
+                value={installationFilter}
+                onValueChange={(value) => value && setInstallationFilter(value)}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label={
+                    translationLocale === "zh-CN"
+                      ? "按安装状态筛选"
+                      : "Filter by installation status"
+                  }
+                >
+                  <SelectValue>
+                    {filterLabels[installationFilter as keyof typeof filterLabels]} ·{" "}
+                    {filteredRows.length}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {Object.entries(filterLabels).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label} ·{" "}
+                      {value === "all"
+                        ? rows.length
+                        : rows.filter((row) => installationState(row) === value).length}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
             <ScrollArea
               scrollFade
               chainVerticalScroll
               className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1"
             >
               <div className="divide-y divide-border/50">
-                {rows.map((row) => renderProviderInstance(row, "list"))}
+                {filteredRows.map((row) => renderProviderInstance(row, "list"))}
               </div>
             </ScrollArea>
-            {selectedRow && !readOnly && canWriteSettings && rows.length > 1 && (
-              <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
-                <span>{translateWebSource(translationLocale, "List order")}</span>
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  aria-label={translateWebSource(translationLocale, "Move up")}
-                  disabled={selectedRow === rows[0]}
-                  onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
-                >
-                  <ArrowUpIcon />
-                </Button>
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  aria-label={translateWebSource(translationLocale, "Move down")}
-                  disabled={selectedRow === rows.at(-1)}
-                  onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
-                >
-                  <ArrowDownIcon />
-                </Button>
-              </div>
-            )}
+            {installationFilter === "all" &&
+              selectedRow &&
+              !readOnly &&
+              canWriteSettings &&
+              rows.length > 1 && (
+                <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
+                  <span>{translateWebSource(translationLocale, "List order")}</span>
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={translateWebSource(translationLocale, "Move up")}
+                    disabled={selectedRow === rows[0]}
+                    onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
+                  >
+                    <ArrowUpIcon />
+                  </Button>
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={translateWebSource(translationLocale, "Move down")}
+                    disabled={selectedRow === rows.at(-1)}
+                    onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
+                  >
+                    <ArrowDownIcon />
+                  </Button>
+                </div>
+              )}
           </div>
 
           <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
@@ -1164,7 +1248,11 @@ export function EnvironmentProviderSettings({
               <div className="p-6 text-sm text-muted-foreground">
                 {targetInstanceMissing
                   ? t("providers.instance.missing")
-                  : t("providers.models.empty")}
+                  : installationFilter !== "all"
+                    ? translationLocale === "zh-CN"
+                      ? "此状态下没有 Agent。"
+                      : "No agents with this status."
+                    : t("providers.models.empty")}
               </div>
             )}
           </div>
@@ -1269,7 +1357,10 @@ export function EnvironmentProviderSettings({
           environmentId={environmentId}
           environmentLabel={environmentLabel}
           onOpenChange={setIsAddInstanceDialogOpen}
-          onCreated={setSelectedInstanceId}
+          onCreated={(id) => {
+            setInstallationFilter("all");
+            setSelectedInstanceId(id);
+          }}
         />
       ) : null}
     </>
@@ -1478,7 +1569,7 @@ function ProviderInstanceRow({
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
-        mode === "editor" && !isDefault
+        mode === "editor" && (!isDefault || driver === "claudeAgent")
           ? () => actions.deleteInstance(instanceId, instance)
           : undefined
       }

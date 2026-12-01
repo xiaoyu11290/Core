@@ -134,6 +134,46 @@ describe("V2 session presentation", () => {
       requestId: RuntimeRequestId.make("allow"),
       requestKind: "command",
     };
+    const question = {
+      ...base,
+      type: "user_input_request" as const,
+      requestId: RuntimeRequestId.make("rollout"),
+      questions: [],
+    };
+    const answered = {
+      ...question,
+      questionAnswer: {
+        requestId: question.requestId,
+        answers: { rollout: "Pilot" },
+        attachmentsByQuestionId: {},
+      },
+    };
+    expect(brief([untaggedAnswer, question])).toEqual([untaggedAnswer]);
+    expect(brief([untaggedAnswer, answered])).toEqual([untaggedAnswer]);
+    const decisionTool = {
+      ...tool,
+      toolName: "mcp__t3__t3_pending_request",
+      input: { action: "ask" },
+    };
+    expect(
+      projectBriefItems(rows([commentary, decisionTool, question]), f.runId).map(
+        ({ item }) => item,
+      ),
+    ).toEqual([commentary]);
+    expect(brief([commentary, tool, question])).toEqual([]);
+    const resumedAnswer = {
+      ...base,
+      runId: RunId.make("resumed"),
+      type: "user_message" as const,
+      messageId: MessageId.make("async-answer:rollout"),
+      creationSource: "server" as const,
+      inputIntent: "turn_start" as const,
+      attachments: [],
+      text: "Pilot",
+      createdBy: "user" as const,
+    };
+    expect(brief([answered, resumedAnswer])).toEqual([resumedAnswer]);
+    expect(brief([resumedAnswer])).toEqual([resumedAnswer]);
     const pending = { ...approval, status: "waiting" as const };
     expect(brief([pending, approval, { ...tool, status: "interrupted" }, task])).toEqual([
       pending,

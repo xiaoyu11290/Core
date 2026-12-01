@@ -1,3 +1,5 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { useNowSecond } from "~/hooks/useNowSecond";
 import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { CoreProposal, EnvironmentId, ModelSelection, ThreadId } from "@t3tools/contracts";
@@ -11,6 +13,19 @@ import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
+function ProposalCountdown({
+  deadline,
+  environmentId,
+}: {
+  deadline: number;
+  environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  const now = toServerClock(environmentId, useNowSecond());
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+  return gt("Using the recommendation in {seconds}s", { seconds });
+}
+
 function Proposal({
   environmentId,
   proposal,
@@ -20,7 +35,6 @@ function Proposal({
 }) {
   const gt = useGT();
   const decide = useAtomCommand(serverEnvironment.coreDecision, { reportFailure: true });
-  const [now, setNow] = useState(() => Date.now());
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const { id, threadId, deadline } = proposal;
@@ -48,16 +62,6 @@ function Proposal({
     document.addEventListener("visibilitychange", shown);
     return () => document.removeEventListener("visibilitychange", shown);
   }, [id, threadId, deadline, environmentId]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the displayed countdown to the server deadline
-  useEffect(() => {
-    if (deadline === null) return;
-    const initialFrame = window.requestAnimationFrame(() => setNow(Date.now()));
-    const t = window.setInterval(() => setNow(Date.now()), 250);
-    return () => {
-      window.cancelAnimationFrame(initialFrame);
-      window.clearInterval(t);
-    };
-  }, [deadline]);
   async function answer(action: "accept" | "cancel" | "choose", selection?: ModelSelection) {
     setPending(true);
     await decide({
@@ -65,7 +69,6 @@ function Proposal({
       input: { threadId, id, action, ...(selection ? { selection } : {}) },
     }).finally(() => setPending(false));
   }
-  const seconds = deadline === null ? null : Math.max(0, Math.ceil((deadline - now) / 1000));
   const available = proposal.choices.filter((choice) =>
     [label(choice), choice.model, choice.instanceId, providerFor(choice)?.displayName]
       .join(" ")
@@ -81,9 +84,11 @@ function Proposal({
         <GitBranchIcon className="size-4 text-icon-muted" />
         <strong className="truncate font-medium">{proposal.title}</strong>
         <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
-          {seconds === null
-            ? gt("Waiting for model confirmation")
-            : gt("Using the recommendation in {seconds}s", { seconds })}
+          {deadline === null ? (
+            gt("Waiting for model confirmation")
+          ) : (
+            <ProposalCountdown deadline={deadline} environmentId={environmentId} />
+          )}
         </span>
       </div>
       <div className="mt-1 text-xs text-muted-foreground">

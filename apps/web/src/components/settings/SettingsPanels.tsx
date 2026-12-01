@@ -533,7 +533,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? ["Diff colors"]
       : []),
     ...(settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? ["Chat width"] : []),
-    ...(settings.chatAccentColor !== DEFAULT_UNIFIED_SETTINGS.chatAccentColor
+    ...(settings.chatAccentColor !== DEFAULT_UNIFIED_SETTINGS.chatAccentColor ||
+    settings.darkChatAccentColor !== DEFAULT_UNIFIED_SETTINGS.darkChatAccentColor
       ? ["Chat accent color"]
       : []),
     ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
@@ -733,6 +734,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       chatAccentColor: DEFAULT_UNIFIED_SETTINGS.chatAccentColor,
+      darkChatAccentColor: DEFAULT_UNIFIED_SETTINGS.darkChatAccentColor,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       composerCompanionsEnabled: DEFAULT_UNIFIED_SETTINGS.composerCompanionsEnabled,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,

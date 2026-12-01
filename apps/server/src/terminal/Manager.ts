@@ -1626,6 +1626,10 @@ function createTerminalSpawnEnv(
       );
     }
   }
+  // macOS GUI launches may omit the locale; Bash readline then drops UTF-8 input bytes.
+  if (platform === "darwin" && !spawnEnv.LC_ALL && !spawnEnv.LC_CTYPE && !spawnEnv.LANG) {
+    spawnEnv.LC_CTYPE = "en_US.UTF-8";
+  }
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
   }

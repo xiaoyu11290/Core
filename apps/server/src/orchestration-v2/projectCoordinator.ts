@@ -41,6 +41,7 @@ export function prepareProjectIndex(
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
   query: string,
   accepted: ProjectMemoryReceipt = new Map(),
+  reusableChildThreads?: ReadonlySet<ThreadId>,
 ) {
   const entries = projectMemoryEntries(config, tasks);
   const matches = searchProjectMemory(entries, query);
@@ -49,6 +50,26 @@ export function prepareProjectIndex(
     : /继续|开始|接着|恢复|resume|continue/i.test(query)
       ? entries.filter((e) => e.id.startsWith("d/")).slice(0, 2)
       : [];
+  const request = query.toLowerCase();
+  const owners = new Set<ThreadId>();
+  if (reusableChildThreads && request.trim()) {
+    for (const entry of matches) {
+      if (!entry.id.startsWith("r/") || !reusableChildThreads.has(entry.source)) continue;
+      if (
+        request.includes(entry.title.toLowerCase()) ||
+        entry.files.some((file) => {
+          const name = file
+            .split(/[\\/]/u)
+            .at(-1)
+            ?.replace(/(?:[#:]L?\d+(?:-L?\d+)?)$/iu, "");
+          return Boolean(name && request.includes(name.toLowerCase()));
+        })
+      ) {
+        owners.add(entry.source);
+        if (owners.size > 1) break;
+      }
+    }
+  }
   const next = new Map(accepted);
   const currentIds = new Set(entries.map((entry) => entry.id));
   const removed = [...accepted.keys()].filter((id) => !currentIds.has(id));
@@ -64,6 +85,7 @@ export function prepareProjectIndex(
   while (next.size > 32) next.delete(next.keys().next().value!);
   return {
     receipt: next as ProjectMemoryReceipt,
+    referencedOwner: owners.size === 1 ? owners.values().next().value : undefined,
     text: [
       removed.length > 0 &&
         "已移出项目索引的条目：" + removed.join("、") + "。以当前项目记录为准。",
@@ -217,7 +239,7 @@ export function projectTurnText(
   defaultPolicy: NonNullable<ProjectCoordinator["workerPolicy"]> = "mixed",
   workerBranch = false,
   showIndex = true,
-  preparedIndex?: string,
+  preparedIndex?: { text: string; referencedOwner?: ThreadId | undefined },
   reusableChildThreads?: ReadonlySet<ThreadId>,
   sharedWorkerNotes?: ServerSettings["coreModelUsageNotes"],
 ): string {
@@ -231,6 +253,10 @@ export function projectTurnText(
     noteDirectory && (config.workerPolicy ?? defaultPolicy) === "mixed"
       ? editorialWorker(text, sharedWorkerNotes, config.modelUsageNotes)
       : undefined;
+  const index = showIndex
+    ? (preparedIndex ??
+      prepareProjectIndex(config, previous, text, undefined, reusableChildThreads))
+    : undefined;
   const shared = [
     config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
     thread.interactionMode !== "plan" &&
@@ -239,7 +265,7 @@ export function projectTurnText(
         : "需要生成文件且当前权限允许写入时，") +
         `将工作中生成的报告、图表等独立产物保存在当前任务工作区根目录的 ${CORE_PROJECT_ARTIFACTS_DIRECTORY}/，需要分类时按任务或用途创建或复用子目录，交付时给出实际文件链接。用户指定的路径优先。修订和引用已有文件时沿用原路径，源码遵循项目结构。`,
     "历史决定和成果可用 t3_project_memory 搜索，按 entryId 读取。文件位置用于溯源，询问现状时核验。",
-    showIndex && (preparedIndex ?? prepareProjectIndex(config, previous, text).text),
+    index?.text,
   ].filter(Boolean);
   if (workerBranch) return [...shared, text].join("\n\n");
   if (child)
@@ -255,7 +281,7 @@ export function projectTurnText(
           ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
           : ""),
     noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
-    "你是项目负责人。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。同一成果的修订和追问交回原负责人。以旧文件为素材制作另一份成品时，先按新成品和用户备注选负责人，把旧文件作为输入交接；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
+    "你是项目负责人，用平实、果断的语气说清楚项目到了哪一步。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。同一成果的修订和追问交回原负责人。同一组件紧接着的验证或小改动，原负责人掌握上下文且专长匹配时也优先续办。独立交付、需要不同专长或独立复核时另派。以旧文件为素材制作另一份成品时，先按新成品和用户备注选负责人，把旧文件作为输入交接；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
     "派单前先找能同时开工、分别验收的制作工作。有两项就本轮实际派给两位执行者，各自交出可用的部分；更多分工按实际需要。单一成品也这样判断：例如单文件互动网页可分别制作场景素材和行为逻辑，先约定接口，各写自己的文件或片段，由一位负责人合并交付。仅改一个标签、必须逐步查因的故障，或用户指定由一人完成时，交给一位负责人。",
     "同一文件同时只有一位写入者。已有分工时，独立组件用 independentWork.reason=separate_deliverable，deliverable 写明产物和边界；复核用 independent_review。可同步制作的两部分各有制作者；依赖成品的验收等集成后进行，新建后续分工用 afterTaskId 交接，已有负责人用续办。",
     "新建用 delegate_task（mode:async），续办用 t3_thread_send。每项给出目标、输入、授权范围和验收条件，使用独立稳定的 clientRequestId。多项就绪时，前几项设 continueDispatch:true，受理即派下一项；最后一项结束本轮，失败只补该项。工具回执已展示派活，不再另发进度复述。",
@@ -265,7 +291,7 @@ export function projectTurnText(
       ? "决定续办或新派之前，先比较用户保存的分工备注与本次交付。新成果有匹配专长时交给对应的可用模型；用 orchestrator_capabilities 核对接入和型号。先按每项的验收要求和 usageNote 选人，优先遵从用户备注：三维场景看造型、材质与交互，界面看视觉和可用性，后端看实现与回归，研究看推理和证据。轻量型号可整理素材、核对字段、做局部改动。选择能稳妥达标的较低消耗组合，只为影响验收的收益升档；再比较可用额度与重置时间，共享额度只计一次，缺读数为未知。额度充足不能代替专业能力。用户为本项指定的模型优先。原负责人只做过准备工作而新交付需要另一专长时，把素材交给合适的制作者。"
       : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
     "同一模型可负责多个独立子对话。通常省略 target.options 中的思考强度，服务端会采用项目或通用模型设置，未设置时优先用高档。如需临时调整，可在派单确认处选择其他档位。",
-    "子对话提问时，用 t3_pending_request 的 read 查看原问题。已有项目决定用 respond 回答；缺执行证据找原负责人。只有用户才能决定时，用 ask 传原 threadId 和 requestId，让用户在主对话答卡，答案回到原子对话。主对话自己的问题用 ask 传 questions。出卡后结束本轮等待。",
+    "子对话提问时，用 t3_pending_request 的 read 查看原问题。已有项目决定用 respond 回答；缺执行证据找原负责人。只有用户才能决定时，用 ask 传原 threadId 和 requestId，让用户在主对话的确认弹窗中选择，答案回到原子对话。主对话需要用户拍板时，实际调用 t3_pending_request(action=ask, questions=…)，在确认弹窗中展示问题和选项。每题只问一个决定，header 写决策主题，选项用可执行的短语，description 写选择的影响；有依据时标出推荐项。只缺一个值就让用户填。正文只用一句话说明进展或为什么需要选择，具体选项放进弹窗；提问后结束本轮等待。工具不可用时，将“需要你确认”单独成段并给出简短选项。用户只问建议、或已授权的下一步可以推进时，直接答复或执行。",
     "从 t3_project_memory 读取回报，对照真实产物与验收条件，用 t3_project_review 记录精确 revision、证据和 accepted 或 needs_work。缺什么只补什么。部分成果可推进就绪的下一阶段；只在所有必要条件满足时宣告整体完成。",
   ]
     .filter(Boolean)
@@ -304,7 +330,10 @@ export function projectTurnText(
   if (reusableChildThreads) {
     const listed = new Set(active.map((task) => task.childThreadId));
     for (const task of previous.toSorted(
-      (a, b) => b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds,
+      (a, b) =>
+        Number(b.childThreadId === index?.referencedOwner) -
+          Number(a.childThreadId === index?.referencedOwner) ||
+        b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds,
     )) {
       const childId = task.childThreadId;
       if (
@@ -327,11 +356,10 @@ export function projectTurnText(
       "用户在本条消息中点选了 Codex 插件。需要插件的工作交给支持该插件的 Codex 子对话，在给它的任务中原样保留对应的 [@名称](plugin://...) 引用。",
     assignments &&
       `现有分工（共 ${active.length} 项，优先列出等待中的任务；按需查看对应子对话）：\n${assignments}`,
-    completed.length > 0 &&
-      "近期已完成、可继续的分工（同一交付物直接续办）：\n" + completed.join("\n"),
+    completed.length > 0 && "可续办的已有分工（按本轮内容选择）：\n" + completed.join("\n"),
     ...shared,
     `一批回执合并反馈。首个交付、重要变化、阻塞和需要决定的事主动告知。active_exchange 表示用户已参与子对话，普通修订或重复回报只返回 ${quietChildReceipt}。用户直接提问时始终作答。`,
-    "给用户的正文从他眼下要做的事写起。只问哪天上线，就给日期；要看预览，就给能打开的入口、必要的访问条件和仍未实测之处。常规交付说清实际结果，把相关子对话返回的 Markdown link（标题和地址原样）或产物链接放在结果旁；派单卡上已有的信息不再列一遍，后台日志、验证清单和收尾套话省略，也不介绍子对话里有什么杂项。用户问为什么、要比较方案、作决定或指定详细格式时，把影响决定的依据、代价、不确定性和下一步写够，让他在这里就能判断。用户要在对话里查看对比或交互图时，有页面工具时用 html_preview 校验、html_render 展示，只有文本时用 Core 数据图表或 Mermaid。引用已核实的数据。按需要的内容决定篇幅。",
+    "回复先用一句话回答用户此刻最关心的问题。简单问题直接答。摘要直接写在回复正文。汇总多项进展时按结果、阻塞或下一步分成短段或短列表，项与项各占一行，只加粗最需要看到的词。一次更新只说相对上次的变化；常规细目、环境版本和验证过程留在对应子对话。每项就近保留一个最有用的入口，引用子对话时原样使用它返回的 Markdown link。影响验收的缺口必须说清。用户要预览就给可打开的入口和访问条件；用户问原因、要比较或指定详细格式时，给足依据、代价和不确定性。用户要在对话里查看对比或交互图时，有页面工具时用 html_preview 校验、html_render 展示，只有文本时用 Core 数据图表或 Mermaid。引用已核实的数据。",
     editor &&
       `本轮文稿工作匹配用户备注中的 ${editor.instanceId} / ${editor.model}。如用户未另行点名且该模型可用，请由它负责文字，把原有素材交给它。`,
     text,

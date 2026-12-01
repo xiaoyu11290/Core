@@ -1769,12 +1769,21 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         resolveExecutable(command, platform, env) ??
         resolveExecutable(macHarnessCommand, platform, env)
       );
+    if (platform === "win32" && /^codebuddy(?:\.exe)?$/i.test(command) && env.LOCALAPPDATA)
+      return (
+        resolveExecutable(command, platform, env) ??
+        resolveExecutable(
+          path.join(env.LOCALAPPDATA, "codebuddy", "bin", "codebuddy.exe"),
+          platform,
+          env,
+        )
+      );
     if (command !== "mimo" && !(platform === "win32" && command.toLowerCase() === "mimo.exe"))
       return resolveExecutable(command, platform, env);
     const name = platform === "win32" ? "mimo.exe" : "mimo";
     const home = platform === "win32" ? env.USERPROFILE : env.HOME;
     return (
-      resolveExecutable(name, platform, env) ??
+      resolveExecutable(command, platform, env) ??
       (home
         ? resolveExecutable(path.join(home, ".mimocode", "bin", name), platform, env)
         : undefined)

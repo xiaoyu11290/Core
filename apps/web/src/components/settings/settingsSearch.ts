@@ -245,6 +245,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["Core 倒计时 10 秒 派单 等待 推荐模型"],
   },
   {
+    id: "core-model-notes",
+    title: "模型备注",
+    to: "/settings/core",
+    searchTerms: [
+      "Model notes worker model preferences shared project notes 项目备注 通用备注 模型建议",
+    ],
+  },
+  {
     id: "core-instructions",
     title: "长期项目要求",
     to: "/settings/core",

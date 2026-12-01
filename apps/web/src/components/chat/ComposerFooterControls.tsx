@@ -2,7 +2,7 @@ import { translateWebSource } from "~/i18n/messages";
 import { useI18n } from "~/i18n/WebI18nContext";
 import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { type ComponentProps, memo, useId, useRef, useState } from "react";
+import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -13,6 +13,7 @@ import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { runtimeModeConfig } from "./runtimeModeConfig";
+import { ProjectPermissionContext } from "./projectPermissionContext";
 import { useComposerMenuState } from "./useComposerMenuState";
 
 export type RuntimeModeOption = {
@@ -46,8 +47,9 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
     supervisedRuntimeModeOption;
   const RuntimeModeIcon = runtimeModeOption.icon;
   // The chip opens the same Permissions toggle used in the model picker and the overflow menu.
-  const permissionsLabel = `${tx("Permissions")}: ${tx(runtimeModeOption.label)}`;
-  const permissionsTooltip = `${permissionsLabel}. ${tx(runtimeModeOption.description)}`;
+  const scope = use(ProjectPermissionContext);
+  const permissionsLabel = `${tx(scope ? "Project permissions" : "Permissions")}: ${tx(runtimeModeOption.label)}`;
+  const permissionsTooltip = `${permissionsLabel}. ${tx(scope === "inherited" ? "Managed in the project main chat." : runtimeModeOption.description)}`;
   const permissionsChip = (
     <Menu
       open={open}
@@ -56,7 +58,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
         focusRequestedPermission(isOpen, permissionsChipRef.current)
       }
     >
-      <Tooltip>
+      <Tooltip disabled={open}>
         <TooltipTrigger
           render={
             <MenuTrigger
@@ -108,7 +110,6 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
  * or the overflow menu.
  */
 export function ComposerPermissionsSection(props: {
-  modelLabel?: string;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
@@ -122,16 +123,30 @@ export function ComposerPermissionsSection(props: {
     props.runtimeModeOptions.find((option) => option.mode === shownMode) ??
     supervisedRuntimeModeOption;
   const descriptionId = useId();
+  const scope = use(ProjectPermissionContext);
+  const heading = tx(scope ? "Project permissions" : "Conversation permissions");
+  if (scope === "inherited")
+    return (
+      <div className="grid gap-1 px-2 py-1.5 text-xs text-muted-foreground">
+        <strong>
+          {heading} · {tx(shown.label)}
+        </strong>
+        <span>{tx("Managed in the project main chat.")}</span>
+      </div>
+    );
   return (
     <div
       data-composer-permissions
       className="grid w-72 max-w-[calc(100vw-2rem)] gap-1.5 px-2 py-1.5"
     >
-      <div className="font-medium text-muted-foreground text-xs">
-        {[tx("Permissions"), props.modelLabel].filter(Boolean).join(" · ")}
-      </div>
+      <div className="font-medium text-muted-foreground text-xs">{heading}</div>
+      {scope === "main" && (
+        <div className="text-xs text-muted-foreground">
+          {tx("Applies to all conversations in this project.")}
+        </div>
+      )}
       <MenuPrimitive.RadioGroup
-        aria-label={tx("Permissions")}
+        aria-label={heading}
         value={props.runtimeMode}
         onValueChange={(value: RuntimeMode) => {
           if (value !== props.runtimeMode) props.onRuntimeModeChange(value);

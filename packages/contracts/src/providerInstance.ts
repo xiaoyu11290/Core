@@ -95,6 +95,7 @@ export const ProviderInstanceMutation = Schema.Union([
   }),
   Schema.Struct({
     operation: Schema.Literal("remove"),
+    suppressDefault: Schema.optionalKey(Schema.Boolean),
     instanceId: ProviderInstanceId,
   }),
 ]);

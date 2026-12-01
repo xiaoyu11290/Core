@@ -476,14 +476,11 @@ export function getMobileThemeVariables(
           : colors.surface
         : colors.muted;
   const mobileColors =
-    themeId === DEFAULT_MOBILE_THEME_ID
+    themeId === DEFAULT_MOBILE_THEME_ID && appearance === "light"
       ? {
           ...colors,
           messageSurface: flattenThemeColor(
-            themeColorWithAlpha(
-              appearance === "dark" ? colors.sidebarRowActive : colors.border,
-              0.3,
-            ),
+            themeColorWithAlpha(colors.border, 0.3),
             colors.messageSurface,
           ),
         }
@@ -499,6 +496,11 @@ export function getMobileThemeVariables(
         : undefined,
   );
 
+  if (themeId === DEFAULT_MOBILE_THEME_ID && appearance === "dark") {
+    baseVariables["--color-user-bubble-skill-foreground"] = themeColorToNativeColor(colors.accent);
+    baseVariables["--color-md-link"] = themeColorToNativeColor(colors.accent);
+    baseVariables["--color-md-code-text"] = themeColorToNativeColor(colors.accent);
+  }
   return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
 }
 

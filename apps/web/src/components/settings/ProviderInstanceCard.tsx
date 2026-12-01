@@ -1270,6 +1270,20 @@ export function ProviderInstanceCard({
   ) : null;
 
   if (mode === "list") {
+    const config = instance.config;
+    const command =
+      config && typeof config === "object"
+        ? "commandPath" in config
+          ? config.commandPath
+          : "binaryPath" in config
+            ? config.binaryPath
+            : null
+        : null;
+    const installedVersion = getProviderVersionLabel(
+      liveProvider?.installedVersion === undefined
+        ? liveProvider?.version
+        : liveProvider.installedVersion,
+    );
     return (
       <div
         data-slot="settings-row"
@@ -1297,8 +1311,21 @@ export function ProviderInstanceCard({
               <span className="min-w-0 wrap-anywhere text-sm font-medium leading-snug text-foreground">
                 {displayName}
               </span>
+              {installedVersion && (
+                <code className="shrink-0 text-xs text-muted-foreground">{installedVersion}</code>
+              )}
               {versionAdvisoryNode}
             </span>
+            {typeof command === "string" && command.trim() && (
+              <ProviderStatusDiagnostic detail={command}>
+                <code
+                  tabIndex={0}
+                  className="pointer-events-auto block truncate text-xs text-muted-foreground"
+                >
+                  {command}
+                </code>
+              </ProviderStatusDiagnostic>
+            )}
             <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
               {statusDotNode && !updateProgress ? (
                 <span className="flex h-[1.45em] shrink-0 items-center">{statusDotNode}</span>

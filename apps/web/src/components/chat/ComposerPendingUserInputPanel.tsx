@@ -31,6 +31,7 @@ interface PendingUserInputPanelProps {
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
   disabled?: boolean;
+  dialog?: { customReplyOpen: boolean; onOpenCustomReply: (answer: string) => void } | undefined;
   respondingRequestIds: RuntimeRequestId[];
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
@@ -44,6 +45,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   cwd,
   threadRef,
   disabled = false,
+  dialog,
   respondingRequestIds,
   answers,
   questionIndex,
@@ -62,6 +64,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       cwd={cwd}
       threadRef={threadRef}
       disabled={disabled}
+      dialog={dialog}
       isResponding={respondingRequestIds.includes(activePrompt.requestId)}
       answers={answers}
       questionIndex={questionIndex}
@@ -77,6 +80,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   cwd,
   threadRef,
   disabled,
+  dialog,
   isResponding,
   answers,
   questionIndex,
@@ -88,6 +92,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
   disabled: boolean;
+  dialog: PendingUserInputPanelProps["dialog"];
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
@@ -100,6 +105,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const alternateReplies = useRef(new Map<string, string>());
   const advance = useStableCallback(onAdvance);
   const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
     questionId: string;
@@ -141,8 +147,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   }, [activeQuestion?.id, disabled]);
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
-    if (disabled || isResponding) return;
-    if (activeQuestion?.multiSelect) {
+    if (responseDisabled) return;
+    if (dialog?.customReplyOpen) alternateReplies.current.set(questionId, progress.customAnswer);
+    if (activeQuestion?.multiSelect || dialog) {
       onToggleOption(questionId, optionValue);
       return;
     }
@@ -172,9 +179,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       }
       if (
         target instanceof HTMLElement &&
-        target.closest(
-          'select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-        )
+        (target.closest(
+          'select, [contenteditable]:not([contenteditable="false"]), [role="menu"], [role="combobox"], [data-slot$="popup"]',
+        ) ||
+          target
+            .closest('[role="dialog"], [aria-modal="true"]')
+            ?.matches(":not([data-project-question-dialog])"))
       ) {
         return;
       }
@@ -205,6 +215,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       .join(" "),
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
+  const optionRowClass = cn(
+    questionTextAlign,
+    "flex w-full gap-2.5 rounded-md px-2 py-1.5 sm:ps-1.5 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+    "enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
+  );
 
   return (
     <Collapsible
@@ -214,63 +229,87 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         setCollapsedQuestionId(open ? null : activeQuestion.id);
       }}
     >
-      <CollapsibleTrigger
-        render={<ComposerBanner.Row render={<button type="button" />} />}
-        title={t(isCollapsed ? "composer.question.show" : "composer.question.hide")}
-        data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
-        className="px-4 py-1.5"
-      >
-        <ComposerBanner.Content>
+      {dialog ? (
+        <div className="flex items-center justify-between gap-2 px-4 py-1">
           <span
-            className={cn(
-              "min-w-0 text-start text-muted-foreground",
-              isCollapsed ? "max-w-1/2 truncate" : "whitespace-normal wrap-anywhere",
-            )}
+            className="min-w-0 text-sm font-medium wrap-anywhere"
             dir={textDirection(activeQuestion.header)}
           >
             {activeQuestion.header}
           </span>
-          {isCollapsed ? (
-            <>
-              <ComposerBanner.Separator />
-              <span
-                className={cn("min-w-0 flex-1 truncate text-secondary-label", questionTextAlign)}
-                dir={markdownProseDirection(activeQuestion.question)}
-              >
-                {activeQuestion.question}
-              </span>
-            </>
-          ) : null}
-        </ComposerBanner.Content>
-        <ComposerBanner.Actions className="gap-0">
           {prompt.questions.length > 1 ? (
             <ComposerBanner.Count>
               {questionIndex + 1}/{prompt.questions.length}
             </ComposerBanner.Count>
           ) : null}
-          <ComposerBanner.ToggleIcon expanded={!isCollapsed} />
-          {prompt.dismissible ? (
+          {prompt.dismissible && (
             <ComposerBanner.Dismiss
-              render={<span role="button" tabIndex={0} />}
+              type="button"
               aria-label={t("composer.question.dismiss")}
-              title={t("composer.question.dismiss")}
-              disabled={isResponding}
-              data-pending-user-input-dismiss
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onDismiss(prompt.requestId);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                event.stopPropagation();
-                onDismiss(prompt.requestId);
-              }}
+              disabled={disabled || isResponding}
+              onClick={() => onDismiss(prompt.requestId)}
             />
-          ) : null}
-        </ComposerBanner.Actions>
-      </CollapsibleTrigger>
+          )}
+        </div>
+      ) : (
+        <CollapsibleTrigger
+          render={<ComposerBanner.Row render={<button type="button" />} />}
+          title={t(isCollapsed ? "composer.question.show" : "composer.question.hide")}
+          data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
+          className="px-4 py-1.5"
+        >
+          <ComposerBanner.Content>
+            <span
+              className={cn(
+                "min-w-0 text-start text-muted-foreground",
+                isCollapsed ? "max-w-1/2 truncate" : "whitespace-normal wrap-anywhere",
+              )}
+              dir={textDirection(activeQuestion.header)}
+            >
+              {activeQuestion.header}
+            </span>
+            {isCollapsed ? (
+              <>
+                <ComposerBanner.Separator />
+                <span
+                  className={cn("min-w-0 flex-1 truncate text-secondary-label", questionTextAlign)}
+                  dir={markdownProseDirection(activeQuestion.question)}
+                >
+                  {activeQuestion.question}
+                </span>
+              </>
+            ) : null}
+          </ComposerBanner.Content>
+          <ComposerBanner.Actions className="gap-0">
+            {prompt.questions.length > 1 ? (
+              <ComposerBanner.Count>
+                {questionIndex + 1}/{prompt.questions.length}
+              </ComposerBanner.Count>
+            ) : null}
+            <ComposerBanner.ToggleIcon expanded={!isCollapsed} />
+            {prompt.dismissible ? (
+              <ComposerBanner.Dismiss
+                render={<span role="button" tabIndex={0} />}
+                aria-label={t("composer.question.dismiss")}
+                title={t("composer.question.dismiss")}
+                disabled={isResponding}
+                data-pending-user-input-dismiss
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onDismiss(prompt.requestId);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onDismiss(prompt.requestId);
+                }}
+              />
+            ) : null}
+          </ComposerBanner.Actions>
+        </CollapsibleTrigger>
+      )}
       <CollapsiblePanel>
         <div
           data-question-scroll=""
@@ -295,11 +334,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 const isSelected =
                   isOptimisticallySelected || draftSelectedOptions?.[index] === true;
                 const className = cn(
-                  questionTextAlign,
-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
-                  isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
-                  (disabled || isResponding) && "opacity-50 cursor-not-allowed",
-                  !disabled && !isResponding && "cursor-pointer",
+                  optionRowClass,
+                  "group items-start",
+                  isSelected
+                    ? dialog && "bg-accent text-accent-foreground"
+                    : "text-foreground/70 enabled:hover:bg-muted/30",
                 );
                 // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
                 const content = (
@@ -360,6 +399,32 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   </div>
                 );
               })}
+              {dialog &&
+                activeQuestion.options.length > 0 &&
+                activeQuestion.allowCustomAnswer !== false && (
+                  <button
+                    type="button"
+                    className={cn(
+                      optionRowClass,
+                      "items-center text-sm",
+                      dialog.customReplyOpen
+                        ? "bg-accent text-accent-foreground"
+                        : "text-foreground/70 enabled:hover:bg-muted/30",
+                    )}
+                    aria-expanded={dialog.customReplyOpen}
+                    disabled={responseDisabled}
+                    onClick={() =>
+                      dialog.onOpenCustomReply(
+                        dialog.customReplyOpen
+                          ? progress.customAnswer
+                          : (alternateReplies.current.get(activeQuestion.id) ?? ""),
+                      )
+                    }
+                  >
+                    <OptionRadio checked={dialog.customReplyOpen} />
+                    {t("composer.question.customReply")}
+                  </button>
+                )}
             </div>
           </ComposerBanner.Body>
         </div>

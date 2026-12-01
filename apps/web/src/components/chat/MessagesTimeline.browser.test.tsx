@@ -314,6 +314,8 @@ it("shows a private working indicator until the project main thread answers or a
     "previous-answer",
   );
   const reviewRun = RunId.make("review");
+  await screen.rerender(ui({ timelineEntries: [oldReply], runningRunId: reviewRun }));
+  await expect.element(screen.getByRole("status").filter({ hasText: "Thinking" })).toBeVisible();
   await screen.rerender(
     ui({
       timelineEntries: [oldReply],

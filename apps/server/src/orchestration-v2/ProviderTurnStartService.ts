@@ -717,23 +717,6 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
-      const resolvedPolicy = yield* runtimePolicy
-        .resolve({
-          thread: projection.thread,
-          modelSelection: run.modelSelection,
-        })
-        .pipe(Effect.result);
-      if (resolvedPolicy._tag === "Failure") {
-        const error = resolvedPolicy.failure;
-        if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
-        yield* settleStartFailure({
-          signal: "runtime-mode-above-ceiling",
-          title: "Thread mode is above the policy limit",
-          error,
-          message: error.message,
-        });
-        return;
-      }
       const configuration = yield* Effect.result(coordinatorSettings.getSettings);
       if (configuration._tag === "Failure") {
         yield* settleStartFailure({
@@ -759,6 +742,26 @@ export const layer: Layer.Layer<
           : undefined;
       const coreProjectMain =
         coordinator?.enabled === true && coordinator.rootThreadId === projection.thread.id;
+      const resolvedPolicy = yield* runtimePolicy
+        .resolve({
+          thread:
+            coordinator && boundRoot
+              ? { ...projection.thread, runtimeMode: boundRoot.runtimeMode }
+              : projection.thread,
+          modelSelection: run.modelSelection,
+        })
+        .pipe(Effect.result);
+      if (resolvedPolicy._tag === "Failure") {
+        const error = resolvedPolicy.failure;
+        if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
+        yield* settleStartFailure({
+          signal: "runtime-mode-above-ceiling",
+          title: "Thread mode is above the policy limit",
+          error,
+          message: error.message,
+        });
+        return;
+      }
       const resolvedRuntimePolicy = coreProjectMain
         ? { ...resolvedPolicy.success, coreProjectMain: true }
         : resolvedPolicy.success;
@@ -1072,6 +1075,7 @@ export const layer: Layer.Layer<
                 memory,
                 requestText,
                 key ? acceptedProjectIndexes.get(key) : undefined,
+                reusableChildThreads,
               )
             : undefined;
         return {
@@ -1083,7 +1087,10 @@ export const layer: Layer.Layer<
             configuration.success.coreDefaultWorkerPolicy,
             workerBranch,
             showIndex,
-            [routingBrief, index?.text].filter(Boolean).join("\n"),
+            {
+              text: [routingBrief, index?.text].filter(Boolean).join("\n"),
+              referencedOwner: index?.referencedOwner,
+            },
             reusableChildThreads,
             configuration.success.coreModelUsageNotes,
           ),

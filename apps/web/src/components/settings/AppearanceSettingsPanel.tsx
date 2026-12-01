@@ -100,7 +100,9 @@ export function AppearanceSettingsPanel() {
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const chatAccentColor = settings.chatAccentColor ?? DEFAULT_CHAT_ACCENT_COLOR;
+  const accentSetting = resolvedTheme === "dark" ? "darkChatAccentColor" : "chatAccentColor";
+  const chatAccentColor =
+    settings[accentSetting] ?? (resolvedTheme === "dark" ? "#8ca5d3" : DEFAULT_CHAT_ACCENT_COLOR);
   const chatAccentLabel = translateWebSource(locale, "Chat accent color");
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
@@ -175,13 +177,13 @@ export function AppearanceSettingsPanel() {
           {...searchableSetting("chat-accent-color")}
           description={translateWebSource(
             locale,
-            "Set the color of your message bubbles, links, and file references.",
+            "Set the color of message bubbles, links, and file references for the current appearance.",
           )}
           resetAction={
-            settings.chatAccentColor ? (
+            settings[accentSetting] ? (
               <SettingResetButton
                 label={chatAccentLabel}
-                onClick={() => updateSettings({ chatAccentColor: null })}
+                onClick={() => updateSettings({ [accentSetting]: null })}
               />
             ) : null
           }
@@ -200,7 +202,7 @@ export function AppearanceSettingsPanel() {
               <PopoverPopup align="end" padding="none">
                 <CustomAccentColorPanel
                   value={chatAccentColor}
-                  onCommit={(value) => updateSettings({ chatAccentColor: value.toLowerCase() })}
+                  onCommit={(value) => updateSettings({ [accentSetting]: value.toLowerCase() })}
                 />
               </PopoverPopup>
             </Popover>

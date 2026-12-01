@@ -22,6 +22,8 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
+  type ProjectId,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
@@ -812,6 +814,23 @@ export function createThreadOutboxDelivery(): {
     return true;
   };
 
+  const projectPermissionMode = (
+    config: Pick<ServerConfig, "settings">,
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+  ) => {
+    const binding = config.settings?.projectCoordinators?.[projectId];
+    if (!binding?.enabled || !binding.rootThreadId) return null;
+    const root = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom({ environmentId, threadId: binding.rootThreadId }),
+    );
+    // An older main chat may be outside the cached shell window. The server resolves its mode at dispatch.
+    if (!root) return "approval-required";
+    return root.projectId === projectId && !root.deletedAt && !root.archivedAt
+      ? root.runtimeMode
+      : null;
+  };
+
   const sendQueuedMessage = async (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
@@ -823,6 +842,11 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return false;
+    const inherited = projectPermissionMode(
+      serverConfig,
+      queuedMessage.environmentId,
+      thread.projectId,
+    );
     const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
@@ -835,13 +859,13 @@ export function createThreadOutboxDelivery(): {
     // The server would refuse this mode in settings sync, which retries forever; stop first.
     const runtimeModeDenial = managedRuntimeModeDenial(
       serverConfig.managedPolicy,
-      settings.runtimeMode,
+      inherited ?? settings.runtimeMode,
     );
     if (runtimeModeDenial !== undefined) {
       return restoreQueuedMessage(queuedMessage, runtimeModeDenial, false);
     }
 
-    if (settings.runtimeMode !== thread.runtimeMode) {
+    if (inherited === null && settings.runtimeMode !== thread.runtimeMode) {
       if (!hasAccess()) return true;
       const runtimeResult = await runDeliveryCommand(threadEnvironment.setRuntimeMode, {
         environmentId: queuedMessage.environmentId,
@@ -925,6 +949,9 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    const sendRuntimeMode =
+      projectPermissionMode(currentConfig, queuedMessage.environmentId, thread.projectId) ??
+      sendSettings.runtimeMode;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return true;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -942,7 +969,7 @@ export function createThreadOutboxDelivery(): {
             idleCompaction: "onReturn",
           },
           modelSelection: sendSettings.modelSelection,
-          runtimeMode: sendSettings.runtimeMode,
+          runtimeMode: sendRuntimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
           dispatchMode: "queue",
@@ -982,7 +1009,7 @@ export function createThreadOutboxDelivery(): {
           text: queuedMessage.text,
           attachments: queuedMessage.attachments,
         }),
-        runtimeMode: sendSettings.runtimeMode,
+        runtimeMode: sendRuntimeMode,
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",
@@ -1046,7 +1073,8 @@ export function createThreadOutboxDelivery(): {
     }
     const runtimeModeDenial = managedRuntimeModeDenial(
       serverConfig.managedPolicy,
-      settings.runtimeMode,
+      projectPermissionMode(serverConfig, queuedMessage.environmentId, creation.projectId) ??
+        settings.runtimeMode,
     );
     if (runtimeModeDenial !== undefined) {
       return restoreQueuedMessage(queuedMessage, runtimeModeDenial, false);
@@ -1100,6 +1128,9 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    const sendRuntimeMode =
+      projectPermissionMode(currentConfig, queuedMessage.environmentId, creation.projectId) ??
+      sendSettings.runtimeMode;
     if (!hasAccess()) return true;
     let workspace = creation;
     const launched = launchedCreations.get(persistedMessage.messageId);
@@ -1159,7 +1190,7 @@ export function createThreadOutboxDelivery(): {
         ),
         uploadedAttachments: prepared.attachments,
         modelSelection: sendSettings.modelSelection,
-        runtimeMode: sendSettings.runtimeMode,
+        runtimeMode: sendRuntimeMode,
         interactionMode: sendSettings.interactionMode,
         workspaceMode: workspace.workspaceMode,
         branch: workspace.branch,

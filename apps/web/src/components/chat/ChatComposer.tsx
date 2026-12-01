@@ -1,3 +1,4 @@
+import { ProjectPermissionContext } from "./projectPermissionContext";
 import {
   collectCodexPluginMentions,
   formatCodexPluginMention,
@@ -926,10 +927,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
+  const projectPermissionScope = use(ProjectPermissionContext);
   const { modes: compatibleRuntimeModes, mode: compatibleRuntimeMode } =
     resolveCompatibleRuntimeMode(
       runtimeMode,
-      selectedProviderEntry?.snapshot.supportedRuntimeModes,
+      projectPermissionScope ? undefined : selectedProviderEntry?.snapshot.supportedRuntimeModes,
     );
   // Modes above an administrator's ceiling stay listed, disabled with the reason.
   const compatibleRuntimeModeOptions = resolveRuntimeModeOptions(
@@ -944,7 +946,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     t,
   );
   const runtimeModeCeilingFallback =
-    runtimeModeCeilingDenial === undefined
+    runtimeModeCeilingDenial === undefined || projectPermissionScope === "inherited"
       ? undefined
       : clampManagedRuntimeMode(managedPolicy, compatibleRuntimeMode, compatibleRuntimeModes);
 
@@ -1228,7 +1230,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const projectQuestion = props.projectRole === "main" && activePendingUserInput !== null;
+  const question = activePendingProgress?.activeQuestion;
+  const questionKey = JSON.stringify([
+    environmentId,
+    activeThreadId,
+    activePendingUserInput?.requestId,
+    question?.id,
+  ]);
+  const [customQuestionKey, setCustomQuestionKey] = useState<string | null>(null);
+  const showCustomReply =
+    projectQuestion &&
+    question?.allowCustomAnswer !== false &&
+    (question?.options.length === 0 ||
+      customQuestionKey === questionKey ||
+      !!activePendingProgress?.customAnswer ||
+      !!activePendingDraftAnswers[question?.id ?? ""]?.attachmentCount);
+  const showComposerTopDrawer = pendingUserInputs.length > 0 && !projectQuestion;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
@@ -1298,7 +1316,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? translateWebSource(releaseLocale, "Open composer to compact and send")
       : t("composer.action.sendMessage");
   const showMobilePendingAnswerActions =
-    isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
+    !projectQuestion &&
+    isMobileViewport &&
+    !isComposerCollapsedMobile &&
+    pendingPrimaryAction !== null;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -3689,6 +3710,46 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       />
     ) : null;
+  const questionPanel = pendingUserInputs.length ? (
+    <ComposerPendingUserInputPanel
+      dialog={
+        projectQuestion
+          ? {
+              customReplyOpen: showCustomReply,
+              onOpenCustomReply: (answer) => {
+                if (!question) return;
+                setCustomQuestionKey(questionKey);
+                onChangeActivePendingUserInputCustomAnswer(
+                  question.id,
+                  answer,
+                  answer.length,
+                  answer.length,
+                  false,
+                );
+                scheduleComposerFocus();
+              },
+            }
+          : undefined
+      }
+      pendingUserInputs={pendingUserInputs}
+      cwd={gitCwd ?? undefined}
+      threadRef={routeThreadRef}
+      disabled={!canOperateThread}
+      respondingRequestIds={
+        activePendingIsResponding && activePendingUserInput
+          ? [...respondingRequestIds, activePendingUserInput.requestId]
+          : respondingRequestIds
+      }
+      answers={activePendingDraftAnswers}
+      questionIndex={activePendingQuestionIndex}
+      onToggleOption={(id, value) => {
+        if (projectQuestion) setCustomQuestionKey(null);
+        onSelectActivePendingUserInputOption(id, value);
+      }}
+      onAdvance={onAdvanceActivePendingUserInput}
+      onDismiss={onDismissActivePendingUserInput}
+    />
+  ) : null;
   return (
     <form
       ref={composerFormRef}
@@ -3769,24 +3830,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
-                {pendingUserInputs.length > 0 ? (
-                  <ComposerPendingUserInputPanel
-                    pendingUserInputs={pendingUserInputs}
-                    cwd={gitCwd ?? undefined}
-                    threadRef={routeThreadRef}
-                    disabled={!canOperateThread}
-                    respondingRequestIds={
-                      activePendingIsResponding && activePendingUserInput
-                        ? [...respondingRequestIds, activePendingUserInput.requestId]
-                        : respondingRequestIds
-                    }
-                    answers={activePendingDraftAnswers}
-                    questionIndex={activePendingQuestionIndex}
-                    onToggleOption={onSelectActivePendingUserInputOption}
-                    onAdvance={onAdvanceActivePendingUserInput}
-                    onDismiss={onDismissActivePendingUserInput}
-                  />
-                ) : null}
+                {questionPanel}
               </ComposerBanner.Root>
             </ComposerBanner.Attachment>
           ) : null}
@@ -3801,12 +3845,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <div className="relative">
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
+          role={projectQuestion ? "dialog" : undefined}
+          aria-label={projectQuestion ? question?.header : undefined}
+          data-project-question-dialog={projectQuestion || undefined}
           data-inline-resting-controls="true"
           className={composerProviderState.composerFrameClassName}
         >
           <div
             ref={composerSurfaceRef}
-            data-chat-composer-surface="true"
+            data-chat-composer-surface={projectQuestion ? undefined : "true"}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color] duration-200",
@@ -3816,7 +3863,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               composerProviderState.composerSurfaceClassName,
             )}
           >
-            {showCollapsedMobilePromptRow ? (
+            {projectQuestion && <div className="px-1 pt-2">{questionPanel}</div>}
+            {!projectQuestion && showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <button
                   type="button"
@@ -3906,11 +3954,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   stopObserving?.();
                 };
               }}
-              data-chat-composer-body="true"
+              data-chat-composer-body={projectQuestion ? undefined : "true"}
+              data-question-custom-answer={projectQuestion || undefined}
               className={cn(
                 "relative px-4 pb-2",
                 "pt-3.5 sm:pt-4",
-                isComposerCollapsedMobile && "hidden",
+                (projectQuestion ? !showCustomReply : isComposerCollapsedMobile) && "hidden",
+                projectQuestion &&
+                  "surface-reveal mx-4 mb-1 rounded-md border border-input bg-background/50 px-3 py-2 focus-within:border-ring sm:pt-2",
               )}
             >
               {isStashMenuOpen && !composerMenuOpen && (
@@ -3986,9 +4037,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     draftKey={composerDraftTargetKey}
                     // Switching threads lands focus here, so the label names the thread.
                     ariaLabel={
-                      activeThread
-                        ? `${t("composer.messageLabel")} ${activeThread.title}`
-                        : t("composer.messageLabel")
+                      projectQuestion
+                        ? t("composer.question.customReply")
+                        : activeThread
+                          ? `${t("composer.messageLabel")} ${activeThread.title}`
+                          : t("composer.messageLabel")
                     }
                     suggestionListId={composerSuggestionListId}
                     activeSuggestionId={
@@ -4026,26 +4079,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               "Send feedback to decline this request",
                             )
                           : t("composer.placeholder.approval")
-                        : activePendingProgress
-                          ? isChoiceOnlyPendingQuestion
-                            ? translateWebSource(releaseLocale, "Choose an option above")
-                            : activePendingProgress.activeQuestion?.options.length === 0
-                              ? translateWebSource(releaseLocale, "Type your answer")
-                              : t("composer.placeholder.customAnswer")
-                          : projectSelectionRequired
-                            ? t("composer.placeholder.chooseProject")
-                            : showProviderUnavailable
-                              ? t("composer.placeholder.enableProvider")
-                              : composerDraft.goalMode
-                                ? t("composer.placeholder.goal")
-                                : (offeredPromptSuggestion ??
-                                  (props.projectRole === "main"
-                                    ? t("composer.placeholder.projectMain")
-                                    : props.projectRole === "task"
-                                      ? t("composer.placeholder.projectTask")
-                                      : props.projectRole === "conversation"
-                                        ? t("composer.placeholder.projectConversation")
-                                        : t("composer.placeholder.default")))
+                        : projectQuestion
+                          ? t("composer.question.customReply")
+                          : activePendingProgress
+                            ? isChoiceOnlyPendingQuestion
+                              ? translateWebSource(releaseLocale, "Choose an option above")
+                              : activePendingProgress.activeQuestion?.options.length === 0
+                                ? translateWebSource(releaseLocale, "Type your answer")
+                                : t("composer.placeholder.customAnswer")
+                            : projectSelectionRequired
+                              ? t("composer.placeholder.chooseProject")
+                              : showProviderUnavailable
+                                ? t("composer.placeholder.enableProvider")
+                                : composerDraft.goalMode
+                                  ? t("composer.placeholder.goal")
+                                  : (offeredPromptSuggestion ??
+                                    (props.projectRole === "main"
+                                      ? t("composer.placeholder.projectMain")
+                                      : props.projectRole === "task"
+                                        ? t("composer.placeholder.projectTask")
+                                        : props.projectRole === "conversation"
+                                          ? t("composer.placeholder.projectConversation")
+                                          : t("composer.placeholder.default")))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -4108,7 +4163,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
 
-            {isComposerCollapsedMobile && speechInput.state.phase === "idle" ? null : (
+            {!projectQuestion &&
+            isComposerCollapsedMobile &&
+            speechInput.state.phase === "idle" ? null : (
               <div
                 data-chat-composer-footer="true"
                 className={cn(
@@ -4119,10 +4176,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton && !dictationTakesFooter ? (
+                {(!projectQuestion || showCustomReply) &&
+                composerAttachButton &&
+                !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
                 ) : null}
-                {!dictationTakesFooter && props.contextUsageControl}
+                {!projectQuestion && !dictationTakesFooter && props.contextUsageControl}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -4137,7 +4196,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-footer-controls="true"
                     className={cn(
                       "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
-                      dictationTakesFooter && "hidden",
+                      (dictationTakesFooter || projectQuestion) && "hidden",
                     )}
                   >
                     {composerControls}
@@ -4186,7 +4245,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {speechInput.available ? (
+                    {speechInput.available && (!projectQuestion || showCustomReply) ? (
                       <>
                         <ComposerSpeechRecordingPill
                           state={speechInput.state}
@@ -4227,7 +4286,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </div>
               </div>
             )}
-            {showInlineRestingControls ? (
+            {!projectQuestion && showInlineRestingControls ? (
               <div className="h-8">
                 <div
                   ref={setInlineRestingControlsHost}

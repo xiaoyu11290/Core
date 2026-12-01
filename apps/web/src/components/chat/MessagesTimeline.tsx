@@ -771,6 +771,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const lastPublicRow = rawRows.at(-1);
+  const lastPublicRunId =
+    lastPublicRow?.kind === "message"
+      ? (lastPublicRow.message.runId ?? lastPublicRow.projectedItem?.item.runId)
+      : lastPublicRow?.kind === "event"
+        ? lastPublicRow.projectedItem.item.runId
+        : null;
+  const previousRunVisible =
+    runningRunId != null && lastPublicRunId != null && runningRunId !== lastPublicRunId;
   const reportVisible =
     !!projectReport &&
     (projectReport.queued ||
@@ -790,6 +798,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         !projectReport &&
         !latestRun?.turnEnded &&
         (!lastPublicRow ||
+          previousRunVisible ||
           (lastPublicRow.kind === "message" && lastPublicRow.message.role === "user"))));
   const rows = useStableRows(
     showPrivateActivity

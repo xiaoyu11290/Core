@@ -705,22 +705,24 @@ const capture = async (
           >
         >,
     ),
-    // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
-    track("screenshot", () =>
-      metadataOnly
-        ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
-            data,
-            full: undefined,
-          }))
-        : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
-            scale < 1
-              ? {
-                  data: await shrinkPng(input.cdp, full, scale),
-                  full: input.fullScreenshot ? full : undefined,
-                }
-              : { data: full, full: undefined },
-          ),
-    ),
+    track("screenshot", async () => {
+      if (metadataOnly) {
+        // Prefer the measured size. A hidden native tab can answer DOM queries without drawing frames.
+        const size = await captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then(
+          jpegSize,
+          () => ({
+            width: Math.round(viewport.width * renderScale),
+            height: Math.round(viewport.height * renderScale),
+          }),
+        );
+        return { size };
+      }
+      const full = await captureViewport(input.cdp, { format: "png" });
+      return {
+        data: scale < 1 ? await shrinkPng(input.cdp, full, scale) : full,
+        full: scale < 1 && input.fullScreenshot ? full : undefined,
+      };
+    }),
   ]);
   void pageAndScreenshot.catch(constVoid);
   // Leaves time for the second read; a frame that never loads holds the tree until then.
@@ -748,7 +750,7 @@ const capture = async (
     void iframe.dispose().catch(constVoid);
     if (frame && unread.includes(frame)) throw frameUnanswered();
   }
-  const [page, { full, data }] = await pageAndScreenshot;
+  const [page, image] = await pageAndScreenshot;
   if (state.generation !== generation) throw pageChanged();
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
@@ -771,10 +773,12 @@ const capture = async (
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
     // Reports the size the PNG path would have shrunk to.
-    screenshot: metadataOnly
-      ? scaledSize(jpegSize(data), scale)
-      : { mimeType: "image/png" as const, data, ...pngSize(data) },
-    ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
+    screenshot: image.size
+      ? scaledSize(image.size, scale)
+      : { mimeType: "image/png" as const, data: image.data, ...pngSize(image.data) },
+    ...(image.full !== undefined
+      ? { fullScreenshot: { data: image.full, ...pngSize(image.full) } }
+      : {}),
   };
 };
 

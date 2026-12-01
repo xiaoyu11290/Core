@@ -21,7 +21,8 @@ import {
   type ProjectDiscussion,
 } from "./projectTaskState";
 import { ProjectDiscussionRow } from "./ProjectDiscussionRow";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { highlightConversation } from "../chat/ConversationHighlight";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSettingsWriteScope,
   AuthOrchestrationOperateScope,
@@ -246,7 +247,10 @@ export function ProjectChildrenPanel({
         onOpen={
           thread.archivedAt || thread.id === centralThreadId
             ? undefined
-            : () => useRightPanelStore.getState().openSideChat(host, thread.id, rootId)
+            : () => {
+                useRightPanelStore.getState().openSideChat(host, thread.id, rootId);
+                highlightConversation(scopedThreadKey(ref), true);
+              }
         }
         onRest={
           canManage && state.canChangeRest
