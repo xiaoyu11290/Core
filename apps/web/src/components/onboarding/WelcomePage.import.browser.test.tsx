@@ -14,6 +14,7 @@ import {
   type AuthSessionState,
   type EnvironmentCloudLinkStateResult,
   type ServerProvider,
+  type TerminalSummary,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -50,7 +51,7 @@ const state = vi.hoisted(() => ({
   refreshLinkState: vi.fn(),
   scanError: null as string | null,
   scanPending: false,
-  runningTerminalIds: null as unknown,
+  terminals: null as unknown,
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
@@ -171,10 +172,15 @@ vi.mock(import("../../state/terminal"), async (original) => {
 });
 vi.mock(import("../../state/terminalSessions"), async (original) => {
   const { useAtomValue } = await import("@effect/atom-react");
+  const actual = await original();
   return {
-    ...(await original()),
-    useThreadRunningTerminalIds: (() =>
-      useAtomValue(state.runningTerminalIds as Atom.Atom<ReadonlyArray<string>>)) as never,
+    ...actual,
+    useKnownTerminalSessions: ({ environmentId, threadId }) =>
+      actual.selectKnownTerminalSessions(
+        useAtomValue(state.terminals as Atom.Atom<ReadonlyArray<TerminalSummary>>),
+        environmentId,
+        threadId,
+      ),
   };
 });
 vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
@@ -359,7 +365,7 @@ function setup() {
     .mockResolvedValue(AsyncResult.success({ importedCount: 1, skippedCount: 0 }));
   state.updateSettings.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.openMain.mockReset().mockResolvedValue(AsyncResult.success("root"));
-  state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success({ providers: [] }));
   state.completeOnboarding.mockReset().mockResolvedValue(undefined);
   state.onDone.mockReset();
   state.scan.mockReset();
@@ -372,7 +378,7 @@ function setup() {
   state.refreshLinkState.mockReset();
   state.scanError = null;
   state.scanPending = false;
-  state.runningTerminalIds = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive);
+  state.terminals = Atom.make<ReadonlyArray<TerminalSummary>>([]).pipe(Atom.keepAlive);
   for (const command of [state.openTerminal, state.writeTerminal, state.closeTerminal]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
@@ -729,7 +735,7 @@ it("installs a local CodeBuddy CLI on the selected Windows host and rechecks the
     expect(state.writeTerminal).toHaveBeenCalledWith({
       environmentId: primaryId,
       input: expect.objectContaining({
-        data: "irm https://www.codebuddy.cn/cli/install.ps1 | iex",
+        data: expect.stringContaining("irm https://www.codebuddy.cn/cli/install.ps1 | iex"),
       }),
     }),
   );
@@ -763,17 +769,33 @@ it("checks an agent again once its install command finishes in the setup termina
   await vi.waitFor(() => button("Install"));
   await click("Install");
   await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
-  const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
-  const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
+  const { terminalId, threadId } = state.openTerminal.mock.calls[0]![0].input;
+  const terminals = state.terminals as Atom.Writable<ReadonlyArray<TerminalSummary>>;
+  const terminal: TerminalSummary = {
+    threadId,
+    terminalId,
+    cwd: "/Users/dev",
+    worktreePath: null,
+    status: "running",
+    pid: 123,
+    exitCode: null,
+    exitSignal: null,
+    hasRunningSubprocess: true,
+    label: "Claude setup",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
   const recheck = {
     environmentId: primaryId,
     input: { instanceId: readyClaude.instanceId, reloadSecrets: true },
   };
 
-  await act(async () => appAtomRegistry.set(runningTerminalIds, [terminalId]));
+  await act(async () => appAtomRegistry.set(terminals, [terminal]));
   expect(state.refreshProviders).not.toHaveBeenCalledWith(recheck);
-  // The shell stays open at its prompt after the install, so only the command exits.
-  await act(async () => appAtomRegistry.set(runningTerminalIds, []));
+  await act(async () =>
+    appAtomRegistry.set(terminals, [
+      { ...terminal, status: "exited", exitCode: 0, hasRunningSubprocess: false },
+    ]),
+  );
   expect(state.refreshProviders).toHaveBeenCalledWith(recheck);
   expect(state.closeTerminal).not.toHaveBeenCalled();
 });

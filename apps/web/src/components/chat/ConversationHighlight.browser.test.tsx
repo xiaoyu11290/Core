@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { ConversationHighlight, highlightConversation } from "./ConversationHighlight";
 
@@ -14,6 +14,15 @@ it("signals only the embedded conversation when the same thread is also open in 
       </div>
     </>,
   );
+  const animate = Element.prototype.animate;
+  using _animation = vi.spyOn(Element.prototype, "animate").mockImplementation(function (
+    this: Element,
+    ...args: Parameters<Element["animate"]>
+  ) {
+    const animation = animate.apply(this, args);
+    animation.pause();
+    return animation;
+  });
   await screen.getByRole("button", { name: "Open discussion" }).click();
   await expect
     .element(

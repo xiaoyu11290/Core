@@ -106,13 +106,10 @@ function ResourceDialog({
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError("");
-    try {
-      await work();
-    } catch (cause) {
+    await work().catch((cause: unknown) => {
       setError(errorText(cause));
-    } finally {
-      setBusy(false);
-    }
+    });
+    setBusy(false);
   };
   const read = async (relativePath: string) => {
     const result = await executeAtomQuery(

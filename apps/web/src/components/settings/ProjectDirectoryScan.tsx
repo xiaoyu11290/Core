@@ -68,87 +68,98 @@ export function ProjectDirectoryScan({
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return result.value;
   };
-  const scan = async () => {
+  const run = async (work: () => Promise<void>) => {
     setBusy(true);
-    setFound(null);
     setMessage("");
-    try {
-      const [directory, history] = await Promise.all([
-        browse(folder?.trim() || base || "~/"),
-        executeAtomQuery(registry, agentSessionScan({ environmentId, input: {} }), {
-          refresh: true,
-          reportFailure: false,
-        }),
-      ]);
-      const paths = new Map<string, string>();
-      const add = (path: string) => paths.set(normalizeProjectPathForComparison(path), path);
-      const folders = [
-        directory.parentPath,
-        ...directory.entries
-          .filter((entry) => !entry.name.startsWith("."))
-          .map((entry) => entry.fullPath),
-      ];
-      for (let i = 0; i < folders.length; i += FILESYSTEM_METADATA_BATCH_LIMIT / markers.length) {
-        const batch = folders.slice(i, i + FILESYSTEM_METADATA_BATCH_LIMIT / markers.length);
-        const result = await executeAtomQuery(
-          registry,
-          filesystemEnvironment.getMetadata({
-            environmentId,
-            input: {
-              paths: batch.flatMap((path) =>
-                markers.map((marker) => path.replace(/[\\/]$/, "") + "/" + marker),
-              ),
-            },
-          }),
-          { refresh: true, reportFailure: false },
-        );
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-        for (const [index, path] of batch.entries())
-          if (
-            result.value.entries
-              .slice(index * markers.length, (index + 1) * markers.length)
-              .some(Boolean)
-          )
-            add(path);
-      }
-      if (history._tag === "Success") {
-        for (const item of history.value.candidates) add(item.path);
-        if (history.value.truncated)
-          setMessage(
-            zh ? "历史项目列表已达到扫描上限。" : "Project history reached the scan limit.",
-          );
-      } else
-        setMessage(
-          zh
-            ? "Agent 历史不可读取，已扫描选定目录。"
-            : "Agent history was unavailable. The selected directory was scanned.",
-        );
-      const results: Candidate[] = [];
-      const ordered = [...paths.values()];
-      for (let i = 0; i < ordered.length; i += 6)
-        results.push(
-          ...(await Promise.all(
-            ordered.slice(i, i + 6).map(async (path) => {
-              try {
-                const verified = await browse(path);
-                return {
-                  path,
-                  usable:
-                    normalizeProjectPathForComparison(verified.parentPath) ===
-                    normalizeProjectPathForComparison(path),
-                };
-              } catch {
-                return { path, usable: false };
-              }
-            }),
-          )),
-        );
-      setFound(results);
-    } catch (error) {
+    await work().catch((error: unknown) => {
       setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
+    });
+    setBusy(false);
+  };
+  const scan = async () => {
+    setFound(null);
+    const [directory, history] = await Promise.all([
+      browse(folder?.trim() || base || "~/"),
+      executeAtomQuery(registry, agentSessionScan({ environmentId, input: {} }), {
+        refresh: true,
+        reportFailure: false,
+      }),
+    ]);
+    const paths = new Map<string, string>();
+    const add = (path: string) => paths.set(normalizeProjectPathForComparison(path), path);
+    const folders = [
+      directory.parentPath,
+      ...directory.entries
+        .filter((entry) => !entry.name.startsWith("."))
+        .map((entry) => entry.fullPath),
+    ];
+    for (let i = 0; i < folders.length; i += FILESYSTEM_METADATA_BATCH_LIMIT / markers.length) {
+      const batch = folders.slice(i, i + FILESYSTEM_METADATA_BATCH_LIMIT / markers.length);
+      const result = await executeAtomQuery(
+        registry,
+        filesystemEnvironment.getMetadata({
+          environmentId,
+          input: {
+            paths: batch.flatMap((path) =>
+              markers.map((marker) => path.replace(/[\\/]$/, "") + "/" + marker),
+            ),
+          },
+        }),
+        { refresh: true, reportFailure: false },
+      );
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      for (const [index, path] of batch.entries())
+        if (
+          result.value.entries
+            .slice(index * markers.length, (index + 1) * markers.length)
+            .some(Boolean)
+        )
+          add(path);
     }
+    if (history._tag === "Success") {
+      for (const item of history.value.candidates) add(item.path);
+      if (history.value.truncated)
+        setMessage(zh ? "历史项目列表已达到扫描上限。" : "Project history reached the scan limit.");
+    } else
+      setMessage(
+        zh
+          ? "Agent 历史不可读取，已扫描选定目录。"
+          : "Agent history was unavailable. The selected directory was scanned.",
+      );
+    const results: Candidate[] = [];
+    const ordered = [...paths.values()];
+    for (let i = 0; i < ordered.length; i += 6)
+      results.push(
+        ...(await Promise.all(
+          ordered.slice(i, i + 6).map(async (path) => {
+            try {
+              const verified = await browse(path);
+              return {
+                path,
+                usable:
+                  normalizeProjectPathForComparison(verified.parentPath) ===
+                  normalizeProjectPathForComparison(path),
+              };
+            } catch {
+              return { path, usable: false };
+            }
+          }),
+        )),
+      );
+    setFound(results);
+  };
+  const addProject = async (path: string) => {
+    const result = await create({
+      environmentId,
+      input: {
+        projectId: newProjectId(),
+        title: inferProjectTitleFromPath(path),
+        workspaceRoot: path,
+        createWorkspaceRootIfMissing: false,
+        defaultModelSelection: null,
+      },
+    });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   };
   return (
     <>
@@ -177,7 +188,7 @@ export function ProjectDirectoryScan({
               size="sm"
               variant="outline"
               disabled={busy || !canRead}
-              onClick={() => void scan()}
+              onClick={() => void run(scan)}
             >
               {busy ? (zh ? "正在处理…" : "Working…") : zh ? "扫描项目" : "Scan projects"}
             </Button>
@@ -213,26 +224,7 @@ export function ProjectDirectoryScan({
                     size="xs"
                     variant="outline"
                     disabled={!canAdd || !usable || busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const result = await create({
-                          environmentId,
-                          input: {
-                            projectId: newProjectId(),
-                            title: inferProjectTitleFromPath(path),
-                            workspaceRoot: path,
-                            createWorkspaceRootIfMissing: false,
-                            defaultModelSelection: null,
-                          },
-                        });
-                        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-                      } catch (error) {
-                        setMessage(error instanceof Error ? error.message : String(error));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
+                    onClick={() => void run(() => addProject(path))}
                   >
                     {zh ? "添加" : "Add"}
                   </Button>

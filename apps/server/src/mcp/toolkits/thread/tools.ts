@@ -113,7 +113,7 @@ const QueueTool = Tool.make("t3_queue", {
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Read and answer pending worker questions with list, read or respond (threadId, requestId, answers). Project main chat: use ask with questions to present a decision in the question dialog above the composer. Other chats can use ask when native structured questions are unavailable. In a delegated chat the parent receives the question first. Project main chat: to forward an unresolved worker decision unchanged, ask with its threadId and requestId instead. End your turn while waiting. The user’s answer wakes the main chat and is delivered to the original worker. Permission approvals are separate.",
+    "List, read or respond to pending worker questions (threadId, requestId, answers). Use ask with questions for a project decision dialog, or when native structured questions are unavailable. A delegated question reaches the parent first. To forward it unchanged from the project main chat, ask with its threadId and requestId. End your turn while waiting. The user’s answer wakes the main chat and reaches the original worker. Permission approvals are separate.",
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "read", "respond", "ask"]),
     questions: Schema.optional(Schema.NonEmptyArray(OrchestrationV2UserInputQuestion)),
