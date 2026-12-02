@@ -671,6 +671,7 @@ function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntries
 function projectFileFailureContext(
   error:
     | WorkspaceFileSystem.WorkspaceFileSystemError
+    | WorkspaceFileSystem.WorkspaceResourceWriteError
     | WorkspacePaths.WorkspacePathOutsideRootError
     | KnownWorkspaces.UnknownWorkspaceError,
 ): {
@@ -679,6 +680,7 @@ function projectFileFailureContext(
   readonly resolvedWorkspaceRoot?: string;
   readonly operation?: ProjectFileOperation;
   readonly operationPath?: string;
+  readonly message?: string;
 } {
   switch (error._tag) {
     case "WorkspacePathOutsideRootError":
@@ -701,6 +703,11 @@ function projectFileFailureContext(
       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
+    case "WorkspaceResourceWriteError":
+      return {
+        failure: error.reason === "changed" ? "changed_since_read" : "external_resource_path",
+        message: error.message,
+      };
     default:
       return unexpectedCompatibilityError(error);
   }
@@ -2975,6 +2982,8 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectsProbeMcp]: (input) => workspaceFileSystem.probeMcp(input),
+        [WS_METHODS.projectsAssignSkill]: (input) => workspaceFileSystem.assignSkill(input),
         [WS_METHODS.projectsWriteFile]: (input) =>
           workspaceFileSystem.writeFile(input).pipe(
             Effect.mapError(

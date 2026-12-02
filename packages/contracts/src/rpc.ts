@@ -257,6 +257,10 @@ import {
   ProjectListEntriesResult,
   ProjectListIgnoredFilesInput,
   ProjectListIgnoredFilesResult,
+  ProjectMcpProbeInput,
+  ProjectMcpProbeResult,
+  ProjectSkillAssignmentError,
+  ProjectSkillAssignmentInput,
   ProjectReadFileError,
   ProjectModifyFolderInput,
   ProjectReadFileInput,
@@ -429,6 +433,8 @@ export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
+  projectsProbeMcp: "projects.probeMcp",
+  projectsAssignSkill: "projects.assignSkill",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
@@ -1447,6 +1453,18 @@ const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsProbeMcpRpc = Rpc.make(WS_METHODS.projectsProbeMcp, {
+  payload: ProjectMcpProbeInput,
+  success: ProjectMcpProbeResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsProjectsAssignSkillRpc = Rpc.make(WS_METHODS.projectsAssignSkill, {
+  payload: ProjectSkillAssignmentInput,
+  success: Schema.Void,
+  error: Schema.Union([ProjectSkillAssignmentError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
@@ -2299,6 +2317,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsListEntriesRpc,
   WsProjectsListIgnoredFilesRpc,
   WsProjectsReadFileRpc,
+  WsProjectsProbeMcpRpc,
+  WsProjectsAssignSkillRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,

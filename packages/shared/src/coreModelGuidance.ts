@@ -7,15 +7,15 @@ const codex = new Map<string, Guidance>([
   [
     "gpt-6.2-astra",
     [
-      "复杂工程与科研推理，擅长架构取舍、算法排查和多约束论证",
-      "Architecture trade-offs, algorithm debugging and research with multiple constraints.",
+      "架构取舍、算法诊断和独立复核。让它比较备选方案，用反例或边界测试说明结论何时失效",
+      "Compare architectures, diagnose algorithms and independently review conclusions using counterexamples or boundary tests.",
     ],
   ],
   [
     "gpt-6.2-sol",
     [
-      "交互 3D 的几何、材质灯光和场景逻辑可由同一人完成；全栈工程适合实现功能并补测试",
-      "Interactive 3D geometry, lighting and scene logic. Full-stack features and regression tests.",
+      "全栈工程可实现功能并补测试，交互 3D 可一并交付几何、材质灯光与行为。验收时走完整用户路径",
+      "Build a full-stack feature with regression tests or deliver 3D geometry, lighting and interaction together. Verify the full user flow.",
     ],
   ],
   [
@@ -76,29 +76,29 @@ const google = new Map<string, Guidance>([
   [
     "gemini-4-neon",
     [
-      "适合重视造型、构图和材质的浏览器 3D 与前端设计，也擅长中英文原稿润色：保留原意、语气、数据与限定语，改善措辞和衔接",
-      "Browser 3D and front-end design, including shape, composition and materials. Edits Chinese and English prose while preserving tone, facts and qualifications.",
+      "前端与 3D 场景可交给它打磨构图和材质。润色中英文原稿时，保留数字、作者语气和结论的限定条件",
+      "Design a front end or a 3D scene around composition and materials. When editing a draft, preserve its figures, voice and qualifications.",
     ],
   ],
   [
     "gemini-4-carbon",
     [
-      "深入诊断难复现的缺陷，反复检验复杂科学假设",
-      "Hard-to-reproduce defects and repeated testing of scientific hypotheses.",
+      "定位偶发缺陷或实验异常，先给出能区分原因的最小复现，再复测触发条件",
+      "Isolate an intermittent bug or experimental anomaly with a minimal reproduction, then retest the trigger.",
     ],
   ],
   [
     "gemini-4-argon",
     [
-      "常规软件工程和长流程知识工作，适合读系统设计并实现跨文件需求",
-      "System design, cross-file implementation and extended knowledge work.",
+      "根据已有规格实现跨模块功能，沿调用链检查受影响的接口，联调时复测已有调用方",
+      "Implement a feature across modules from an existing specification. Trace its callers and verify that existing integrations still work.",
     ],
   ],
   [
     "gemini-4-hydrogen",
     [
-      "核对图表、PDF 和渲染截图，适合交付前逐项比对参考图",
-      "Compare charts, PDFs and rendered screenshots against references.",
+      "对照参考图核对截图、PDF 和图表。指出具体页码或区域，说明哪处间距、图例或单位有差异",
+      "Compare screenshots, PDFs and charts with the reference. Report the page or region and the discrepancy in spacing, legend or units.",
     ],
   ],
   [
@@ -163,8 +163,8 @@ const claude = new Map<string, Guidance>([
   [
     "claude-opus-5-5",
     [
-      "参照设计稿还原页面和数据看板，适合需要精细视觉判断的前端",
-      "Faithful implementation of interface and dashboard designs.",
+      "按设计稿还原数据看板，核对标题层级、数值单位和列对齐，在宽屏与窄屏各检查一遍",
+      "Recreate a dashboard from a design. Check hierarchy, data units and alignment at both narrow and wide widths.",
     ],
   ],
   [
@@ -205,8 +205,8 @@ const claude = new Map<string, Guidance>([
   [
     "claude-sonnet-5-5",
     [
-      "适合 React 交互界面、3D 小游戏与仿真的行为实现，也能处理文档和幻灯片排版",
-      "React interactions, 3D game behavior, simulations, document and slide layout.",
+      "实现 React 操作流程或交互仿真，交付前走通键盘操作、空状态和失败后的重试；也可承接文档与幻灯片排版",
+      "Build React workflows and interactive simulations. Exercise keyboard input, empty states and failure recovery. Also handles document and slide layout.",
     ],
   ],
   [
@@ -239,15 +239,16 @@ const claude = new Map<string, Guidance>([
   ],
 ]);
 const flashNote: Guidance = [
-  "适合读图、批量处理和验证小型交互原型，可为场景制作者整理素材清单",
-  "Image review, batch processing, small interactive prototypes and asset lists.",
+  "按样例批量提取字段、整理素材清单。当前接入支持图像时，可逐张核对图片与清单是否一致",
+  "Extract fields in batches or inventory assets from a supplied list. When the connection accepts images, check each supplied image against the list.",
 ];
 const proNote: Guidance = [
-  "长文本推理、数学推导和算法复核，适合对照规格检查实现",
-  "Long-context reasoning, mathematical derivations and algorithm review against specifications.",
+  "数学推导与算法复核，适合核对假设、指标口径和数值边界，用算例检查实现",
+  "Check mathematical assumptions, metric definitions and numerical boundaries against the implementation using worked examples.",
 ];
 const deepSeek = new Map<string, Guidance>([
   ["deepseek-v4.1-flash", flashNote],
+  ["deepseek-flash", flashNote],
   ["deepseek-v4-pro", proNote],
   [
     "deepseek-v3-2-volc",
@@ -256,6 +257,65 @@ const deepSeek = new Map<string, Guidance>([
       "Long-context research and question answering with multi-step tool use.",
     ],
   ],
+]);
+const mimoPro: Guidance = [
+  "多步工程任务：梳理模块依赖、实现接口，在可运行的环境中联调并回报失败用例",
+  "Trace module dependencies, implement the interface and run integration tests, including failing cases.",
+];
+const mimoFlash: Guidance = [
+  "快速迭代小型网页或脚本，适合有样例输入和明确验收条件的局部修改",
+  "Iterate on a small page or script against sample inputs and explicit acceptance criteria.",
+];
+const kimiK3: Guidance = [
+  "跨文件追踪需求和调用链，适合接手长任务并以可复跑的测试交付改动",
+  "Trace requirements and calls across files, then deliver a long-running change with reproducible tests.",
+];
+const doubaoNote: Guidance = [
+  "从中文需求实现业务流程，用示例输入走通接口、页面与异常分支",
+  "Implement a business workflow from a Chinese brief. Exercise the API, UI and error paths using sample inputs.",
+];
+const grokNote: Guidance = [
+  "适合核查有分歧的技术说法。接入搜索时追溯原始出处，列清支持证据与仍待验证之处",
+  "Investigate conflicting technical claims. When search is available, trace the primary sources and identify which claims still need evidence.",
+];
+const qwenCoder: Guidance = [
+  "在已有仓库里定位失败用例，修改相关代码并复跑测试，交付可复现的修复步骤",
+  "Trace a failing test in an existing repository. Patch the relevant code and rerun the test to document a reproducible fix.",
+];
+const grok = new Map<string, Guidance>([
+  ["grok-4.5", grokNote],
+  ["grok-4.6", grokNote],
+  ["grok-4.7", grokNote],
+]);
+const relayModels = new Map<string, Guidance>([
+  [
+    "glm-5.3",
+    [
+      "接手已有代码，沿调用链定位缺陷，以复现步骤、补丁和回归结果交付",
+      "Trace bugs in an existing codebase and deliver reproduction steps, a patch and regression results.",
+    ],
+  ],
+  [
+    "glm-5.4",
+    [
+      "实现涉及多个模块的功能或可操作的交互场景，适合统筹接口并验证端到端行为",
+      "Build a cross-module feature or interactive scene, integrate the interfaces and verify the end-to-end behavior.",
+    ],
+  ],
+  [
+    "glm-5.3-flash",
+    [
+      "处理范围明确的编码与验证任务；接入支持图像时，可对照截图核验局部改动",
+      "Handle scoped coding and verification tasks. Compare screenshots when the connection accepts images.",
+    ],
+  ],
+  ["mimo-v2-pro", mimoPro],
+  ["mimo-v2.6-pro", mimoPro],
+  ["mimo-v2-flash", mimoFlash],
+  ["mimo-v2.6-flash", mimoFlash],
+  ["kimi-k3", kimiK3],
+  ["doubao-seed-evolving", doubaoNote],
+  ["qwen3-coder-next", qwenCoder],
 ]);
 const harnessIds = new Map<string, string>();
 for (const route of ["deepseek-official", "deepseek-account"]) {
@@ -278,6 +338,7 @@ const boundedIds = new Set([
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "deepseek-v4.1-flash",
+  "deepseek-flash",
   "gpt-6-luna",
   "gpt-5.6-luna",
   "claude-haiku-5-5",
@@ -286,6 +347,8 @@ const boundedIds = new Set([
 const deliveryIds = new Set([
   ...codex.keys(),
   ...claude.keys(),
+  ...grok.keys(),
+  ...relayModels.keys(),
   "gemini-4-neon",
   "gemini-4-carbon",
   "gemini-4-argon",
@@ -299,6 +362,10 @@ function routingId(slug: string) {
 function relayModelId(slug: string) {
   return slug
     .toLowerCase()
+    .replace(
+      /^zai\/(?=glm-)|^xiaomi\/(?=mimo-)|^moonshotai\/(?=kimi-)|^x-ai\/(?=grok-)|^qwen\/(?=qwen3-coder-)/,
+      "",
+    )
     .replace(
       /^(?:opencode(?:-go)?|deepseek(?:-v4-pro)?|codebuddy|tencent|openai|anthropic|google)\//,
       "",
@@ -480,13 +547,27 @@ export function coreModelGuidance(
     case "antigravity":
       general = google.get(slug) ?? claude.get(slug);
       break;
+    case "grok":
+      general = grok.get(slug);
+      break;
     case "claudeAgent":
-      general = claude.get(slug);
+      general =
+        slug === "doubao-seed-evolving" ? doubaoNote : (claude.get(slug) ?? deepSeek.get(slug));
+      break;
+    case "kiro":
+      slug = relayModelId(slug);
+      general = slug === "kimi-k3" ? kimiK3 : (claude.get(slug) ?? codex.get(slug));
       break;
     case "acpRegistry":
     case "opencode":
       slug = nativeHarness ? routingId(slug) : relayModelId(slug);
-      general = codex.get(slug) ?? claude.get(slug) ?? google.get(slug) ?? deepSeek.get(slug);
+      general =
+        codex.get(slug) ??
+        claude.get(slug) ??
+        google.get(slug) ??
+        grok.get(slug) ??
+        deepSeek.get(slug) ??
+        relayModels.get(slug);
       break;
   }
   if (general === undefined) return undefined;

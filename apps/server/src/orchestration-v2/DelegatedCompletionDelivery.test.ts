@@ -1,3 +1,4 @@
+import { projectMemoryEntries, reportRevision } from "@t3tools/shared/coreProjectMemory";
 import * as Exit from "effect/Exit";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -120,6 +121,9 @@ const layerTestProviderInstanceRegistry = Layer.succeed(
   },
 );
 
+const reportProject = ProjectId.make("project:inline-budget:project reports");
+const reportRoot = ThreadId.make("thread:inline-budget:project reports");
+
 const layerTest = Layer.mergeAll(
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
@@ -159,7 +163,11 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(
+    ServerSettings.layerTest({
+      projectCoordinators: { [reportProject]: { enabled: true, rootThreadId: reportRoot } },
+    }),
+  ),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
 );
@@ -838,7 +846,14 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       inlineFirst: true,
       inlineSecond: false,
     },
-  ])("uses task_status for $name beyond the inline budget", (testCase) =>
+    {
+      name: "project reports",
+      first: "verified rows ".repeat(100),
+      second: "长报告".repeat(6_000),
+      inlineFirst: true,
+      inlineSecond: false,
+    },
+  ])("provides the correct lookup for $name beyond the inline budget", (testCase) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
@@ -872,7 +887,14 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           runId,
           nodeId: id,
           occurredAt: now,
-          payload: { ...task, id, result, status, title: "Inspect regression" },
+          payload: {
+            ...task,
+            id,
+            result,
+            status: threadId === reportRoot ? ("completed" as const) : status,
+            childThreadId: ThreadId.make("child:" + id),
+            title: "Inspect regression",
+          },
         })),
       });
       yield* orchestrator.dispatch({
@@ -896,11 +918,26 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       assert.equal(message.text.includes(testCase.first), testCase.inlineFirst);
       assert.equal(message.text.includes(testCase.second), testCase.inlineSecond);
       const deferredTaskId = testCase.inlineFirst ? secondTaskId : firstTaskId;
-      assert.include(
-        message.text,
-        `Delegated task ${deferredTaskId} (Inspect regression) [${testCase.inlineFirst ? "cancelled" : "failed"}]`,
-      );
-      assert.include(message.text, `Use task_status with taskId ${deferredTaskId}`);
+      if (threadId === reportRoot) {
+        const config = { enabled: true, rootThreadId: reportRoot };
+        const [first] = projectMemoryEntries(
+          config,
+          projection.subagents.filter((t) => t.id === firstTaskId),
+        );
+        const [second] = projectMemoryEntries(
+          config,
+          projection.subagents.filter((t) => t.id === secondTaskId),
+        );
+        assert.include(message.text, `entryId=${first!.id} revision=${reportRevision(first!)}`);
+        assert.include(message.text, `t3_project_memory with entryId=${second!.id}`);
+        assert.notInclude(message.text, reportRevision(second!));
+      } else {
+        assert.include(
+          message.text,
+          `Delegated task ${deferredTaskId} (Inspect regression) [${testCase.inlineFirst ? "cancelled" : "failed"}]`,
+        );
+        assert.include(message.text, `Use task_status with taskId ${deferredTaskId}`);
+      }
       assert.deepEqual(message.delegatedCompletion?.taskIds, [firstTaskId, secondTaskId]);
       assert.equal(
         projection.subagents.find((candidate) => candidate.id === deferredTaskId)?.result,

@@ -6,12 +6,16 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  ProjectMcpProbeInput,
+  ProjectMcpProbeResult,
   ProjectModifyFolderInput,
   ProjectReadFileInput,
   ProjectReadFileResult,
+  ProjectSkillAssignmentInput,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts";
+import { PROJECT_SKILL_DIRECTORIES, ProjectSkillAssignmentError } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
@@ -22,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -29,6 +34,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toWslDrivePath } from "./wslDrivePath.ts";
+import { probeWorkspaceMcp } from "./workspaceMcpProbe.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
@@ -104,6 +110,17 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+export class WorkspaceResourceWriteError extends Schema.TaggedError<WorkspaceResourceWriteError>()(
+  "WorkspaceResourceWriteError",
+  { reason: Schema.Literals(["changed", "external-path"]) },
+) {
+  override get message(): string {
+    return this.reason === "changed"
+      ? "The project file changed elsewhere. Refresh and try again."
+      : "Project resources cannot replace linked files or user-level settings.";
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -125,12 +142,17 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
+    readonly probeMcp: (input: ProjectMcpProbeInput) => Effect.Effect<ProjectMcpProbeResult>;
+    readonly assignSkill: (
+      input: ProjectSkillAssignmentInput,
+    ) => Effect.Effect<void, ProjectSkillAssignmentError>;
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
+      | WorkspaceResourceWriteError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
@@ -589,17 +611,60 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
+  const edits = yield* Semaphore.make(1);
+  const isUserConfiguration = Effect.fn("WorkspaceFileSystem.isUserConfiguration")(function* (
+    root: string,
+    target: string,
+  ) {
+    const configuredHome = yield* HostProcess.HomeDirectory;
+    const home = yield* Effect.promise(() =>
+      NodeFSP.realpath(configuredHome).catch(() => path.resolve(configuredHome)),
+    );
+    const env = yield* HostProcess.Environment;
+    const providerHomes = yield* Effect.promise(() =>
+      Promise.all(
+        [env.CODEX_HOME, env.CLAUDE_CONFIG_DIR, env.XDG_CONFIG_HOME]
+          .filter((directory): directory is string => !!directory && path.isAbsolute(directory))
+          .map((directory) => NodeFSP.realpath(directory).catch(() => path.resolve(directory))),
+      ),
+    );
+    return (
+      isInsideRealRoot(root, home) ||
+      providerHomes.some((directory) => isInsideRealRoot(directory, target)) ||
+      [
+        ".cc-switch",
+        ".config",
+        ".codex",
+        ".claude",
+        ".agents",
+        ".gemini",
+        ".opencode",
+        ".cursor",
+      ].some((directory) => isInsideRealRoot(path.join(home, directory), target))
+    );
+  });
+
+  const saveFile = Effect.fn("WorkspaceFileSystem.saveFile")(function* (
+    input: ProjectWriteFileInput,
+  ) {
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
+    const expected = input.expectedContents;
+    if (
+      expected !== undefined &&
+      (realTargetPath !== target.namedTargetPath ||
+        (yield* isUserConfiguration(target.realWorkspaceRoot, realTargetPath)) ||
+        (yield* isServerInternalPath(realTargetPath)))
+    ) {
+      return yield* new WorkspaceResourceWriteError({ reason: "external-path" });
+    }
+    const replacesFile =
+      expected === undefined
+        ? yield* fileSystem.exists(realTargetPath).pipe(Effect.orElseSucceed(() => false))
+        : expected !== null;
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
+      expected === undefined &&
       replacesFile &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
@@ -618,16 +683,71 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* Effect.tryPromise({
+    const failure = yield* Effect.tryPromise({
       // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
+      try: async () => {
+        if (expected === undefined) {
+          await NodeFSP.writeFile(realTargetPath, contents, {
+            flag:
+              NodeFS.constants.O_WRONLY |
+              NodeFS.constants.O_CREAT |
+              NodeFS.constants.O_TRUNC |
+              (NodeFS.constants.O_NOFOLLOW ?? 0),
+          });
+          return null;
+        }
+        const parent = path.dirname(realTargetPath);
+        if ((await NodeFSP.realpath(parent)) !== parent) return "external-path" as const;
+        if (expected === null) {
+          return NodeFSP.writeFile(realTargetPath, contents, { flag: "wx" }).then(
+            () => null,
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === "EEXIST") return "changed" as const;
+              throw error;
+            },
+          );
+        }
+        const status = await NodeFSP.lstat(realTargetPath).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (!status) return "changed" as const;
+        if (!status.isFile() || status.nlink !== 1) return "external-path" as const;
+        if (status.size > PROJECT_READ_FILE_MAX_BYTES) return "changed" as const;
+        const staging = await NodeFSP.mkdtemp(path.join(parent, ".core-resource-"));
+        try {
+          const next = path.join(staging, "next");
+          await NodeFSP.writeFile(next, contents, { mode: status.mode });
+          await NodeFSP.chmod(next, status.mode);
+          const current = await NodeFSP.lstat(realTargetPath).catch(
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return null;
+              throw error;
+            },
+          );
+          if (
+            !current ||
+            current.ino !== status.ino ||
+            current.dev !== status.dev ||
+            current.size !== status.size ||
+            current.mtimeMs !== status.mtimeMs
+          )
+            return "changed" as const;
+          if (!current.isFile() || current.nlink !== 1) return "external-path" as const;
+          const bytes = await NodeFSP.readFile(realTargetPath);
+          const text = bytes.toString("utf8");
+          if (text.replace(/^\uFEFF/u, "") !== expected) return "changed" as const;
+          if (text.startsWith(UTF8_BOM) && !contents.startsWith(UTF8_BOM)) {
+            await NodeFSP.writeFile(next, UTF8_BOM + contents);
+            const sameFile = await NodeFSP.readFile(realTargetPath);
+            if (!sameFile.equals(bytes)) return "changed" as const;
+          }
+          await NodeFSP.rename(next, realTargetPath);
+          return null;
+        } finally {
+          await NodeFSP.rm(staging, { recursive: true, force: true });
+        }
+      },
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -638,13 +758,22 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
+    if (failure) return yield* new WorkspaceResourceWriteError({ reason: failure });
+    return { relativePath: target.relativePath, replacesFile };
+  });
+
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const { relativePath, replacesFile } = yield* edits.withPermit(saveFile(input));
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
     if (!replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
-    return { relativePath: target.relativePath };
+    return { relativePath };
   });
 
   const modifyFolder: WorkspaceFileSystem["Service"]["modifyFolder"] = Effect.fn(
@@ -682,7 +811,168 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, modifyFolder });
+  const probeMcp: WorkspaceFileSystem["Service"]["probeMcp"] = Effect.fn(
+    "WorkspaceFileSystem.probeMcp",
+  )(function* (input) {
+    const known = yield* knownWorkspaces.assertContains(input.cwd).pipe(Effect.result);
+    if (known._tag === "Failure") return { status: "unreachable" };
+    return yield* probeWorkspaceMcp(spawner, input);
+  });
+
+  const skillAssignmentPath = Effect.fn("WorkspaceFileSystem.skillAssignmentPath")(function* (
+    cwd: string,
+    relativePath: string,
+  ) {
+    yield* knownWorkspaces
+      .assertContains(cwd)
+      .pipe(
+        Effect.mapError(
+          (cause) => new ProjectSkillAssignmentError({ reason: "invalid-path", cause }),
+        ),
+      );
+    const parts = relativePath.split("/");
+    const folder = parts.pop()!;
+    const parent = yield* resolveWriteTarget({ cwd, relativePath: parts.join("/") }).pipe(
+      Effect.mapError(
+        (cause) => new ProjectSkillAssignmentError({ reason: "invalid-path", cause }),
+      ),
+    );
+    const target = path.join(parent.realTargetPath, folder);
+    if (
+      parent.realTargetPath !== parent.namedTargetPath ||
+      (yield* isUserConfiguration(parent.realWorkspaceRoot, target)) ||
+      (yield* isServerInternalPath(target))
+    ) {
+      return yield* new ProjectSkillAssignmentError({ reason: "invalid-path" });
+    }
+    return target;
+  });
+
+  const assignSkill: WorkspaceFileSystem["Service"]["assignSkill"] = Effect.fn(
+    "WorkspaceFileSystem.assignSkill",
+  )(function* ({ cwd, originCwd, source, folder, enabled, document }) {
+    if (
+      !/^[a-z0-9][a-z0-9._-]{0,127}$/iu.test(folder) ||
+      folder.endsWith(".") ||
+      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/iu.test(folder) ||
+      (document !== undefined && (!enabled || originCwd !== undefined))
+    ) {
+      return yield* new ProjectSkillAssignmentError({ reason: "invalid-path" });
+    }
+    const relativePath = `${PROJECT_SKILL_DIRECTORIES[source]}/${folder}`;
+    const savedPath = `.core/disabled-skills/${source}/${folder}`;
+    const platform = yield* HostProcess.Platform;
+    const changed = yield* edits.withPermit(
+      Effect.gen(function* () {
+        const active = yield* skillAssignmentPath(cwd, relativePath);
+        const saved = yield* skillAssignmentPath(cwd, savedPath);
+        const origin =
+          enabled && originCwd && originCwd !== cwd
+            ? yield* skillAssignmentPath(originCwd, relativePath)
+            : undefined;
+        const savedOrigin =
+          origin && originCwd ? yield* skillAssignmentPath(originCwd, savedPath) : undefined;
+        const change = yield* Effect.tryPromise({
+          try: async () => {
+            const status = (target: string) =>
+              NodeFSP.lstat(target).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return null;
+                throw error;
+              });
+            const [activeStatus, savedStatus] = await Promise.all([status(active), status(saved)]);
+            const isSkillEntry = (entry: NodeFS.Stats) =>
+              entry.isDirectory() || entry.isSymbolicLink();
+            if (
+              (activeStatus && !isSkillEntry(activeStatus)) ||
+              (savedStatus && !isSkillEntry(savedStatus)) ||
+              (document !== undefined && (activeStatus || savedStatus))
+            )
+              return "conflict";
+            if (activeStatus && savedStatus) {
+              if (
+                !activeStatus.isSymbolicLink() ||
+                !savedStatus.isSymbolicLink() ||
+                (await NodeFSP.readlink(active)) !== (await NodeFSP.readlink(saved))
+              )
+                return "conflict";
+              await NodeFSP.unlink(enabled ? saved : active);
+              return "changed";
+            }
+            if ((enabled && activeStatus) || (!enabled && !activeStatus)) return null;
+            const donor = origin && (await status(origin)) ? origin : savedOrigin;
+            const from = enabled ? (savedStatus ? saved : donor) : active;
+            const fromStatus = from ? await status(from) : null;
+            if (
+              document === undefined &&
+              (!from ||
+                !fromStatus ||
+                (!fromStatus.isSymbolicLink() &&
+                  (!fromStatus.isDirectory() ||
+                    !(await status(path.join(from, "SKILL.md")))?.isFile())))
+            )
+              return "missing";
+            const to = enabled ? active : saved;
+            await NodeFSP.mkdir(path.dirname(to), { recursive: true });
+            if (from && from === donor && fromStatus?.isSymbolicLink() && origin) {
+              const link = path.resolve(path.dirname(origin), await NodeFSP.readlink(from));
+              const skill = await NodeFSP.stat(path.join(link, "SKILL.md")).catch(
+                (error: NodeJS.ErrnoException) => {
+                  if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+                  throw error;
+                },
+              );
+              if (!skill?.isFile()) return "missing";
+              await NodeFSP.symlink(link, to, platform === "win32" ? "junction" : "dir");
+            } else if (document !== undefined || (from && from === donor)) {
+              const staging = await NodeFSP.mkdtemp(path.join(path.dirname(to), ".core-skill-"));
+              const copy = path.join(staging, "skill");
+              try {
+                if (document !== undefined) {
+                  await NodeFSP.mkdir(copy);
+                  await NodeFSP.writeFile(path.join(copy, "SKILL.md"), document);
+                } else if (from)
+                  await NodeFSP.cp(from, copy, {
+                    recursive: true,
+                    errorOnExist: true,
+                    force: false,
+                    filter: async (file) => {
+                      const entry = await NodeFSP.lstat(file);
+                      if (!entry.isDirectory() && !entry.isFile())
+                        throw new Error("Skill includes an unsupported file type");
+                      return ![".git", ".core-skill-assignment"].includes(
+                        path.basename(file).toLowerCase(),
+                      );
+                    },
+                  });
+                if (await status(to)) return "conflict";
+                await NodeFSP.rename(copy, to);
+              } finally {
+                await NodeFSP.rm(staging, { recursive: true, force: true });
+              }
+            } else if (from) {
+              if (await status(to)) return "conflict";
+              await NodeFSP.rename(from, to);
+            }
+            return "changed";
+          },
+          catch: (cause) => new ProjectSkillAssignmentError({ reason: "operation-failed", cause }),
+        });
+        if (change === "conflict" || change === "missing")
+          return yield* new ProjectSkillAssignmentError({ reason: change });
+        return change === "changed";
+      }),
+    );
+    if (changed) yield* workspaceEntries.refresh(cwd);
+  });
+
+  return WorkspaceFileSystem.of({
+    getMetadata,
+    readFile,
+    writeFile,
+    modifyFolder,
+    probeMcp,
+    assignSkill,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

@@ -369,7 +369,8 @@ function listCapabilityModels(input: {
   readonly preferences:
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
-  readonly notes?: Readonly<Record<string, string | null>> | undefined;
+  readonly usageNote: (model: ServerProviderModel) => string | null | undefined;
+  readonly savedNote: (slug: string) => string | null | undefined;
   readonly isPinned: (model: ServerProviderModel) => boolean;
   readonly searchTerms: ReadonlyArray<string>;
 }) {
@@ -385,7 +386,7 @@ function listCapabilityModels(input: {
     ...providerText.split(/[^\p{L}\p{N}]+/u),
   ]);
   const modelText = (model: ServerProviderModel) =>
-    `${model.slug} ${model.name} ${model.subProvider ?? ""} ${input.notes?.[model.slug] ?? ""}`.toLowerCase();
+    `${model.slug} ${model.name} ${model.subProvider ?? ""} ${input.usageNote(model) ?? ""}`.toLowerCase();
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
@@ -397,7 +398,14 @@ function listCapabilityModels(input: {
       const text = modelText(model);
       return modelTerms.every((term) => text.includes(term));
     });
-    const listed = matches.slice(0, LISTED_MODEL_LIMIT);
+    const priority = (model: ServerProviderModel) => {
+      if (modelTerms.includes(model.slug.toLowerCase())) return 2;
+      const note = input.savedNote(model.slug)?.toLowerCase();
+      return note && modelTerms.some((term) => note.includes(term)) ? 1 : 0;
+    };
+    const listed = matches
+      .toSorted((a, b) => priority(b) - priority(a))
+      .slice(0, LISTED_MODEL_LIMIT);
     return { listed, omitted: matches.length - listed.length };
   }
   const current = visible.filter((model) => !model.isLegacy);
@@ -3000,35 +3008,31 @@ const make = Effect.gen(function* () {
               provider.instanceId
             ];
           const environmentNotes = settings.coreModelUsageNotes?.[provider.instanceId];
-          const notes =
+          const savedNote = (slug: string) =>
             parent && scope.coreProjectMain
-              ? Object.fromEntries(
-                  provider.models.map((model) => {
-                    const defaults = coreModelGuidance(
-                      provider.driver,
-                      model,
-                      nativeHarness,
-                      settings.coreWorkProfile,
-                    );
-                    const custom =
-                      projectNotes?.[model.slug]?.trim() || environmentNotes?.[model.slug];
-                    const note =
-                      custom && defaults && !custom.includes(defaults)
-                        ? `${custom}（内置能力参考：${defaults}）`
-                        : custom === undefined
-                          ? defaults
-                          : custom;
-                    return [model.slug, note ?? null];
-                  }),
-                )
+              ? projectNotes?.[slug]?.trim() || environmentNotes?.[slug]
               : undefined;
+          const usageNote = (model: ServerProviderModel) => {
+            if (!parent || !scope.coreProjectMain) return undefined;
+            const defaults = coreModelGuidance(
+              provider.driver,
+              model,
+              nativeHarness,
+              settings.coreWorkProfile,
+            );
+            const custom = savedNote(model.slug);
+            if (custom && defaults && !custom.includes(defaults))
+              return `${custom}（内置能力参考：${defaults}）`;
+            return custom === undefined ? defaults : custom;
+          };
           const { listed, omitted } = listCapabilityModels({
-            notes,
+            usageNote,
+            savedNote,
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
             searchTerms,
             isPinned: (model) =>
-              Boolean(notes?.[model.slug]) ||
+              Boolean(savedNote(model.slug)?.trim()) ||
               model.isCustom ||
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               (settings.favorites ?? []).some(
@@ -3057,12 +3061,13 @@ const make = Effect.gen(function* () {
               const assignmentFit = scope.coreProjectMain
                 ? coreModelAssignment(model.slug)
                 : undefined;
+              const note = usageNote(model);
               return {
                 id: model.slug,
                 ...(assignmentFit ? { assignmentFit } : {}),
                 ...(quota ? { quota } : {}),
                 ...(recommendedReasoning ? { recommendedReasoning } : {}),
-                ...(notes?.[model.slug] ? { usageNote: notes[model.slug]! } : {}),
+                ...(note ? { usageNote: note } : {}),
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
                   ? {}
                   : { label: model.name }),
