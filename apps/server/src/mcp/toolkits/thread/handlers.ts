@@ -2,6 +2,7 @@ import { projectQuestionId } from "@t3tools/shared/coreProjectQuestions";
 import {
   CommandId,
   type RuntimeRequestId,
+  isOwnedExecutionThread,
   isProjectWorker,
   coreProjectMainThreadId,
   ThreadId,
@@ -80,20 +81,20 @@ const questionAccess = (
     caller,
     projection: { thread },
   } = context;
-  return scope.coreProjectMain &&
+  if ((!scope.coreProjectMain && !scope.coreTaskRole) || thread.id === caller?.id)
+    return Effect.void;
+  const owned =
     caller &&
-    thread.id !== caller.id &&
-    (caller.projectId !== thread.projectId ||
-      !isProjectWorker(caller.id, thread) ||
-      thread.archivedAt !== null ||
-      thread.deletedAt !== null)
-    ? Effect.fail(
-        new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message: "The question belongs to another project or worker.",
-        }),
-      )
-    : Effect.void;
+    (scope.coreProjectMain
+      ? caller.projectId === thread.projectId && isProjectWorker(caller.id, thread)
+      : scope.coreTaskRole === "manager" && isOwnedExecutionThread(caller, thread));
+  if (owned && thread.archivedAt === null && thread.deletedAt === null) return Effect.void;
+  return Effect.fail(
+    new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "The question belongs to another project or worker.",
+    }),
+  );
 };
 const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
@@ -313,10 +314,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             let questions = input.questions;
             let delegatedQuestion;
             if (input.threadId || input.requestId) {
-              if (!owner.scope.coreProjectMain)
+              if (!owner.scope.coreProjectMain && owner.scope.coreTaskRole !== "manager")
                 return yield* new OrchestratorMcpFailure({
                   code: "capability_denied",
-                  message: "Only the project main chat can forward a worker question.",
+                  message: "Only a Core coordinator can forward a delegated question.",
                 });
               const threadId = yield* required(input.threadId, "threadId");
               const requestId = yield* required(input.requestId, "requestId");
@@ -362,9 +363,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           if (
             (requestId.startsWith("core-question:") &&
               !(
-                scope.coreProjectMain &&
                 caller &&
-                isProjectWorker(caller.id, projection.thread)
+                ((scope.coreProjectMain && isProjectWorker(caller.id, projection.thread)) ||
+                  (scope.coreTaskRole === "manager" &&
+                    isOwnedExecutionThread(caller, projection.thread)))
               )) ||
             projection.thread.id === coreProjectMainThreadId(projection.thread.projectId) ||
             (scope.coreProjectMain && projection.thread.id === caller?.id) ||

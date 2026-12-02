@@ -20,6 +20,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
+  coreTaskRole,
   isProjectWorker,
   isProjectTaskBranch,
   parseGoalCommand,
@@ -742,6 +743,7 @@ export const layer: Layer.Layer<
           : undefined;
       const coreProjectMain =
         coordinator?.enabled === true && coordinator.rootThreadId === projection.thread.id;
+      const projectTaskRole = coreTaskRole(coordinator?.rootThreadId, projection.thread);
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
           thread:
@@ -764,7 +766,9 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = coreProjectMain
         ? { ...resolvedPolicy.success, coreProjectMain: true }
-        : resolvedPolicy.success;
+        : projectTaskRole
+          ? { ...resolvedPolicy.success, coreTaskRole: projectTaskRole }
+          : resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1007,7 +1011,10 @@ export const layer: Layer.Layer<
       const workerBranch = isProjectTaskBranch(coordinator?.rootThreadId, lineage, forkParent);
       const rootId = coordinator?.enabled ? coordinator.rootThreadId : undefined;
       const projectWorker =
-        !!rootId && (workerBranch || isProjectWorker(rootId, projection.thread));
+        !!rootId &&
+        (workerBranch ||
+          projectTaskRole !== undefined ||
+          isProjectWorker(rootId, projection.thread));
       const showIndex =
         !!rootId &&
         (coreProjectMain || projectWorker) &&

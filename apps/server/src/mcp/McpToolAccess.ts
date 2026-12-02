@@ -463,8 +463,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
         if (
-          scope.coreProjectMain &&
-          (name === "t3_thread_list" || name === "t3_thread_send" || name === "t3_pending_request")
+          scope.coreTaskRole !== undefined ||
+          (scope.coreProjectMain &&
+            (name === "t3_thread_list" ||
+              name === "t3_thread_send" ||
+              name === "t3_pending_request"))
         )
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",

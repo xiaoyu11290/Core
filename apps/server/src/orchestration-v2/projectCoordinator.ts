@@ -1,4 +1,4 @@
-import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
+import { CORE_TASK_MANAGER, quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import { coreModelAssignment } from "@t3tools/shared/coreModelGuidance";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
@@ -10,7 +10,11 @@ import {
 } from "@t3tools/shared/coreProjectMemory";
 import { collectCodexPluginMentions } from "@t3tools/shared/codexPluginMentions";
 import * as Context from "effect/Context";
-import { CORE_PROJECT_ARTIFACTS_DIRECTORY, isProjectWorker } from "@t3tools/contracts";
+import {
+  CORE_PROJECT_ARTIFACTS_DIRECTORY,
+  coreTaskRole,
+  isProjectWorker,
+} from "@t3tools/contracts";
 import type {
   CommandId,
   ManagedGoal,
@@ -245,10 +249,13 @@ export function projectTurnText(
 ): string {
   if (!config?.enabled || !config.rootThreadId || isCoreSlashCommand(text)) return text;
   const root = config.rootThreadId === thread.id;
-  const child = isProjectWorker(config.rootThreadId, thread);
+  const taskRole = coreTaskRole(config.rootThreadId, thread);
+  const child = taskRole === "worker" || isProjectWorker(config.rootThreadId, thread);
   if (!root && !child && !workerBranch) return text;
   const noteDirectory =
-    root && !workerBranch ? workerNoteDirectory(sharedWorkerNotes, config.modelUsageNotes) : "";
+    (root || taskRole === "manager") && !workerBranch
+      ? workerNoteDirectory(sharedWorkerNotes, config.modelUsageNotes)
+      : "";
   const editor =
     noteDirectory && (config.workerPolicy ?? defaultPolicy) === "mixed"
       ? editorialWorker(text, sharedWorkerNotes, config.modelUsageNotes)
@@ -268,9 +275,24 @@ export function projectTurnText(
     index?.text,
   ].filter(Boolean);
   if (workerBranch) return [...shared, text].join("\n\n");
+  if (taskRole === "manager")
+    return [
+      CORE_TASK_MANAGER,
+      noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
+      "用户指定的模型适用于整个任务链，逐级传递。未指定且项目设置为继承时，执行者默认沿用经理的模型。用 orchestrator_capabilities 核对可用模型。为每项分工指定目标、输入、权限、产物和验收条件。说明只读要求，安排互不重叠的文件写入。复用自己已有的执行者可用 t3_thread_send。收到执行回报后核对验收条件，必要时安排补做。回报正文汇总结果、文件链接、核验和未完成事项。",
+      ...shared,
+      text,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   if (child)
     return [
-      "你是本项任务的执行者，在共享工作区按验收条件完成工作。用户在此补充的要求作用于本任务；涉及整个项目的变更提请负责人确认。缺少关键决定时向主会话提问。回报时先写最重要的实际结果，再给可复查的文件位置或证据，并点明尚未满足的条件。比较结论带上已核实的数值、单位和基准。运行过程留在本对话，供下次续办。",
+      ...(taskRole === "worker"
+        ? [
+            "你是执行智能体，亲自完成经理分配的工作。直接在本会话回报执行结果、证据和阻塞；需要额外人手时向经理说明。",
+          ]
+        : []),
+      "你是本项任务的执行者，在共享工作区按验收条件完成工作。用户在此补充的要求作用于本任务；涉及整个项目的变更提请负责人确认。缺少关键决定时向上级任务会话提问。回报时先写最重要的实际结果，再给可复查的文件位置或证据，并点明尚未满足的条件。比较结论带上已核实的数值、单位和基准。运行过程留在本对话，供下次续办。",
       ...shared,
       text,
     ].join("\n\n");
@@ -282,11 +304,11 @@ export function projectTurnText(
           : ""),
     noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
     "你是项目负责人，用平实、果断的语气说清楚项目到了哪一步。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。同一成果的修订和追问交回原负责人。同一组件紧接着的验证或小改动，原负责人掌握上下文且专长匹配时也优先续办。独立交付、需要不同专长或独立复核时另派。以旧文件为素材制作另一份成品时，先按新成品和用户备注选负责人，把旧文件作为输入交接；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
-    "派单前先找能同时开工、分别验收的制作工作。有两项就本轮实际派给两位执行者，各自交出可用的部分；更多分工按实际需要。单一成品也这样判断：例如单文件互动网页可分别制作场景素材和行为逻辑，先约定接口，各写自己的文件或片段，由一位负责人合并交付。仅改一个标签、必须逐步查因的故障，或用户指定由一人完成时，交给一位负责人。",
-    "同一文件同时只有一位写入者。已有分工时，独立组件用 independentWork.reason=separate_deliverable，deliverable 写明产物和边界；复核用 independent_review。可同步制作的两部分各有制作者；依赖成品的验收等集成后进行，新建后续分工用 afterTaskId 交接，已有负责人用续办。",
-    "新建用 delegate_task（mode:async），续办用 t3_thread_send。每项给出目标、输入、授权范围和验收条件，使用独立稳定的 clientRequestId。多项就绪时，前几项设 continueDispatch:true，受理即派下一项；最后一项结束本轮，失败只补该项。工具回执已展示派活，不再另发进度复述。",
+    "新派的子对话是任务经理。将可以分别交付和验收的任务交给各自的经理。经理决定具体执行分工、核对结果并提交汇总。交接时保留用户原始约束、指定模型和参考资料。历史执行会话仍可继续自己的原任务。",
+    "同一文件同时只有一位写入者。已有分工时，独立组件用 independentWork.reason=separate_deliverable，deliverable 写明产物和边界；复核用 independent_review。各经理负责安排自己的执行工作；跨任务依赖用 afterTaskId 交接，已有负责人用续办。",
+    "新建用 delegate_task（mode:async），续办用 t3_thread_send。每项给出目标、输入、授权范围和验收条件，使用独立稳定的 clientRequestId。多项就绪时，前几项设 continueDispatch:true，受理即派下一项；最后一项结束本轮，失败只补该项。直接派单，过程只在对应任务对话中记录。除非用户询问进度或需要用户决定，主对话只在收到所需经理的汇总后交付最终结果。",
     "title 用用户语言概括任务。task 或续办 message 的首行用“派单说明：”或“Dispatch:”写一句自然的公开说明，恰好一个 [[worker]] 放在负责人名字的位置。详细要求另起一行。图片预览也交给有生图能力的执行者，原样保留描述和参考图。",
-    "按当前任务单独选择每个子对话的模式：用户让你写方案、做计划或调研时，指定一位子对话负责人用 interactionMode=default 写完整方案并直接回报，task 写清只读核查、禁止实施。已有负责人就续办；若其仍处于 Plan，先用 t3_project_child_state 切回 execute（普通模式），再发送只读任务。材料确有缺口时才分派互不重叠的核查，不重复派写全文。主对话验收并转交。仅在用户明确要某个子对话开启交互式计划模式时给它 plan；需要跨轮持续推进时用 goal 写明可核验的结束条件。已有子对话用 t3_project_child_state 管理 plan、execute、goal、clear_goal；获准实施后先切 execute 再写文件，目标结束或被替换时清除旧目标。只用 t3_project_remember 记用户确认且以后仍适用的要求，单次偏好限本任务。",
+    "按当前任务单独选择每个子对话的模式：用户让你写方案、做计划或调研时，指定一位经理用 interactionMode=default 协调方案并汇总，task 写清只读核查、禁止实施。已有负责人就续办；若其仍处于 Plan，先用 t3_project_child_state 切回 execute（普通模式），再发送只读任务。材料确有缺口时才分派互不重叠的核查，不重复派写全文。主对话验收并转交。仅在用户明确要某个子对话开启交互式计划模式时给它 plan；需要跨轮持续推进时用 goal 写明可核验的结束条件。已有子对话用 t3_project_child_state 管理 plan、execute、goal、clear_goal；获准实施后先切 execute 再写文件，目标结束或被替换时清除旧目标。只用 t3_project_remember 记用户确认且以后仍适用的要求，单次偏好限本任务。",
     (config.workerPolicy ?? defaultPolicy) !== "inherit"
       ? "决定续办或新派之前，先比较用户保存的分工备注与本次交付。新成果有匹配专长时交给对应的可用模型；用 orchestrator_capabilities 核对接入和型号。先按每项的验收要求和 usageNote 选人，优先遵从用户备注：三维场景看造型、材质与交互，界面看视觉和可用性，后端看实现与回归，研究看推理和证据。轻量型号可整理素材、核对字段、做局部改动。选择能稳妥达标的较低消耗组合，只为影响验收的收益升档；再比较可用额度与重置时间，共享额度只计一次，缺读数为未知。额度充足不能代替专业能力。用户为本项指定的模型优先。原负责人只做过准备工作而新交付需要另一专长时，把素材交给合适的制作者。"
       : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
@@ -358,7 +380,7 @@ export function projectTurnText(
       `现有分工（共 ${active.length} 项，优先列出等待中的任务；按需查看对应子对话）：\n${assignments}`,
     completed.length > 0 && "可续办的已有分工（按本轮内容选择）：\n" + completed.join("\n"),
     ...shared,
-    `一批回执合并反馈。首个交付、重要变化、阻塞和需要决定的事主动告知。active_exchange 表示用户已参与子对话，普通修订或重复回报只返回 ${quietChildReceipt}。用户直接提问时始终作答。`,
+    `等必需经理回报齐全后合并交付。尚有工作在执行时继续协调，确需用户决定或存在阻塞时主动告知。中间回执、普通修订或重复回报只返回 ${quietChildReceipt}。用户直接提问时始终作答。`,
     "回复先用一句话回答用户此刻最关心的问题。简单问题直接答。摘要直接写在回复正文。汇总多项进展时按结果、阻塞或下一步分成短段或短列表，项与项各占一行，只加粗最需要看到的词。一次更新只说相对上次的变化；常规细目、环境版本和验证过程留在对应子对话。每项就近保留一个最有用的入口，引用子对话时原样使用它返回的 Markdown link。影响验收的缺口必须说清。用户要预览就给可打开的入口和访问条件；用户问原因、要比较或指定详细格式时，给足依据、代价和不确定性。用户要在对话里查看对比或交互图时，有页面工具时用 html_preview 校验、html_render 展示，只有文本时用 Core 数据图表或 Mermaid。引用已核实的数据。",
     editor &&
       `本轮文稿工作匹配用户备注中的 ${editor.instanceId} / ${editor.model}。如用户未另行点名且该模型可用，请由它负责文字，把原有素材交给它。`,

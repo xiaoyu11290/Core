@@ -49,7 +49,7 @@ const make = Effect.gen(function* () {
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
-      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; when the project needs more evidence, consult its owner. For a new user decision in a Core project main chat, use t3_pending_request action ask with the same threadId and requestId, then wait. The card returns the user’s answer to the worker. In other threads, ask the user and respond. If it is no longer pending, it was answered or dismissed.`,
+      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; when the project needs more evidence, consult its owner. For a new user decision in a Core project main chat or a task manager thread, use t3_pending_request action ask with the same threadId and requestId, then wait. The card returns the user’s answer to the worker. In other threads, ask the user and respond. If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",

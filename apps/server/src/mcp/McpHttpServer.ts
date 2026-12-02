@@ -1,4 +1,4 @@
-import { isCoreDirectorTool } from "@t3tools/shared/coreProjectRole";
+import { isCoreDirectorTool, isCoreManagerTool } from "@t3tools/shared/coreProjectRole";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -16,6 +16,7 @@ import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
+  coreTaskRole,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -235,10 +236,28 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
   { status: 403, headers: { "cache-control": "no-store" } },
 );
 
+const executionRestrictedTools = new Set([
+  "delegate_task",
+  "create_threads",
+  "t3_thread_launch",
+  "t3_thread_send",
+  "send_to_user",
+]);
+
+const coreToolAccess = (
+  scope: McpInvocationContext.McpInvocationScope | undefined,
+  tool: string,
+) => {
+  if (scope?.coreProjectMain) return isCoreDirectorTool(tool);
+  if (scope?.coreTaskRole === "manager") return isCoreManagerTool(tool);
+  if (scope?.coreTaskRole === "worker" && executionRestrictedTools.has(tool)) return false;
+};
+
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
@@ -278,10 +297,33 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       Object.values(current?.projectCoordinators ?? {}).some(
         (config) => config.enabled && config.rootThreadId === limited.thread?.threadId,
       );
+    let taskRole: McpInvocationContext.McpInvocationScope["coreTaskRole"];
+    if (
+      limited.thread?.subagent &&
+      !coreProjectMain &&
+      Object.values(current?.projectCoordinators ?? {}).some(
+        (config) => config.enabled && config.rootThreadId,
+      )
+    ) {
+      if (Option.isNone(threads)) return HttpServerResponse.empty({ status: 503 });
+      const shell = yield* Effect.result(
+        threads.value.getThreadRecords(limited.thread.threadId, []),
+      );
+      if (shell._tag === "Failure") return HttpServerResponse.empty({ status: 503 });
+      const thread = shell.success.thread;
+      const binding = current?.projectCoordinators[thread.projectId];
+      taskRole = coreTaskRole(binding?.enabled ? binding.rootThreadId : undefined, thread);
+    }
     const linkedEnvironments = current?.linkedEnvironmentsEnabled ?? false;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
-    return { ...limited, coreProjectMain, linkedEnvironments, origin };
+    return {
+      ...limited,
+      coreProjectMain,
+      ...(taskRole ? { coreTaskRole: taskRole } : {}),
+      linkedEnvironments,
+      origin,
+    };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
@@ -1161,13 +1203,13 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
                 const scope = yield* Effect.serviceOption(
                   McpInvocationContext.McpInvocationContext,
                 );
-                if (Option.getOrUndefined(scope)?.coreProjectMain && !isCoreDirectorTool(name)) {
+                if (coreToolAccess(Option.getOrUndefined(scope), name) === false) {
                   return new McpSchema.CallToolResult({
                     isError: true,
                     content: [
                       {
                         type: "text",
-                        text: "Core 项目负责人不能调用此执行工具。请将任务派给子对话。",
+                        text: "当前 Core 项目角色不能调用此工具。",
                       },
                     ],
                   });
@@ -1401,7 +1443,8 @@ const layerDeferredListing = McpServer.visibility(
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      if (Option.getOrUndefined(scope)?.coreProjectMain) return isCoreDirectorTool(target);
+      const allowed = coreToolAccess(Option.getOrUndefined(scope), target);
+      if (allowed !== undefined) return allowed;
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (headers[MCP_TOOL_EXPOSURE_HEADER] !== "deferred" || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH;

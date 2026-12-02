@@ -84,6 +84,7 @@ import {
   ThreadId,
   TurnItemId,
   TrimmedNonEmptyString,
+  coreTaskRole,
   isProjectWorker,
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
@@ -9756,6 +9757,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const binding = settings.projectCoordinators[parentProjection.thread.projectId];
+      const rootId = binding?.enabled ? binding.rootThreadId : undefined;
+      const parentRole = coreTaskRole(rootId, parentProjection.thread);
+      if (parentRole === "worker") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Core 执行智能体负责执行当前任务。需要新增分工时请向任务经理反馈。",
+        });
+      }
+      const childRole =
+        rootId === parentProjection.thread.id
+          ? "manager"
+          : parentRole === "manager"
+            ? "worker"
+            : undefined;
+
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -9786,19 +9805,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
+      const childThreadBase = makeSubagentChildThread({
+        parentThread: parentProjection.thread,
+        childThreadId,
+        parentNodeId: taskNodeId,
+        activeProviderThreadId: null,
+        providerInstanceId: command.modelSelection.instanceId,
+        modelSelection: command.modelSelection,
+        title: taskTitle,
+        now,
+        createdBy: command.createdBy,
+        creationSource: command.creationSource,
+      });
       const childThread: OrchestrationV2AppThread = {
-        ...makeSubagentChildThread({
-          parentThread: parentProjection.thread,
-          childThreadId,
-          parentNodeId: taskNodeId,
-          activeProviderThreadId: null,
-          providerInstanceId: command.modelSelection.instanceId,
-          modelSelection: command.modelSelection,
-          title: taskTitle,
-          now,
-          createdBy: command.createdBy,
-          creationSource: command.creationSource,
-        }),
+        ...childThreadBase,
+        ...(childRole && rootId
+          ? {
+              lineage: {
+                ...childThreadBase.lineage,
+                rootThreadId: rootId,
+                coreTaskRole: childRole,
+              },
+            }
+          : {}),
         runtimeMode: yield* creationRuntimeMode(
           command,
           parentProjection.thread.projectId,

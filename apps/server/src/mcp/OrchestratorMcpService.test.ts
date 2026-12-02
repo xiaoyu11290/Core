@@ -5041,7 +5041,10 @@ describe("OrchestratorMcpService thread stop", () => {
   };
 
   // A provider whose turns run until they are interrupted.
-  type FinishFixtureTurn = (status: "completed" | "interrupted") => Effect.Effect<void>;
+  type FinishFixtureTurn = (
+    status: "completed" | "interrupted",
+    result?: string,
+  ) => Effect.Effect<void>;
   const liveAdapter = (
     cwd: string,
     starts?: Map<ThreadId, boolean>,
@@ -5109,7 +5112,7 @@ describe("OrchestratorMcpService thread stop", () => {
               completedAt: null,
             };
             if (finish) {
-              const settle: FinishFixtureTurn = (status) =>
+              const settle: FinishFixtureTurn = (status, result) =>
                 Effect.gen(function* () {
                   if (status === "completed" && turn.threadId !== threadId) {
                     yield* PubSub.publish(events, {
@@ -5121,7 +5124,7 @@ describe("OrchestratorMcpService thread stop", () => {
                         runId: turn.runId,
                         nodeId: turn.rootNodeId,
                         role: "assistant",
-                        text: "已完成骨架，文件在 [大纲](outline.md)。",
+                        text: result ?? "已完成骨架，文件在 [大纲](outline.md)。",
                         attachments: [],
                         streaming: false,
                         createdAt: now,
@@ -5180,6 +5183,7 @@ describe("OrchestratorMcpService thread stop", () => {
     "components",
     "busy-router",
     "plan-queue",
+    "three-tier",
   ] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
     (scenario) =>
@@ -5272,7 +5276,7 @@ describe("OrchestratorMcpService thread stop", () => {
           adapters,
           {
             databaseLayer: database,
-            runEffectWorker: scenario === "plan-queue",
+            runEffectWorker: scenario === "plan-queue" || scenario === "three-tier",
             runContinuationWorker: true,
             projectCoordinators,
           },
@@ -5715,6 +5719,108 @@ describe("OrchestratorMcpService thread stop", () => {
           assert.isTrue(Option.isSome(proposals));
           const proposal = Option.getOrThrow(proposals)[0]!;
           assert.equal((yield* engine.getThreadProjection(threadId)).subagents.length, 0);
+          if (scenario === "three-tier") {
+            const managerStart = yield* started(false);
+            yield* gate.decide({ threadId, id: proposal.id, action: "accept" });
+            yield* worker.drain();
+            yield* Fiber.join(managerStart);
+            const manager = yield* Fiber.join(request);
+            const managerId = manager.childThreadId!;
+            const managerThread = yield* engine.getThreadProjection(managerId);
+            assert.equal(managerThread.thread.lineage.coreTaskRole, "manager");
+            assert.include(
+              observed.starts.find((turn) => turn.threadId === managerId)!.text,
+              "consolidated result",
+            );
+
+            const managerScope = {
+              ...scope,
+              coreTaskRole: "manager" as const,
+              thread: { ...scope.thread!, threadId: managerId },
+            };
+            const executionStart = yield* started(false);
+            const execution = yield* mcp.delegateTask(managerScope, {
+              ...args,
+              task: "Read the entry point and return its filename",
+              clientRequestId: "manager-execution",
+            });
+            yield* worker.drain();
+            yield* Fiber.join(executionStart);
+            const executionId = execution.childThreadId!;
+            assert.deepEqual((yield* engine.getThreadProjection(executionId)).thread.lineage, {
+              parentThreadId: managerId,
+              relationshipToParent: "subagent",
+              rootThreadId: threadId,
+              coreTaskRole: "worker",
+            });
+            const denied = yield* Effect.flip(
+              mcp.delegateTask(
+                {
+                  ...managerScope,
+                  coreTaskRole: "worker",
+                  thread: { ...managerScope.thread, threadId: executionId },
+                },
+                { ...args, clientRequestId: "fourth-tier" },
+              ),
+            );
+            assert.equal(denied.code, "capability_denied");
+
+            const secondStart = yield* started(false);
+            const review = yield* mcp.delegateTask(managerScope, {
+              ...args,
+              task: "Confirm the entry point in package.json",
+              clientRequestId: "manager-review",
+            });
+            yield* Fiber.join(secondStart);
+            const finishTurn = (id: ThreadId, text: string) =>
+              Effect.gen(function* () {
+                const waiting = yield* engine.streamDomainEvents.pipe(
+                  Stream.filter(
+                    (e) =>
+                      e.type === "run.updated" &&
+                      e.threadId === id &&
+                      e.payload.status === "waiting",
+                  ),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped,
+                );
+                yield* finish.get(id)!("completed", text);
+                yield* Fiber.join(waiting);
+                yield* worker.drain();
+              });
+            yield* finishTurn(managerId, "Waiting for the execution result");
+            assert.isNull((yield* engine.getThreadProjection(threadId)).subagents[0]!.result);
+
+            const managerWake = yield* started(false);
+            yield* finishTurn(executionId, "Raw execution details: src/main.ts");
+            yield* Fiber.join(managerWake);
+            const managerAfterExecution = yield* engine.getThreadProjection(managerId);
+            assert.include(managerAfterExecution.subagents[0]!.result, "Raw execution details");
+            assert.isTrue(
+              managerAfterExecution.messages.some((m) =>
+                m.delegatedCompletion?.taskIds.includes(execution.taskId),
+              ),
+            );
+            assert.isNull((yield* engine.getThreadProjection(threadId)).subagents[0]!.result);
+
+            yield* finishTurn(managerId, "Waiting for independent verification");
+            assert.isNull((yield* engine.getThreadProjection(threadId)).subagents[0]!.result);
+            const reviewWake = yield* started(false);
+            yield* finishTurn(review.childThreadId!, "Confirmed in package.json");
+            yield* Fiber.join(reviewWake);
+            const bossWake = yield* started(true);
+            yield* finishTurn(managerId, "Verified project entry point: src/main.ts");
+            yield* Fiber.join(bossWake);
+            const boss = yield* engine.getThreadProjection(threadId);
+            assert.lengthOf(boss.subagents, 1);
+            assert.equal(boss.subagents[0]!.result, "Verified project entry point: src/main.ts");
+            assert.isTrue(
+              boss.messages.some((m) => m.delegatedCompletion?.taskIds.includes(manager.taskId)),
+            );
+            assert.isFalse(boss.messages.some((m) => m.text.includes("Raw execution details")));
+            return;
+          }
           // A parallel proposal may still be on screen when the first confirmed child starts.
           const sibling = yield* mcp
             .delegateTask(scope, {

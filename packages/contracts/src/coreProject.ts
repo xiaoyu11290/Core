@@ -26,6 +26,37 @@ export interface CoreConversationRef {
   readonly archivedAt?: string | OrchestrationV2AppThread["archivedAt"] | undefined;
 }
 
+/** Task roles are assigned by the server when it creates a delegated conversation. */
+export function coreTaskRole(
+  rootId: ThreadId | null | undefined,
+  thread: CoreConversationRef,
+): "manager" | "worker" | undefined {
+  const lineage = thread.lineage;
+  if (
+    !rootId ||
+    thread.id === rootId ||
+    lineage.rootThreadId !== rootId ||
+    lineage.relationshipToParent !== "subagent" ||
+    lineage.parentThreadId === null ||
+    lineage.sideChat ||
+    thread.delegatedFrom != null
+  )
+    return;
+  if (lineage.parentThreadId === rootId && lineage.coreTaskRole === "manager") return "manager";
+  if (lineage.parentThreadId !== rootId && lineage.coreTaskRole === "worker") return "worker";
+}
+
+export function isOwnedExecutionThread(
+  manager: Pick<OrchestrationV2AppThread, "id" | "lineage" | "projectId">,
+  target: CoreConversationRef & Pick<OrchestrationV2AppThread, "projectId">,
+): boolean {
+  return (
+    manager.projectId === target.projectId &&
+    target.lineage.parentThreadId === manager.id &&
+    coreTaskRole(manager.lineage.rootThreadId, target) === "worker"
+  );
+}
+
 /** The caller resolves the project binding from the thread's own environment and project. */
 export function isProjectWorker(
   rootId: ThreadId | null | undefined,
