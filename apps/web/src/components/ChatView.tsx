@@ -3,6 +3,7 @@ import { ProjectQuotaDecisions, WorkerQuotaRecovery } from "./chat/WorkerQuotaRe
 import { PluginCatalogContext } from "./chat/PluginChip";
 import { ContextUsagePanel } from "./chat/ContextUsagePanel";
 import { useSideChatThreadShell } from "./chat/useSideChatThreadShell";
+import { ManagerAvatar } from "./chat/ManagerAvatar";
 import { WorkerStatusRing } from "./chat/ProjectWorkerLink";
 import { projectTaskState } from "./sidebar/projectTaskState";
 import { CoreDispatchBanner } from "./sidebar/CoreDispatchBanner";
@@ -79,6 +80,7 @@ import {
   type ResponseContextRecord,
   type ChatFileAttachment,
   isProviderNativeSubagentThread,
+  coreTaskRole,
   isProjectTaskBranch,
   type EnvironmentId,
   type MessageId,
@@ -3645,10 +3647,17 @@ export default function ChatView(props: ChatViewProps) {
               onReturnToProjectSplit={returnToProjectSplit}
               workerStatus={
                 workerState ? (
-                  <WorkerStatusRing
-                    state={workerState.ring}
-                    label={translateWebSource(uiLocale, workerState.label)}
-                  />
+                  <>
+                    {activeThreadRef &&
+                      activeThreadShell &&
+                      coreTaskRole(mainConversationId, activeThreadShell) === "manager" && (
+                        <ManagerAvatar manager={activeThreadRef} />
+                      )}
+                    <WorkerStatusRing
+                      state={workerState.ring}
+                      label={translateWebSource(uiLocale, workerState.label)}
+                    />
+                  </>
                 ) : undefined
               }
               onOpenThread={onOpenRelatedThreadStable}

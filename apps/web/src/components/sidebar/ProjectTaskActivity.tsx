@@ -128,6 +128,7 @@ function ActivityCard({
                 providerInstanceId={member.instanceId}
                 model={member.model ?? undefined}
                 status={member.status}
+                activityAuthor={{ entry, member }}
                 showStatus={false}
               />
             )}

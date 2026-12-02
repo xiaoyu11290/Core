@@ -1,5 +1,11 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
+import { ManagerAvatar, ManagerAvatarPicker } from "../chat/ManagerAvatar";
+import {
+  coreTaskRole,
+  type ThreadId,
+  PROVIDER_DISPLAY_NAMES,
+  ProviderDriverKind,
+} from "@t3tools/contracts";
 import { ArchiveIcon, EllipsisIcon, MoonIcon, SunIcon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import type { Ref } from "react";
@@ -24,6 +30,7 @@ import { FinishWorkerPlanButton } from "../chat/FinishWorkerPlanButton";
 export function ProjectDiscussionRow({
   discussion: { thread, state, forkParentTitle },
   provider,
+  rootId,
   selected,
   compact,
   inCenter,
@@ -34,6 +41,7 @@ export function ProjectDiscussionRow({
   onArchive,
 }: {
   discussion: ProjectDiscussion;
+  rootId?: ThreadId;
   provider: SidebarProviderEntry | undefined;
   selected?: boolean | undefined;
   compact?: boolean;
@@ -69,6 +77,23 @@ export function ProjectDiscussionRow({
   const context = contextUsageLabel(thread.contextWindowUsage, locale, t);
   const current = inCenter ? copy("Current conversation") : undefined;
   const details = [current, status, modelLabel, fork, context].filter(Boolean).join(" · ");
+  const manager =
+    coreTaskRole(rootId, thread) === "manager"
+      ? { environmentId: thread.environmentId, threadId: thread.id }
+      : null;
+  const providerIcon = (
+    <ProviderInstanceIcon
+      instanceId={instanceId}
+      driverKind={driverKind}
+      displayName={providerName}
+      accentColor={provider?.accentColor}
+      acpRegistryAgentId={provider?.acpRegistryAgentId}
+      acpRegistryIconUrl={provider?.acpRegistryIconUrl}
+      size="compact"
+      className="size-4"
+      iconClassName="size-4"
+    />
+  );
   const triggerClass =
     "flex min-w-0 flex-1 items-center gap-2.5 text-left no-underline outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset";
   return (
@@ -116,17 +141,11 @@ export function ProjectDiscussionRow({
             aria-hidden
             className="grid size-4.5 shrink-0 place-items-center"
           >
-            <ProviderInstanceIcon
-              instanceId={instanceId}
-              driverKind={driverKind}
-              displayName={providerName}
-              accentColor={provider?.accentColor}
-              acpRegistryAgentId={provider?.acpRegistryAgentId}
-              acpRegistryIconUrl={provider?.acpRegistryIconUrl}
-              size="compact"
-              className="size-4"
-              iconClassName="size-4"
-            />
+            {manager ? (
+              <ManagerAvatar manager={manager} size="row" fallback={providerIcon} />
+            ) : (
+              providerIcon
+            )}
           </span>
           <span className="truncate text-foreground">{thread.title}</span>
           {!compact && <WorkerStatusRing state={state.ring} label={status} />}
@@ -141,6 +160,7 @@ export function ProjectDiscussionRow({
           {context && <div>{context}</div>}
         </TooltipPopup>
       </Tooltip>
+      {manager && <ManagerAvatarPicker manager={manager} name={thread.title} />}
       {jumpLabel && (
         <Kbd aria-hidden data-jump-hint>
           {jumpLabel}
