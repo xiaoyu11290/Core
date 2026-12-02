@@ -38,10 +38,12 @@ const roleLabels = {
 function Participant({
   member,
   role,
+  entry,
   host,
 }: {
   member: Member | undefined;
   role: CoreTaskActorRole | undefined | null;
+  entry?: CoreTaskActivityEntry;
   host: ScopedThreadRef;
 }) {
   const { t } = useI18n();
@@ -66,6 +68,7 @@ function Participant({
           providerInstanceId={member.instanceId}
           model={member.model ?? undefined}
           status={member.status}
+          {...(entry && { activityAuthor: { entry, member } })}
           showStatus={false}
         />
       </>
@@ -166,7 +169,7 @@ function ActivityCard({
       >
         <header className="flex items-start justify-between gap-2 text-xs leading-5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-            <Participant member={actor} role={actorRole} host={host} />
+            <Participant member={actor} role={actorRole} host={host} entry={entry} />
             <span
               className={
                 kind === "summary" ? "font-semibold text-foreground" : "text-muted-foreground"

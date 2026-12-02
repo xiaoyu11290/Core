@@ -5,6 +5,8 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useSideChatThreadShell } from "./chat/useSideChatThreadShell";
+import { ManagerAvatar } from "./chat/ManagerAvatar";
+import { coreTaskRole } from "@t3tools/contracts";
 import { WorkerStatusRing } from "./chat/ProjectWorkerLink";
 import { projectTaskGroups, projectTaskState } from "./sidebar/projectTaskState";
 import { TaskStatusDot } from "./sidebar/TaskStatusDot";
@@ -1013,11 +1015,17 @@ function RightPanelTab(
                 onDoubleClick={() => {
                   if (surface.kind === "device" && props.canRename) onStartRename(surface.id);
                 }}
-                className="cursor-pointer flex min-w-0 items-center"
+                className="cursor-pointer flex min-w-0 items-center gap-1"
                 aria-label={statusLabel ? `${title} · ${statusLabel}` : undefined}
                 aria-current={props.active ? "page" : undefined}
                 onClick={() => onActivate(surface)}
               >
+                {surface.kind === "side-chat" &&
+                  childRef &&
+                  sideChatShell &&
+                  coreTaskRole(surface.projectRootId, sideChatShell) === "manager" && (
+                    <ManagerAvatar manager={childRef} />
+                  )}
                 <span className="truncate">{title}</span>
               </button>
             }
