@@ -106,6 +106,7 @@ import Migration0095 from "./Migrations/095_TurnItemInlineWorkOutput.ts";
 import Migration0097 from "./Migrations/097_CoreDispatch.ts";
 import Migration0098 from "./Migrations/098_ProjectAdditionalFolders.ts";
 import Migration0099 from "./Migrations/099_CoreTaskRoutingIndexes.ts";
+import Migration0100 from "./Migrations/100_CoreTaskProgress.ts";
 import Migration0096 from "./Migrations/096_RepairStaleTitleRegeneration.ts";
 
 const migrationEntries = [
@@ -209,6 +210,7 @@ const migrationEntries = [
   [97, "CoreDispatch", Migration0097],
   [98, "ProjectAdditionalFolders", Migration0098],
   [99, "CoreTaskRoutingIndexes", Migration0099],
+  [100, "CoreTaskProgress", Migration0100],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -121,7 +121,7 @@ const ProjectChildStateTool = Tool.make("t3_project_child_state", {
 
 const ProjectReviewTool = Tool.make("t3_project_review", {
   description:
-    "Project director only. Record acceptance of a finished report, or a specific missing criterion. Use the entryId and revision from t3_project_memory. This only records the verdict.",
+    "Director only. Verify the deliverable, then record a verdict using the receipt's entryId and revision. Read t3_project_memory for missing or stale reports.",
   parameters: Schema.Struct({
     entryId: TrimmedNonEmptyString,
     revision: TrimmedNonEmptyString,

@@ -94,6 +94,8 @@ export function ProjectWorkerLink({
   providerInstanceId,
   model,
   copyMarkdown,
+  dispatchSummary,
+  showStatus = true,
 }: {
   target: ScopedThreadRef | null;
   host?: ScopedThreadRef;
@@ -104,6 +106,8 @@ export function ProjectWorkerLink({
   providerInstanceId?: OrchestrationV2Subagent["providerInstanceId"] | undefined;
   model?: string | undefined;
   copyMarkdown?: string;
+  dispatchSummary?: string | null;
+  showStatus?: boolean;
 }) {
   const { locale } = useI18n();
   const waitingForUser =
@@ -163,14 +167,16 @@ export function ProjectWorkerLink({
         </span>
       )}
       <WorkerLinkLabel title={title} enabled={target !== null} />
-      <WorkerStatusRing state={state} label={label} />
+      {showStatus && <WorkerStatusRing state={state} label={label} />}
     </ContextChip>
   );
   return (
     <Tooltip>
       <TooltipTrigger render={chip} />
       <TooltipPopup>
+        {dispatchSummary !== undefined && <div>{title}</div>}
         {[presentation?.label ?? modelName, label].filter(Boolean).join(" · ")}
+        {dispatchSummary && <div>{dispatchSummary}</div>}
       </TooltipPopup>
     </Tooltip>
   );

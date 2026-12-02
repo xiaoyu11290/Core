@@ -5,6 +5,9 @@ const leadIn =
   /^(?:((?:核心|关键|主要)?结论|(?:核心|关键)?要点|重点|(?:主要|关键)发现|小结|总结|摘要|已完成|(?:主要|关键|验收|验证)?结果|summary|conclusions?|key findings?|(?:key )?takeaways?|results?|bottom line|tl;?dr)|(待你确认|待确认|待验收|阻塞项|需要决定|pending decision|awaiting review|blockers?|下一步|后续步骤|建议|注意事项|注意|风险|next steps?|recommendations?|notes?|caution|risks?))[ \t]*[:：]/iu;
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const metric = String.raw`[+−-]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?|\.\d+)(?:e[+-]?\d+)?\s*(?:[%％]|pp)?`;
+const metricCell = new RegExp(`^${metric}(?:\\s*[/／±]\\s*${metric})?$`, "iu");
+const missingMetric = /^(?:[-–—]+|n\/?a)?$/iu;
 
 function text(value: string): Text {
   return { type: "text", value };
@@ -127,10 +130,53 @@ function spaceLongProse(paragraph: Element) {
   if (children.length) paragraph.children = [...children, text(value.slice(start))];
 }
 
+function isBoldHeading(paragraph: Element) {
+  const [bold, ...rest] = paragraph.children.filter(
+    (child) => child.type !== "text" || child.value.trim() !== "",
+  );
+  if (rest.length || bold?.type !== "element" || bold.tagName !== "strong") return false;
+  const label = hastPlainTextDeep(bold).trim();
+  return label.length > 0 && label.length <= 100 && !/[。.!！]$/u.test(label);
+}
+
+function markNumericColumns(table: Element) {
+  const elements = (parent: Element) => parent.children.filter((child) => child.type === "element");
+  const [head, ...bodies] = elements(table).filter(
+    ({ tagName }) => tagName === "thead" || tagName === "tbody",
+  );
+  if (head?.tagName !== "thead") return;
+  const headers = elements(head);
+  if (headers.length !== 1) return;
+  const columns = elements(headers[0]!);
+  const rows = bodies.flatMap((body) => elements(body).map(elements));
+  if (
+    rows.some((row) => row.length !== columns.length) ||
+    [columns, ...rows].some((row) =>
+      row.some(({ properties }) => properties.colSpan || properties.rowSpan),
+    )
+  )
+    return;
+  for (const [index, heading] of columns.entries()) {
+    const column = [heading, ...rows.map((row) => row[index]!)];
+    if (column.some(({ properties }) => properties.align)) continue;
+    const values = column.slice(1).map((cell) => hastPlainTextDeep(cell).trim());
+    const metrics = values.filter((value) => !missingMetric.test(value));
+    if (metrics.length && metrics.every((value) => metricCell.test(value))) {
+      for (const cell of column) cell.properties.dataReplyMetric = "";
+    }
+  }
+}
+
 export function rehypeAssistantReading() {
   return (tree: Root) => {
     for (const block of tree.children) {
-      if (block.type !== "element" || block.tagName !== "p") continue;
+      if (block.type !== "element") continue;
+      if (block.tagName === "table") markNumericColumns(block);
+      if (block.tagName !== "p") continue;
+      if (isBoldHeading(block)) {
+        block.properties.dataReplyHeading = "";
+        continue;
+      }
       if (markSections(block)) {
         for (const child of block.children) {
           if (child.type === "element" && child.properties.dataReplySection) spaceLongProse(child);

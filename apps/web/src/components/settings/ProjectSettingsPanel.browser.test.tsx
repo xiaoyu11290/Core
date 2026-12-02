@@ -395,6 +395,16 @@ async function expectProjectAccessDeniedToast(title: string) {
 }
 
 describe("project organization", () => {
+  it("links project resources to their dedicated settings page with the selected project", async () => {
+    setup();
+    await using _screen = await mountPanel({ machine: remoteId }, "en");
+    const entry = page.getByRole("link", { name: "Skills", exact: true });
+    await expect.element(entry).toBeVisible();
+    const destination = new URL(entry.element().getAttribute("href")!, window.location.href);
+    expect(destination.pathname).toBe("/settings/skills");
+    expect(destination.searchParams.get("machine")).toBe(remoteId);
+  });
+
   it("archives the checkout on every machine while one machine is picked", async () => {
     setup();
     await using _screen = await mountPanel({ machine: primaryId });

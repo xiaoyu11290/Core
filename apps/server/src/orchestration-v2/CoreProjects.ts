@@ -1,5 +1,6 @@
 import { coreReasoningDescriptor, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
 import { newCoreTaskIssue, readCoreTaskRouting } from "./CoreTaskRouting.ts";
+import { readProjectTaskBoard } from "./CoreProjectTaskBoard.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import {
   CommandId,
@@ -15,6 +16,7 @@ import {
   type CoreDecision,
   type CoreMemorySearch,
   type CoreMemoryLookup,
+  type CoreTaskBoardInput,
   type CoreProposal,
   OrchestrationV2Command,
   type ProjectId,
@@ -577,6 +579,15 @@ const make = Effect.gen(function* () {
       Effect.mapError(errorOf),
     );
 
+  const taskBoard = Effect.fn("core.taskBoard")(function* (input: CoreTaskBoardInput) {
+    const config = (yield* settings.getSettings).projectCoordinators[input.projectId];
+    if (!config?.enabled || config.rootThreadId !== input.rootThreadId)
+      return yield* err("项目主会话已变更，请重新打开任务列表。");
+    return yield* sql
+      .withTransaction(readProjectTaskBoard(input, config))
+      .pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  }, Effect.mapError(errorOf));
+
   return {
     open,
     watch,
@@ -588,6 +599,7 @@ const make = Effect.gen(function* () {
     lookupMemory,
     remember,
     taskRouting,
+    taskBoard,
   };
 });
 export class CoreProjects extends Context.Service<CoreProjects, Effect.Success<typeof make>>()(

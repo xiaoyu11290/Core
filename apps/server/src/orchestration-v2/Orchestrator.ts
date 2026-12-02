@@ -5,12 +5,14 @@ import {
 } from "./projectCoordinator.ts";
 import { newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
+import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
+  ProjectCoordinator,
   ProjectId,
 } from "@t3tools/contracts";
 import {
@@ -934,6 +936,7 @@ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  project: ProjectCoordinator | undefined,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
   return taskIds
@@ -944,12 +947,31 @@ function delegatedCompletionWakeDetail(
         : "";
       const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}${contact}`;
       if (task?.result != null) {
-        const detail = `${label}:\n${task.result}`;
-        const bytes = Buffer.byteLength(detail);
-        if (bytes <= remainingBytes) {
-          remainingBytes -= bytes;
-          return detail;
+        const source =
+          project &&
+          task.origin === "app_owned" &&
+          task.status === "completed" &&
+          task.result.trim()
+            ? task.childThreadId
+            : null;
+        let header = label;
+        if (Buffer.byteLength(task.result) <= remainingBytes) {
+          if (source) {
+            const id = projectReportId(taskId);
+            const revision = reportRevision({ id, source, text: task.result });
+            header += ` sourceThreadId=${source} entryId=${id} revision=${revision}`;
+            const review = project?.reportReviews?.[id];
+            if (review?.revision === revision) header += ` [${review.outcome}: ${review.note}]`;
+          }
+          const detail = `${header}:\n${task.result}`;
+          const bytes = Buffer.byteLength(detail);
+          if (bytes <= remainingBytes) {
+            remainingBytes -= bytes;
+            return detail;
+          }
         }
+        if (source)
+          return `${label}. Read t3_project_memory with entryId=${projectReportId(taskId)} for the report and revision.`;
       }
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
@@ -1592,6 +1614,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const completionWakeText = Effect.fn("Orchestrator.completionWakeText")(function* (
+    thread: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+    ids: ReadonlyArray<string>,
+    tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    const coordinator = settings?.projectCoordinators[thread.projectId];
+    return delegatedCompletionWakeDetail(
+      ids,
+      tasks,
+      coordinator?.enabled && coordinator.rootThreadId === thread.id ? coordinator : undefined,
+    );
+  });
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -3658,7 +3693,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...message,
-            text: delegatedCompletionWakeDetail(remainingTaskIds, remainingTasks),
+            text: yield* completionWakeText(projection.thread, remainingTaskIds, remainingTasks),
             delegatedCompletion: {
               parentRunId: parentRun.id,
               generation: delivery.generation,
@@ -7612,7 +7647,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? ""
         : delegatedCompletion === undefined
           ? command.text
-          : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+          : yield* completionWakeText(
+              projection.thread,
+              delegatedCompletion.taskIds,
+              projection.subagents,
+            );
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
         ? null
@@ -14718,7 +14757,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? undefined
               : {
                   ...message,
-                  text: delegatedCompletionWakeDetail(
+                  text: yield* completionWakeText(
+                    input.parentProjection.thread,
                     taskIds,
                     input.parentProjection.subagents.map((task) =>
                       task.id === input.updatedTask.id ? input.updatedTask : task,

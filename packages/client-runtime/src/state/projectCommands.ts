@@ -154,7 +154,14 @@ export function createProjectEnvironmentAtoms<R, E>(
       execute: (input) =>
         fileMetadata.seedAfterRead(
           request(WS_METHODS.projectsListEntries, input),
-          (result, isCurrent) => fileMetadata.rememberEntries(input.cwd, result.entries, isCurrent),
+          (result, isCurrent) =>
+            fileMetadata.rememberEntries(
+              input.cwd,
+              input.includeSymbolicLinks
+                ? result.entries.filter((entry) => !entry.symbolicLink)
+                : result.entries,
+              isCurrent,
+            ),
         ),
     }),
     listIgnoredFiles: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -163,6 +170,14 @@ export function createProjectEnvironmentAtoms<R, E>(
       staleTimeMs: 15_000,
     }),
     readFile,
+    probeMcp: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:probe-mcp",
+      tag: WS_METHODS.projectsProbeMcp,
+    }),
+    assignSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:assign-skill",
+      tag: WS_METHODS.projectsAssignSkill,
+    }),
     optimisticFile: (target: OptimisticProjectFileTarget) =>
       optimisticFileFamily(optimisticProjectFileKey(target)),
     create: createEnvironmentCommand(runtime, {

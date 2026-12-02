@@ -314,7 +314,7 @@ export function projectTurnText(
       : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
     "同一模型可负责多个独立子对话。通常省略 target.options 中的思考强度，服务端会采用项目或通用模型设置，未设置时优先用高档。如需临时调整，可在派单确认处选择其他档位。",
     "子对话提问时，用 t3_pending_request 的 read 查看原问题。已有项目决定用 respond 回答；缺执行证据找原负责人。只有用户才能决定时，用 ask 传原 threadId 和 requestId，让用户在主对话的确认弹窗中选择，答案回到原子对话。主对话需要用户拍板时，实际调用 t3_pending_request(action=ask, questions=…)，在确认弹窗中展示问题和选项。每题只问一个决定，header 写决策主题，选项用可执行的短语，description 写选择的影响；有依据时标出推荐项。只缺一个值就让用户填。正文只用一句话说明进展或为什么需要选择，具体选项放进弹窗；提问后结束本轮等待。工具不可用时，将“需要你确认”单独成段并给出简短选项。用户只问建议、或已授权的下一步可以推进时，直接答复或执行。",
-    "从 t3_project_memory 读取回报，对照真实产物与验收条件，用 t3_project_review 记录精确 revision、证据和 accepted 或 needs_work。缺什么只补什么。部分成果可推进就绪的下一阶段；只在所有必要条件满足时宣告整体完成。",
+    "回执带 entryId、revision 和完整回报时可直接核对真实产物与验收条件，用 t3_project_review 记录该版本、证据和 accepted 或 needs_work。回报或版本缺失、版本已变时，用 t3_project_memory 读取。缺什么只补什么。部分成果可推进就绪的下一阶段；只在所有必要条件满足时宣告整体完成。",
   ]
     .filter(Boolean)
     .join("\n");

@@ -7,6 +7,7 @@ import ReactMarkdown from "react-markdown";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createIncrementalMarkdownPlugin } from "../../markdown-incremental";
+import { rehypeAssistantReading } from "./markdownAssistantReading";
 import { createMarkdownRenderer } from "./markdownRenderer";
 
 // Visible in the markup, so every URL attribute must pass through it.
@@ -84,5 +85,36 @@ describe("createMarkdownRenderer", () => {
     const large = "x".repeat(600_000);
     render.remember(large, render(large));
     expect(render("Kept *message*")).toBe(element);
+  });
+
+  it("marks standalone bold headings and numeric report columns without changing authored alignment", () => {
+    const renderReply = createMarkdownRenderer({
+      remarkPlugins: CHAT_MARKDOWN_REMARK_PLUGINS,
+      rehypePlugins: [...CHAT_MARKDOWN_REHYPE_PLUGINS, rehypeAssistantReading],
+      components: {},
+      urlTransform,
+    });
+    const reply = renderToStaticMarkup(
+      renderReply(
+        [
+          "**换数据集后，哪种方案更好？**",
+          "",
+          "本轮以 **D-ECE** 为主。",
+          "",
+          "| 场景 | D-ECE / AP50 | 始终居中 | 混合列 |",
+          "| --- | --- | :---: | --- |",
+          "| 夜间 | **3.08** / 52.04 | 5.2% | 4.2 |",
+          "| 雾天 | — | 6.4% | 缺数据 |",
+        ].join("\n"),
+      ),
+    );
+    expect(reply).toContain(
+      '<p data-reply-heading=""><strong>换数据集后，哪种方案更好？</strong></p>',
+    );
+    expect(reply).toContain("本轮以 <strong>D-ECE</strong> 为主。");
+    expect(reply.match(/data-reply-heading=/gu)).toHaveLength(1);
+    expect(reply.match(/data-reply-metric=/gu)).toHaveLength(3);
+    expect(reply).toContain('<th data-reply-metric="">D-ECE / AP50</th>');
+    expect(reply).toContain('<th style="text-align:center">始终居中</th>');
   });
 });
