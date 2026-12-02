@@ -7,6 +7,33 @@ delegation.
 
 You can install an ACP adapter even if Core also offers a built-in connection for the same agent. The adapter is saved as a separate connection.
 
+Open **Settings → Agent connections → Agent applications** to see installation status and available
+updates on the selected machine. **Manage connection** opens authentication and model settings for
+that agent. Use **Add provider** to find other supported agents or add a local ACP command.
+
+## Manage resources for a project
+
+Open **Settings → Agent resources**, then choose **MCP**, **Skills**, **Plugins**, or **Prompts**.
+Select the configuration source above the table. Use **By project** to focus on one checkout, or
+**Compare** to pick up to four checkouts to see side by side. Review the destination file before
+saving, especially if it is shared through Git. Open a new agent session for changes that your
+agent reads only at startup.
+
+In **Skills**, check a project column to enable an existing skill. Choose **Show skills from other
+projects** to add skills from another checkout on the same environment. Unchecking stores the skill
+in that project and checking it again restores it. For a symbolic link, these actions move the link
+and preserve the shared files it points to.
+
+Under **Prompts**, save alternatives as presets, then enable one for the selected agent. Core adds
+the active text to that agent’s project instructions and keeps the rest of the instructions intact.
+
+MCP lets an agent use external tools. **Check connection** attempts an MCP handshake from the project
+environment over stdio or Streamable HTTP. The agent still handles its own sign-in. **Import** merges
+new entries from a matching agent config and keeps existing entries with the same name.
+
+Use **Plugins** to manage Codex project marketplace entries, Claude Code plugin settings, and
+OpenCode project plugin entries. Codex reads project plugin settings from trusted projects.
+
 T3 Code prefers the current ACP v2 preview protocol and uses its richer messages, usage, plans,
 configuration, compaction, and agent-terminal updates when the agent supports them. It also
 negotiates ACP v1 for Registry agents that have not migrated yet, so they continue to work through

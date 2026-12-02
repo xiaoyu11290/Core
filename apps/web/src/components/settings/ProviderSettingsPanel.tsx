@@ -590,6 +590,7 @@ export function EnvironmentProviderSettings({
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -615,6 +616,7 @@ export function EnvironmentProviderSettings({
     reportFailure: false,
   });
   const [installationFilter, setInstallationFilter] = useState("all");
+  const [providerView, setProviderView] = useState<"connections" | "applications">("connections");
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
@@ -846,7 +848,7 @@ export function EnvironmentProviderSettings({
   const installationState = (row: InstanceRow) => {
     const provider = reported.get(row.instanceId);
     if (provider?.installed) return "installed";
-    return provider?.enabled && provider.availability !== "unavailable" ? "missing" : "unknown";
+    return provider?.enabled ? "missing" : "unknown";
   };
   const filteredRows =
     installationFilter === "all"
@@ -1160,103 +1162,220 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
-        <SettingsGroup
-          divided={false}
-          className={cn(
-            providerCardHeightClassName,
-            "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]",
-          )}
+        <ToggleGroup
+          aria-label={translationLocale === "zh-CN" ? "Agent 接入视图" : "Agent connection views"}
+          variant="segmented"
+          value={[providerView]}
+          onValueChange={([value]) => {
+            if (value === "connections" || value === "applications") setProviderView(value);
+          }}
         >
-          <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
-            <div className="border-b border-border/50 px-3 py-2">
-              <Select
-                value={installationFilter}
-                onValueChange={(value) => value && setInstallationFilter(value)}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label={
-                    translationLocale === "zh-CN"
-                      ? "按安装状态筛选"
-                      : "Filter by installation status"
-                  }
+          <Toggle value="connections">
+            {translationLocale === "zh-CN" ? "连接与模型" : "Connections and models"}
+          </Toggle>
+          <Toggle value="applications">
+            {translationLocale === "zh-CN" ? "Agent 应用" : "Agent applications"}
+          </Toggle>
+        </ToggleGroup>
+        <div hidden={providerView !== "connections"}>
+          <SettingsGroup
+            divided={false}
+            className={cn(
+              providerCardHeightClassName,
+              "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]",
+            )}
+          >
+            <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+              <div className="border-b border-border/50 px-3 py-2">
+                <Select
+                  value={installationFilter}
+                  onValueChange={(value) => value && setInstallationFilter(value)}
                 >
-                  <SelectValue>
-                    {filterLabels[installationFilter as keyof typeof filterLabels]} ·{" "}
-                    {filteredRows.length}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {Object.entries(filterLabels).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {label} ·{" "}
-                      {value === "all"
-                        ? rows.length
-                        : rows.filter((row) => installationState(row) === value).length}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </div>
-            <ScrollArea
-              scrollFade
-              chainVerticalScroll
-              className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1"
-            >
-              <div className="divide-y divide-border/50">
-                {filteredRows.map((row) => renderProviderInstance(row, "list"))}
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={
+                      translationLocale === "zh-CN"
+                        ? "按安装状态筛选"
+                        : "Filter by installation status"
+                    }
+                  >
+                    <SelectValue>
+                      {filterLabels[installationFilter as keyof typeof filterLabels]} ·{" "}
+                      {filteredRows.length}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {Object.entries(filterLabels).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label} ·{" "}
+                        {value === "all"
+                          ? rows.length
+                          : rows.filter((row) => installationState(row) === value).length}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
               </div>
-            </ScrollArea>
-            {installationFilter === "all" &&
-              selectedRow &&
-              !readOnly &&
-              canWriteSettings &&
-              rows.length > 1 && (
-                <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
-                  <span>{translateWebSource(translationLocale, "List order")}</span>
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-xs"
-                    aria-label={translateWebSource(translationLocale, "Move up")}
-                    disabled={selectedRow === rows[0]}
-                    onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
-                  >
-                    <ArrowUpIcon />
-                  </Button>
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-xs"
-                    aria-label={translateWebSource(translationLocale, "Move down")}
-                    disabled={selectedRow === rows.at(-1)}
-                    onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
-                  >
-                    <ArrowDownIcon />
-                  </Button>
-                </div>
-              )}
-          </div>
-
-          <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
-            {selectedRow ? (
-              <ScrollArea scrollFade chainVerticalScroll className="@min-[48rem]/providers:h-full">
-                {/* Flat sections run dividers edge to edge and inset text like the list beside them. */}
-                <div className="space-y-6 py-4">
-                  {renderProviderInstance(selectedRow, "editor")}
+              <ScrollArea
+                scrollFade
+                chainVerticalScroll
+                className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1"
+              >
+                <div className="divide-y divide-border/50">
+                  {filteredRows.map((row) => renderProviderInstance(row, "list"))}
                 </div>
               </ScrollArea>
-            ) : (
-              <div className="p-6 text-sm text-muted-foreground">
-                {targetInstanceMissing
-                  ? t("providers.instance.missing")
-                  : installationFilter !== "all"
-                    ? translationLocale === "zh-CN"
-                      ? "此状态下没有 Agent。"
-                      : "No agents with this status."
-                    : t("providers.models.empty")}
-              </div>
+              {installationFilter === "all" &&
+                selectedRow &&
+                !readOnly &&
+                canWriteSettings &&
+                rows.length > 1 && (
+                  <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
+                    <span>{translateWebSource(translationLocale, "List order")}</span>
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={translateWebSource(translationLocale, "Move up")}
+                      disabled={selectedRow === rows[0]}
+                      onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
+                    >
+                      <ArrowUpIcon />
+                    </Button>
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={translateWebSource(translationLocale, "Move down")}
+                      disabled={selectedRow === rows.at(-1)}
+                      onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
+                    >
+                      <ArrowDownIcon />
+                    </Button>
+                  </div>
+                )}
+            </div>
+
+            <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
+              {selectedRow ? (
+                <ScrollArea
+                  scrollFade
+                  chainVerticalScroll
+                  className="@min-[48rem]/providers:h-full"
+                >
+                  {/* Flat sections run dividers edge to edge and inset text like the list beside them. */}
+                  <div className="space-y-6 py-4">
+                    {renderProviderInstance(selectedRow, "editor")}
+                  </div>
+                </ScrollArea>
+              ) : (
+                <div className="p-6 text-sm text-muted-foreground">
+                  {targetInstanceMissing
+                    ? t("providers.instance.missing")
+                    : installationFilter !== "all"
+                      ? translationLocale === "zh-CN"
+                        ? "此状态下没有 Agent。"
+                        : "No agents with this status."
+                      : t("providers.models.empty")}
+                </div>
+              )}
+            </div>
+          </SettingsGroup>
+        </div>
+        {providerView === "applications" && (
+          <div>
+            {(["installed", "missing", "unknown"] as const).map((status) => {
+              const members = rows.filter((row) => installationState(row) === status);
+              if (!members.length) return null;
+              const zh = translationLocale === "zh-CN";
+              return (
+                <div key={status} className="mb-4">
+                  <h3 className="mb-2 px-1 text-sm font-medium text-muted-foreground">
+                    {filterLabels[status]} · {members.length}
+                  </h3>
+                  <SettingsGroup>
+                    {members.map((row) => {
+                      const provider = reported.get(row.instanceId);
+                      const instance = row.explicitInstance ?? { driver: row.driver };
+                      const path =
+                        providerConfigString(instance.config, "commandPath") ??
+                        configuredBinaryPath(instance.config);
+                      const version = provider?.installedVersion ?? provider?.version;
+                      const candidate =
+                        provider && isProviderSettingsUpdateCandidate(provider) ? provider : null;
+                      const updating =
+                        updatingProviderInstanceIds.has(row.instanceId) ||
+                        (provider && isProviderUpdateActive(provider));
+                      const nextVersion = candidate?.versionAdvisory.latestVersion;
+                      return (
+                        <SettingsRow
+                          key={row.instanceId}
+                          title={providerInstanceName(instance)}
+                          description={
+                            <span className="flex flex-wrap gap-x-2">
+                              <span>
+                                {row.driver === "acpRegistry"
+                                  ? "ACP"
+                                  : zh
+                                    ? "原生接入"
+                                    : "Native integration"}
+                              </span>
+                              {version && <span className="font-mono">{version}</span>}
+                              {nextVersion && nextVersion !== version && (
+                                <span>
+                                  {zh ? "可更新至" : "Update available"} {nextVersion}
+                                </span>
+                              )}
+                              {path && <code className="break-all">{path}</code>}
+                            </span>
+                          }
+                          control={
+                            <div className="flex flex-wrap justify-end gap-2">
+                              {candidate && canManageProviders && !readOnly && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={Boolean(updating)}
+                                  onClick={() => void runProviderUpdate(candidate)}
+                                >
+                                  {updating
+                                    ? zh
+                                      ? "正在升级"
+                                      : "Updating"
+                                    : zh
+                                      ? "升级"
+                                      : "Update"}
+                                </Button>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setInstallationFilter("all");
+                                  setSelectedInstanceId(row.instanceId);
+                                  setProviderView("connections");
+                                }}
+                              >
+                                {status === "installed" || readOnly
+                                  ? zh
+                                    ? "管理连接"
+                                    : "Manage connection"
+                                  : zh
+                                    ? "查看接入选项"
+                                    : "View setup options"}
+                              </Button>
+                            </div>
+                          }
+                        />
+                      );
+                    })}
+                  </SettingsGroup>
+                </div>
+              );
+            })}
+            {!rows.length && (
+              <p className="p-4 text-sm text-muted-foreground">{t("providers.models.empty")}</p>
             )}
           </div>
-        </SettingsGroup>
+        )}
       </SettingsSection>
 
       <UsageProviderSettings

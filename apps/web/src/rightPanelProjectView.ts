@@ -1,4 +1,4 @@
-export const PROJECT_WORKSPACE_VIEWS = ["threads", "context", "views"] as const;
+export const PROJECT_WORKSPACE_VIEWS = ["tasks", "threads", "context", "views"] as const;
 
 export type ProjectWorkspaceView = (typeof PROJECT_WORKSPACE_VIEWS)[number];
 

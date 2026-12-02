@@ -190,7 +190,7 @@ it("shows a text-only agent's chart and lets the reader inspect a value", async 
     unit: "tokens/s",
     rows: [
       { label: "Alpha", value: 12, detail: "Measured locally" },
-      { label: "Beta", value: 30 },
+      { label: "Beta", value: 30.12345 },
     ],
   };
   await using screen = await renderText(["```core-chart", JSON.stringify(data), "```"].join("\n"));
@@ -199,6 +199,12 @@ it("shows a text-only agent's chart and lets the reader inspect a value", async 
   await expect.element(screen.getByText("Measured locally")).toBeVisible();
   await alpha.click();
   expect(screen.getByText("Measured locally").all()).toHaveLength(0);
+  await screen.getByRole("button", { name: "Table" }).click();
+  const table = screen.getByRole("table", { name: "Generation speed" });
+  await expect.element(table.getByRole("cell", { name: "30.12345" })).toBeVisible();
+  await expect.element(table.getByRole("cell", { name: "Measured locally" })).toBeVisible();
+  await screen.getByRole("button", { name: "Chart" }).click();
+  await expect.element(alpha).toBeVisible();
 });
 
 function buttonsLabelled(container: HTMLElement, label: string) {

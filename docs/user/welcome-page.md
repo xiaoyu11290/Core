@@ -41,14 +41,13 @@ The setup terminal uses the home directory and environment configured for the
 provider instance. Sensitive values remain redacted in Settings and
 terminal metadata while the terminal process can use them.
 
-**Review projects** opens the import list. Confirm the projects you want, or continue with an empty workspace.
-Choose **Customize setup** to choose the main chat model and its reasoning effort, set the reasoning effort for each worker model, or review the projects first. Effort choices come from the connected agent. Project-specific effort takes precedence over the shared preference. Automatic favors High when the model supports it, and you can return to this setup from Settings → About.
+Choose **Next** to open **Models and notes**. Choose the main chat model and its reasoning effort, set worker preferences, or leave the defaults. **Review projects** saves your preferences and opens the import list. Confirm the projects you want, or continue with an empty workspace. Effort choices come from the connected agent. Project-specific effort takes precedence over the shared preference. Automatic favors High when the model supports it, and you can return to this setup from Settings → About.
 
 ## Model notes for your work
 
-Choose **Type of work** on the welcome screen or in collaboration settings. Model notes describe the strengths of recognized GPT, Claude, Gemini, DeepSeek and HY chat models. For common models, choosing software development, research, or product work adds relevant example assignments. For example, Gemini Neon can polish an existing draft while preserving the author’s meaning, terminology, numbers and qualifications. Your own notes and project overrides take priority. In mixed-model projects, the lead chooses each worker for its deliverable. For example, it can assign 3D geometry and lighting to a production model and give reference checks to a lightweight model. You can request a specific model for either task.
+Choose **Type of work** on the welcome screen or in collaboration settings. Recognized GPT, Claude, Gemini, DeepSeek, HY, GLM, MiMo, Kimi, Grok, Doubao and Qwen Coder models have suggested assignments. Choosing software development, research, or product work adds examples for common models. For example, ask Gemini Neon to polish a draft while preserving its figures and qualifications, or ask DeepSeek Pro to check a metric against a worked example. Add your own note to capture what matters for your team. Project notes take priority over shared notes. The lead can search a large catalog by specialty, including models outside its initial shortlist. You can also request a model by name.
 
-The browser 3D examples draw on the [Arena human-vote analysis](https://arena.ai/blog/introducing-the-arena-3d-leaderboard) and [Design Arena’s 3D comparisons](https://www.designarena.ai/leaderboard/3d-design). For equally suitable workers, the lead favors lower cost and moderate effort. The other suggestions draw on [WebDev Arena](https://arena.ai/leaderboard/code/webdev) for interface preferences, [FrontierCode](https://cognition.com/frontiercode) for repository work and [Search Arena](https://arena.ai/leaderboard/chat/search) for answers produced with search tools. Available tools and prices depend on the provider connection.
+The browser 3D examples draw on the [Arena human-vote analysis](https://arena.ai/blog/introducing-the-arena-3d-leaderboard) and [Design Arena’s 3D comparisons](https://www.designarena.ai/leaderboard/3d-design). For equally suitable workers, the lead favors lower cost and moderate effort. Examples for interface, repository and search work draw on [WebDev Arena](https://arena.ai/leaderboard/code/webdev) for interface preferences, [FrontierCode](https://cognition.com/frontiercode) for repository work and [Search Arena](https://arena.ai/leaderboard/chat/search) for answers produced with search tools. Available tools and prices depend on the provider connection.
 
 ## Projects
 
@@ -58,7 +57,7 @@ are listed first, newest activity on top. When the remote is on GitHub, the
 group shows the repository as `owner/name`. Clones with the same remote share
 one group. Directories that are not git repositories sit under "Other folders".
 
-Core selects verified projects, including previously imported projects with additional history. In **Customize setup**, review the project list to choose a subset. Each imported project has a main chat, with its imported conversations under **Discussions**. Conversations without a verified project are skipped.
+Core selects verified projects, including previously imported projects with additional history. On the import step, review the project list to choose a subset. Each imported project has a main chat, with its imported conversations under **Discussions**. Conversations without a verified project are skipped.
 
 A large or malformed history can reach the scan limit. Core keeps the
 projects it found and warns when projects or conversations may be missing.

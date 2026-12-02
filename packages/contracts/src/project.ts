@@ -258,6 +258,7 @@ export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 export const ProjectEntry = Schema.Struct({
   path: TrimmedNonEmptyString,
   kind: ProjectEntryKind,
+  symbolicLink: Schema.optional(Schema.Boolean),
   ignored: Schema.optional(Schema.Boolean),
   /** Filesystem modification time in milliseconds since the Unix epoch. */
   modifiedAt: Schema.optional(Schema.Number),
@@ -309,6 +310,7 @@ export const ProjectListEntriesInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   directoryPath: Schema.optional(TrimmedString),
   includeModifiedAt: Schema.optional(Schema.Boolean),
+  includeSymbolicLinks: Schema.optional(Schema.Boolean),
 });
 export type ProjectListEntriesInput = typeof ProjectListEntriesInput.Type;
 
@@ -473,6 +475,8 @@ export const ProjectFileFailure = Schema.Literals([
   "path_not_file",
   "binary_file",
   "operation_failed",
+  "changed_since_read",
+  "external_resource_path",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
 
@@ -498,6 +502,7 @@ type ProjectFileFailureContext = {
   readonly operation?: ProjectFileOperation;
   readonly operationPath?: string;
   readonly cause?: unknown;
+  readonly message?: string;
 };
 
 export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileError>()(
@@ -529,6 +534,7 @@ export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
+  expectedContents: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
@@ -536,6 +542,67 @@ export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+
+export const ProjectMcpProbeTransport = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("http"),
+    url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("stdio"),
+    command: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
+    args: Schema.Array(Schema.String.check(Schema.isMaxLength(4_096))).check(
+      Schema.isMaxLength(64),
+    ),
+  }),
+]);
+export type ProjectMcpProbeTransport = typeof ProjectMcpProbeTransport.Type;
+
+export const ProjectMcpProbeInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  transport: ProjectMcpProbeTransport,
+});
+export type ProjectMcpProbeInput = typeof ProjectMcpProbeInput.Type;
+
+export const ProjectMcpProbeResult = Schema.Struct({
+  status: Schema.Literals([
+    "connected",
+    "authentication-required",
+    "invalid-response",
+    "unreachable",
+    "timed-out",
+  ]),
+});
+export type ProjectMcpProbeResult = typeof ProjectMcpProbeResult.Type;
+
+export const PROJECT_SKILL_DIRECTORIES = {
+  shared: ".agents/skills",
+  claude: ".claude/skills",
+  opencode: ".opencode/skills",
+  gemini: ".gemini/skills",
+} as const;
+
+export const ProjectSkillAssignmentInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  originCwd: Schema.optionalKey(TrimmedNonEmptyString),
+  source: Schema.Literals(["shared", "claude", "opencode", "gemini"]),
+  folder: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,127}$/iu)),
+  enabled: Schema.Boolean,
+  document: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_048_576))),
+});
+export type ProjectSkillAssignmentInput = typeof ProjectSkillAssignmentInput.Type;
+
+export class ProjectSkillAssignmentError extends Schema.TaggedError<ProjectSkillAssignmentError>()(
+  "ProjectSkillAssignmentError",
+  {
+    reason: Schema.Literals(["conflict", "missing", "invalid-path", "operation-failed"]),
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Could not change the project skill (${this.reason}).`;
+  }
+}
 
 export const ProjectModifyFolderInput = Schema.Struct({
   cwd: ProjectWriteFileInput.fields.cwd,

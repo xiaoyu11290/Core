@@ -1381,6 +1381,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+[data-app-sidebar] .project-favicon {
+  @variant dark {
+    filter: grayscale(1);
+  }
+}
+
 /* Modified files get a muted blue so added and deleted files lead. Built from the info token,
    which themes do not override, so it stays blue in every theme. */
 :root {
@@ -2063,26 +2069,6 @@ code {
   margin: 0.65rem 0;
 }
 
-[data-project-timeline="brief"]
-  [data-message-role="assistant"]
-  .chat-markdown
-  > :is(p, ul, ol)
-  + :is(p, ul, ol) {
-  margin-block-start: 0.9rem;
-}
-
-[data-project-timeline="brief"]
-  [data-message-role="assistant"]
-  .chat-markdown
-  > :is(ul, ol)
-  > li
-  + li {
-  margin-block-start: 0.5rem;
-}
-
-.core-project-dispatch .chat-markdown > p:only-child {
-  margin-block: 0;
-}
 .chat-markdown-math-display .katex-display {
   margin: 0;
 }
@@ -2312,8 +2298,7 @@ code {
   background-size: 4px 2px;
 }
 
-:is(.chat-markdown, .composer-tiptap) blockquote,
-.core-project-dispatch {
+:is(.chat-markdown, .composer-tiptap) blockquote {
   border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
   padding-inline-start: 0.8rem;
   color: inherit;
@@ -2398,54 +2383,91 @@ code {
   font-size: var(--font-size-content, 0.9375rem);
   line-height: var(--leading-chat-reply);
 }
-.core-project-dispatch .chat-markdown {
+.core-project-dispatch {
   font-size: calc(var(--font-size-content, 0.9375rem) * 0.93);
-  line-height: 1.55;
+  line-height: 1.5;
 }
-.chat-markdown.assistant-reply,
+.core-project-dispatch > [data-slot="context-chip"] {
+  min-inline-size: 0;
+}
+.core-project-dispatch:has(> [data-dispatch-summary]) > [data-slot="context-chip"] {
+  max-inline-size: 60%;
+}
 .core-project-dispatch .chat-markdown {
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+.core-project-dispatch .chat-markdown > :first-child {
+  margin-block: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-markdown.assistant-reply {
   color: var(--contrast-foreground);
 }
 .chat-markdown strong {
   font-weight: 600;
 }
 
-.assistant-reply > :is(h1, h2, h3, h4, h5, h6) {
-  margin-block: 1.05em 0.32em;
-  font-weight: 600;
-  line-height: 1.35;
+.chat-markdown.assistant-reply > :is(h1, h2, h3, h4, h5, h6, [data-reply-heading]) {
+  margin-block: 1.4em 0.38em;
+  font-weight: 700;
+  line-height: 1.32;
   text-wrap: pretty;
 }
 
 .assistant-reply > h1 {
+  font-size: 1.48em;
+}
+
+.assistant-reply > :is(h2, [data-reply-heading]) {
   font-size: 1.3em;
 }
 
-.assistant-reply > h2 {
-  font-size: 1.16em;
+.assistant-reply > h3 {
+  font-size: 1.17em;
 }
 
-.assistant-reply > :is(h3, h4, h5, h6) {
-  font-size: 1.03em;
-  color: var(--contrast-foreground);
+.assistant-reply > h4 {
+  font-size: 1.08em;
 }
 
-/* Set spacing on the arriving block. Adjacent margins otherwise separate a short heading
-   from its list as much as two independent paragraphs, particularly in a narrow worker pane. */
+.assistant-reply > :is(h5, h6) {
+  font-size: 1em;
+}
+
 .chat-markdown.assistant-reply > :where(p, ul, ol, blockquote) {
   margin-block: 0.7em 0;
 }
 
-.chat-markdown.assistant-reply > :is(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol),
-.chat-markdown.assistant-reply > p:has(> strong:only-child) + :where(ul, ol) {
-  margin-block-start: 0.3em;
+.chat-markdown.assistant-reply > :where(ul, ol) {
+  margin-block: 0.86em 0;
 }
 
-.assistant-reply li > :where(p, ul, ol) {
-  margin-block: 0.25em 0;
+.chat-markdown.assistant-reply
+  > :is(ul, ol, blockquote, .chat-markdown-table-container)
+  + p:where(:not([data-reply-heading])) {
+  margin-block-start: 1.1em;
 }
 
-.chat-markdown.assistant-reply :where(blockquote, li) > :first-child,
+.chat-markdown.assistant-reply
+  > :is(h1, h2, h3, h4, h5, h6, [data-reply-heading])
+  + :where(p:not([data-reply-heading]), ul, ol) {
+  margin-block-start: 0.38em;
+}
+
+.assistant-reply li > p {
+  margin-block: 0.4em 0;
+}
+
+.assistant-reply li > :is(ul, ol) {
+  margin-block: 0.44em 0;
+  padding-inline-start: max(1.5em, var(--list-gutter));
+}
+
+.chat-markdown.assistant-reply :where(blockquote, li) > p:first-child,
 .chat-markdown.assistant-reply > :first-child {
   margin-block-start: 0;
 }
@@ -2455,11 +2477,15 @@ code {
   margin-block-end: 0;
 }
 
-.assistant-reply > :is(ul, ol) > li + li {
-  margin-block-start: 0.3em;
+.assistant-reply li + li {
+  margin-block-start: 0.34em;
 }
 
-.assistant-reply > :is(ul, ol) > li::marker {
+.assistant-reply > :is(ul, ol) > li + li {
+  margin-block-start: 0.58em;
+}
+
+.assistant-reply li::marker {
   color: var(--contrast-muted-foreground);
   font-weight: 650;
 }
@@ -2468,6 +2494,10 @@ code {
 .assistant-reply [data-reply-label] {
   color: var(--contrast-foreground);
   font-weight: 600;
+}
+
+.assistant-reply > [data-reply-heading] > strong {
+  font-weight: inherit;
 }
 
 .assistant-reply [data-reply-break] {
@@ -2627,6 +2657,51 @@ code {
 /* Formula cells keep their natural width and scroll with the table. */
 .chat-markdown :is(th, td):has([data-markdown-math]) {
   max-width: none;
+}
+
+.assistant-reply .chat-markdown-table-container {
+  margin-block: 1em 0;
+}
+
+.assistant-reply table {
+  font-size: 0.94em;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-reply :is(th, td) {
+  padding: 0.58em 0.84em;
+}
+
+.assistant-reply :is(th, td):is(:first-child, :last-child) {
+  padding-inline: 0.84em;
+}
+
+.assistant-reply thead th {
+  border-color: var(--contrast-border);
+  background: color-mix(in srgb, var(--contrast-foreground) 5%, transparent);
+  font-weight: 650;
+}
+
+.assistant-reply tbody td {
+  border-color: color-mix(in srgb, var(--contrast-border) 78%, transparent);
+}
+
+.assistant-reply [data-reply-metric] {
+  text-align: end;
+}
+
+.assistant-reply td[data-reply-metric] {
+  white-space: nowrap;
+}
+
+.chat-markdown .chat-markdown-chart-list {
+  margin-block: 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.chat-markdown .chat-markdown-chart-list > li + li {
+  margin-block-start: 0;
 }
 
 /* Keep overflow discoverable when the edge fade falls between columns. */

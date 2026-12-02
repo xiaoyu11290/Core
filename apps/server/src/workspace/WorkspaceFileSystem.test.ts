@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO, and reads spy on native realpath.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
 
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -106,6 +107,193 @@ const makeWslHost = Effect.gen(function* () {
 });
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
+  it.effect(
+    "assigns a whole skill to another project and restores its own files after disabling",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const originCwd = yield* makeTempDir;
+        const cwd = yield* makeTempDir;
+        const skill = ".agents/skills/review";
+        yield* writeTextFile(originCwd, `${skill}/SKILL.md`, "Review this project");
+        yield* writeTextFile(originCwd, `${skill}/refs/checks.md`, "Checklist");
+        const operation = { cwd, source: "shared", folder: "review" } as const;
+        yield* service.assignSkill({ ...operation, cwd: originCwd, enabled: false });
+        expect(yield* fs.exists(path.join(originCwd, skill))).toBe(false);
+        yield* service.assignSkill({ ...operation, enabled: true, originCwd });
+        yield* service.assignSkill({ ...operation, cwd: originCwd, enabled: true });
+        expect(yield* fs.readFileString(path.join(cwd, skill, "refs/checks.md"))).toBe("Checklist");
+        yield* writeTextFile(cwd, `${skill}/refs/checks.md`, "Local checklist");
+        yield* service.assignSkill({ ...operation, enabled: false });
+        expect(yield* fs.exists(path.join(cwd, skill))).toBe(false);
+        expect(yield* fs.readFileString(path.join(originCwd, skill, "refs/checks.md"))).toBe(
+          "Checklist",
+        );
+        yield* service.assignSkill({ ...operation, enabled: true, originCwd });
+        expect(yield* fs.readFileString(path.join(cwd, skill, "refs/checks.md"))).toBe(
+          "Local checklist",
+        );
+        const newSkill = { cwd, source: "shared", folder: "new-skill" } as const;
+        yield* service.assignSkill({ ...newSkill, enabled: true, document: "New skill" });
+        yield* service.assignSkill({ ...newSkill, enabled: false });
+        const stored = path.join(cwd, ".core/disabled-skills/shared/new-skill/SKILL.md");
+        expect(yield* fs.readFileString(stored)).toBe("New skill");
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "parks and restores a project skill link without changing the shared files",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const destination = yield* makeTempDir;
+        const shared = yield* makeTempDir;
+        const active = path.join(cwd, ".agents/skills/review");
+        const parked = path.join(cwd, ".core/disabled-skills/shared/review");
+        const linkTarget = path.relative(path.dirname(active), shared);
+        yield* writeTextFile(shared, "SKILL.md", "Shared skill");
+        yield* fs.makeDirectory(path.dirname(active), { recursive: true });
+        yield* fs.symlink(linkTarget, active);
+        const originalLink = yield* fs.readLink(active);
+        const selection = { cwd, source: "shared", folder: "review" } as const;
+        const list = yield* entries.list({
+          cwd,
+          directoryPath: ".agents/skills",
+          includeSymbolicLinks: true,
+        });
+        expect(list.entries).toContainEqual(
+          expect.objectContaining({ path: ".agents/skills/review", symbolicLink: true }),
+        );
+        yield* service.assignSkill({ ...selection, enabled: false });
+        expect(yield* fs.readLink(parked)).toBe(originalLink);
+        yield* fs.symlink(linkTarget, active);
+        yield* service.assignSkill({ ...selection, enabled: false });
+        expect(yield* fs.exists(active)).toBe(false);
+        yield* service.assignSkill({
+          ...selection,
+          cwd: destination,
+          originCwd: cwd,
+          enabled: true,
+        });
+        expect(
+          yield* fs.readFileString(path.join(destination, ".agents/skills/review/SKILL.md")),
+        ).toBe("Shared skill");
+        yield* service.assignSkill({ ...selection, enabled: true });
+        expect(yield* fs.readLink(active)).toBe(originalLink);
+        expect(yield* fs.readFileString(path.join(shared, "SKILL.md"))).toBe("Shared skill");
+      }),
+  );
+
+  it.effect("rejects stale resource edits even when they are submitted together", () =>
+    Effect.gen(function* () {
+      const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const cwd = yield* makeTempDir;
+      const relativePath = ".codex/config.toml";
+      yield* writeTextFile(cwd, relativePath, "\uFEFF# External settings\n");
+      const draft = { cwd, relativePath, expectedContents: "# External settings\n" };
+      const results = yield* Effect.forEach(
+        ["first", "second"],
+        (contents) => service.writeFile({ ...draft, contents }).pipe(Effect.result),
+        { concurrency: "unbounded" },
+      );
+      expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+      expect(results.find((result) => result._tag === "Failure")).toMatchObject({
+        failure: { _tag: "WorkspaceResourceWriteError", reason: "changed" },
+      });
+      const text = yield* service.readFile({ cwd, relativePath });
+      expect(text.byteLength).toBe(Buffer.byteLength("\uFEFF" + text.contents));
+      const stale = yield* service
+        .writeFile({ ...draft, expectedContents: null, contents: "stale" })
+        .pipe(Effect.flip);
+      expect(stale).toMatchObject({ reason: "changed" });
+    }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)("keeps linked and user-level configs unchanged", () =>
+    Effect.gen(function* () {
+      const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* makeTempDir;
+      const cwd = path.join(home, "project");
+      const relativePath = ".codex/config.toml";
+      yield* writeTextFile(home, relativePath, "managed\n");
+      yield* writeTextFile(cwd, ".cc-switch-copy.toml", "linked\n");
+      yield* fs.makeDirectory(path.join(cwd, ".codex"));
+      yield* fs.symlink(path.join(cwd, ".cc-switch-copy.toml"), path.join(cwd, relativePath));
+      for (const [root, expectedContents] of [
+        [home, "managed\n"],
+        [cwd, "linked\n"],
+      ] as const) {
+        const error = yield* service
+          .writeFile({ cwd: root, relativePath, contents: "overwrite", expectedContents })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, home), Effect.flip);
+        expect(error).toMatchObject({ reason: "external-path" });
+        expect(yield* fs.readFileString(path.join(root, relativePath))).toBe(expectedContents);
+      }
+    }),
+  );
+
+  it.effect("distinguishes an HTTP MCP handshake from an authentication response", () =>
+    Effect.gen(function* () {
+      const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const cwd = yield* makeTempDir;
+      const server = yield* Effect.acquireRelease(
+        Effect.callback<NodeHttp.Server>((resume) => {
+          const http = NodeHttp.createServer((request, response) => {
+            request.resume();
+            if (request.url === "/private") return response.writeHead(401).end();
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            response.end(
+              'data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}}\n\n',
+            );
+          });
+          http.listen(0, "127.0.0.1", () => resume(Effect.succeed(http)));
+        }),
+        (http) =>
+          Effect.sync(() => {
+            http.closeAllConnections();
+            http.close();
+          }),
+      );
+      const address = server.address();
+      if (address === null || typeof address === "string")
+        throw new Error("Missing test server port");
+      const url = `http://127.0.0.1:${address.port}`;
+      expect(yield* service.probeMcp({ cwd, transport: { kind: "http", url } })).toEqual({
+        status: "connected",
+      });
+      expect(
+        yield* service.probeMcp({ cwd, transport: { kind: "http", url: `${url}/private` } }),
+      ).toEqual({ status: "authentication-required" });
+    }),
+  );
+
+  it.effect("checks a real MCP stdio initialization only for a known project", () =>
+    Effect.gen(function* () {
+      const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const cwd = yield* makeTempDir;
+      const executable = yield* HostProcess.ExecutablePath;
+      const example = [
+        'require("node:readline").createInterface({ input: process.stdin }).once("line", (line) => {',
+        "const input = JSON.parse(line);",
+        'console.log(JSON.stringify({ jsonrpc: "2.0", id: input.id, result: input.method === "initialize" ? { protocolVersion: "2025-11-25" } : null }));',
+        "});",
+      ].join("");
+      const transport = { kind: "stdio", command: executable, args: ["-e", example] } as const;
+      expect(yield* service.probeMcp({ cwd, transport })).toEqual({ status: "connected" });
+      expect(yield* service.probeMcp({ cwd: UNKNOWN_WORKSPACE_PREFIX, transport })).toEqual({
+        status: "unreachable",
+      });
+    }),
+  );
+
   it.effect("creates a project folder and removes it only while empty", () =>
     Effect.gen(function* () {
       const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;

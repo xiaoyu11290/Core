@@ -9,6 +9,7 @@ import { CoreDispatchBanner } from "./sidebar/CoreDispatchBanner";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ProjectRunningWorkers } from "./chat/ProjectRunningWorkers";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -2594,7 +2595,7 @@ export default function ChatView(props: ChatViewProps) {
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
     attentionNow,
-    workNow,
+    workNow: workNotice,
     childInputNow,
     goalNow,
     handleSwitchCheckoutToThread,
@@ -3321,6 +3322,26 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
+  const dockShowsAllBackgroundWork =
+    isMainConversation &&
+    activeProject &&
+    activeThreadRef &&
+    workNotice?.id === `background-work:${threadId}` &&
+    pendingBackgroundTasks.length > 0 &&
+    pendingBackgroundTasks.every(
+      (task) =>
+        task.kind === "subagent" &&
+        serverProjection?.subagents.some(
+          (agent) =>
+            agent.origin === "app_owned" &&
+            (agent.status === "pending" ||
+              agent.status === "running" ||
+              agent.status === "waiting") &&
+            (agent.id === task.taskId ||
+              (agent.childThreadId !== null && agent.childThreadId === task.childThreadId)),
+        ),
+    );
+  const workNow = dockShowsAllBackgroundWork ? null : workNotice;
   const hasThreadNow =
     attentionNow !== null || workNow !== null || goalNow !== null || shownThreadSyncPhase !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
@@ -3448,6 +3469,10 @@ export default function ChatView(props: ChatViewProps) {
         projectFilesAvailable && mainConversationId
           ? {
               rootId: mainConversationId,
+              onReplyToTask:
+                isMainConversation && canOperateThread && !isWorking
+                  ? replyToResponseStable
+                  : undefined,
               onManageFolders:
                 activeProject && !activeProject.isScratch && canOperateThread
                   ? () => setFoldersEditorOpen(true)
@@ -3596,6 +3621,11 @@ export default function ChatView(props: ChatViewProps) {
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               projectRole={projectRole}
+              onOpenTasks={
+                isMainConversation && activeThreadRef
+                  ? () => useRightPanelStore.getState().openProjectView(activeThreadRef, "tasks")
+                  : undefined
+              }
               onProjectHome={
                 projectWorkspaceAvailable && !isMainConversation
                   ? () => setProjectOverviewOpen(true)
@@ -3874,6 +3904,13 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {isMainConversation && activeThreadRef && activeProject && (
+                      <ProjectRunningWorkers
+                        host={activeThreadRef}
+                        projectId={activeProject.id}
+                        agents={serverProjection?.subagents ?? []}
+                      />
+                    )}
                     <div className="relative has-[[data-companion-family]]:pt-12">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

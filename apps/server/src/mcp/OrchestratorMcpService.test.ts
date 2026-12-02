@@ -2173,6 +2173,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           result.providers.flatMap((p) => p.models),
           [{ id: "oc/m11", usageNote: "复核论文" }],
         );
+        const crowded = [
+          {
+            ...catalog[1]!,
+            models: [
+              ...Array.from({ length: 9 }, (_, i) => model("other-" + i, { name: "复核论文" })),
+              model("oc/m11"),
+            ],
+          },
+        ];
+        const preferred = yield* capabilitiesWith("复核论文", true, crowded);
+        assert.equal(preferred.providers[0]?.models[0]?.id, "oc/m11");
+        assert.equal(preferred.providers[0]?.omittedModels, 2);
         const worker = yield* capabilitiesWith("复核论文");
         assert.deepEqual(
           worker.providers.flatMap((p) => p.models),
@@ -2268,6 +2280,23 @@ describe("OrchestratorMcpService provider resolution", () => {
       "skips legacy models, lists the first 8 of large catalogs, and keeps pinned models",
       () =>
         Effect.gen(function* () {
+          const ids = [
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-sol",
+            "gpt-6-sol",
+            "gpt-6-astra",
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "gpt-6-luna",
+          ].map((id) => "openai/" + id);
+          const relay = [{ ...catalog[1]!, models: [...ids, "oc/m11"].map((id) => model(id)) }];
+          const director = listing(yield* capabilitiesWith(undefined, true, relay))[0]!;
+          assert.deepEqual(director.models, [...ids.slice(0, 8), "oc/m11"]);
+          assert.equal(director.omitted, 1);
+          const searched = yield* capabilitiesWith("gpt-6-luna", true, relay);
+          assert.isString(searched.providers[0]?.models[0]?.usageNote);
           assert.deepEqual(listing(yield* capabilitiesWith()), [
             // gpt-4 is a favorite and gpt-3 is the caller's model; legacy gpt-5 is left out.
             { id: codexInstanceId, models: ["gpt-6", "gpt-4", "gpt-3", "my-alpha"], omitted: 1 },

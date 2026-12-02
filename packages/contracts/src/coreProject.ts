@@ -1,5 +1,16 @@
 import * as Schema from "effect/Schema";
-import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "./baseSchemas.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { OrchestrationV2Subagent } from "./orchestrationV2.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 import type {
@@ -76,6 +87,93 @@ export const CoreDecision = Schema.Struct({
   selection: Schema.optionalKey(ModelSelection),
 });
 export type CoreDecision = typeof CoreDecision.Type;
+export const CoreTaskBoardInput = Schema.Struct({
+  projectId: ProjectId,
+  rootThreadId: ThreadId,
+  closedOffset: NonNegativeInt,
+  activityTaskId: Schema.optionalKey(Schema.String),
+  activityOffset: Schema.optionalKey(NonNegativeInt),
+});
+export type CoreTaskBoardInput = typeof CoreTaskBoardInput.Type;
+const CoreTaskMember = Schema.Struct({
+  id: NodeId,
+  title: Schema.String,
+  driver: ProviderDriverKind,
+  instanceId: ProviderInstanceId,
+  threadId: Schema.NullOr(ThreadId),
+  environmentId: Schema.NullOr(EnvironmentId),
+  status: OrchestrationV2Subagent.fields.status,
+  detail: Schema.String,
+});
+export type CoreTaskMember = typeof CoreTaskMember.Type;
+const CoreTaskActivityEntry = Schema.Struct({
+  id: Schema.String,
+  at: Schema.NullOr(Schema.String),
+  kind: Schema.Literals([
+    "request",
+    "dispatch",
+    "workerUpdate",
+    "delivery",
+    "failed",
+    "interrupted",
+    "cancelled",
+    "received",
+    "managerUpdate",
+    "summary",
+    "question",
+    "answer",
+  ]),
+  memberId: Schema.NullOr(NodeId),
+  text: Schema.String,
+});
+export type CoreTaskActivityEntry = typeof CoreTaskActivityEntry.Type;
+const CoreTaskActivity = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.String,
+  number: Schema.NullOr(NonNegativeInt),
+  members: Schema.Array(
+    Schema.Struct({ ...CoreTaskMember.fields, model: Schema.NullOr(Schema.String) }),
+  ),
+  entries: Schema.Array(CoreTaskActivityEntry),
+  total: NonNegativeInt,
+});
+export type CoreTaskActivity = typeof CoreTaskActivity.Type;
+const CoreProjectTask = Schema.Struct({
+  id: Schema.String,
+  revision: Schema.String,
+  reply: Schema.NullOr(
+    Schema.Struct({
+      messageId: MessageId,
+      itemId: TurnItemId,
+      text: Schema.String,
+      isSummary: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  number: Schema.NullOr(NonNegativeInt),
+  title: Schema.String,
+  updatedAt: Schema.String,
+  state: Schema.Literals([
+    "active",
+    "attention",
+    "open",
+    "snoozed",
+    "completed",
+    "stopped",
+    "closed",
+  ]),
+  executing: Schema.Boolean,
+  members: Schema.Array(CoreTaskMember),
+});
+export type CoreProjectTask = typeof CoreProjectTask.Type;
+export const CoreTaskBoard = Schema.Struct({
+  open: Schema.Array(CoreProjectTask),
+  closed: Schema.Array(CoreProjectTask),
+  closedTotal: NonNegativeInt,
+  nextWakeAt: Schema.NullOr(Schema.Number),
+  counts: Schema.optionalKey(Schema.Record(Schema.String, NonNegativeInt)),
+  activity: Schema.optionalKey(Schema.NullOr(CoreTaskActivity)),
+});
+export type CoreTaskBoard = typeof CoreTaskBoard.Type;
 export const CoreMemoryFilter = Schema.Literals([
   "all",
   "pending",

@@ -38,19 +38,20 @@ export function ProjectFavicon(input: {
   fallbackIcon?: ComponentType<{ className?: string }>;
 }) {
   const { project } = input;
+  const className = cn("project-favicon", input.className);
   if (project.projectIcon?.kind === "monogram") {
     return (
       <ProjectMonogram
         text={project.projectIcon.text}
         color={project.projectIcon.color}
-        className={input.className}
+        className={className}
       />
     );
   }
   if (project.projectIcon?.kind === "emoji") {
     return (
       <ProjectFaviconFallback
-        className={input.className}
+        className={className}
         icon={FolderCodeIcon}
         emoji={project.projectIcon.emoji}
       />
@@ -61,7 +62,7 @@ export function ProjectFavicon(input: {
     const iconClassName = cn(
       "inline-flex size-3.5 shrink-0 items-center justify-center",
       colorClassName,
-      input.className,
+      className,
     );
     return (
       <span aria-hidden="true" className={iconClassName}>
@@ -74,7 +75,7 @@ export function ProjectFavicon(input: {
       </span>
     );
   }
-  return <AutomaticProjectFavicon {...input} />;
+  return <AutomaticProjectFavicon {...input} className={className} />;
 }
 
 function AutomaticProjectFavicon(input: Parameters<typeof ProjectFavicon>[0]) {

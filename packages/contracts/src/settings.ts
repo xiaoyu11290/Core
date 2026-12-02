@@ -1525,6 +1525,15 @@ const CoreModelReasoning = Schema.Record(
   Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
 );
 const ProjectCoordinator = Schema.Struct({
+  taskDispositions: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Union([
+        Schema.Literals(["open", "closed"]),
+        Schema.Struct({ snoozedUntil: Schema.Number }),
+      ]),
+    ),
+  ),
   timelineMode: Schema.optionalKey(Schema.NullOr(CoreTimelineMode)),
   quickActions: Schema.optionalKey(Schema.NullOr(CoreQuickActions)),
   modelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
