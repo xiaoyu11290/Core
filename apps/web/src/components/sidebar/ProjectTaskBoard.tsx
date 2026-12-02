@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   AuthSettingsWriteScope,
   type CoreProjectTask,
-  type CoreTaskMember,
   type ProjectCoordinator,
   type ResponseContextRecord,
   type ProjectId,
@@ -20,26 +17,23 @@ import {
   CircleMinusIcon,
   CircleAlertIcon,
   ClockIcon,
-  ActivityIcon,
-  ArrowLeftIcon,
-  HistoryIcon,
   RotateCcwIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { responseContextRecord } from "../../lib/composerContextRecords";
-import { useEnvironment } from "../../state/environments";
-import { useQuietThreadProjection } from "../../state/entities";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { threadFamilies } from "../../state/threads";
+import { useQuietThreadProjection, useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
-import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
 import { Button } from "../ui/button";
-import { ProjectReviewRow, ProjectTaskActivityView } from "./ProjectTaskActivity";
+import { ProjectTaskActivityView } from "./ProjectTaskActivity";
 
 type Disposition = NonNullable<ProjectCoordinator["taskDispositions"]>[string];
 type Reply = ((record: ResponseContextRecord) => boolean) | undefined;
@@ -53,55 +47,46 @@ const stateIcon = {
   stopped: [CircleMinusIcon, "text-muted-foreground"],
 } as const;
 
-function TaskMember({ member, host }: { member: CoreTaskMember; host: ScopedThreadRef }) {
-  const { t } = useI18n();
-  const env = useEnvironment(member.environmentId);
-  const detail = subagentCardDetail(member.detail);
-  const ref =
-    member.threadId && (!member.environmentId || env)
-      ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
-      : null;
-  return (
-    <li className="min-w-0 py-1.5">
-      <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
-        <div className="min-w-0 truncate">
-          <ProjectWorkerLink
-            host={host}
-            target={ref}
-            title={member.title || t("projectTasks.worker")}
-            status={member.status}
-            driver={member.driver}
-            providerInstanceId={member.instanceId}
-          />
-        </div>
-        <span className="shrink-0 text-muted-foreground">{t(`projectTasks.${member.status}`)}</span>
-      </div>
-      {detail && (
-        <p className="mt-1 line-clamp-3 text-xs leading-relaxed break-words text-muted-foreground">
-          {detail}
-        </p>
-      )}
-    </li>
-  );
+function continueTask(task: CoreProjectTask, host: ScopedThreadRef, onReply: NonNullable<Reply>) {
+  if (!task.reply) return;
+  const opening = captureAssistantMessageOpening(null, task.reply.text);
+  if (opening)
+    onReply(
+      responseContextRecord({
+        citation: {
+          version: 1,
+          ...host,
+          messageId: task.reply.messageId,
+          ...opening,
+        },
+        itemId: task.reply.itemId,
+        subagents: task.members.flatMap((m) =>
+          m.threadId
+            ? [
+                {
+                  threadId: m.threadId,
+                  title: m.title,
+                  ...(m.environmentId ? { environmentId: m.environmentId } : {}),
+                },
+              ]
+            : [],
+        ),
+      }),
+    );
 }
 
 function TaskRow({
   task,
-  host,
   writable,
   change,
-  onReply,
   onActivity,
 }: {
   task: CoreProjectTask;
-  host: ScopedThreadRef;
   writable: boolean;
   change: (id: string, disposition: Disposition) => Promise<unknown>;
-  onReply: Reply;
-  onActivity: (() => void) | undefined;
+  onActivity: () => void;
 }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [Icon, tone] = stateIcon[task.state];
   const closed = task.state === "closed" || task.state === "completed" || task.state === "stopped";
@@ -114,12 +99,11 @@ function TaskRow({
   const label = task.title || t("projectTasks.untitled");
   return (
     <li data-project-task={task.id} data-task-state={task.state} className="group/task">
-      <div className="flex min-h-8 items-center gap-1 rounded-md px-1.5 hover:bg-accent/60 focus-within:bg-accent/60">
+      <div className="relative flex min-h-8 items-center gap-1 rounded-md px-1.5 hover:bg-accent/60 focus-within:bg-accent/60">
         <button
           type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-start text-sm"
+          onClick={onActivity}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-start text-sm after:absolute after:inset-0"
         >
           <Icon
             aria-label={t(`projectTasks.${task.state}`)}
@@ -130,7 +114,7 @@ function TaskRow({
               #{task.number}
             </span>
           )}
-          <span className={expanded ? "min-w-0 break-words" : "min-w-0 truncate"}>{label}</span>
+          <span className="min-w-0 truncate">{label}</span>
           {task.members.length > 1 && (
             <span
               className="shrink-0 text-2xs text-muted-foreground"
@@ -144,14 +128,12 @@ function TaskRow({
           <time
             dateTime={task.updatedAt}
             aria-label={new Date(task.updatedAt).toLocaleString()}
-            className={`col-start-1 row-start-1 px-1 text-2xs text-muted-foreground tabular-nums ${writable && expanded ? "invisible" : writable ? "group-hover/task:invisible group-focus-within/task:invisible" : ""}`}
+            className={`col-start-1 row-start-1 px-1 text-2xs text-muted-foreground tabular-nums ${writable ? "group-hover/task:invisible group-focus-within/task:invisible" : ""}`}
           >
             <RelativeTime timestamp={task.updatedAt} />
           </time>
           {writable && (
-            <div
-              className={`col-start-1 row-start-1 flex items-center ${expanded ? "" : "invisible group-hover/task:visible group-focus-within/task:visible"}`}
-            >
+            <div className="invisible relative col-start-1 row-start-1 flex items-center group-hover/task:visible group-focus-within/task:visible">
               {closed || later ? (
                 <Button
                   variant="ghost-muted"
@@ -193,65 +175,6 @@ function TaskRow({
           )}
         </div>
       </div>
-      {expanded && (
-        <div className="my-1 mr-2 ml-3.5 border-l border-border pl-3">
-          {task.reply && (
-            <p className="line-clamp-3 py-1 text-xs leading-relaxed break-words">
-              {task.reply.text}
-            </p>
-          )}
-          {task.members.length ? (
-            <ul>
-              {task.members.map((member) => (
-                <TaskMember key={member.id} member={member} host={host} />
-              ))}
-            </ul>
-          ) : !task.reply ? (
-            <p className="py-1 text-xs text-muted-foreground">{t("projectTasks.noMembers")}</p>
-          ) : null}
-          {onActivity && (
-            <Button size="xs" variant="ghost-muted" onClick={onActivity}>
-              <ActivityIcon />
-              {t("projectActivity.open")}
-            </Button>
-          )}
-          {onReply && task.reply && (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => {
-                if (!task.reply) return;
-                const opening = captureAssistantMessageOpening(null, task.reply.text);
-                if (opening)
-                  onReply(
-                    responseContextRecord({
-                      citation: {
-                        version: 1,
-                        ...host,
-                        messageId: task.reply.messageId,
-                        ...opening,
-                      },
-                      itemId: task.reply.itemId,
-                      subagents: task.members.flatMap((m) =>
-                        m.threadId
-                          ? [
-                              {
-                                threadId: m.threadId,
-                                title: m.title,
-                                ...(m.environmentId ? { environmentId: m.environmentId } : {}),
-                              },
-                            ]
-                          : [],
-                      ),
-                    }),
-                  );
-              }}
-            >
-              {t("projectTasks.continue")}
-            </Button>
-          )}
-        </div>
-      )}
     </li>
   );
 }
@@ -274,7 +197,6 @@ export default function ProjectTaskBoard({
     (config) => config?.environment.capabilities.coreProjectTasks,
   );
   const [offset, setOffset] = useState(0);
-  const [review, setReview] = useState(false);
   const [selected, setSelected] = useState<{ id: string; offset: number } | null>(null);
   const query = useEnvironmentQuery(
     enabled
@@ -290,10 +212,31 @@ export default function ProjectTaskBoard({
       : null,
   );
   const projection = useQuietThreadProjection(root)?.projection;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the family shells available while the task board is visible.
+  useEffect(
+    () => threadFamilies.mount(appAtomRegistry, environmentId, root.threadId),
+    [environmentId, root.threadId],
+  );
+  const children = useQuietThreadShells().filter(
+    (thread) =>
+      thread.environmentId === environmentId &&
+      thread.projectId === projectId &&
+      !thread.deletedAt &&
+      thread.id !== root.threadId &&
+      (thread.lineage.rootThreadId === root.threadId ||
+        thread.lineage.parentThreadId === root.threadId),
+  );
   const signature = useDebouncedValue(
     JSON.stringify([
+      children.map((thread) => [
+        thread.id,
+        thread.updatedAt,
+        thread.latestRun?.status,
+        thread.hasPendingUserInput,
+        thread.pendingSubagentRequest,
+      ]),
       projection?.runs.map((r) => [r.id, r.status]),
-      projection?.subagents.map((a) => [a.id, a.status, a.updatedAt.epochMilliseconds]),
+      projection?.subagents.map((a) => [a.id, a.status, a.progress, a.updatedAt.epochMilliseconds]),
       selected &&
         projection?.turnItems
           .filter((i) => i.type === "assistant_message" || i.type === "user_input_request")
@@ -345,63 +288,28 @@ export default function ProjectTaskBoard({
         {t("projectTasks.loading")}
       </p>
     );
-  if (selected)
+  if (selected) {
+    const task = [...board.open, ...board.closed].find((item) => item.id === selected.id);
     return (
       <ProjectTaskActivityView
         key={selected.id + "-" + selected.offset}
-        activity={board.activity ?? null}
+        activity={board.activity?.taskId === selected.id ? board.activity : null}
         host={host}
         projectId={projectId}
         offset={selected.offset}
-        fromReview={review}
+        onContinue={onReply && task?.reply ? () => continueTask(task, host, onReply) : undefined}
         onPage={(page) => setSelected({ id: selected.id, offset: page })}
         onBack={() => setSelected(null)}
       />
     );
+  }
   if (!board.open.length && !board.closedTotal)
     return <p className="p-4 text-sm text-muted-foreground">{t("projectTasks.noTasks")}</p>;
   return (
     <section
-      aria-label={t(review ? "projectActivity.review" : "projectTasks.title")}
+      aria-label={t("projectTasks.title")}
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2"
     >
-      {board.counts && (
-        <header className="mb-2 border-b border-border/60 px-1 pb-2">
-          <Button
-            variant="ghost-muted"
-            size="xs"
-            onClick={() => {
-              setReview(!review);
-              setOffset(0);
-            }}
-          >
-            {review ? <ArrowLeftIcon /> : <HistoryIcon />}
-            {t(review ? "projectActivity.back" : "projectActivity.review")}
-          </Button>
-          {review && (
-            <>
-              <h3 className="mt-2 text-sm font-semibold">{t("projectActivity.review")}</h3>
-              <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span>
-                  {t("projectActivity.tasksTotal", {
-                    count: board.open.length + board.closedTotal,
-                  })}
-                </span>
-                <span>{t("projectActivity.done", { count: board.counts.completed ?? 0 })}</span>
-                {board.open.length > 0 && (
-                  <span>{t("projectActivity.outstanding", { count: board.open.length })}</span>
-                )}
-                {!!board.counts.stopped && (
-                  <span>{t("projectActivity.stopped", { count: board.counts.stopped })}</span>
-                )}
-                {!!board.counts.closed && (
-                  <span>{t("projectActivity.closed", { count: board.counts.closed })}</span>
-                )}
-              </p>
-            </>
-          )}
-        </header>
-      )}
       {(["attention", "active", "open", "snoozed", "closed"] as const).map((group) => {
         const rows =
           group === "closed" ? board.closed : board.open.filter((task) => task.state === group);
@@ -418,27 +326,15 @@ export default function ProjectTaskBoard({
               <span className="font-normal tabular-nums">{count}</span>
             </summary>
             <ul>
-              {rows.map((task) =>
-                review ? (
-                  <ProjectReviewRow
-                    key={task.id}
-                    task={task}
-                    onOpen={() => setSelected({ id: task.id, offset: 0 })}
-                  />
-                ) : (
-                  <TaskRow
-                    key={task.id}
-                    task={task}
-                    host={host}
-                    writable={writable}
-                    change={change}
-                    onReply={onReply}
-                    onActivity={
-                      board.counts ? () => setSelected({ id: task.id, offset: 0 }) : undefined
-                    }
-                  />
-                ),
-              )}
+              {rows.map((task) => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  writable={writable}
+                  change={change}
+                  onActivity={() => setSelected({ id: task.id, offset: 0 })}
+                />
+              ))}
             </ul>
             {group === "closed" && (offset > 0 || offset + rows.length < count) && (
               <div className="flex items-center justify-end gap-1 py-1 text-xs text-muted-foreground">

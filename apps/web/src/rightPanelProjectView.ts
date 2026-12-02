@@ -1,5 +1,9 @@
 export const PROJECT_WORKSPACE_VIEWS = ["tasks", "threads", "context", "views"] as const;
 
+export const PINNED_PROJECT_VIEWS = ["tasks", "threads", "context"] as const;
+
+export const DEFAULT_PROJECT_VIEW = PINNED_PROJECT_VIEWS[0];
+
 export type ProjectWorkspaceView = (typeof PROJECT_WORKSPACE_VIEWS)[number];
 
 export function projectWorkspaceSurface(view: ProjectWorkspaceView) {
@@ -7,7 +11,7 @@ export function projectWorkspaceSurface(view: ProjectWorkspaceView) {
 }
 
 export function isPinnedProjectTab(surface: { id: string }) {
-  return surface.id === "project:threads" || surface.id === "project:context";
+  return PINNED_PROJECT_VIEWS.some((view) => surface.id === `project:${view}`);
 }
 
 export function hasValidProjectWorkspaceView(surface: { id: string; view: unknown }): boolean {

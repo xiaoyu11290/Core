@@ -13,6 +13,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   TurnItemId,
+  type CoreProjectTask,
+  type CoreTaskBoardInput,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
@@ -48,6 +50,83 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+it("opens each task directly in the project panel and returns to the list with the main chat present", async () => {
+  await page.viewport(1440, 900);
+  const main = { ...threadWithHistory("task-list-main", 1), title: "Task list main" };
+  using _environment = installFakeEnvironment([main], {
+    projectOrganization: true,
+    coreProjectTasks: true,
+    projectRoots: { [PROJECT_ID]: main.id },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
+    onboardingCompletedAt: "2026-01-01T00:00:00Z",
+  });
+  const tasks: CoreProjectTask[] = ["Check the measurements", "Review the calibration"].map(
+    (title, index) => ({
+      id: `task-${index}`,
+      revision: `revision-${index}`,
+      number: index + 1,
+      title,
+      state: index === 0 ? "open" : "completed",
+      executing: false,
+      updatedAt: "2026-01-01T10:00:00Z",
+      members: [],
+      reply: null,
+    }),
+  );
+  using _board = answerRpc("core.taskBoard", ({ activityTaskId }: CoreTaskBoardInput) => {
+    const task = tasks.find((t) => t.id === activityTaskId);
+    return Effect.succeed({
+      open: tasks.slice(0, 1),
+      closed: tasks.slice(1),
+      closedTotal: 1,
+      nextWakeAt: null,
+      activity: task
+        ? {
+            taskId: task.id,
+            title: task.title,
+            number: task.number,
+            members: [],
+            total: 1,
+            entries: [
+              {
+                id: `summary-${task.id}`,
+                kind: "summary",
+                memberId: null,
+                at: task.updatedAt,
+                text: `Finished: ${task.title}`,
+              },
+            ],
+          }
+        : null,
+    });
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const mainEditor = screen.getByRole("textbox");
+  const taskList = screen.getByRole("region", { name: "Project tasks" });
+  await expect.element(taskList).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Project review" }))
+    .not.toBeInTheDocument();
+  for (const task of tasks) {
+    await taskList.getByRole("button", { name: new RegExp(task.title) }).click();
+    const activity = screen.getByRole("region", { name: "Activity" });
+    await expect.element(activity.getByText(`Finished: ${task.title}`)).toBeVisible();
+    await expect
+      .element(activity.getByText(`Finished: ${tasks.find((t) => t.id !== task.id)!.title}`))
+      .not.toBeInTheDocument();
+    await expect.element(mainEditor).toBeVisible();
+    await activity.getByRole("button", { name: "Back to project tasks" }).click();
+    await expect.element(taskList).toBeVisible();
+  }
 });
 
 it("opens the main chat without a dashboard and keeps linked discussions and their drafts", async () => {
@@ -110,6 +189,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     confirmThreadDelete: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
@@ -174,6 +254,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     .not.toBeInTheDocument();
   await expect.element(header).toHaveAttribute("aria-current", "page");
   await expect.element(left.getByText(main.title, { exact: true })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Discussions", exact: true }).click();
   await expect.element(discussions).toBeVisible();
   await expect
     .element(discussions.getByRole("button", { name: "Filter discussions" }))
@@ -275,7 +356,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await left.getByRole("button", { name: "Expand render" }).click();
   await left.getByText(second.title, { exact: true }).click();
   await expect.element(planEditor).toHaveTextContent("Keep the plan");
-  const standaloneGroup = screen.getByRole("navigation", { name: "Chats without a project" });
+  const standaloneGroup = screen.getByRole("navigation", { name: "Conversations" });
   expect(
     standaloneGroup
       .getByText(scratch.title, { exact: true })
@@ -309,7 +390,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await expect
     .poll(() => dispatchedCommands().map((c) => [c.type, "threadId" in c ? c.threadId : ""]))
     .toContainEqual(["thread.delete", discard.id]);
-  await standaloneGroup.getByRole("button", { name: "Collapse Chats without a project" }).click();
+  await standaloneGroup.getByRole("button", { name: "Collapse Conversations" }).click();
   await expect.element(standaloneGroup.getByText(scratch.title)).not.toBeInTheDocument();
   await expect.element(planEditor).toBeVisible();
   expect(openProject).not.toHaveBeenCalled();
@@ -450,6 +531,7 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(

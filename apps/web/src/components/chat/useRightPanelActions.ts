@@ -236,7 +236,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       projectWorkspaceAvailable &&
       !panels.byThreadKey[scopedThreadKey(activeThreadRef)]?.surfaces.length
     ) {
-      panels.openProjectView(activeThreadRef, "threads");
+      panels.openProjectView(activeThreadRef, "tasks");
       return;
     }
     panels.toggleVisibility(activeThreadRef);

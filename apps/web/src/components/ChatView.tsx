@@ -3946,16 +3946,20 @@ export default function ChatView(props: ChatViewProps) {
                               !backgroundThread &&
                               canOperateThread &&
                               activeThread && (
-                                <>
-                                  <ProjectQuotaDecisions
-                                    parent={{ environmentId, threadId: activeThread.id }}
-                                    projectId={activeThread.projectId}
-                                  />
-                                  <CoreDispatchBanner
-                                    environmentId={environmentId}
-                                    threadId={activeThread.id}
-                                  />
-                                </>
+                                <ProjectQuotaDecisions
+                                  parent={{ environmentId, threadId: activeThread.id }}
+                                  projectId={activeThread.projectId}
+                                />
+                              )}
+                            {mainConversationId &&
+                              !embedded &&
+                              !backgroundThread &&
+                              canOperateThread &&
+                              activeThread && (
+                                <CoreDispatchBanner
+                                  environmentId={environmentId}
+                                  threadId={mainConversationId}
+                                />
                               )}
                             {!composerMounted ? null : (
                               <ChatComposer

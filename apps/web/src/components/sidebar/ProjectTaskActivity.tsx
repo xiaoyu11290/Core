@@ -1,16 +1,8 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
-import type {
-  CoreProjectTask,
-  CoreTaskActivity,
-  CoreTaskActivityEntry,
-  ProjectId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { CoreTaskActivity, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
-  ArrowUpRightIcon,
-  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -23,10 +15,68 @@ import { useProject } from "../../state/entities";
 import ChatMarkdown from "../ChatMarkdown";
 import { CoreMark } from "../CoreMark";
 import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
-import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { Button } from "../ui/button";
 
+import {
+  activityParticipants,
+  type ActorRole,
+  type AttributedEntry,
+} from "./projectTaskActivityParticipants";
+
 type Member = CoreTaskActivity["members"][number];
+
+const roleLabels = {
+  boss: "projectActivity.manager",
+  manager: "projectActivity.taskManager",
+  worker: "projectActivity.executionAgent",
+  agent: "projectTasks.worker",
+  user: "projectActivity.user",
+} as const;
+
+function Participant({
+  member,
+  role,
+  host,
+}: {
+  member: Member | undefined;
+  role: ActorRole | undefined | null;
+  host: ScopedThreadRef;
+}) {
+  const { t } = useI18n();
+  const env = useEnvironment(member?.environmentId ?? null);
+  if (member)
+    return (
+      <>
+        {(role === "manager" || role === "worker") && (
+          <span className="text-muted-foreground">{t(roleLabels[role])}</span>
+        )}
+        <ProjectWorkerLink
+          host={host}
+          target={
+            member.threadId && (!member.environmentId || env)
+              ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
+              : null
+          }
+          title={
+            member.title || t(role && role !== "unknown" ? roleLabels[role] : "projectTasks.worker")
+          }
+          driver={member.driver}
+          providerInstanceId={member.instanceId}
+          model={member.model ?? undefined}
+          status={member.status}
+          showStatus={false}
+        />
+      </>
+    );
+  if (!role || role === "unknown") return null;
+  return (
+    <span className="inline-flex items-center gap-1.5 font-medium">
+      {role === "user" && <UserRoundIcon aria-hidden className="size-3.5" />}
+      {role === "boss" && <CoreMark aria-hidden className="size-3.5" />}
+      {t(roleLabels[role])}
+    </span>
+  );
+}
 
 function ActivityBody({
   text,
@@ -66,27 +116,31 @@ function ActivityBody({
 
 function ActivityCard({
   entry,
-  member,
+  members,
   host,
   cwd,
   time,
 }: {
-  entry: CoreTaskActivityEntry;
-  member: Member | undefined;
+  entry: AttributedEntry;
+  members: ReadonlyMap<Member["id"], Member>;
   host: ScopedThreadRef;
   cwd: string | undefined;
   time: string;
 }) {
   const { t } = useI18n();
-  const env = useEnvironment(member?.environmentId ?? null);
-  const target =
-    member?.threadId && (!member.environmentId || env)
-      ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
-      : null;
   const { kind } = entry;
   const [briefOpen, setBriefOpen] = useState(false);
   const handoff = kind === "dispatch" || kind === "received";
-  const human = kind === "answer" || kind === "request";
+  const { actorId, actorRole, recipientId, recipientRole } = activityParticipants(entry);
+  const actor = actorId ? members.get(actorId) : undefined;
+  const recipient = recipientId ? members.get(recipientId) : undefined;
+  const bodyMember =
+    (entry.memberId ? members.get(entry.memberId) : undefined) ?? actor ?? recipient;
+  const env = useEnvironment(bodyMember?.environmentId ?? null);
+  const target =
+    bodyMember?.threadId && (!bodyMember.environmentId || env)
+      ? scopeThreadRef(bodyMember.environmentId ?? host.environmentId, bodyMember.threadId)
+      : undefined;
   const outcome =
     kind === "failed" || kind === "interrupted" || kind === "cancelled" || kind === "delivery";
   const text = outcome && !subagentCardDetail(entry.text) ? "" : entry.text;
@@ -106,34 +160,27 @@ function ActivityCard({
       >
         <header className="flex items-start justify-between gap-2 text-xs leading-5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-            {(handoff || !member || human) && (
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                {human ? (
-                  <UserRoundIcon aria-hidden className="size-3.5" />
-                ) : (
-                  <CoreMark aria-hidden className="size-3.5" />
+            <Participant member={actor} role={actorRole} host={host} />
+            <span
+              className={
+                kind === "summary" ? "font-semibold text-foreground" : "text-muted-foreground"
+              }
+            >
+              {t(`projectActivity.${kind}`)}
+            </span>
+            {(recipient || (recipientRole && recipientRole !== "unknown")) && (
+              <>
+                {!handoff && (
+                  <span aria-hidden className="text-muted-foreground">
+                    →
+                  </span>
                 )}
-                {t(human ? "projectActivity.user" : "projectActivity.manager")}
-              </span>
+                <Participant member={recipient} role={recipientRole} host={host} />
+              </>
             )}
-            {handoff && (
-              <span className="text-muted-foreground">{t(`projectActivity.${kind}`)}</span>
-            )}
-            {member && (
-              <ProjectWorkerLink
-                host={host}
-                target={target}
-                title={member.title || t("projectTasks.worker")}
-                driver={member.driver}
-                providerInstanceId={member.instanceId}
-                model={member.model ?? undefined}
-                status={member.status}
-                showStatus={false}
-              />
-            )}
-            {member?.model && kind === "dispatch" && (
+            {recipient?.model && kind === "dispatch" && (
               <span className="max-w-full truncate text-2xs text-muted-foreground">
-                {member.model}
+                {recipient.model}
               </span>
             )}
             {kind === "dispatch" && text && (
@@ -148,15 +195,6 @@ function ActivityCard({
                 {briefOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
               </Button>
             )}
-            {!handoff && (
-              <span
-                className={
-                  kind === "summary" ? "font-semibold text-foreground" : "text-muted-foreground"
-                }
-              >
-                {t(`projectActivity.${kind}`)}
-              </span>
-            )}
           </div>
           <time
             dateTime={entry.at ?? undefined}
@@ -169,9 +207,11 @@ function ActivityCard({
           <ActivityBody
             text={text}
             cwd={
-              member?.environmentId && member.environmentId !== host.environmentId ? undefined : cwd
+              bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId
+                ? undefined
+                : cwd
             }
-            thread={member ? (target ?? undefined) : host}
+            thread={bodyMember ? target : host}
           />
         )}
       </article>
@@ -186,7 +226,7 @@ export function ProjectTaskActivityView({
   offset,
   onPage,
   onBack,
-  fromReview,
+  onContinue,
 }: {
   activity: CoreTaskActivity | null;
   host: ScopedThreadRef;
@@ -194,7 +234,7 @@ export function ProjectTaskActivityView({
   offset: number;
   onPage: (offset: number) => void;
   onBack: () => void;
-  fromReview: boolean;
+  onContinue?: (() => void) | undefined;
 }) {
   const { t, locale } = useI18n();
   const project = useProject(scopeProjectRef(host.environmentId, projectId));
@@ -213,7 +253,7 @@ export function ProjectTaskActivityView({
     >
       <Button size="xs" variant="ghost-muted" onClick={onBack}>
         <ArrowLeftIcon />
-        {t(fromReview ? "projectActivity.backReview" : "projectActivity.back")}
+        {t("projectActivity.back")}
       </Button>
       {activity ? (
         <>
@@ -240,7 +280,7 @@ export function ProjectTaskActivityView({
                   )}
                   <ActivityCard
                     entry={e}
-                    member={e.memberId ? byId.get(e.memberId) : undefined}
+                    members={byId}
                     host={host}
                     cwd={project?.workspaceRoot}
                     time={e.at ? clock.format(new Date(e.at)) : t("projectActivity.unknownTime")}
@@ -284,50 +324,11 @@ export function ProjectTaskActivityView({
       ) : (
         <p className="p-2 text-sm text-muted-foreground">{t("projectActivity.noTask")}</p>
       )}
+      {onContinue && (
+        <Button size="xs" variant="ghost-muted" onClick={onContinue}>
+          {t("projectTasks.continue")}
+        </Button>
+      )}
     </section>
-  );
-}
-
-export function ProjectReviewRow({ task, onOpen }: { task: CoreProjectTask; onOpen: () => void }) {
-  const { t } = useI18n();
-  return (
-    <li className="mb-1">
-      <button
-        type="button"
-        onClick={onOpen}
-        className="w-full rounded-md px-2 py-2 text-start hover:bg-accent/55 focus-visible:outline-ring"
-      >
-        <span className="flex items-baseline gap-1.5 text-sm">
-          {task.number !== null && (
-            <span className="shrink-0 text-xs text-muted-foreground">#{task.number}</span>
-          )}
-          <span className="min-w-0 flex-1 font-medium break-words">
-            {task.title || t("projectTasks.untitled")}
-          </span>
-          <span className="shrink-0 text-2xs text-muted-foreground">
-            {t(`projectTasks.${task.state}`)}
-          </span>
-          <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-        </span>
-        {task.reply ? (
-          <span className="mt-1 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-            {task.reply.isSummary && (
-              <CheckIcon
-                aria-label={t("projectActivity.summary")}
-                className="mr-1 inline size-3 text-success"
-              />
-            )}
-            <span className="mr-1 font-medium">
-              {t(task.reply.isSummary ? "projectActivity.summary" : "projectActivity.recent")}
-            </span>
-            {markdownPlainText(task.reply.text)}
-          </span>
-        ) : (
-          <span className="mt-1 block text-xs text-muted-foreground">
-            {t("projectActivity.noSummary")}
-          </span>
-        )}
-      </button>
-    </li>
   );
 }
