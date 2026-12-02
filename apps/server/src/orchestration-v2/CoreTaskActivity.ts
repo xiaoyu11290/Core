@@ -8,6 +8,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -205,6 +206,23 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         WHERE x.actor_role='boss' AND x.run_id NOT IN (SELECT value FROM json_each(${sharedRuns}))
           AND i.type='assistant_message' AND i.status='completed'
           AND COALESCE(json_extract(i.payload_json,'$.phase'),'final_answer') IN ('commentary','final_answer')
+          AND trim(json_extract(i.payload_json,'$.text'))!=${quietChildReceipt}
+      UNION ALL
+      -- A manager can publish a progress message in its own task thread without addressing the Boss.
+      SELECT 'assistant/'||i.turn_item_id, COALESCE(json_extract(i.payload_json,'$.completedAt'),i.updated_at), 3,
+        'managerUpdate','manager',x.member,NULL,json_extract(i.payload_json,'$.text'),i.thread_id,i.turn_item_id
+      FROM related x JOIN root_work s ON s.subagent_id=x.member AND s.child_thread_id=x.thread_id
+      JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
+      WHERE x.actor_role='manager' AND i.type='assistant_message' AND i.status='completed'
+        AND COALESCE(json_extract(i.payload_json,'$.phase'),'final_answer') IN ('commentary','final_answer')
+        AND trim(json_extract(i.payload_json,'$.text'))!=${quietChildReceipt}
+        AND trim(json_extract(i.payload_json,'$.text')) IS NOT trim(json_extract(s.payload_json,'$.result'))
+        AND NOT EXISTS (SELECT 1 FROM core_task_progress p WHERE p.subagent_id=s.subagent_id
+          AND p.detail=trim(json_extract(i.payload_json,'$.text')))
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m WHERE m.thread_id=s.thread_id
+          AND m.role='user' AND json_extract(m.payload_json,'$.senderThreadId')=x.thread_id
+          AND m.created_at>=s.started_at AND (s.completed_at IS NULL OR m.created_at<=s.completed_at)
+          AND trim(json_extract(m.payload_json,'$.text'))=trim(json_extract(i.payload_json,'$.text')))
       UNION ALL
       SELECT 'note/'||m.message_id, m.created_at, 3,
         CASE WHEN s.role='worker' THEN 'workerUpdate' ELSE 'managerUpdate' END,
@@ -294,6 +312,9 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         let author: Participant = { role: actorRole, id: memberId };
         let recipient: Participant | null = memberId ? parent : human;
         switch (kind) {
+          case "managerUpdate":
+            if (sourceThreadId === managerThreadId) recipient = null;
+            break;
           case "request":
             author = human;
             recipient = member;

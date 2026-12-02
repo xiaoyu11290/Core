@@ -10,6 +10,7 @@ import {
   type ProjectCoordinator,
   type ThreadId,
 } from "@t3tools/contracts";
+import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -750,6 +751,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         WHERE candidate.thread_id=${root} AND candidate.run_id=wanted.value AND candidate.type='assistant_message'
           AND candidate.status='completed' AND COALESCE(json_extract(candidate.payload_json,'$.phase'),'final_answer')='final_answer'
           AND length(trim(json_extract(candidate.payload_json,'$.text')))>0
+          AND trim(json_extract(candidate.payload_json,'$.text'))!=${quietChildReceipt}
         ORDER BY candidate.ordinal DESC LIMIT 1)
       JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id
       ORDER BY r.ordinal,i.ordinal`;

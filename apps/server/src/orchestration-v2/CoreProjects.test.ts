@@ -15,6 +15,7 @@ import {
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -675,6 +676,10 @@ it.effect(
       yield* sql`INSERT INTO orchestration_v2_projection_turn_items
       (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
       VALUES ('final',${threadId},'wake','root',13,'assistant_message','completed',${time(13)},'{"messageId":"final-message","text":"Merged all three reports"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('ack',${threadId},'wake','root',2,'assistant_message','completed',${time(13)},
+          ${JSON.stringify({ messageId: "quiet", text: quietChildReceipt, phase: "final_answer" })})`;
       const after = yield* core.taskBoard(input);
       assert.deepEqual(after.activity!.entries.at(-1)?.kind, "summary");
       assert.equal(after.activity!.entries.at(-1)?.text, "Merged all three reports");
@@ -1261,6 +1266,23 @@ it.effect(
           /layouts|Wrapped answer|palette|other parallel task|Login UI accepted/.test(entry.text),
         ),
       );
+
+      const statusText = "Splitting login form and visual check";
+      assert.lengthOf(
+        entries.filter((entry) => entry.text === statusText),
+        1,
+      );
+      // Older managers only published their updates in their own task conversation.
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id='manager-note'`;
+      const historical = (yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: taskA.id,
+      })).activity!.entries.find((entry) => entry.text === statusText);
+      assert.equal(historical?.actorMemberId, "sub:mA-1");
+      assert.equal(historical?.sourceThreadId, managerA);
+      assert.isUndefined(historical?.recipientRole);
 
       // The forwarding effect delivers the same answer into the child later; keep the user's actual card and timestamp.
       yield* sql`UPDATE orchestration_v2_projection_runtime_requests
