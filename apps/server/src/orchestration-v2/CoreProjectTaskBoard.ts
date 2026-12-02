@@ -1,11 +1,14 @@
 import {
   isOrchestrationV2WorkActive,
+  RunId,
   type CoreProjectTask,
   type CoreTaskBoard,
   type CoreTaskBoardInput,
   type CoreTaskMember,
+  type CoreTaskSourceRequest,
   type OrchestrationV2RunStatus,
   type ProjectCoordinator,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -13,18 +16,76 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { readTaskActivity } from "./CoreTaskActivity.ts";
 
-type Task = {
+type BossRunRow = {
   id: string;
+  ordinal: number;
+  title: string | null;
+  actor: string | null;
+  inputAt: string | null;
+  requestedAt: string;
+  receipt: number;
+  routedTaskIdsJson: string | null;
+  answeredChildThread: ThreadId | null;
+  status: OrchestrationV2RunStatus;
+  at: string;
+  continuation: string | null;
+  notification: string | null;
+  yielded: number;
+};
+
+type RootSubagentRow = CoreTaskMember & {
+  runId: string | null;
+  startedAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  rawChildThreadId: ThreadId | null;
+  childTitle: string | null;
+  coreTaskRole: string | null;
+  model: string | null;
+};
+
+type WorkerSubagentRow = CoreTaskMember & {
+  managerThreadId: ThreadId;
+  runId: string | null;
+  startedAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  model: string | null;
+};
+
+type ManagerRunRow = {
+  managerThreadId: ThreadId;
+  status: OrchestrationV2RunStatus;
+  at: string;
+  yielded: number;
+};
+
+type TaskGroup = {
+  id: string;
+  isThreeTier: boolean;
   revision: string;
   number: number | null;
+  createdAt: string;
+  creationOrder: number;
   title: string;
   updatedAt: string;
   running: boolean;
   summaryAfter: string;
   missingOutcomeTime: boolean;
   lastRun: OrchestrationV2RunStatus | null;
+  managerThreadId: ThreadId | null;
+  manager: CoreTaskMember | null;
+  managerCompletedAt: string | null;
+  managerLastRunStatus: OrchestrationV2RunStatus | null;
+  managerLastRunAt: string | null;
+  workers: Map<string, CoreTaskMember>;
   members: Map<string, CoreTaskMember>;
+  allRootSubagents: CoreTaskMember[];
+  allWorkerSubagents: CoreTaskMember[];
+  bossRunIds: Set<string>;
+  sourceRequest: CoreTaskSourceRequest | null;
 };
+
 const activeRuns = new Set<OrchestrationV2RunStatus>([
   "queued",
   "preparing",
@@ -33,27 +94,86 @@ const activeRuns = new Set<OrchestrationV2RunStatus>([
   "waiting",
 ]);
 const closedPageSize = 20;
-const encodeRunIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const decodeStringArray = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+
+function firstLine(text: string | null | undefined): string {
+  return (
+    (text ?? "")
+      .split("\n")
+      .find((s) => s.trim())
+      ?.trim() ?? ""
+  );
+}
+
+function normalizedRunStatus(
+  status: OrchestrationV2RunStatus,
+  yielded: number,
+): OrchestrationV2RunStatus {
+  return yielded && status === "interrupted" ? "completed" : status;
+}
+
+function memberDedupKey(member: Pick<CoreTaskMember, "id" | "threadId" | "environmentId">): string {
+  return member.threadId ? `${member.environmentId ?? ""}\0${member.threadId}` : member.id;
+}
+
+function upsertMember(map: Map<string, CoreTaskMember>, member: CoreTaskMember) {
+  const key = memberDedupKey(member);
+  const previous = map.get(key);
+  if (
+    !previous ||
+    !isOrchestrationV2WorkActive(previous.status) ||
+    isOrchestrationV2WorkActive(member.status)
+  ) {
+    map.set(key, member);
+  }
+}
 
 function taskState(
-  task: Task,
-  members: ReadonlyArray<CoreTaskMember>,
+  task: TaskGroup,
   override: NonNullable<ProjectCoordinator["taskDispositions"]>[string] | undefined,
   now: number,
 ) {
-  const executing =
-    task.running || members.some((member) => isOrchestrationV2WorkActive(member.status));
+  const workers = [...task.workers.values()];
+  const members = [...task.members.values()];
+  const executing = task.isThreeTier
+    ? task.running ||
+      (task.manager !== null && isOrchestrationV2WorkActive(task.manager.status)) ||
+      workers.some((worker) => isOrchestrationV2WorkActive(worker.status))
+    : task.running || members.some((member) => isOrchestrationV2WorkActive(member.status));
+
+  const directManagerFailure =
+    task.isThreeTier &&
+    task.managerLastRunStatus === "failed" &&
+    (task.managerCompletedAt === null ||
+      (task.managerLastRunAt !== null && task.managerLastRunAt > task.managerCompletedAt));
+
   let state: CoreProjectTask["state"];
   if (typeof override === "object" && override.snoozedUntil > now) state = "snoozed";
   else if (executing) state = "active";
   else if (override === "closed") state = "closed";
-  else if (task.lastRun === "failed" || members.some((member) => member.status === "failed"))
+  else if (
+    task.isThreeTier
+      ? task.manager?.status === "failed" ||
+        task.lastRun === "failed" ||
+        directManagerFailure ||
+        (task.manager?.status !== "completed" &&
+          workers.some((worker) => worker.status === "failed"))
+      : task.lastRun === "failed" || members.some((member) => member.status === "failed")
+  )
     state = "attention";
   else if (override === "open" || typeof override === "object") state = "open";
   else if (
-    task.lastRun === "interrupted" ||
-    task.lastRun === "cancelled" ||
-    members.some((member) => member.status === "interrupted" || member.status === "cancelled")
+    task.isThreeTier
+      ? task.manager?.status === "interrupted" ||
+        task.manager?.status === "cancelled" ||
+        task.lastRun === "interrupted" ||
+        task.lastRun === "cancelled"
+      : task.lastRun === "interrupted" ||
+        task.lastRun === "cancelled" ||
+        members.some((member) => member.status === "interrupted" || member.status === "cancelled")
   )
     state = "stopped";
   else state = "completed";
@@ -67,20 +187,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const sql = yield* SqlClient.SqlClient;
   const root = input.rootThreadId;
   // The chat snapshot drops old turns. Read only labels and status from the durable projections.
-  const [runs, members] = yield* Effect.all([
-    sql<{
-      id: string;
-      title: string | null;
-      actor: string | null;
-      inputAt: string | null;
-      receipt: number;
-      status: OrchestrationV2RunStatus;
-      at: string;
-      continuation: string | null;
-      notification: string | null;
-      yielded: number;
-    }>`SELECT r.run_id AS id, r.status, COALESCE(r.completed_at,r.requested_at) AS at,
+  const [runs, rootSubagents] = yield* Effect.all([
+    sql<BossRunRow>`SELECT r.run_id AS id, r.ordinal AS ordinal, r.status,
+      r.requested_at AS requestedAt, COALESCE(r.completed_at,r.requested_at) AS at,
       m.created_at AS inputAt, json_type(m.payload_json,'$.delegatedCompletion')='object' AS receipt,
+      COALESCE(json_extract(m.payload_json,'$.delegatedCompletion.taskIds'),
+        json_extract(m.payload_json,'$.notification.source.taskIds')) AS routedTaskIdsJson,
+      json_extract(answered.payload_json,'$.delegatedQuestion.threadId') AS answeredChildThread,
       substr(json_extract(m.payload_json,'$.text'),1,150) AS title,
       CASE WHEN m.role='user' THEN COALESCE(json_extract(m.payload_json,'$.createdBy'),'user') END AS actor,
       COALESCE(json_type(m.payload_json,'$.notification'),json_type(m.payload_json,'$.idleCompaction')) AS notification,
@@ -88,6 +201,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
                json_extract(r.payload_json,'$.restartContinuationOfRunId'),
                json_extract(r.payload_json,'$.manualContinuationOfRunId'),
                json_extract(r.payload_json,'$.usageLimitContinuationOfRunId'),
+               CASE WHEN question.run_id!=r.run_id THEN question.run_id END,
                (SELECT cited.run_id FROM json_each(m.payload_json,'$.context.records') ref
                 JOIN orchestration_v2_projection_messages cited ON cited.message_id=json_extract(ref.value,'$.citation.messageId')
                 WHERE json_extract(ref.value,'$.kind')='response' AND cited.thread_id=r.thread_id
@@ -104,13 +218,22 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         WHERE first.thread_id=r.thread_id AND first.run_id=r.run_id AND first.role='user'
         ORDER BY first.created_at,first.rowid LIMIT 1
       ),json_extract(r.payload_json,'$.userMessageId'))
+      LEFT JOIN orchestration_v2_projection_runtime_requests answered ON m.message_id GLOB 'async-answer:*'
+        AND answered.runtime_request_id=substr(m.message_id,14) AND answered.thread_id=r.thread_id
+      LEFT JOIN orchestration_v2_projection_nodes question ON question.node_id=answered.node_id
       WHERE r.thread_id=${root} ORDER BY r.ordinal`,
-    sql<CoreTaskMember & { runId: string | null; updatedAt: string; completedAt: string | null }>`
-      SELECT s.subagent_id AS id, s.run_id AS runId, s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
+    sql<RootSubagentRow>`
+      SELECT s.subagent_id AS id, s.run_id AS runId, s.started_at AS startedAt,
+        s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
+        s.child_thread_id AS rawChildThreadId, child.title AS childTitle,
+        json_extract(child.payload_json,'$.lineage.coreTaskRole') AS coreTaskRole,
         COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                  child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
         COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
         COALESCE(json_extract(s.payload_json,'$.providerInstanceId'),s.provider) AS instanceId,
+        COALESCE(json_extract(s.payload_json,'$.executedModel'),
+                 json_extract(s.payload_json,'$.modelSelection.model'),
+                 json_extract(s.payload_json,'$.model')) AS model,
         CASE WHEN child.deleted_at IS NULL THEN COALESCE(s.child_thread_id,json_extract(s.payload_json,'$.remoteChild.threadId')) END AS threadId,
         json_extract(s.payload_json,'$.remoteChild.environmentId') AS environmentId,
         substr(COALESCE(NULLIF(json_extract(s.payload_json,'$.result'),''),json_extract(s.payload_json,'$.progress'),''),1,240) AS detail
@@ -118,96 +241,443 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id
       WHERE s.thread_id=${root} ORDER BY s.started_at,s.rowid`,
   ]);
-  const groups = new Map<string, Task>();
-  const runGroups = new Map<string, Task>();
+
   const rolledBack = new Set<string>();
-  const assignedRuns = new Set(members.map((member) => member.runId));
-  const selectedMembers: CoreTaskMember[] = [];
-  let nextNumber = 1;
+  const runById = new Map<string, BossRunRow>();
+  const continuationsByParent = new Map<string, string[]>();
+  const answerRunsByChild = new Map<ThreadId, string[]>();
+  const routedRunsBySubagentId = new Map<string, string[]>();
+
   for (const run of runs) {
-    let group = run.continuation ? runGroups.get(run.continuation) : undefined;
-    if (!group) {
-      if (run.notification || (run.actor !== "user" && !assignedRuns.has(run.id))) continue;
-      group = {
-        id: run.id,
-        revision: run.id,
-        number: nextNumber++,
-        title:
-          run.actor === "user"
-            ? ((run.title ?? "")
-                .split("\n")
-                .find((s) => s.trim())
-                ?.trim() ?? "")
-            : "",
-        updatedAt: run.at,
-        members: new Map(),
-        running: false,
-        summaryAfter: "",
-        missingOutcomeTime: false,
-        lastRun: null,
-      };
-    }
-    runGroups.set(run.id, group);
+    runById.set(run.id, run);
     if (run.status === "rolled_back") {
       rolledBack.add(run.id);
       continue;
     }
-    groups.set(group.id, group);
-    if (run.actor === "user") group.revision = run.id;
-    if ((run.actor === "user" || run.receipt) && run.inputAt && run.inputAt > group.summaryAfter)
-      group.summaryAfter = run.inputAt;
-    group.running ||= activeRuns.has(run.status);
-    group.lastRun = run.yielded && run.status === "interrupted" ? "completed" : run.status;
-    if (run.at > group.updatedAt) group.updatedAt = run.at;
+    if (run.continuation) {
+      const list = continuationsByParent.get(run.continuation);
+      if (list) list.push(run.id);
+      else continuationsByParent.set(run.continuation, [run.id]);
+    }
+    if (run.answeredChildThread) {
+      const answerRuns = answerRunsByChild.get(run.answeredChildThread);
+      if (answerRuns) answerRuns.push(run.id);
+      else answerRunsByChild.set(run.answeredChildThread, [run.id]);
+    }
+    if (run.routedTaskIdsJson) {
+      const parsed = decodeStringArray(run.routedTaskIdsJson);
+      if (parsed._tag === "Some") {
+        for (const taskId of parsed.value) {
+          const list = routedRunsBySubagentId.get(taskId);
+          if (list) list.push(run.id);
+          else routedRunsBySubagentId.set(taskId, [run.id]);
+        }
+      }
+    }
   }
-  for (const { runId, updatedAt, completedAt, ...member } of members) {
-    if (runId && rolledBack.has(runId)) continue;
-    let group = runId ? runGroups.get(runId) : undefined;
+
+  const originRunOf = (runId: string): BossRunRow | undefined => {
+    const visited = new Set<string>();
+    let current = runById.get(runId);
+    while (current?.continuation && !visited.has(current.id)) {
+      visited.add(current.id);
+      const parent = runById.get(current.continuation);
+      if (!parent) break;
+      current = parent;
+    }
+    return current;
+  };
+
+  const managerSubagents: RootSubagentRow[] = [];
+  const legacySubagents: RootSubagentRow[] = [];
+  for (const subagent of rootSubagents) {
+    if (subagent.runId && rolledBack.has(subagent.runId)) continue;
+    if (subagent.coreTaskRole === "manager") managerSubagents.push(subagent);
+    else legacySubagents.push(subagent);
+  }
+
+  const dispatchTargetsByRun = new Map<string, Set<ThreadId>>();
+  for (const row of managerSubagents) {
+    if (!row.runId || !row.rawChildThreadId) continue;
+    const targets = dispatchTargetsByRun.get(row.runId) ?? new Set<ThreadId>();
+    targets.add(row.rawChildThreadId);
+    dispatchTargetsByRun.set(row.runId, targets);
+  }
+  const collectRunWithContinuations = (
+    startRunId: string,
+    out: Set<string>,
+    manager: ThreadId | null,
+  ) => {
+    const queue = [startRunId];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (out.has(current) || rolledBack.has(current)) continue;
+      out.add(current);
+      const next = continuationsByParent.get(current);
+      if (next) {
+        for (const childId of next) {
+          const child = runById.get(childId);
+          // Follow non-receipt continuations (restart/manual/usageLimit) of this specific wake/dispatch run.
+          if (!child || child.routedTaskIdsJson || child.answeredChildThread) continue;
+          const targets = dispatchTargetsByRun.get(childId);
+          if (
+            targets
+              ? manager && targets.has(manager)
+              : (dispatchTargetsByRun.get(current)?.size ?? 0) <= 1
+          ) {
+            queue.push(childId);
+          }
+        }
+      }
+    }
+  };
+
+  const managerAssignmentIds = encodeIds(managerSubagents.map((s) => s.id));
+  const managerThreadIds = [
+    ...new Set(managerSubagents.flatMap((s) => (s.rawChildThreadId ? [s.rawChildThreadId] : []))),
+  ];
+
+  const [workerSubagents, managerRuns] =
+    managerThreadIds.length > 0
+      ? yield* Effect.all([
+          sql<WorkerSubagentRow>`
+            SELECT s.subagent_id AS id, s.thread_id AS managerThreadId, s.run_id AS runId,
+              s.started_at AS startedAt, s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
+              COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
+                       child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
+              COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
+              COALESCE(json_extract(s.payload_json,'$.providerInstanceId'),s.provider) AS instanceId,
+              COALESCE(json_extract(s.payload_json,'$.executedModel'),
+                       json_extract(s.payload_json,'$.modelSelection.model'),
+                       json_extract(s.payload_json,'$.model')) AS model,
+              CASE WHEN child.deleted_at IS NULL THEN COALESCE(s.child_thread_id,json_extract(s.payload_json,'$.remoteChild.threadId')) END AS threadId,
+              json_extract(s.payload_json,'$.remoteChild.environmentId') AS environmentId,
+              substr(COALESCE(NULLIF(json_extract(s.payload_json,'$.result'),''),json_extract(s.payload_json,'$.progress'),''),1,240) AS detail
+            FROM json_each(${encodeIds(managerThreadIds)}) wanted
+            JOIN orchestration_v2_projection_subagents s ON s.thread_id=wanted.value
+            LEFT JOIN orchestration_v2_projection_runs mr ON mr.thread_id=s.thread_id AND mr.run_id=s.run_id
+            LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id
+            WHERE (mr.status IS NULL OR mr.status!='rolled_back')
+              AND (json_extract(mr.payload_json,'$.delegatedTaskId') IS NULL OR
+                json_extract(mr.payload_json,'$.delegatedTaskId') IN (SELECT value FROM json_each(${managerAssignmentIds})))
+            ORDER BY s.started_at,s.rowid`,
+          sql<ManagerRunRow>`
+            SELECT r.thread_id AS managerThreadId, r.status, COALESCE(r.completed_at,r.requested_at) AS at,
+              json_extract(r.payload_json,'$.delegationYieldAttemptId') IS NOT NULL AS yielded
+            FROM json_each(${encodeIds(managerThreadIds)}) wanted
+            JOIN orchestration_v2_projection_runs r ON r.thread_id=wanted.value
+            WHERE r.status!='rolled_back'
+              AND (json_extract(r.payload_json,'$.delegatedTaskId') IS NULL OR
+                json_extract(r.payload_json,'$.delegatedTaskId') IN (SELECT value FROM json_each(${managerAssignmentIds})))
+            ORDER BY r.ordinal`,
+        ])
+      : [[], []];
+
+  const workersByManager = new Map<ThreadId, WorkerSubagentRow[]>();
+  for (const worker of workerSubagents) {
+    const list = workersByManager.get(worker.managerThreadId);
+    if (list) list.push(worker);
+    else workersByManager.set(worker.managerThreadId, [worker]);
+  }
+  const runsByManager = new Map<ThreadId, ManagerRunRow[]>();
+  for (const run of managerRuns) {
+    const list = runsByManager.get(run.managerThreadId);
+    if (list) list.push(run);
+    else runsByManager.set(run.managerThreadId, [run]);
+  }
+
+  const groups = new Map<string, TaskGroup>();
+  let creationCounter = 0;
+
+  // 1) Three-tier tasks: 1 Task Manager (Layer 2) = 1 Project Task.
+  for (const row of managerSubagents) {
+    const taskId = row.rawChildThreadId ? `manager:${row.rawChildThreadId}` : `manager:${row.id}`;
+    const member: CoreTaskMember = {
+      id: row.id,
+      title: row.title,
+      driver: row.driver,
+      instanceId: row.instanceId,
+      threadId: row.threadId,
+      environmentId: row.environmentId,
+      status: row.status,
+      detail: row.detail,
+      model: row.model,
+      role: "manager",
+    };
+
+    let group = groups.get(taskId);
     if (!group) {
-      if (runId) continue;
+      const originRun = row.runId ? originRunOf(row.runId) : undefined;
+      const sourceRequest: CoreTaskSourceRequest | null = originRun
+        ? {
+            runId: RunId.make(originRun.id),
+            title: firstLine(originRun.title),
+            requestedAt: originRun.requestedAt,
+          }
+        : null;
       group = {
-        id: member.id,
-        revision: member.id,
+        id: taskId,
+        isThreeTier: true,
+        revision: row.id,
         number: null,
-        title: member.title,
-        updatedAt,
-        members: new Map(),
+        createdAt: row.startedAt,
+        creationOrder: creationCounter++,
+        title: row.childTitle?.trim() || row.title || sourceRequest?.title || "",
+        updatedAt: row.updatedAt,
         running: false,
         summaryAfter: "",
         missingOutcomeTime: false,
         lastRun: null,
+        managerThreadId: row.rawChildThreadId,
+        manager: member,
+        managerCompletedAt: row.completedAt,
+        managerLastRunStatus: null,
+        managerLastRunAt: null,
+        workers: new Map(),
+        members: new Map(),
+        allRootSubagents: [],
+        allWorkerSubagents: [],
+        bossRunIds: new Set(),
+        sourceRequest,
       };
-      groups.set(group.id, group);
+      groups.set(taskId, group);
     }
-    if (group.id === input.activityTaskId) selectedMembers.push(member);
-    if (completedAt && completedAt > group.summaryAfter) group.summaryAfter = completedAt;
-    if (!isOrchestrationV2WorkActive(member.status) && !completedAt)
-      group.missingOutcomeTime = true;
-    const key = member.threadId ? `${member.environmentId ?? ""}\0${member.threadId}` : member.id;
-    const previous = group.members.get(key);
+
+    group.allRootSubagents.push(member);
+    group.revision = row.id;
     if (
-      !previous ||
-      !isOrchestrationV2WorkActive(previous.status) ||
+      !group.manager ||
+      !isOrchestrationV2WorkActive(group.manager.status) ||
       isOrchestrationV2WorkActive(member.status)
-    )
-      group.members.set(key, member);
-    if (!group.title) group.title = member.title;
-    if (updatedAt > group.updatedAt) group.updatedAt = updatedAt;
+    ) {
+      group.manager = member;
+      group.managerCompletedAt = row.completedAt;
+    }
+    if (row.childTitle?.trim()) group.title = row.childTitle.trim();
+    else if (!group.title && row.title) group.title = row.title;
+    if (row.updatedAt > group.updatedAt) group.updatedAt = row.updatedAt;
+    if (row.completedAt && row.completedAt > group.summaryAfter)
+      group.summaryAfter = row.completedAt;
+    if (!isOrchestrationV2WorkActive(row.status) && !row.completedAt)
+      group.missingOutcomeTime = true;
+
+    if (row.runId) {
+      const dispatchRun = runById.get(row.runId);
+      const originRun = originRunOf(row.runId);
+      if (originRun && !rolledBack.has(originRun.id)) {
+        if (originRun.id !== row.runId) group.bossRunIds.add(originRun.id);
+      }
+      if (dispatchRun && !rolledBack.has(dispatchRun.id)) {
+        collectRunWithContinuations(dispatchRun.id, group.bossRunIds, group.managerThreadId);
+        if (
+          dispatchRun.actor === "user" &&
+          dispatchRun.inputAt &&
+          dispatchRun.inputAt > group.summaryAfter
+        ) {
+          group.summaryAfter = dispatchRun.inputAt;
+        }
+      }
+    }
+    for (const wakeRunId of routedRunsBySubagentId.get(row.id) ?? []) {
+      collectRunWithContinuations(wakeRunId, group.bossRunIds, group.managerThreadId);
+    }
   }
+
+  // Enrich 3-tier tasks with Layer 3 Workers, Manager runs, and Boss wake run states.
+  for (const group of groups.values()) {
+    if (!group.isThreeTier) continue;
+    if (group.manager) upsertMember(group.members, group.manager);
+
+    if (group.managerThreadId) {
+      for (const answerRun of answerRunsByChild.get(group.managerThreadId) ?? []) {
+        collectRunWithContinuations(answerRun, group.bossRunIds, group.managerThreadId);
+      }
+      for (const workerRow of workersByManager.get(group.managerThreadId) ?? []) {
+        const worker: CoreTaskMember = {
+          id: workerRow.id,
+          title: workerRow.title,
+          driver: workerRow.driver,
+          instanceId: workerRow.instanceId,
+          threadId: workerRow.threadId,
+          environmentId: workerRow.environmentId,
+          status: workerRow.status,
+          detail: workerRow.detail,
+          model: workerRow.model,
+          role: "worker",
+        };
+        group.allWorkerSubagents.push(worker);
+        upsertMember(group.workers, worker);
+        upsertMember(group.members, worker);
+        if (workerRow.updatedAt > group.updatedAt) group.updatedAt = workerRow.updatedAt;
+      }
+      for (const mRun of runsByManager.get(group.managerThreadId) ?? []) {
+        if (activeRuns.has(mRun.status)) group.running = true;
+        group.managerLastRunStatus = normalizedRunStatus(mRun.status, mRun.yielded);
+        group.managerLastRunAt = mRun.at;
+        if (mRun.at > group.updatedAt) group.updatedAt = mRun.at;
+      }
+    }
+
+    const wakeRunIds = new Set<string>();
+    for (const rootSub of group.allRootSubagents) {
+      for (const wakeId of routedRunsBySubagentId.get(rootSub.id) ?? []) {
+        collectRunWithContinuations(wakeId, wakeRunIds, group.managerThreadId);
+      }
+    }
+    const orderedWakeRuns = [...wakeRunIds]
+      .map((id) => runById.get(id))
+      .filter((r): r is BossRunRow => r !== undefined)
+      .sort((a, b) => a.ordinal - b.ordinal);
+    for (const wakeRun of orderedWakeRuns) {
+      if (activeRuns.has(wakeRun.status)) group.running = true;
+      group.lastRun = normalizedRunStatus(wakeRun.status, wakeRun.yielded);
+      if (wakeRun.inputAt && wakeRun.inputAt > group.summaryAfter)
+        group.summaryAfter = wakeRun.inputAt;
+      if (wakeRun.at > group.updatedAt) group.updatedAt = wakeRun.at;
+    }
+  }
+
+  // 2) Legacy 2-tier tasks (backward compatibility for subagents without coreTaskRole === "manager").
+  // Pure Q&A Boss runs without any dispatched subagents do NOT enter the project task list.
+  if (legacySubagents.length > 0) {
+    const legacyAssignedRuns = new Set(
+      legacySubagents.flatMap((member) => (member.runId ? [member.runId] : [])),
+    );
+    const legacyRunGroups = new Map<string, TaskGroup>();
+
+    for (const run of runs) {
+      let group = run.continuation ? legacyRunGroups.get(run.continuation) : undefined;
+      if (!group) {
+        if (run.notification || (run.actor !== "user" && !legacyAssignedRuns.has(run.id))) continue;
+        group = {
+          id: run.id,
+          isThreeTier: false,
+          revision: run.id,
+          number: null,
+          createdAt: run.requestedAt,
+          creationOrder: creationCounter++,
+          title: run.actor === "user" ? firstLine(run.title) : "",
+          updatedAt: run.at,
+          running: false,
+          summaryAfter: "",
+          missingOutcomeTime: false,
+          lastRun: null,
+          managerThreadId: null,
+          manager: null,
+          managerCompletedAt: null,
+          managerLastRunStatus: null,
+          managerLastRunAt: null,
+          workers: new Map(),
+          members: new Map(),
+          allRootSubagents: [],
+          allWorkerSubagents: [],
+          bossRunIds: new Set(),
+          sourceRequest:
+            run.actor === "user"
+              ? {
+                  runId: RunId.make(run.id),
+                  title: firstLine(run.title),
+                  requestedAt: run.requestedAt,
+                }
+              : null,
+        };
+      }
+      legacyRunGroups.set(run.id, group);
+      if (run.status === "rolled_back") continue;
+      group.bossRunIds.add(run.id);
+      if (run.actor === "user") group.revision = run.id;
+      if ((run.actor === "user" || run.receipt) && run.inputAt && run.inputAt > group.summaryAfter)
+        group.summaryAfter = run.inputAt;
+      group.running ||= activeRuns.has(run.status);
+      group.lastRun = normalizedRunStatus(run.status, run.yielded);
+      if (run.at > group.updatedAt) group.updatedAt = run.at;
+    }
+
+    for (const row of legacySubagents) {
+      const member: CoreTaskMember = {
+        id: row.id,
+        title: row.title,
+        driver: row.driver,
+        instanceId: row.instanceId,
+        threadId: row.threadId,
+        environmentId: row.environmentId,
+        status: row.status,
+        detail: row.detail,
+        model: row.model,
+        role: "worker",
+      };
+      let group = row.runId ? legacyRunGroups.get(row.runId) : undefined;
+      if (!group) {
+        if (row.runId) continue;
+        group = {
+          id: member.id,
+          isThreeTier: false,
+          revision: member.id,
+          number: null,
+          createdAt: row.startedAt,
+          creationOrder: creationCounter++,
+          title: member.title,
+          updatedAt: row.updatedAt,
+          running: false,
+          summaryAfter: "",
+          missingOutcomeTime: false,
+          lastRun: null,
+          managerThreadId: null,
+          manager: null,
+          managerCompletedAt: null,
+          managerLastRunStatus: null,
+          managerLastRunAt: null,
+          workers: new Map(),
+          members: new Map(),
+          allRootSubagents: [],
+          allWorkerSubagents: [],
+          bossRunIds: new Set(),
+          sourceRequest: null,
+        };
+      }
+      groups.set(group.id, group);
+      group.allRootSubagents.push(member);
+      if (row.completedAt && row.completedAt > group.summaryAfter)
+        group.summaryAfter = row.completedAt;
+      if (!isOrchestrationV2WorkActive(member.status) && !row.completedAt)
+        group.missingOutcomeTime = true;
+      upsertMember(group.workers, member);
+      upsertMember(group.members, member);
+      if (!group.title) group.title = member.title;
+      if (row.updatedAt > group.updatedAt) group.updatedAt = row.updatedAt;
+    }
+  }
+
+  // Assign sequential task numbers chronologically across all numbered tasks.
+  const chronological = [...groups.values()].sort(
+    (a, b) =>
+      a.createdAt.localeCompare(b.createdAt) ||
+      a.creationOrder - b.creationOrder ||
+      a.id.localeCompare(b.id),
+  );
+  let nextNumber = 1;
+  for (const group of chronological) {
+    if (group.isThreeTier || group.bossRunIds.size > 0) {
+      group.number = nextNumber++;
+    }
+  }
+
   const now = yield* Clock.currentTimeMillis;
-  const open: CoreProjectTask[] = [],
-    closed: CoreProjectTask[] = [];
+  const open: CoreProjectTask[] = [];
+  const closed: CoreProjectTask[] = [];
   let nextWakeAt: number | null = null;
   const counts: Record<string, number> = {};
+
   for (const group of groups.values()) {
     const override = config.taskDispositions?.[group.revision];
-    const members = [...group.members.values()];
-    const { state, executing } = taskState(group, members, override, now);
+    const { state, executing } = taskState(group, override, now);
     counts[state] = (counts[state] ?? 0) + 1;
     if (state === "snoozed" && typeof override === "object")
       nextWakeAt = Math.min(nextWakeAt ?? Infinity, override.snoozedUntil);
     const bucket =
       state === "completed" || state === "closed" || state === "stopped" ? closed : open;
+    const workers = [...group.workers.values()];
+    const members = [...group.members.values()];
     bucket.push({
       id: group.id,
       revision: group.revision,
@@ -216,10 +686,14 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       title: group.title,
       updatedAt: group.updatedAt,
       members,
+      manager: group.manager,
+      workers,
+      sourceRequest: group.sourceRequest,
       state,
       executing,
     });
   }
+
   const byRecent = (a: CoreProjectTask, b: CoreProjectTask) =>
     b.updatedAt.localeCompare(a.updatedAt) ||
     (b.number ?? 0) - (a.number ?? 0) ||
@@ -228,18 +702,49 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const visible = new Set([...open, ...page].map((t) => t.id));
   const selected = input.activityTaskId ? groups.get(input.activityTaskId) : undefined;
   if (selected) visible.add(selected.id);
-  const runIds = [...runGroups].flatMap(([runId, group]) =>
-    visible.has(group.id) && !rolledBack.has(runId) ? [runId] : [],
-  );
-  const replies = new Map<string, NonNullable<CoreProjectTask["reply"]>>();
-  if (runIds.length) {
+
+  // Only the initiating request is attributable to every manager dispatched in one Boss turn.
+  // Free-form messages in that turn carry no per-manager routing information.
+  const seenRuns = new Set<string>();
+  const sharedBossRuns = new Set<string>();
+  for (const group of groups.values()) {
+    for (const runId of group.bossRunIds) {
+      if (seenRuns.has(runId)) sharedBossRuns.add(runId);
+      else seenRuns.add(runId);
+    }
+  }
+
+  const visibleRunIds = new Set<string>();
+  for (const groupId of visible) {
+    const group = groups.get(groupId);
+    if (!group) continue;
+    for (const runId of group.bossRunIds) {
+      if (!rolledBack.has(runId)) visibleRunIds.add(runId);
+    }
+  }
+
+  const replyByRunId = new Map<
+    string,
+    NonNullable<CoreProjectTask["reply"]> & {
+      beganAt: string;
+      runStatus: string;
+      ordinal: number;
+    }
+  >();
+  if (visibleRunIds.size > 0) {
     const rows = yield* sql<
-      NonNullable<CoreProjectTask["reply"]> & { runId: string; beganAt: string; runStatus: string }
+      NonNullable<CoreProjectTask["reply"]> & {
+        runId: string;
+        beganAt: string;
+        runStatus: string;
+        ordinal: number;
+      }
     >`
       SELECT i.run_id AS runId, i.turn_item_id AS itemId, json_extract(i.payload_json,'$.messageId') AS messageId,
              COALESCE(json_extract(i.payload_json,'$.startedAt'),i.updated_at) AS beganAt, r.status AS runStatus,
+             r.ordinal AS ordinal,
              substr(json_extract(i.payload_json,'$.text'),1,320) AS text
-      FROM json_each(${encodeRunIds(runIds)}) wanted
+      FROM json_each(${encodeIds([...visibleRunIds])}) wanted
       CROSS JOIN orchestration_v2_projection_turn_items i ON i.turn_item_id = (
         SELECT candidate.turn_item_id FROM orchestration_v2_projection_turn_items candidate
         WHERE candidate.thread_id=${root} AND candidate.run_id=wanted.value AND candidate.type='assistant_message'
@@ -248,19 +753,37 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         ORDER BY candidate.ordinal DESC LIMIT 1)
       JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id
       ORDER BY r.ordinal,i.ordinal`;
-    for (const { runId, beganAt, runStatus, ...reply } of rows) {
-      const group = runGroups.get(runId)!;
-      replies.set(group.id, {
-        ...reply,
-        isSummary:
-          runStatus === "completed" &&
-          !group.running &&
-          !group.missingOutcomeTime &&
-          beganAt >= group.summaryAfter &&
-          ![...group.members.values()].some((member) => isOrchestrationV2WorkActive(member.status)),
-      });
+    for (const { runId, ...reply } of rows) {
+      replyByRunId.set(runId, reply);
     }
   }
+
+  const replies = new Map<string, NonNullable<CoreProjectTask["reply"]>>();
+  for (const groupId of visible) {
+    const group = groups.get(groupId);
+    if (!group) continue;
+    const candidates = [...group.bossRunIds]
+      .filter((runId) => !sharedBossRuns.has(runId) || runById.get(runId)?.receipt)
+      .map((runId) => replyByRunId.get(runId))
+      .filter((r): r is NonNullable<typeof r> => r !== undefined)
+      .sort((a, b) => a.ordinal - b.ordinal);
+    const latest = candidates.at(-1);
+    if (!latest) continue;
+    const { state, executing } = taskState(group, config.taskDispositions?.[group.revision], now);
+    const isSummary =
+      latest.runStatus === "completed" &&
+      !executing &&
+      state !== "active" &&
+      !group.missingOutcomeTime &&
+      latest.beganAt >= group.summaryAfter;
+    replies.set(group.id, {
+      messageId: latest.messageId,
+      itemId: latest.itemId,
+      text: latest.text,
+      isSummary,
+    });
+  }
+
   const selectedReply = selected && replies.get(selected.id);
   const activity = selected
     ? yield* readTaskActivity({
@@ -269,12 +792,21 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         taskId: selected.id,
         title: selected.title,
         number: selected.number,
-        runIds: runIds.filter((id) => runGroups.get(id) === selected),
-        members: selectedMembers,
+        isThreeTier: selected.isThreeTier,
+        managerThreadId: selected.managerThreadId,
+        manager: selected.manager,
+        workers: [...selected.workers.values()],
+        runIds: [...selected.bossRunIds].filter((id) => !rolledBack.has(id)),
+        sharedDispatchRuns: [...selected.bossRunIds].filter(
+          (id) => sharedBossRuns.has(id) && !runById.get(id)?.receipt,
+        ),
+        members: selected.allRootSubagents,
+        workerSubagents: selected.allWorkerSubagents,
         summaryId: selectedReply?.isSummary ? selectedReply.itemId : null,
         offset: input.activityOffset ?? 0,
       })
     : null;
+
   const withReply = (task: CoreProjectTask) => ({ ...task, reply: replies.get(task.id) ?? null });
   return {
     open: open.sort(byRecent).map(withReply),

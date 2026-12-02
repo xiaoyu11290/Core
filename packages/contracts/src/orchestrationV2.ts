@@ -1296,9 +1296,16 @@ export function isQueuedProviderThreadPlaceholder(
 
 const DelegatedQuestionSource = Schema.Struct({ threadId: ThreadId, requestId: RuntimeRequestId });
 
+export const RuntimeAnswerAuthor = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("user") }),
+  Schema.Struct({ type: Schema.Literal("agent"), threadId: Schema.optional(ThreadId) }),
+  Schema.Struct({ type: Schema.Literal("unknown") }),
+]);
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   delegatedQuestion: Schema.optional(DelegatedQuestionSource),
+  answerAuthor: Schema.optional(RuntimeAnswerAuthor),
   nodeId: NodeId,
   providerTurnId: Schema.NullOr(ProviderTurnId),
   nativeRequestRef: Schema.NullOr(OrchestrationV2ProviderRef),
@@ -3518,6 +3525,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
+    answerAuthor: Schema.optional(RuntimeAnswerAuthor),
     commandId: CommandId,
     threadId: ThreadId,
     requestId: RuntimeRequestId,

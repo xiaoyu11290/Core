@@ -9764,7 +9764,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "项目目标已变更，请按最新状态重新安排。",
         });
       }
-      if ((yield* ConfirmedProjectDispatch) === command.commandId) {
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const binding = settings.projectCoordinators[parentProjection.thread.projectId];
+      const rootId = binding?.enabled ? binding.rootThreadId : undefined;
+      const parentRole = coreTaskRole(rootId, parentProjection.thread);
+      if (parentRole === "worker") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Core 执行智能体负责执行当前任务。需要新增分工时请向任务经理反馈。",
+        });
+      }
+      if (
+        (yield* ConfirmedProjectDispatch) === command.commandId &&
+        rootId === command.parentThreadId
+      ) {
         const context = yield* projectionStore
           .getCoreTaskRouting(command.parentThreadId, command.parentRunId)
           .pipe(mapDispatchError(command));
@@ -9793,18 +9807,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: `Parent node ${command.parentNodeId} is not part of active run ${parentRun.id}.`,
-        });
-      }
-
-      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
-      const binding = settings.projectCoordinators[parentProjection.thread.projectId];
-      const rootId = binding?.enabled ? binding.rootThreadId : undefined;
-      const parentRole = coreTaskRole(rootId, parentProjection.thread);
-      if (parentRole === "worker") {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "Core 执行智能体负责执行当前任务。需要新增分工时请向任务经理反馈。",
         });
       }
       const childRole =
@@ -11464,13 +11466,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
+      const answerAuthor = command.answerAuthor ?? { type: "user" as const };
       const resolvedRequest = {
         ...runtimeRequest,
         status: "resolved" as const,
         resolvedAt: now,
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
-        ...(answers === undefined ? {} : { answers }),
+        ...(answers === undefined ? {} : { answers, answerAuthor }),
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
@@ -11619,6 +11622,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               request: {
                 type: "delegated-question.answer",
+                answerAuthor,
                 childThreadId: source.threadId,
                 requestId: source.requestId,
                 answers,
@@ -15518,12 +15522,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const managerId = newTask ? command.parentThreadId : command.senderThreadId;
     if (!managerId) return;
     const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
-    if (
-      !Object.values(settings.projectCoordinators).some(
-        (c) => c.enabled && c.rootThreadId === managerId,
-      )
-    )
+    if (!Object.values(settings.projectCoordinators).some((c) => c.enabled && c.rootThreadId))
       return;
+    const managerShell = yield* projectionStore
+      .getThreadShell(managerId)
+      .pipe(mapDispatchError(command));
+    const coordinator = managerShell
+      ? settings.projectCoordinators[managerShell.projectId]
+      : undefined;
+    const isCoordinator =
+      managerShell !== null &&
+      coordinator?.enabled === true &&
+      (coordinator.rootThreadId === managerId ||
+        coreTaskRole(coordinator.rootThreadId, managerShell) === "manager");
+    if (!isCoordinator) return;
     if (!newTask) {
       const target = yield* projectionStore
         .getThread(command.threadId)

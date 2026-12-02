@@ -9,6 +9,7 @@ import {
   CoreProjectError,
   NodeId,
   coreProjectMainThreadId,
+  coreTaskRole,
   type ThreadId,
   isProviderAvailable,
   resolveProjectProviderInstanceEnabled,
@@ -108,9 +109,16 @@ const readCommand = Effect.fnUntraced(function* (r: Row) {
   if (cmd.type !== "delegated_task.request") return yield* err("派单记录无效。");
   return cmd;
 });
-const card = Effect.fnUntraced(function* (r: Row) {
+const card = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, r: Row) {
   const cmd = yield* readCommand(r);
   const choices = yield* Schema.decodeEffect(choicesJson)(r.choices_json);
+  const isManagerDispatch = cmd.parentThreadId !== r.thread_id;
+  let dispatcherTitle: string | null = null;
+  if (isManagerDispatch) {
+    const rows = yield* sql<{ title: string | null }>`
+      SELECT title FROM orchestration_v2_projection_threads WHERE thread_id=${cmd.parentThreadId} LIMIT 1`;
+    dispatcherTitle = rows[0]?.title ?? null;
+  }
   return {
     id: r.id,
     threadId: r.thread_id,
@@ -118,6 +126,9 @@ const card = Effect.fnUntraced(function* (r: Row) {
     recommendation: cmd.modelSelection,
     choices,
     deadline: r.deadline,
+    dispatcherRole: isManagerDispatch ? "manager" : "boss",
+    dispatcherThreadId: cmd.parentThreadId,
+    ...(dispatcherTitle ? { dispatcherTitle } : {}),
   } satisfies CoreProposal;
 });
 const make = Effect.gen(function* () {
@@ -148,18 +159,31 @@ const make = Effect.gen(function* () {
           Effect.mapError(() => err("无法读取已确认的模型，请重新派单。")),
         );
         if (!(yield* threads.hasReceipt(id))) {
-          const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
-          const issue = newCoreTaskIssue(context, {
-            independent: cmd.coreRouting?.independent ?? false,
-            specialistHandoff: cmd.coreRouting?.specialistHandoff,
-            title: cmd.title,
-            ...(cmd.coreRouting ? { revision: cmd.coreRouting.revision } : {}),
-          });
-          if (issue) return yield* err(issue);
           const conf = yield* settings.getSettings;
           const c = conf.projectCoordinators[r.project_id];
           if (!c?.enabled || c.rootThreadId !== r.thread_id)
             return yield* err("项目已关闭协作，请重新派单。");
+          const isRootDispatch = c.rootThreadId === cmd.parentThreadId;
+          if (isRootDispatch) {
+            const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
+            const issue = newCoreTaskIssue(context, {
+              independent: cmd.coreRouting?.independent ?? false,
+              specialistHandoff: cmd.coreRouting?.specialistHandoff,
+              title: cmd.title,
+              ...(cmd.coreRouting ? { revision: cmd.coreRouting.revision } : {}),
+            });
+            if (issue) return yield* err(issue);
+          } else {
+            const parent = yield* threads.getThreadShell(cmd.parentThreadId);
+            if (
+              !parent ||
+              parent.projectId !== r.project_id ||
+              parent.deletedAt != null ||
+              parent.archivedAt != null ||
+              coreTaskRole(c.rootThreadId, parent) !== "manager"
+            )
+              return yield* err("当前任务经理不可用，请重新派单。");
+          }
           const provider = (yield* providers.getProviders).find(
             (p) => p.instanceId === choice.instanceId,
           );
@@ -247,7 +271,7 @@ const make = Effect.gen(function* () {
             yield* notice(r.thread_id);
             return;
           }
-          const proposal = yield* card(r);
+          const proposal = yield* card(sql, r);
           const pick =
             !expired && input.action === "choose"
               ? proposal.choices.find(
@@ -284,7 +308,7 @@ const make = Effect.gen(function* () {
     for (const r of pending) {
       if (r.state === "accepted") {
         yield* lock.withLock(r.id, execute(r.id));
-      } else if (yield* Effect.isFailure(card(r))) {
+      } else if (yield* Effect.isFailure(card(sql, r))) {
         yield* failDispatch(r, "无法读取待确认的派单，请重新派单。");
         yield* notice(r.thread_id);
       } else if (r.deadline !== null) {
@@ -303,14 +327,34 @@ const make = Effect.gen(function* () {
         const sub = yield* PubSub.subscribe(changes);
         yield* Effect.gen(function* () {
           if (yield* row(cmd.commandId)) return;
-          const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
+          const config = yield* settings.getSettings;
+          const coordinator = config.projectCoordinators[projectId];
+          if (!coordinator?.enabled || !coordinator.rootThreadId)
+            return yield* err("项目已关闭协作，请重新派单。");
+          const isRootDispatch = coordinator.rootThreadId === cmd.parentThreadId;
+          if (!isRootDispatch) {
+            const parent = yield* threads.getThreadShell(cmd.parentThreadId);
+            if (
+              !parent ||
+              parent.projectId !== projectId ||
+              parent.deletedAt != null ||
+              parent.archivedAt != null ||
+              coreTaskRole(coordinator.rootThreadId, parent) !== "manager"
+            )
+              return yield* err("当前任务经理不可用，请重新派单。");
+          }
+          const context = isRootDispatch
+            ? yield* taskRouting(cmd.parentThreadId, cmd.parentRunId)
+            : null;
           const independent = routing?.independent ?? false;
-          const issue = newCoreTaskIssue(context, {
-            independent,
-            specialistHandoff: routing?.specialistHandoff,
-            title: cmd.title,
-          });
-          if (issue) return yield* err(issue);
+          if (isRootDispatch) {
+            const issue = newCoreTaskIssue(context, {
+              independent,
+              specialistHandoff: routing?.specialistHandoff,
+              title: cmd.title,
+            });
+            if (issue) return yield* err(issue);
+          }
           const checkedCommand = context
             ? {
                 ...cmd,
@@ -321,19 +365,17 @@ const make = Effect.gen(function* () {
                 },
               }
             : cmd;
-          const config = yield* settings.getSettings;
-          const seconds =
-            config.projectCoordinators[projectId]?.confirmationSeconds ??
-            config.coreConfirmationSeconds;
+          const channelThreadId = coordinator.rootThreadId;
+          const seconds = coordinator.confirmationSeconds ?? config.coreConfirmationSeconds;
           const now = yield* Clock.currentTimeMillis;
           const deadline = now + seconds * 1000;
           const rows = yield* sql<
             Pick<Row, "id" | "thread_id">
           >`INSERT OR IGNORE INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created,deadline)
-            VALUES(${cmd.commandId},${cmd.parentThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(checkedCommand)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
+            VALUES(${cmd.commandId},${channelThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(checkedCommand)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
           if (rows[0]) {
             yield* schedule(rows[0], deadline);
-            yield* notice(cmd.parentThreadId);
+            yield* notice(channelThreadId);
           }
         }).pipe(Effect.uninterruptible);
         for (;;) {
@@ -348,7 +390,7 @@ const make = Effect.gen(function* () {
   });
   const list = (id: ThreadId) =>
     sql<Row>`SELECT * FROM core_dispatch WHERE thread_id=${id} AND state='pending' ORDER BY created,id`.pipe(
-      Effect.flatMap((xs) => Effect.forEach(xs, card)),
+      Effect.flatMap((xs) => Effect.forEach(xs, (r) => card(sql, r))),
       Effect.mapError(errorOf),
     );
   const watch = (id: ThreadId) =>

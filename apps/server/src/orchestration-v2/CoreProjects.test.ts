@@ -548,9 +548,10 @@ it.effect("keeps workers, result wakes and retries on their original project tas
         VALUES (${"input-" + id},${threadId},${id},'user',0,${at},${at},'{"text":"Another task"}')`;
     }
     const fresh = yield* core.taskBoard(input);
+    // Pure Q&A Boss runs without any dispatched subagents do not enter the project task list.
     assert.deepEqual(
       fresh.closed.map((task) => task.number),
-      [4, 2],
+      [2],
     );
   }).pipe(Effect.provide(testLayer([]))),
 );
@@ -679,7 +680,7 @@ it.effect(
       assert.equal(after.activity!.entries.at(-1)?.text, "Merged all three reports");
       assert.isTrue(after.closed.find((task) => task.id === "origin")?.reply?.isSummary);
       assert.equal((yield* core.taskBoard({ ...input, activityTaskId: "missing" })).activity, null);
-      assert.equal(after.counts?.completed, 2);
+      assert.equal(after.counts?.completed, 1);
       // The same child later works on another request; each dispatch owns its own messages.
       yield* sql`INSERT INTO orchestration_v2_projection_threads
         (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
@@ -696,7 +697,7 @@ it.effect(
           VALUES (${id},'child-B',${ordinal},'codex','completed',${time(at)},${time(at + 1)},${JSON.stringify(run)})`;
         yield* sql`INSERT INTO orchestration_v2_projection_turn_items
           (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
-          VALUES (${"child-msg-" + id},'child-B',${id},'child-node',${ordinal},'assistant_message','completed',${time(at)},${JSON.stringify({ text, phase: "commentary" })})`;
+          VALUES (${"child-msg-" + id},'child-B',${id},'child-node',${ordinal},'user_input_request','waiting',${time(at)},${JSON.stringify({ startedAt: time(at), questions: [{ id: "approval", question: text }] })})`;
       }
       const firstWork = (yield* core.taskBoard(input)).activity!.entries.map((e) => e.text);
       const secondWork = (yield* core.taskBoard({
@@ -903,5 +904,582 @@ it.effect(
       yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at} WHERE thread_id = ${owner}`;
       assert.deepEqual((yield* gate.taskRouting(threadId, review))?.owners, []);
     }).pipe(Effect.provide(testLayer(dispatched)));
+  },
+);
+
+it.effect(
+  "binds each three-tier project task to its Layer 2 manager, rolls up Layer 3 workers and rework, and replays full three-tier activity with actor roles",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const time = (minute: number) =>
+        "2026-12-02T10:" + String(minute).padStart(2, "0") + ":00.000Z";
+      const managerA = ThreadId.make("thread:manager-a");
+      const managerB = ThreadId.make("thread:manager-b");
+      const workerA1 = ThreadId.make("thread:worker-a1");
+      const workerA2 = ThreadId.make("thread:worker-a2");
+      const workerA3 = ThreadId.make("thread:worker-a3");
+
+      for (const [id, title, lineage, forkedNode] of [
+        [threadId, "Main", {}, null],
+        [
+          managerA,
+          "Build login UI",
+          {
+            rootThreadId: threadId,
+            parentThreadId: threadId,
+            relationshipToParent: "subagent",
+            coreTaskRole: "manager",
+          },
+          "sub:mA-1",
+        ],
+        [
+          managerB,
+          "Write auth API docs",
+          {
+            rootThreadId: threadId,
+            parentThreadId: threadId,
+            relationshipToParent: "subagent",
+            coreTaskRole: "manager",
+          },
+          "sub:mB-1",
+        ],
+        [
+          workerA1,
+          "Implement form component",
+          {
+            rootThreadId: threadId,
+            parentThreadId: managerA,
+            relationshipToParent: "subagent",
+            coreTaskRole: "worker",
+          },
+          "sub:wA1",
+        ],
+        [
+          workerA2,
+          "Run visual check",
+          {
+            rootThreadId: threadId,
+            parentThreadId: managerA,
+            relationshipToParent: "subagent",
+            coreTaskRole: "worker",
+          },
+          "sub:wA2",
+        ],
+        [
+          workerA3,
+          "Polish responsive layout",
+          {
+            rootThreadId: threadId,
+            parentThreadId: managerA,
+            relationshipToParent: "subagent",
+            coreTaskRole: "worker",
+          },
+          "sub:wA3",
+        ],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${id},${projectId},${title},'codex','approval-required','default',${time(0)},${time(0)},
+            ${JSON.stringify({ lineage, ...(forkedNode ? { forkedFrom: { nodeId: forkedNode } } : {}) })})`;
+      }
+
+      // Boss run 1 dispatches 2 Managers in parallel; Boss run 2 is pure Q&A (no dispatches).
+      for (const [ordinal, runId, at, body] of [
+        [1, "boss:req1", 0, { text: "Build login UI and write auth API docs", createdBy: "user" }],
+        [2, "boss:qa", 1, { text: "What version of Node do we use?", createdBy: "user" }],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+          VALUES (${runId},${threadId},${ordinal},'codex','completed',${time(at)},${time(at + 1)},'{}')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+          VALUES (${"msg:" + runId},${threadId},${runId},'user',0,${time(at)},${time(at)},${JSON.stringify(body)})`;
+      }
+
+      // Two independent Managers dispatched from the same Boss request.
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES ('sub:mA-1',${threadId},'boss:req1','root','codex',${managerA},'app_owned','running',${time(2)},NULL,${time(2)},
+          ${JSON.stringify({ title: "Build login UI", prompt: "Coordinate login UI", model: "gpt-5.4" })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES ('sub:mB-1',${threadId},'boss:req1','root','codex',${managerB},'app_owned','completed',${time(3)},${time(5)},${time(5)},
+          ${JSON.stringify({ title: "Write auth API docs", prompt: "Coordinate API docs", result: "Docs ready", model: "claude-sonnet" })})`;
+
+      // Manager A runs: initial run (dispatches 2 Workers) + wake run (receives Workers & summarizes).
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('mA:run1',${managerA},1,'codex','completed',${time(2)},${time(4)},'{"delegatedTaskId":"sub:mA-1"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('mA:plan',${managerA},'mA:run1','node',1,'assistant_message','completed',${time(3)},'{"text":"Splitting login form and visual check","phase":"commentary"}')`;
+
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('manager-note',${threadId},'boss:req1','user',0,${time(3)},${time(3)},
+          ${JSON.stringify({ createdBy: "agent", senderThreadId: managerA, text: "Splitting login form and visual check" })})`;
+
+      // Layer 3 Workers under Manager A.
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES ('sub:wA1',${managerA},'mA:run1','node','codex',${workerA1},'app_owned','running',${time(4)},NULL,${time(4)},
+          ${JSON.stringify({ title: "Implement form component", prompt: "Create LoginForm.tsx", model: "codex-mini" })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES ('sub:wA2',${managerA},'mA:run1','node','codex',${workerA2},'app_owned','failed',${time(5)},${time(9)},${time(9)},
+          ${JSON.stringify({ title: "Run visual check", prompt: "Verify layout", result: "Viewport overflow", model: "codex-mini" })})`;
+
+      // Worker A1 progress (via trigger -> core_task_progress), question/answer, and completion.
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET updated_at=${time(6)}, payload_json=json_set(payload_json,'$.progress','Created form fields') WHERE subagent_id='sub:wA1'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('wA1:run1',${workerA1},1,'codex','completed',${time(4)},${time(8)},'{"delegatedTaskId":"sub:wA1"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('wA1:q1',${workerA1},'wA1:run1','node',1,'user_input_request','completed',${time(7)},
+          ${JSON.stringify({ startedAt: time(6), completedAt: time(7), questions: [{ id: "q", question: "Support SSO?" }], questionAnswer: { answers: { q: { answers: ["Yes"] } } } })})`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed', completed_at=${time(8)}, updated_at=${time(8)}, payload_json=json_set(payload_json,'$.result','LoginForm.tsx implemented') WHERE subagent_id='sub:wA1'`;
+
+      // The initial assignment also exists as the child's input. A later steer is a distinct instruction.
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.userMessageId','worker-input') WHERE run_id='wA1:run1'`;
+      for (const [id, text] of [
+        ["worker-input", "Create LoginForm.tsx"],
+        ["worker-steer", "Also keep the tab order"],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+          VALUES (${id},${workerA1},'wA1:run1','user',0,${time(5)},${time(5)},
+            ${JSON.stringify({ createdBy: "agent", senderThreadId: managerA, text })})`;
+      }
+
+      // A worker asks on its own thread. The manager and Boss can mirror that exact request.
+      // Only the Boss card has the user's answer until the asynchronous forwards drain.
+      for (const [request, thread, run, minute, source, answer] of [
+        ["worker:layout", workerA1, "wA1:run1", 4, null, null],
+        ["manager:proxy", managerA, "mA:run1", 5, [workerA1, "worker:layout"], null],
+        ["boss:proxy", threadId, "boss:req1", 6, [managerA, "manager:proxy"], ["Small", "Wide"]],
+        ["worker:agent", workerA1, "wA1:run1", 7, null, "Use the agreed palette"],
+      ] as const) {
+        const payload = {
+          ...(source && { delegatedQuestion: { threadId: source[0], requestId: source[1] } }),
+          ...(answer && {
+            answers: { layout: answer },
+            answerAuthor:
+              request === "worker:agent" ? { type: "agent", threadId: managerA } : { type: "user" },
+          }),
+        };
+        yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+          (runtime_request_id,thread_id,node_id,kind,status,created_at,resolved_at,payload_json)
+          VALUES (${request},${thread},${request},'user_input',${answer ? "resolved" : "pending"},
+            ${time(minute)},${answer ? time(8) : null},${JSON.stringify(payload)})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+          VALUES (${"card:" + request},${thread},${run},${request},${minute + 30},'user_input_request',
+            ${answer ? "completed" : "waiting"},${time(minute)},
+            ${JSON.stringify({ requestId: request, questions: [{ id: "layout", question: request === "worker:agent" ? "Which palette?" : "Which layouts?" }] })})`;
+      }
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('async-answer:boss:proxy',${threadId},'boss:req1','user',0,${time(8)},${time(8)},
+          '{"createdBy":"user","creationSource":"server","text":"Which layouts? Wrapped answer"}')`;
+      for (const [id, thread, run, text] of [
+        ["boss:private", threadId, "boss:req1", "Internal note for the other parallel task"],
+        ["worker:private", workerA1, "wA1:run1", "Reading individual files now"],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+          VALUES (${id},${thread},${run},'node',45,'assistant_message','completed',${time(8)},
+            ${JSON.stringify({ phase: "commentary", text })})`;
+      }
+
+      // Manager A wakes on Workers' completion (note: wake run has no delegatedTaskId!) and delivers summary.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('mA:wake',${managerA},2,'codex','completed',${time(10)},${time(11)},'{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('mA:receipt',${managerA},'mA:wake','user',0,${time(10)},${time(10)},
+          ${JSON.stringify({ createdBy: "agent", delegatedCompletion: { parentRunId: "mA:run1", taskIds: ["sub:wA1", "sub:wA2"] } })})`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed', completed_at=${time(11)}, updated_at=${time(11)}, payload_json=json_set(payload_json,'$.result','Login UI delivered; noted viewport check') WHERE subagent_id='sub:mA-1'`;
+
+      // Boss wakes on Manager A's completion and sends closing summary.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('boss:wakeA',${threadId},3,'codex','completed',${time(12)},${time(13)},'{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('msg:bossWakeA',${threadId},'boss:wakeA','user',0,${time(12)},${time(12)},
+          ${JSON.stringify({ createdBy: "agent", delegatedCompletion: { parentRunId: "boss:req1", taskIds: ["sub:mA-1"] } })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('boss:summaryA',${threadId},'boss:wakeA','root',1,'assistant_message','completed',${time(13)},
+          ${JSON.stringify({ messageId: "m-summaryA", startedAt: time(13), text: "Login UI accepted and shipped", phase: "final_answer" })})`;
+
+      const board = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: `manager:${managerA}`,
+      });
+
+      // Pure Q&A is excluded; 2 parallel Managers = 2 separate tasks.
+      assert.equal(board.open.length, 0);
+      assert.equal(board.closedTotal, 2);
+      const taskA = board.closed.find((t) => t.id === `manager:${managerA}`)!;
+      const taskB = board.closed.find((t) => t.id === `manager:${managerB}`)!;
+      assert.equal(taskA.number, 1);
+      assert.equal(taskB.number, 2);
+      assert.equal(taskA.title, "Build login UI");
+      assert.equal(taskB.title, "Write auth API docs");
+      assert.equal(taskA.manager?.threadId, managerA);
+      assert.equal(taskA.manager?.role, "manager");
+      assert.equal(taskA.manager?.model, "gpt-5.4");
+      assert.deepEqual(
+        taskA.workers?.map((w) => [String(w.id), w.status, w.role]),
+        [
+          ["sub:wA1", "completed", "worker"],
+          ["sub:wA2", "failed", "worker"],
+        ],
+      );
+      assert.equal(taskA.sourceRequest?.runId, "boss:req1");
+      assert.equal(taskA.reply?.text, "Login UI accepted and shipped");
+      assert.isTrue(taskA.reply?.isSummary);
+
+      const entries = board.activity!.entries;
+      assert.isTrue(entries.some((e) => e.kind === "request" && e.actorRole === "user"));
+      assert.isTrue(
+        entries.some(
+          (e) => e.kind === "dispatch" && e.actorRole === "boss" && e.memberId === "sub:mA-1",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) =>
+            e.kind === "managerUpdate" &&
+            e.actorRole === "manager" &&
+            e.text === "Splitting login form and visual check",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) =>
+            e.kind === "dispatch" &&
+            e.actorRole === "manager" &&
+            e.memberId === "sub:wA1" &&
+            e.parentMemberId === "sub:mA-1",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) =>
+            e.kind === "workerUpdate" &&
+            e.actorRole === "worker" &&
+            e.memberId === "sub:wA1" &&
+            e.text === "Created form fields",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) => e.kind === "question" && e.actorRole === "worker" && e.text === "Support SSO?",
+        ),
+      );
+      assert.isTrue(
+        entries.some((e) => e.kind === "answer" && e.actorRole === "unknown" && e.text === "Yes"),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) => e.kind === "delivery" && e.actorRole === "worker" && e.memberId === "sub:wA1",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) => e.kind === "failed" && e.actorRole === "worker" && e.memberId === "sub:wA2",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) =>
+            e.kind === "received" &&
+            e.actorRole === "manager" &&
+            e.memberId === "sub:wA1" &&
+            e.parentMemberId === "sub:mA-1",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) => e.kind === "delivery" && e.actorRole === "manager" && e.memberId === "sub:mA-1",
+        ),
+      );
+      assert.isTrue(
+        entries.some(
+          (e) => e.kind === "received" && e.actorRole === "boss" && e.memberId === "sub:mA-1",
+        ),
+      );
+      assert.equal(entries.at(-1)?.kind, "summary");
+      assert.equal(entries.at(-1)?.actorRole, "boss");
+
+      assert.deepEqual(
+        entries.filter((entry) => entry.text === "Which layouts?").map((entry) => entry.actorRole),
+        ["worker"],
+      );
+      assert.deepEqual(
+        entries
+          .filter((entry) => entry.kind === "dispatch" && entry.recipientMemberId === "sub:wA1")
+          .map((entry) => [entry.text, entry.actorMemberId]),
+        [
+          ["Create LoginForm.tsx", "sub:mA-1"],
+          ["Also keep the tab order", "sub:mA-1"],
+        ],
+      );
+      const actualAnswer = entries.find((entry) => entry.text === "Small\nWide");
+      assert.deepEqual(
+        [actualAnswer?.actorRole, actualAnswer?.at, actualAnswer?.recipientMemberId],
+        ["user", time(8), "sub:wA1"],
+      );
+      assert.equal(actualAnswer?.sourceThreadId, threadId);
+      assert.equal(actualAnswer?.sourceId, "boss:proxy");
+      const agentAnswer = entries.find((entry) => entry.text === "Use the agreed palette");
+      assert.deepEqual(
+        [agentAnswer?.actorRole, agentAnswer?.actorMemberId, agentAnswer?.recipientMemberId],
+        ["manager", "sub:mA-1", "sub:wA1"],
+      );
+      assert.isFalse(
+        entries.some((entry) =>
+          /Wrapped answer|other parallel task|individual files/.test(entry.text),
+        ),
+      );
+      const second = (yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: taskB.id,
+      })).activity!;
+      assert.isFalse(
+        second.entries.some((entry) =>
+          /layouts|Wrapped answer|palette|other parallel task|Login UI accepted/.test(entry.text),
+        ),
+      );
+
+      // The forwarding effect delivers the same answer into the child later; keep the user's actual card and timestamp.
+      yield* sql`UPDATE orchestration_v2_projection_runtime_requests
+        SET status='resolved',resolved_at=${time(10)},payload_json=${JSON.stringify({ answers: { layout: ["Small", "Wide"] }, answerAuthor: { type: "user" } })}
+        WHERE runtime_request_id='worker:layout'`;
+      // Before authors were stored, the resolution event still identifies an MCP answer, but not which agent sent it.
+      yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET payload_json=json_remove(payload_json,'$.answerAuthor')
+        WHERE runtime_request_id='worker:agent'`;
+      yield* sql`INSERT INTO orchestration_events(event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,command_id,
+          actor_kind,payload_json,metadata_json,application_event_version)
+        VALUES ('historic-answer','thread',${workerA1},89,'runtime-request.updated',${time(8)},'mcp:old','server',
+          '{"id":"worker:agent","status":"resolved"}','{}',2)`;
+      const replay = (yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: taskA.id,
+      })).activity!;
+      assert.deepEqual(
+        replay.entries.filter((e) => e.text === "Small\nWide").map((e) => [e.at, e.sourceId]),
+        [[time(8), "boss:proxy"]],
+      );
+      assert.equal(
+        replay.entries.find((e) => e.text === "Use the agreed palette")?.actorRole,
+        "agent",
+      );
+
+      // Boss follows up on Manager A via t3_thread_send: stays on the SAME task (#1) with a new revision.
+      yield* (yield* ServerSettingsService).updateSettings({
+        projectCoordinators: { [projectId]: { taskDispositions: { "sub:mA-1": "closed" } } },
+      });
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('boss:reworkA',${threadId},4,'codex','completed',${time(20)},${time(21)},'{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('msg:reworkA',${threadId},'boss:reworkA','user',0,${time(20)},${time(20)},'{"text":"Fix mobile spacing","createdBy":"user"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES ('sub:mA-2',${threadId},'boss:reworkA','root','codex',${managerA},'app_owned','running',${time(21)},NULL,${time(21)},
+          ${JSON.stringify({ title: "Build login UI", prompt: "Fix mobile spacing", model: "gpt-5.4" })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES ('sub:wA3',${managerA},'mA:run2','node','codex',${workerA3},'app_owned','running',${time(22)},NULL,${time(22)},
+          ${JSON.stringify({ title: "Polish responsive layout", prompt: "Adjust mobile grid", model: "codex-mini" })})`;
+
+      const reworked = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: `manager:${managerA}`,
+      });
+      assert.equal(reworked.open.length, 1);
+      assert.equal(reworked.closedTotal, 1);
+      const activeA = reworked.open[0]!;
+      assert.equal(activeA.id, `manager:${managerA}`);
+      assert.equal(activeA.number, 1);
+      assert.equal(activeA.revision, "sub:mA-2");
+      assert.equal(activeA.state, "active");
+      assert.equal(activeA.workers?.length, 3);
+      assert.isTrue(
+        reworked.activity!.entries.some(
+          (e) =>
+            e.kind === "dispatch" &&
+            e.actorRole === "manager" &&
+            e.memberId === "sub:wA3" &&
+            e.parentMemberId === "sub:mA-2",
+        ),
+      );
+
+      // Rolling back a Manager run excludes Workers dispatched in that run from both board and activity timeline.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('mA:run2',${managerA},3,'codex','rolled_back',${time(21)},${time(23)},'{"delegatedTaskId":"sub:mA-2"}')`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed', completed_at=${time(24)}, updated_at=${time(24)} WHERE subagent_id='sub:mA-2'`;
+
+      const afterRollback = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: `manager:${managerA}`,
+      });
+      const taskAAfterRollback = afterRollback.closed.find((t) => t.id === `manager:${managerA}`)!;
+      assert.isFalse(taskAAfterRollback.workers?.some((w) => String(w.id) === "sub:wA3"));
+      assert.isFalse(afterRollback.activity!.entries.some((e) => String(e.memberId) === "sub:wA3"));
+
+      // A direct user follow-up run in the Manager thread that fails after completion moves the task to attention.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('mA:directFail',${managerA},4,'codex','failed',${time(25)},${time(26)},'{}')`;
+      const afterDirectFail = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+      });
+      const failedTaskA = afterDirectFail.open.find((t) => t.id === `manager:${managerA}`);
+      assert.equal(failedTaskA?.state, "attention");
+
+      // A subsequent direct run that succeeds clears the attention state back to completed.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('mA:directRecover',${managerA},5,'codex','completed',${time(27)},${time(28)},'{}')`;
+      const afterDirectRecover = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+      });
+      assert.equal(
+        afterDirectRecover.closed.find((t) => t.id === `manager:${managerA}`)?.state,
+        "completed",
+      );
+
+      // The manager still has its first assignment. Undoing only the Boss rework must not import that revision's worker.
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='rolled_back' WHERE run_id='boss:reworkA'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='mA:run2'`;
+      const undone = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: taskA.id,
+      });
+      assert.equal(undone.closed.find((task) => task.id === taskA.id)?.revision, "sub:mA-1");
+      assert.isFalse(
+        undone.activity!.entries.some(
+          (entry) => entry.memberId === "sub:wA3" || entry.text === "Fix mobile spacing",
+        ),
+      );
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "publishes manager-to-worker dispatch proposals on the project confirmation channel and executes on confirmation",
+  () => {
+    const dispatched: ModelSelection[] = [];
+    const managerThreadId = ThreadId.make("thread:manager-1");
+    const managerShell = {
+      id: managerThreadId,
+      projectId,
+      archivedAt: null,
+      deletedAt: null,
+      lineage: {
+        rootThreadId: threadId,
+        parentThreadId: threadId,
+        relationshipToParent: "subagent" as const,
+        coreTaskRole: "manager" as const,
+      },
+    };
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const gate = yield* CoreProjects;
+      const at = "2026-12-02T10:00:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${managerThreadId},${projectId},'Frontend Manager','codex','approval-required','default',${at},${at},
+          ${JSON.stringify({ lineage: managerShell.lineage })})`;
+
+      const workerCmd = {
+        ...command("manager-dispatches-worker"),
+        parentThreadId: managerThreadId,
+        parentRunId: RunId.make("run:manager-1"),
+        title: "Build header component",
+      };
+      const pending = yield* gate.request(projectId, workerCmd, choices).pipe(Effect.forkScoped);
+      const proposals = Option.getOrThrow(yield* waiting(gate, threadId));
+      assert.equal(proposals.length, 1);
+      assert.equal(proposals[0]!.threadId, threadId);
+      assert.equal(proposals[0]!.dispatcherRole, "manager");
+      assert.equal(proposals[0]!.dispatcherThreadId, managerThreadId);
+      assert.equal(proposals[0]!.dispatcherTitle, "Frontend Manager");
+      yield* gate.decide({
+        id: proposals[0]!.id,
+        threadId,
+        action: "choose",
+        selection: alternate,
+      });
+      assert.equal(yield* Fiber.join(pending), taskId);
+      assert.deepStrictEqual(dispatched, [alternate]);
+
+      // Cancelling a manager-to-worker proposal rejects that request without launching, and a new proposal can still recover.
+      const cancelledCmd = {
+        ...command("manager-dispatches-worker-cancel"),
+        parentThreadId: managerThreadId,
+        parentRunId: RunId.make("run:manager-1"),
+        title: "Cancelled worker",
+      };
+      const cancelledPending = yield* gate
+        .request(projectId, cancelledCmd, choices)
+        .pipe(Effect.result, Effect.forkScoped);
+      const cancelProposals = Option.getOrThrow(yield* waiting(gate, threadId));
+      assert.equal(cancelProposals[0]!.dispatcherRole, "manager");
+      yield* gate.decide({ id: cancelProposals[0]!.id, threadId, action: "cancel" });
+      const cancelOutcome = yield* Fiber.join(cancelledPending);
+      assert.equal(cancelOutcome._tag, "Failure");
+      assert.deepStrictEqual(dispatched, [alternate]);
+
+      const recoveredCmd = {
+        ...command("manager-dispatches-worker-recover"),
+        parentThreadId: managerThreadId,
+        parentRunId: RunId.make("run:manager-1"),
+        title: "Recovered worker",
+      };
+      const recoveredPending = yield* gate
+        .request(projectId, recoveredCmd, choices)
+        .pipe(Effect.forkScoped);
+      const recoverProposals = Option.getOrThrow(yield* waiting(gate, threadId));
+      yield* gate.decide({ id: recoverProposals[0]!.id, threadId, action: "accept" });
+      assert.equal(yield* Fiber.join(recoveredPending), taskId);
+      assert.deepStrictEqual(dispatched, [alternate, recommendation]);
+    }).pipe(
+      Effect.provide(
+        testLayer(dispatched, 10, undefined, {
+          project: { id: projectId, archivedAt: null },
+          root: managerShell as unknown as Pick<
+            OrchestrationV2ThreadShell,
+            "id" | "projectId" | "archivedAt" | "deletedAt"
+          >,
+          restores: [],
+        }),
+      ),
+    );
   },
 );

@@ -243,6 +243,10 @@ it.effect.each(["full-access", "approval-required"] as const)(
         "resolved",
       );
       assert.deepEqual(
+        result.runtimeRequests.find((r) => r.id === delegatedQuestion.requestId)?.answerAuthor,
+        { type: "user" },
+      );
+      assert.deepEqual(
         result.messages
           .filter((m) => m.id === "async-answer:" + delegatedQuestion.requestId)
           .map((m) => m.text),

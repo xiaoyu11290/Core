@@ -513,7 +513,7 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "delegated-question.answer": {
-            const { childThreadId, requestId, answers } = effect.request;
+            const { childThreadId, requestId, answers, answerAuthor } = effect.request;
             return Effect.gen(function* () {
               const source = yield* projectionStore.getRuntimeRequest(childThreadId, requestId);
               if (source?.kind !== "user_input" || source.status !== "pending") return;
@@ -522,6 +522,7 @@ export const layerExecutor: Layer.Layer<
                 threadId: childThreadId,
                 requestId,
                 answers,
+                answerAuthor: answerAuthor ?? { type: "unknown" },
                 commandId: CommandId.make(effect.id),
               });
             }).pipe(

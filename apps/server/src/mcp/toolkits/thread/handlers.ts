@@ -379,6 +379,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const result = yield* threads
             .dispatch({
               type: "runtime-request.respond",
+              answerAuthor: { type: "agent", threadId: caller?.id },
               threadId: projection.thread.id,
               commandId: yield* newCommandId(),
               requestId,
