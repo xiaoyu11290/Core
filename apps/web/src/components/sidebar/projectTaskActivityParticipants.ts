@@ -1,21 +1,11 @@
-import type { CoreTaskActivityEntry } from "@t3tools/contracts";
+import type { CoreTaskActivityEntry, CoreTaskActorRole } from "@t3tools/contracts";
 
-export type ActorRole = "user" | "boss" | "manager" | "worker" | "agent" | "unknown";
-
-// Older servers return only memberId; newer entries carry explicit message attribution.
-export type AttributedEntry = CoreTaskActivityEntry & {
-  actorRole?: ActorRole;
-  actorMemberId?: NonNullable<CoreTaskActivityEntry["memberId"]>;
-  recipientRole?: ActorRole;
-  recipientMemberId?: NonNullable<CoreTaskActivityEntry["memberId"]>;
-};
-
-export function activityParticipants(entry: AttributedEntry) {
+export function activityParticipants(entry: CoreTaskActivityEntry) {
   const handoff = entry.kind === "dispatch" || entry.kind === "received";
   const legacyMemberIsAuthor = !handoff && entry.kind !== "request" && entry.kind !== "answer";
   // Legacy requests are projected exclusively from user-authored messages.
   // Legacy answers have no provenance; their memberId is the thread that asked.
-  let legacyRole: ActorRole | undefined;
+  let legacyRole: CoreTaskActorRole | undefined;
   if (entry.kind === "request") legacyRole = "user";
   if (
     handoff ||

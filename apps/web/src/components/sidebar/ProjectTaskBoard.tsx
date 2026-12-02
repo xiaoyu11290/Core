@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
@@ -226,8 +227,22 @@ export default function ProjectTaskBoard({
       (thread.lineage.rootThreadId === root.threadId ||
         thread.lineage.parentThreadId === root.threadId),
   );
+  const manager =
+    selected?.id === query.data?.activity?.taskId ? query.data?.activity?.manager : null;
+  const managerProjection = useQuietThreadProjection(
+    manager?.threadId
+      ? scopeThreadRef(manager.environmentId ?? environmentId, manager.threadId)
+      : null,
+  )?.projection;
   const signature = useDebouncedValue(
     JSON.stringify([
+      managerProjection?.subagents.map((a) => [
+        a.id,
+        a.status,
+        a.progress,
+        a.updatedAt.epochMilliseconds,
+      ]),
+      managerProjection?.runtimeRequests.map((r) => [r.id, r.status]),
       children.map((thread) => [
         thread.id,
         thread.updatedAt,

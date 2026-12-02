@@ -32,7 +32,7 @@ function Proposal({
   proposal,
 }: {
   environmentId: EnvironmentId;
-  proposal: CoreProposal & { dispatcherRole?: "boss" | "manager"; dispatcherTitle?: string | null };
+  proposal: CoreProposal;
 }) {
   const gt = useGT();
   const { t } = useI18n();

@@ -1,6 +1,12 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
-import type { CoreTaskActivity, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  CoreTaskActivity,
+  CoreTaskActorRole,
+  CoreTaskActivityEntry,
+  ProjectId,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
@@ -17,11 +23,7 @@ import { CoreMark } from "../CoreMark";
 import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
 import { Button } from "../ui/button";
 
-import {
-  activityParticipants,
-  type ActorRole,
-  type AttributedEntry,
-} from "./projectTaskActivityParticipants";
+import { activityParticipants } from "./projectTaskActivityParticipants";
 
 type Member = CoreTaskActivity["members"][number];
 
@@ -39,7 +41,7 @@ function Participant({
   host,
 }: {
   member: Member | undefined;
-  role: ActorRole | undefined | null;
+  role: CoreTaskActorRole | undefined | null;
   host: ScopedThreadRef;
 }) {
   const { t } = useI18n();
@@ -121,7 +123,7 @@ function ActivityCard({
   cwd,
   time,
 }: {
-  entry: AttributedEntry;
+  entry: CoreTaskActivityEntry;
   members: ReadonlyMap<Member["id"], Member>;
   host: ScopedThreadRef;
   cwd: string | undefined;
@@ -146,7 +148,11 @@ function ActivityCard({
   const text = outcome && !subagentCardDetail(entry.text) ? "" : entry.text;
   const showBody = !!text && (kind !== "dispatch" || briefOpen);
   return (
-    <li data-task-event={kind} className="relative mb-2 ml-2 border-l border-border pl-4">
+    <li
+      data-task-event={kind}
+      data-task-event-id={entry.id}
+      className="relative mb-2 ml-2 border-l border-border pl-4"
+    >
       <span
         aria-hidden
         className={`absolute top-3 -left-1 size-[7px] rounded-full border bg-background ${kind === "summary" || kind === "delivery" ? "border-success" : kind === "failed" ? "border-destructive" : "border-muted-foreground/65"}`}

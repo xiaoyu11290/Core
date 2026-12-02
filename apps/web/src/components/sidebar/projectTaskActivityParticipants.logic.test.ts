@@ -1,10 +1,10 @@
-import { NodeId } from "@t3tools/contracts";
+import { NodeId, type CoreTaskActivityEntry } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { activityParticipants, type AttributedEntry } from "./projectTaskActivityParticipants";
+import { activityParticipants } from "./projectTaskActivityParticipants";
 
 const worker = NodeId.make("worker");
 const manager = NodeId.make("manager");
-const answer: AttributedEntry = {
+const answer: CoreTaskActivityEntry = {
   id: "reply",
   at: null,
   kind: "answer",
