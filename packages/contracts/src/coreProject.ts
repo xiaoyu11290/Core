@@ -6,6 +6,7 @@ import {
   NodeId,
   NonNegativeInt,
   ProjectId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "./baseSchemas.ts";
@@ -109,6 +110,9 @@ export const CoreProposal = Schema.Struct({
   recommendation: ModelSelection,
   choices: Schema.Array(ModelSelection),
   deadline: Schema.NullOr(Schema.Number),
+  dispatcherRole: Schema.optionalKey(Schema.Literals(["boss", "manager"])),
+  dispatcherThreadId: Schema.optionalKey(ThreadId),
+  dispatcherTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type CoreProposal = typeof CoreProposal.Type;
 export const CoreDecision = Schema.Struct({
@@ -126,6 +130,15 @@ export const CoreTaskBoardInput = Schema.Struct({
   activityOffset: Schema.optionalKey(NonNegativeInt),
 });
 export type CoreTaskBoardInput = typeof CoreTaskBoardInput.Type;
+export const CoreTaskActorRole = Schema.Literals([
+  "user",
+  "boss",
+  "manager",
+  "worker",
+  "agent",
+  "unknown",
+]);
+export type CoreTaskActorRole = typeof CoreTaskActorRole.Type;
 const CoreTaskMember = Schema.Struct({
   id: NodeId,
   title: Schema.String,
@@ -135,8 +148,14 @@ const CoreTaskMember = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   status: OrchestrationV2Subagent.fields.status,
   detail: Schema.String,
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.optionalKey(Schema.Literals(["manager", "worker"])),
 });
 export type CoreTaskMember = typeof CoreTaskMember.Type;
+const CoreTaskActivityMember = Schema.Struct({
+  ...CoreTaskMember.fields,
+  model: Schema.NullOr(Schema.String),
+});
 const CoreTaskActivityEntry = Schema.Struct({
   id: Schema.String,
   at: Schema.NullOr(Schema.String),
@@ -154,7 +173,14 @@ const CoreTaskActivityEntry = Schema.Struct({
     "question",
     "answer",
   ]),
+  actorRole: Schema.optionalKey(CoreTaskActorRole),
+  recipientRole: Schema.optionalKey(CoreTaskActorRole),
+  actorMemberId: Schema.optionalKey(NodeId),
+  recipientMemberId: Schema.optionalKey(NodeId),
+  sourceThreadId: Schema.optionalKey(ThreadId),
+  sourceId: Schema.optionalKey(Schema.String),
   memberId: Schema.NullOr(NodeId),
+  parentMemberId: Schema.optionalKey(Schema.NullOr(NodeId)),
   text: Schema.String,
 });
 export type CoreTaskActivityEntry = typeof CoreTaskActivityEntry.Type;
@@ -162,13 +188,19 @@ const CoreTaskActivity = Schema.Struct({
   taskId: Schema.String,
   title: Schema.String,
   number: Schema.NullOr(NonNegativeInt),
-  members: Schema.Array(
-    Schema.Struct({ ...CoreTaskMember.fields, model: Schema.NullOr(Schema.String) }),
-  ),
+  manager: Schema.optionalKey(Schema.NullOr(CoreTaskActivityMember)),
+  workers: Schema.optionalKey(Schema.Array(CoreTaskActivityMember)),
+  members: Schema.Array(CoreTaskActivityMember),
   entries: Schema.Array(CoreTaskActivityEntry),
   total: NonNegativeInt,
 });
 export type CoreTaskActivity = typeof CoreTaskActivity.Type;
+const CoreTaskSourceRequest = Schema.Struct({
+  runId: RunId,
+  title: Schema.String,
+  requestedAt: Schema.String,
+});
+export type CoreTaskSourceRequest = typeof CoreTaskSourceRequest.Type;
 const CoreProjectTask = Schema.Struct({
   id: Schema.String,
   revision: Schema.String,
@@ -194,6 +226,9 @@ const CoreProjectTask = Schema.Struct({
   ]),
   executing: Schema.Boolean,
   members: Schema.Array(CoreTaskMember),
+  manager: Schema.optionalKey(Schema.NullOr(CoreTaskMember)),
+  workers: Schema.optionalKey(Schema.Array(CoreTaskMember)),
+  sourceRequest: Schema.optionalKey(Schema.NullOr(CoreTaskSourceRequest)),
 });
 export type CoreProjectTask = typeof CoreProjectTask.Type;
 export const CoreTaskBoard = Schema.Struct({

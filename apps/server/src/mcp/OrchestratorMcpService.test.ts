@@ -5767,14 +5767,51 @@ describe("OrchestratorMcpService thread stop", () => {
               coreTaskRole: "manager" as const,
               thread: { ...scope.thread!, threadId: managerId },
             };
+            // Cancelling a Manager's dispatch proposal during countdown returns cleanly and leaves the Manager active to recover.
+            const cancelledWorkerRequest = yield* mcp
+              .delegateTask(managerScope, {
+                ...args,
+                task: "Cancelled initial draft",
+                clientRequestId: "manager-execution-cancelled",
+              })
+              .pipe(Effect.result, Effect.forkScoped);
+            const cancelledProposals = yield* gate.watch(threadId).pipe(
+              Stream.filter((rows) => rows.length > 0),
+              Stream.runHead,
+            );
+            assert.isTrue(Option.isSome(cancelledProposals));
+            const cancelledProposal = Option.getOrThrow(cancelledProposals)[0]!;
+            assert.equal(cancelledProposal.dispatcherRole, "manager");
+            yield* gate.decide({ threadId, id: cancelledProposal.id, action: "cancel" });
+            const cancelledOutcome = yield* Fiber.join(cancelledWorkerRequest);
+            assert.equal(cancelledOutcome._tag, "Failure");
+            if (cancelledOutcome._tag === "Failure") {
+              assert.include(cancelledOutcome.failure.message, "用户已取消");
+            }
+            assert.equal((yield* engine.getThreadProjection(managerId)).subagents.length, 0);
+
             const executionStart = yield* started(false);
-            const execution = yield* mcp.delegateTask(managerScope, {
-              ...args,
-              task: "Read the entry point and return its filename",
-              clientRequestId: "manager-execution",
-            });
+            const executionRequest = yield* mcp
+              .delegateTask(managerScope, {
+                ...args,
+                mode: "wait",
+                continueDispatch: true,
+                task: "Read the entry point and return its filename",
+                clientRequestId: "manager-execution",
+              })
+              .pipe(Effect.forkScoped);
+            const workerProposals1 = yield* gate.watch(threadId).pipe(
+              Stream.filter((rows) => rows.length > 0),
+              Stream.runHead,
+            );
+            assert.isTrue(Option.isSome(workerProposals1));
+            const workerProposal1 = Option.getOrThrow(workerProposals1)[0]!;
+            assert.equal(workerProposal1.dispatcherRole, "manager");
+            assert.equal(workerProposal1.dispatcherThreadId, managerId);
+            yield* gate.decide({ threadId, id: workerProposal1.id, action: "accept" });
             yield* worker.drain();
             yield* Fiber.join(executionStart);
+            const execution = yield* Fiber.join(executionRequest);
             const executionId = execution.childThreadId!;
             assert.deepEqual((yield* engine.getThreadProjection(executionId)).thread.lineage, {
               parentThreadId: managerId,
@@ -5782,6 +5819,10 @@ describe("OrchestratorMcpService thread stop", () => {
               rootThreadId: threadId,
               coreTaskRole: "worker",
             });
+            assert.equal(
+              (yield* engine.getThreadProjection(managerId)).subagents[0]!.completionWake,
+              "always",
+            );
             const denied = yield* Effect.flip(
               mcp.delegateTask(
                 {
@@ -5795,12 +5836,25 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.equal(denied.code, "capability_denied");
 
             const secondStart = yield* started(false);
-            const review = yield* mcp.delegateTask(managerScope, {
-              ...args,
-              task: "Confirm the entry point in package.json",
-              clientRequestId: "manager-review",
-            });
+            const reviewRequest = yield* mcp
+              .delegateTask(managerScope, {
+                ...args,
+                task: "Confirm the entry point in package.json",
+                clientRequestId: "manager-review",
+              })
+              .pipe(Effect.forkScoped);
+            const workerProposals2 = yield* gate.watch(threadId).pipe(
+              Stream.filter((rows) => rows.length > 0),
+              Stream.runHead,
+            );
+            assert.isTrue(Option.isSome(workerProposals2));
+            const workerProposal2 = Option.getOrThrow(workerProposals2)[0]!;
+            assert.equal(workerProposal2.dispatcherRole, "manager");
+            assert.equal(workerProposal2.dispatcherThreadId, managerId);
+            yield* gate.decide({ threadId, id: workerProposal2.id, action: "accept" });
+            yield* worker.drain();
             yield* Fiber.join(secondStart);
+            const review = yield* Fiber.join(reviewRequest);
             const finishTurn = (id: ThreadId, text: string) =>
               Effect.gen(function* () {
                 const waiting = yield* engine.streamDomainEvents.pipe(
@@ -5818,7 +5872,7 @@ describe("OrchestratorMcpService thread stop", () => {
                 yield* Fiber.join(waiting);
                 yield* worker.drain();
               });
-            yield* finishTurn(managerId, "Waiting for the execution result");
+            // Manager yielded cleanly after the final dispatch while delegatedTaskAwaitsWork holds Boss completion.
             assert.isNull((yield* engine.getThreadProjection(threadId)).subagents[0]!.result);
 
             const managerWake = yield* started(false);

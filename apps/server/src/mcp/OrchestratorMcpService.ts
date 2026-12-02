@@ -3389,9 +3389,9 @@ const make = Effect.gen(function* () {
         // Async delegations wake the parent on every child terminal; wait
         // delegations deliver through the blocking tool call until `awaitTask`
         // gives up the wait (timeout, cancelled call) and upgrades the wake.
-        completionWake: input.mode === "wait" && !isProjectManager ? "settled_only" : "always",
+        completionWake: input.mode === "wait" && !coordinatesTasks ? "settled_only" : "always",
       } as const;
-      if (!isRetryOfAcceptedDelegation && isProjectManager) {
+      if (!isRetryOfAcceptedDelegation && coordinatesTasks) {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))
           return yield* failure("orchestration_error", "Core 派单服务尚未就绪。");
@@ -3410,12 +3410,20 @@ const make = Effect.gen(function* () {
           target.modelSelection,
         );
         const taskId = yield* gate.value
-          .request(parent.thread.projectId, dispatch, choices, {
-            independent: input.independentWork !== undefined || input.afterTaskId !== undefined,
-            ...(writingHandoff && input.independentWork?.reason === "separate_deliverable"
-              ? { specialistHandoff: true as const }
-              : {}),
-          })
+          .request(
+            parent.thread.projectId,
+            dispatch,
+            choices,
+            isProjectManager
+              ? {
+                  independent:
+                    input.independentWork !== undefined || input.afterTaskId !== undefined,
+                  ...(writingHandoff && input.independentWork?.reason === "separate_deliverable"
+                    ? { specialistHandoff: true as const }
+                    : {}),
+                }
+              : undefined,
+          )
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         // Returning a terminal result as observed here would swallow the wake if the child finished during handoff.
         if (!input.continueDispatch) yield* waitForManagerYield(parent.thread, parentRun.id);
@@ -4191,7 +4199,9 @@ const make = Effect.gen(function* () {
         !input.continueDispatch &&
         manager &&
         manager.enabled &&
-        manager.rootThreadId === parent?.thread.id;
+        (manager.rootThreadId === parent?.thread.id ||
+          (parent !== undefined &&
+            coreTaskRole(manager.rootThreadId, parent.thread) === "manager"));
       if (handingOff && parent && ownerRun) yield* waitForManagerYield(parent.thread, ownerRun.id);
       return {
         threadId: input.threadId,
