@@ -1,6 +1,12 @@
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import type { CoreProjectTask, CoreTaskBoardInput } from "@t3tools/contracts";
+import {
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type CoreProjectTask,
+  type CoreTaskBoardInput,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,6 +18,8 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
   answerRpc,
+  dispatchedCommands,
+  emitThreadEvent,
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
@@ -32,7 +40,20 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
 it("opens each task directly in the project panel and returns to the list with the main chat present", async () => {
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("task-list-main", 1), title: "Task list main" };
-  using _environment = installFakeEnvironment([main], {
+  const workers = ["measure", "calibrate", "archive"].map((name) => {
+    const worker = threadWithHistory(name, 1);
+    return {
+      ...worker,
+      workerOf: main.id,
+      runs: worker.runs.map((run) => ({
+        ...run,
+        ...(name === "archive" ? {} : { status: "running" as const, completedAt: null }),
+      })),
+    };
+  });
+  const [first, second] = workers;
+  using _environment = installFakeEnvironment([main, ...workers], {
+    acceptCommands: true,
     projectOrganization: true,
     coreProjectTasks: true,
     projectRoots: { [PROJECT_ID]: main.id },
@@ -48,8 +69,8 @@ it("opens each task directly in the project panel and returns to the list with t
       revision: `revision-${index}`,
       number: index + 1,
       title,
-      state: index === 0 ? "open" : "completed",
-      executing: false,
+      state: index === 0 ? "active" : "completed",
+      executing: index === 0,
       updatedAt: "2026-01-01T10:00:00Z",
       members: [],
       reply: null,
@@ -57,6 +78,21 @@ it("opens each task directly in the project panel and returns to the list with t
   );
   using _board = answerRpc("core.taskBoard", ({ activityTaskId }: CoreTaskBoardInput) => {
     const task = tasks.find((t) => t.id === activityTaskId);
+    const members = (task === tasks[0] ? workers : []).map((worker) => ({
+      id: NodeId.make(`node-${worker.id}`),
+      threadId: worker.id,
+      environmentId: null,
+      driver: ProviderDriverKind.make("codex"),
+      instanceId: ProviderInstanceId.make("codex"),
+      title: worker.title,
+      model: null,
+      detail: "",
+      status: dispatchedCommands().some(
+        (c) => c.type === "run.interrupt" && c.threadId === worker.id,
+      )
+        ? "interrupted"
+        : worker.runs[0]!.status,
+    }));
     return Effect.succeed({
       open: tasks.slice(0, 1),
       closed: tasks.slice(1),
@@ -67,7 +103,8 @@ it("opens each task directly in the project panel and returns to the list with t
             taskId: task.id,
             title: task.title,
             number: task.number,
-            members: [],
+            members,
+            workers: members,
             total: 1,
             entries: [
               {
@@ -101,7 +138,36 @@ it("opens each task directly in the project panel and returns to the list with t
       .element(activity.getByText(`Finished: ${tasks.find((t) => t.id !== task.id)!.title}`))
       .not.toBeInTheDocument();
     await expect.element(mainEditor).toBeVisible();
+    if (task === tasks[0]) {
+      const agents = activity.getByRole("list", { name: "Active agents" });
+      await expect.poll(() => agents.getByRole("link").elements().length).toBe(2);
+      const pauseFirst = agents.getByRole("button", { name: `Pause ${first!.title}` });
+      await pauseFirst.click();
+      await expect.element(pauseFirst).toBeDisabled();
+      await expect
+        .poll(() => dispatchedCommands().filter((c) => c.type === "run.interrupt"))
+        .toMatchObject([{ threadId: first!.id, runId: first!.runs[0]!.id, holdQueue: true }]);
+      await emitThreadEvent(main.id, {
+        type: "run.updated",
+        payload: { ...main.runs[0]!, status: "running", completedAt: null },
+      });
+      await expect.element(agents.getByText(first!.title)).not.toBeInTheDocument();
+      await expect
+        .element(agents.getByRole("button", { name: `Pause ${second!.title}` }))
+        .toBeEnabled();
+    } else {
+      await expect.element(activity.getByText("No active agents")).toBeVisible();
+    }
     await activity.getByRole("button", { name: "Back to project tasks" }).click();
     await expect.element(taskList).toBeVisible();
   }
+  await taskList.getByRole("button", { name: /Check the measurements/ }).click();
+  await screen
+    .getByRole("list", { name: "Active agents" })
+    .getByRole("link", { name: new RegExp(second!.title) })
+    .click();
+  await expect
+    .element(screen.getByText(`${second!.id}: question 0`, { exact: true }))
+    .toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${main.id}`);
 });

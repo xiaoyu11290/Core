@@ -1,31 +1,98 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
-import type {
-  CoreTaskActivity,
-  CoreTaskActorRole,
-  CoreTaskActivityEntry,
-  ProjectId,
-  ScopedThreadRef,
+import {
+  AuthOrchestrationOperateScope,
+  isOrchestrationV2WorkActive,
+  type CoreTaskActivity,
+  type CoreTaskActorRole,
+  type CoreTaskActivityEntry,
+  type ProjectId,
+  type RunId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  PauseIcon,
   UserRoundIcon,
 } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useEnvironment } from "../../state/environments";
-import { useProject } from "../../state/entities";
+import { useProject, useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentScope } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { CoreMark } from "../CoreMark";
 import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 
 import { activityParticipants } from "./projectTaskActivityParticipants";
 
 type Member = CoreTaskActivity["members"][number];
+
+function ActiveWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
+  const { t } = useI18n();
+  const env = useEnvironment(member.environmentId);
+  const target =
+    member.threadId && (!member.environmentId || env)
+      ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
+      : null;
+  const shell = useQuietThreadShell(target);
+  const runId = shell?.source.activeRunId;
+  const canOperate = useEnvironmentScope(
+    target?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const interrupt = useOrchestrationCommand(threadEnvironment.interruptTurn);
+  const [pauseRequestedFor, setPauseRequestedFor] = useState<RunId | null>(null);
+  const name = member.title || t("projectTasks.worker");
+  const label = t("chatResidual.pauseTask", { name });
+  const pause = async () => {
+    if (!target || !runId || !canOperate || runId === pauseRequestedFor) return;
+    setPauseRequestedFor(runId);
+    const result = await interrupt({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, runId },
+    });
+    if (result._tag === "Failure") {
+      setPauseRequestedFor((id) => (id === runId ? null : id));
+      toastManager.add({ type: "error", title: t("projectActivity.pauseFailed", { name }) });
+    }
+  };
+  return (
+    <li className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-border/65 pl-1.5">
+      <ProjectWorkerLink
+        target={target}
+        host={host}
+        title={name}
+        status={member.status}
+        shell={shell}
+        driver={member.driver}
+        providerInstanceId={member.instanceId}
+        model={member.model ?? undefined}
+      />
+      <Button
+        size="icon-xs"
+        variant="ghost-muted"
+        aria-label={label}
+        title={label}
+        disabled={!canOperate || !runId || runId === pauseRequestedFor}
+        onClick={() => void pause()}
+      >
+        <PauseIcon />
+      </Button>
+    </li>
+  );
+}
 
 const roleLabels = {
   boss: "projectActivity.manager",
@@ -255,6 +322,17 @@ export function ProjectTaskActivityView({
     hourCycle: "h23",
   });
   const byId = new Map(activity?.members.map((m) => [m.id, m]));
+  const activeWorkers = new Map<string, Member>();
+  for (const member of activity?.workers ?? activity?.members ?? []) {
+    if (member.role !== "manager" && isOrchestrationV2WorkActive(member.status)) {
+      const key = member.threadId
+        ? scopedThreadKey(
+            scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId),
+          )
+        : member.id;
+      activeWorkers.set(key, member);
+    }
+  }
   return (
     <section
       aria-label={t("projectActivity.title")}
@@ -273,7 +351,24 @@ export function ProjectTaskActivityView({
               )}
               {activity.title || t("projectTasks.untitled")}
             </h3>
-            <p className="mt-1 text-xs text-muted-foreground">{t("projectActivity.title")}</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span>{t("projectActivity.title")}</span>
+              {activeWorkers.size > 0 ? (
+                <>
+                  <span>{t("projectActivity.activeWorkers")}</span>
+                  <ul
+                    aria-label={t("projectActivity.activeWorkers")}
+                    className="flex min-w-0 flex-wrap gap-1"
+                  >
+                    {Array.from(activeWorkers, ([key, member]) => (
+                      <ActiveWorker key={key} member={member} host={host} />
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <span>{t("projectActivity.noActiveWorkers")}</span>
+              )}
+            </div>
           </header>
           <ol aria-label={t("projectActivity.title")}>
             {activity.entries.map((e, index) => {
