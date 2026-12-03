@@ -191,6 +191,15 @@ const CoreTaskActivity = Schema.Struct({
   manager: Schema.optionalKey(Schema.NullOr(CoreTaskActivityMember)),
   workers: Schema.optionalKey(Schema.Array(CoreTaskActivityMember)),
   members: Schema.Array(CoreTaskActivityMember),
+  dispatches: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        memberId: NodeId,
+        at: Schema.NullOr(Schema.String),
+        text: Schema.String,
+      }),
+    ),
+  ),
   entries: Schema.Array(CoreTaskActivityEntry),
   total: NonNegativeInt,
 });

@@ -32,12 +32,60 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { CoreMark } from "../CoreMark";
 import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
+import { publicDispatchCopy } from "../chat/coreProjectTimeline";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
 import { activityParticipants } from "./projectTaskActivityParticipants";
 
 type Member = CoreTaskActivity["members"][number];
+type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
+
+function activitySections(activity: CoreTaskActivity) {
+  const dispatches = new Map(activity.dispatches?.map((dispatch) => [dispatch.memberId, dispatch]));
+  for (const entry of activity.entries) {
+    if (entry.kind === "dispatch" && entry.memberId && entry.id === `dispatch/${entry.memberId}`) {
+      dispatches.set(entry.memberId, { memberId: entry.memberId, at: entry.at, text: entry.text });
+    }
+  }
+  const sections: Array<
+    | { entry: CoreTaskActivityEntry; dispatch?: never }
+    | { dispatch: Dispatch; entries: CoreTaskActivityEntry[] }
+  > = [];
+  const groups = new Map<Member["id"], CoreTaskActivityEntry[]>();
+  for (const entry of activity.entries) {
+    const dispatch = entry.memberId && dispatches.get(entry.memberId);
+    if (!dispatch) {
+      sections.push({ entry });
+      continue;
+    }
+    let entries = groups.get(dispatch.memberId);
+    if (entries) entries.push(entry);
+    else {
+      entries = [entry];
+      groups.set(dispatch.memberId, entries);
+      sections.push({ dispatch, entries });
+    }
+  }
+  const start = (section: (typeof sections)[number]) =>
+    (section.dispatch ? section.dispatch.at : section.entry.at) ?? "\uffff";
+  return sections.sort((left, right) => start(left).localeCompare(start(right)));
+}
+
+function dispatchGoal(text: string, assignee: string): string {
+  const copy = publicDispatchCopy(text);
+  if (copy) {
+    const lead = copy.before.trim();
+    if (/^(?:请|让)$/u.test(lead) || !lead) return copy.after.trim() || assignee;
+    return (copy.after ? `${copy.before}${assignee}${copy.after}` : lead).trim() || assignee;
+  }
+  const first = text
+    .replace(/^Act as the [^\n]+ sub-agent for this task\.\s*/u, "")
+    .trim()
+    .split(/\r?\n/u, 1)[0]
+    ?.trim();
+  return first && first.length <= 160 ? first : assignee;
+}
 
 function ActiveWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
   const { t } = useI18n();
@@ -322,6 +370,28 @@ export function ProjectTaskActivityView({
     hourCycle: "h23",
   });
   const byId = new Map(activity?.members.map((m) => [m.id, m]));
+  const sections = activity ? activitySections(activity) : [];
+  const renderEntry = (entry: CoreTaskActivityEntry, date: string | null) => (
+    <ActivityCard
+      key={entry.id}
+      entry={entry}
+      members={byId}
+      host={host}
+      cwd={project?.workspaceRoot}
+      time={
+        entry.at
+          ? [
+              date && day.format(new Date(entry.at)) !== date
+                ? day.format(new Date(entry.at))
+                : null,
+              clock.format(new Date(entry.at)),
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : t("projectActivity.unknownTime")
+      }
+    />
+  );
   const activeWorkers = new Map<string, Member>();
   for (const member of activity?.workers ?? activity?.members ?? []) {
     if (member.role !== "manager" && isOrchestrationV2WorkActive(member.status)) {
@@ -371,24 +441,35 @@ export function ProjectTaskActivityView({
             </div>
           </header>
           <ol aria-label={t("projectActivity.title")}>
-            {activity.entries.map((e, index) => {
-              const prev = activity.entries[index - 1]?.at;
-              const date = e.at ? day.format(new Date(e.at)) : null;
+            {sections.map((section, index) => {
+              const at = section.dispatch ? section.dispatch.at : section.entry.at;
+              const previous = sections[index - 1];
+              const prev = previous?.dispatch ? previous.dispatch.at : previous?.entry.at;
+              const date = at ? day.format(new Date(at)) : null;
               const newDay = date && (!prev || date !== day.format(new Date(prev)));
+              const key = section.dispatch
+                ? `round/${section.dispatch.memberId}`
+                : section.entry.id;
               return (
-                <Fragment key={e.id}>
+                <Fragment key={key}>
                   {newDay && (
                     <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
                       {date}
                     </li>
                   )}
-                  <ActivityCard
-                    entry={e}
-                    members={byId}
-                    host={host}
-                    cwd={project?.workspaceRoot}
-                    time={e.at ? clock.format(new Date(e.at)) : t("projectActivity.unknownTime")}
-                  />
+                  {section.dispatch ? (
+                    <li className="my-3 rounded-lg border border-border/65 p-2">
+                      <h4 className="mb-1 px-1 text-sm font-semibold break-words">
+                        {dispatchGoal(
+                          section.dispatch.text,
+                          byId.get(section.dispatch.memberId)?.title || t("projectActivity.brief"),
+                        )}
+                      </h4>
+                      <ol>{section.entries.map((entry) => renderEntry(entry, date))}</ol>
+                    </li>
+                  ) : (
+                    renderEntry(section.entry, date)
+                  )}
                 </Fragment>
               );
             })}

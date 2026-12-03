@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type CoreProjectTask,
+  type CoreTaskActivityEntry,
   type CoreTaskBoardInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -93,6 +94,50 @@ it("opens each task directly in the project panel and returns to the list with t
         ? "interrupted"
         : worker.runs[0]!.status,
     }));
+    const firstRound = NodeId.make("measure-initial");
+    const retry = NodeId.make("measure-retry");
+    const at = task?.updatedAt ?? null;
+    const entries: CoreTaskActivityEntry[] =
+      task === tasks[0]
+        ? [
+            {
+              id: `dispatch/${firstRound}`,
+              kind: "dispatch",
+              memberId: firstRound,
+              at,
+              text: "Dispatch: Ask [[worker]] to integrate the modules.\nFull integration brief",
+            },
+            {
+              id: `dispatch/${retry}`,
+              kind: "dispatch",
+              memberId: retry,
+              at,
+              text: "派单说明：请 [[worker]] 重新验证移动端。\nFull retry brief",
+            },
+            {
+              id: "initial-failed",
+              kind: "failed",
+              memberId: firstRound,
+              at,
+              text: "Connection closed",
+            },
+            {
+              id: "retry-delivered",
+              kind: "delivery",
+              memberId: retry,
+              at,
+              text: "Mobile check passed",
+            },
+          ]
+        : [];
+    if (task)
+      entries.push({
+        id: `summary-${task.id}`,
+        kind: "summary",
+        memberId: null,
+        at,
+        text: `Finished: ${task.title}`,
+      });
     return Effect.succeed({
       open: tasks.slice(0, 1),
       closed: tasks.slice(1),
@@ -103,18 +148,17 @@ it("opens each task directly in the project panel and returns to the list with t
             taskId: task.id,
             title: task.title,
             number: task.number,
-            members,
+            members:
+              task === tasks[0]
+                ? [
+                    ...members,
+                    { ...members[0]!, id: firstRound, status: "failed" },
+                    { ...members[0]!, id: retry, status: "completed" },
+                  ]
+                : members,
             workers: members,
-            total: 1,
-            entries: [
-              {
-                id: `summary-${task.id}`,
-                kind: "summary",
-                memberId: null,
-                at: task.updatedAt,
-                text: `Finished: ${task.title}`,
-              },
-            ],
+            total: entries.length,
+            entries,
           }
         : null,
     });
@@ -139,6 +183,17 @@ it("opens each task directly in the project panel and returns to the list with t
       .not.toBeInTheDocument();
     await expect.element(mainEditor).toBeVisible();
     if (task === tasks[0]) {
+      const firstRound = activity.getByRole("listitem").filter({
+        has: page.getByRole("heading", { name: /integrate the modules/ }),
+      });
+      const retry = activity.getByRole("listitem").filter({
+        has: page.getByRole("heading", { name: "重新验证移动端。" }),
+      });
+      await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
+      await expect.element(firstRound.getByText("Mobile check passed")).not.toBeInTheDocument();
+      await expect.element(retry.getByText("Mobile check passed")).toBeVisible();
+      await retry.getByRole("button", { name: "Assignment details" }).click();
+      await expect.element(retry.getByText(/Full retry brief/)).toBeVisible();
       const agents = activity.getByRole("list", { name: "Active agents" });
       await expect.poll(() => agents.getByRole("link").elements().length).toBe(2);
       const pauseFirst = agents.getByRole("button", { name: `Pause ${first!.title}` });

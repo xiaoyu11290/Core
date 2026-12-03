@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const failureContextSeparator = "\n\nLast assistant message before the run failed:\n\n";
 
 export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(function* (input: {
   projectId: ProjectId;
@@ -37,6 +38,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   const allMemberList = [...input.members, ...input.workerSubagents];
   const managerThreadId = input.managerThreadId;
   const rootRole = input.isThreeTier ? "manager" : "worker";
+  const includeLocalProgress = input.isThreeTier ? 1 : 0;
   const sharedRuns = encodeIds(input.sharedDispatchRuns);
 
   // Expand up to 2 delegation hops: Boss (root) -> Task Manager -> Execution Workers.
@@ -49,6 +51,8 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       answerRole: CoreTaskActorRole | null;
       sourceThreadId: ThreadId;
       sourceId: string;
+      dispatchAt: string | null;
+      dispatchText: string | null;
       total: number;
     }
   >`
@@ -114,6 +118,13 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       UNION ALL
       SELECT subagent_id, thread_id, child_thread_id, started_at, completed_at, status, payload_json,
         'worker', 'manager', parent_member_id FROM worker_work
+    ), dispatches AS (
+      SELECT s.*, COALESCE(json_extract(s.payload_json,'$.prompt'),'') AS brief FROM assignments s
+      WHERE COALESCE(json_extract(s.payload_json,'$.createdBy'),'agent')='agent'
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
+          JOIN orchestration_v2_projection_messages m ON m.message_id=json_extract(r.payload_json,'$.userMessageId')
+          WHERE r.thread_id=s.child_thread_id AND json_extract(r.payload_json,'$.delegatedTaskId')=s.subagent_id
+            AND (m.message_id GLOB 'async-answer:*' OR json_type(m.payload_json,'$.notification')='object'))
     ), originals AS (
       SELECT i.turn_item_id, i.thread_id, x.actor_role, x.member, x.parent_member, i.payload_json AS item,
         req.runtime_request_id AS request_id,
@@ -181,12 +192,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
               ORDER BY m0.created_at,m0.rowid LIMIT 1))
       UNION ALL
       SELECT 'dispatch/'||s.subagent_id, s.started_at, 1, 'dispatch', s.parent_role, s.subagent_id, s.parent_member,
-        COALESCE(json_extract(s.payload_json,'$.prompt'),''), s.thread_id, s.subagent_id FROM assignments s
-        WHERE COALESCE(json_extract(s.payload_json,'$.createdBy'),'agent')='agent'
-          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
-            JOIN orchestration_v2_projection_messages m ON m.message_id=json_extract(r.payload_json,'$.userMessageId')
-            WHERE r.thread_id=s.child_thread_id AND json_extract(r.payload_json,'$.delegatedTaskId')=s.subagent_id
-              AND (m.message_id GLOB 'async-answer:*' OR json_type(m.payload_json,'$.notification')='object'))
+        s.brief, s.thread_id, s.subagent_id FROM dispatches s
       UNION ALL
       SELECT 'instruction/'||m.message_id,m.created_at,1,'dispatch',s.parent_role,s.subagent_id,s.parent_member,
         json_extract(m.payload_json,'$.text'),m.thread_id,m.message_id
@@ -208,12 +214,13 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
           AND COALESCE(json_extract(i.payload_json,'$.phase'),'final_answer') IN ('commentary','final_answer')
           AND trim(json_extract(i.payload_json,'$.text'))!=${quietChildReceipt}
       UNION ALL
-      -- A direct assignee can publish progress in its own thread without addressing the Boss.
+      -- Retain local progress in historical manager tasks.
       SELECT 'assistant/'||i.turn_item_id, COALESCE(json_extract(i.payload_json,'$.completedAt'),i.updated_at), 3,
         CASE WHEN x.actor_role='worker' THEN 'workerUpdate' ELSE 'managerUpdate' END,x.actor_role,x.member,NULL,json_extract(i.payload_json,'$.text'),i.thread_id,i.turn_item_id
       FROM related x JOIN root_work s ON s.subagent_id=x.member AND s.child_thread_id=x.thread_id
       JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
-      WHERE x.actor_role IN ('manager','worker') AND i.type='assistant_message' AND i.status='completed'
+      WHERE ${includeLocalProgress}=1
+        AND x.actor_role IN ('manager','worker') AND i.type='assistant_message' AND i.status='completed'
         AND COALESCE(json_extract(i.payload_json,'$.phase'),'final_answer') IN ('commentary','final_answer')
         AND trim(json_extract(i.payload_json,'$.text'))!=${quietChildReceipt}
         AND trim(json_extract(i.payload_json,'$.text')) IS NOT trim(json_extract(s.payload_json,'$.result'))
@@ -234,8 +241,8 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         WHERE (r.status IS NULL OR r.status!='rolled_back') AND json_extract(m.payload_json,'$.notification') IS NULL
           AND json_extract(m.payload_json,'$.delegatedCompletion') IS NULL
           AND trim(json_extract(m.payload_json,'$.text')) IS NOT trim(json_extract(s.payload_json,'$.result'))
-          AND NOT EXISTS (SELECT 1 FROM core_task_progress p WHERE p.subagent_id=s.subagent_id
-            AND trim(json_extract(m.payload_json,'$.text'))=p.detail)
+          AND NOT EXISTS (SELECT 1 FROM core_task_progress p WHERE ${includeLocalProgress}=1
+            AND p.subagent_id=s.subagent_id AND trim(json_extract(m.payload_json,'$.text'))=p.detail)
           AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents other WHERE other.thread_id=s.thread_id
             AND other.child_thread_id=s.child_thread_id AND other.subagent_id!=s.subagent_id AND m.created_at>=other.started_at
             AND (other.completed_at IS NULL OR m.created_at<=other.completed_at))
@@ -243,6 +250,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       SELECT 'progress/'||p.id, p.at, 3, CASE WHEN s.role='worker' THEN 'workerUpdate' ELSE 'managerUpdate' END,
         s.role, s.subagent_id, s.parent_member, p.detail, s.thread_id, CAST(p.id AS TEXT)
         FROM assignments s JOIN core_task_progress p ON p.subagent_id=s.subagent_id
+        WHERE ${includeLocalProgress}=1
       UNION ALL
       SELECT 'finish/'||subagent_id, completed_at, 5, CASE WHEN status='completed' THEN 'delivery' ELSE status END,
         role, subagent_id, parent_member, COALESCE(json_extract(payload_json,'$.result'),''), thread_id, subagent_id
@@ -260,8 +268,10 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       UNION ALL
       SELECT id, answered, 4, 'answer', answer_author, member, parent_member, body,COALESCE(response_thread,thread_id),COALESCE(response_request,turn_item_id) FROM answers
     )
-    SELECT e.*,a.answer_author AS answerRole,a.answer_thread AS answerThreadId,COUNT(*) OVER() AS total FROM events e
+    SELECT e.*,a.answer_author AS answerRole,a.answer_thread AS answerThreadId,
+      d.started_at AS dispatchAt,d.brief AS dispatchText,COUNT(*) OVER() AS total FROM events e
       LEFT JOIN answers a ON e.kind IN ('answer','question') AND a.id=CASE WHEN e.kind='question' THEN 'answer/'||substr(e.id,5) ELSE e.id END
+      LEFT JOIN dispatches d ON d.subagent_id=e.memberId
       WHERE e.kind NOT IN ('answer','question','workerUpdate','managerUpdate') OR length(trim(text))>0
       ORDER BY at IS NULL,at,rank,e.id LIMIT 24 OFFSET ${input.offset}`;
 
@@ -271,6 +281,12 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   });
 
   const membersById = new Map(allMemberList.map((member) => [member.id, member]));
+  const dispatches = new Map<NodeId, { memberId: NodeId; at: string | null; text: string }>();
+  for (const { memberId, dispatchAt, dispatchText } of rows) {
+    if (memberId && dispatchText !== null && !dispatches.has(memberId)) {
+      dispatches.set(memberId, { memberId, at: dispatchAt, text: dispatchText });
+    }
+  }
   return {
     taskId: input.taskId,
     title: input.title,
@@ -278,6 +294,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     manager: input.manager ? withModel(input.manager) : null,
     workers: input.workers.map(withModel),
     members: allMemberList.map(withModel),
+    dispatches: [...dispatches.values()],
     entries: rows.map(
       ({
         id,
@@ -327,6 +344,12 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
             author = parent;
             recipient = null;
             break;
+          case "delivery":
+          case "failed":
+          case "interrupted":
+          case "cancelled":
+            recipient = null;
+            break;
           case "question":
             recipient = respondent.role === "unknown" ? human : respondent;
             break;
@@ -341,7 +364,8 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
           kind,
           actorRole: author.role,
           memberId,
-          text: text ?? "",
+          text:
+            kind === "failed" ? (text?.split(failureContextSeparator, 1)[0] ?? "") : (text ?? ""),
           sourceThreadId,
           sourceId,
           ...(parentMemberId ? { parentMemberId } : {}),
