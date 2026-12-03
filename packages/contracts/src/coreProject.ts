@@ -55,7 +55,7 @@ export function coreTaskRole(
   )
     return;
   if (lineage.parentThreadId === rootId && lineage.coreTaskRole === "manager") return "manager";
-  if (lineage.parentThreadId !== rootId && lineage.coreTaskRole === "worker") return "worker";
+  if (lineage.coreTaskRole === "worker") return "worker";
 }
 
 export function isOwnedExecutionThread(

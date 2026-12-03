@@ -293,3 +293,7 @@ On mobile, use **Settings → Source control** to change selected environment de
 T3 Code only pulls when it can fast-forward and the checkout has no changed files, untracked files,
 or local commits. It skips checkouts on another branch or without an upstream. If a checkout has
 local work, resolve it yourself before automatic pulls can resume.
+
+## Managing tasks in a project conversation
+
+Open **Project tasks** to see the work dispatched from the main conversation. Select a task to follow its assignments, questions and answers, progress and delivery. Ask the main conversation to continue a named task to keep its history together. Independent deliverables have separate cards. Several workers can contribute to the same card when their work is part of one deliverable.

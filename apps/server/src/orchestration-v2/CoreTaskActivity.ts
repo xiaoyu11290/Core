@@ -208,12 +208,12 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
           AND COALESCE(json_extract(i.payload_json,'$.phase'),'final_answer') IN ('commentary','final_answer')
           AND trim(json_extract(i.payload_json,'$.text'))!=${quietChildReceipt}
       UNION ALL
-      -- A manager can publish a progress message in its own task thread without addressing the Boss.
+      -- A direct assignee can publish progress in its own thread without addressing the Boss.
       SELECT 'assistant/'||i.turn_item_id, COALESCE(json_extract(i.payload_json,'$.completedAt'),i.updated_at), 3,
-        'managerUpdate','manager',x.member,NULL,json_extract(i.payload_json,'$.text'),i.thread_id,i.turn_item_id
+        CASE WHEN x.actor_role='worker' THEN 'workerUpdate' ELSE 'managerUpdate' END,x.actor_role,x.member,NULL,json_extract(i.payload_json,'$.text'),i.thread_id,i.turn_item_id
       FROM related x JOIN root_work s ON s.subagent_id=x.member AND s.child_thread_id=x.thread_id
       JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
-      WHERE x.actor_role='manager' AND i.type='assistant_message' AND i.status='completed'
+      WHERE x.actor_role IN ('manager','worker') AND i.type='assistant_message' AND i.status='completed'
         AND COALESCE(json_extract(i.payload_json,'$.phase'),'final_answer') IN ('commentary','final_answer')
         AND trim(json_extract(i.payload_json,'$.text'))!=${quietChildReceipt}
         AND trim(json_extract(i.payload_json,'$.text')) IS NOT trim(json_extract(s.payload_json,'$.result'))

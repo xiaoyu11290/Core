@@ -82,9 +82,7 @@ function Proposal({
       ? proposal.dispatcherTitle
         ? t("coreDispatch.managerToWorker", { manager: proposal.dispatcherTitle })
         : t("coreDispatch.managerToWorkerUnnamed")
-      : proposal.dispatcherRole === "boss"
-        ? t("coreDispatch.bossToManager")
-        : gt("New worker chat");
+      : gt("New worker chat");
   return (
     <section
       aria-label={gt("Confirm the worker model")}

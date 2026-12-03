@@ -41,6 +41,7 @@ type RootSubagentRow = CoreTaskMember & {
   completedAt: string | null;
   rawChildThreadId: ThreadId | null;
   childTitle: string | null;
+  projectTaskThreadId: ThreadId | null;
   coreTaskRole: string | null;
   model: string | null;
 };
@@ -228,6 +229,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
         s.child_thread_id AS rawChildThreadId, child.title AS childTitle,
         json_extract(child.payload_json,'$.lineage.coreTaskRole') AS coreTaskRole,
+        json_extract(child.payload_json,'$.lineage.projectTaskThreadId') AS projectTaskThreadId,
         COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                  child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
         COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
@@ -289,26 +291,27 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     return current;
   };
 
-  const managerSubagents: RootSubagentRow[] = [];
+  const scopedSubagents: RootSubagentRow[] = [];
   const legacySubagents: RootSubagentRow[] = [];
   for (const subagent of rootSubagents) {
     if (subagent.runId && rolledBack.has(subagent.runId)) continue;
-    if (subagent.coreTaskRole === "manager") managerSubagents.push(subagent);
+    if (subagent.coreTaskRole === "manager" || subagent.coreTaskRole === "worker")
+      scopedSubagents.push(subagent);
     else legacySubagents.push(subagent);
   }
 
-  const dispatchTargetsByRun = new Map<string, Set<ThreadId>>();
-  for (const row of managerSubagents) {
+  const taskIdOf = (row: RootSubagentRow) =>
+    row.coreTaskRole === "manager"
+      ? `manager:${row.rawChildThreadId ?? row.id}`
+      : `task:${row.projectTaskThreadId ?? row.rawChildThreadId ?? row.id}`;
+  const dispatchTargetsByRun = new Map<string, Set<string>>();
+  for (const row of scopedSubagents) {
     if (!row.runId || !row.rawChildThreadId) continue;
-    const targets = dispatchTargetsByRun.get(row.runId) ?? new Set<ThreadId>();
-    targets.add(row.rawChildThreadId);
+    const targets = dispatchTargetsByRun.get(row.runId) ?? new Set<string>();
+    targets.add(taskIdOf(row));
     dispatchTargetsByRun.set(row.runId, targets);
   }
-  const collectRunWithContinuations = (
-    startRunId: string,
-    out: Set<string>,
-    manager: ThreadId | null,
-  ) => {
+  const collectRunWithContinuations = (startRunId: string, out: Set<string>, taskId: string) => {
     const queue = [startRunId];
     while (queue.length > 0) {
       const current = queue.shift()!;
@@ -321,11 +324,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
           // Follow non-receipt continuations (restart/manual/usageLimit) of this specific wake/dispatch run.
           if (!child || child.routedTaskIdsJson || child.answeredChildThread) continue;
           const targets = dispatchTargetsByRun.get(childId);
-          if (
-            targets
-              ? manager && targets.has(manager)
-              : (dispatchTargetsByRun.get(current)?.size ?? 0) <= 1
-          ) {
+          if (targets ? targets.has(taskId) : (dispatchTargetsByRun.get(current)?.size ?? 0) <= 1) {
             queue.push(childId);
           }
         }
@@ -333,6 +332,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     }
   };
 
+  const managerSubagents = scopedSubagents.filter((s) => s.coreTaskRole === "manager");
   const managerAssignmentIds = encodeIds(managerSubagents.map((s) => s.id));
   const managerThreadIds = [
     ...new Set(managerSubagents.flatMap((s) => (s.rawChildThreadId ? [s.rawChildThreadId] : []))),
@@ -390,9 +390,10 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const groups = new Map<string, TaskGroup>();
   let creationCounter = 0;
 
-  // 1) Three-tier tasks: 1 Task Manager (Layer 2) = 1 Project Task.
-  for (const row of managerSubagents) {
-    const taskId = row.rawChildThreadId ? `manager:${row.rawChildThreadId}` : `manager:${row.id}`;
+  // Each direct worker keeps its task identity across later sends. Older managers own a separate task namespace.
+  for (const row of scopedSubagents) {
+    const isManager = row.coreTaskRole === "manager";
+    const taskId = taskIdOf(row);
     const member: CoreTaskMember = {
       id: row.id,
       title: row.title,
@@ -403,7 +404,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       status: row.status,
       detail: row.detail,
       model: row.model,
-      role: "manager",
+      role: isManager ? "manager" : "worker",
     };
 
     let group = groups.get(taskId);
@@ -418,7 +419,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         : null;
       group = {
         id: taskId,
-        isThreeTier: true,
+        isThreeTier: isManager,
         revision: row.id,
         number: null,
         createdAt: row.startedAt,
@@ -429,9 +430,9 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         summaryAfter: "",
         missingOutcomeTime: false,
         lastRun: null,
-        managerThreadId: row.rawChildThreadId,
-        manager: member,
-        managerCompletedAt: row.completedAt,
+        managerThreadId: isManager ? row.rawChildThreadId : null,
+        manager: isManager ? member : null,
+        managerCompletedAt: isManager ? row.completedAt : null,
         managerLastRunStatus: null,
         managerLastRunAt: null,
         workers: new Map(),
@@ -446,7 +447,10 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
 
     group.allRootSubagents.push(member);
     group.revision = row.id;
-    if (
+    if (!isManager) {
+      upsertMember(group.workers, member);
+      upsertMember(group.members, member);
+    } else if (
       !group.manager ||
       !isOrchestrationV2WorkActive(group.manager.status) ||
       isOrchestrationV2WorkActive(member.status)
@@ -454,7 +458,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       group.manager = member;
       group.managerCompletedAt = row.completedAt;
     }
-    if (row.childTitle?.trim()) group.title = row.childTitle.trim();
+    if ((isManager || row.projectTaskThreadId === row.rawChildThreadId) && row.childTitle?.trim())
+      group.title = row.childTitle.trim();
     else if (!group.title && row.title) group.title = row.title;
     if (row.updatedAt > group.updatedAt) group.updatedAt = row.updatedAt;
     if (row.completedAt && row.completedAt > group.summaryAfter)
@@ -469,7 +474,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         if (originRun.id !== row.runId) group.bossRunIds.add(originRun.id);
       }
       if (dispatchRun && !rolledBack.has(dispatchRun.id)) {
-        collectRunWithContinuations(dispatchRun.id, group.bossRunIds, group.managerThreadId);
+        collectRunWithContinuations(dispatchRun.id, group.bossRunIds, group.id);
         if (
           dispatchRun.actor === "user" &&
           dispatchRun.inputAt &&
@@ -480,19 +485,22 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       }
     }
     for (const wakeRunId of routedRunsBySubagentId.get(row.id) ?? []) {
-      collectRunWithContinuations(wakeRunId, group.bossRunIds, group.managerThreadId);
+      collectRunWithContinuations(wakeRunId, group.bossRunIds, group.id);
     }
   }
 
   // Enrich 3-tier tasks with Layer 3 Workers, Manager runs, and Boss wake run states.
   for (const group of groups.values()) {
-    if (!group.isThreeTier) continue;
     if (group.manager) upsertMember(group.members, group.manager);
 
-    if (group.managerThreadId) {
-      for (const answerRun of answerRunsByChild.get(group.managerThreadId) ?? []) {
-        collectRunWithContinuations(answerRun, group.bossRunIds, group.managerThreadId);
+    for (const member of group.members.values()) {
+      if (!member.threadId) continue;
+      for (const answerRun of answerRunsByChild.get(member.threadId) ?? []) {
+        collectRunWithContinuations(answerRun, group.bossRunIds, group.id);
       }
+    }
+
+    if (group.managerThreadId) {
       for (const workerRow of workersByManager.get(group.managerThreadId) ?? []) {
         const worker: CoreTaskMember = {
           id: workerRow.id,
@@ -522,7 +530,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     const wakeRunIds = new Set<string>();
     for (const rootSub of group.allRootSubagents) {
       for (const wakeId of routedRunsBySubagentId.get(rootSub.id) ?? []) {
-        collectRunWithContinuations(wakeId, wakeRunIds, group.managerThreadId);
+        collectRunWithContinuations(wakeId, wakeRunIds, group.id);
       }
     }
     const orderedWakeRuns = [...wakeRunIds]
@@ -658,7 +666,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   );
   let nextNumber = 1;
   for (const group of chronological) {
-    if (group.isThreeTier || group.bossRunIds.size > 0) {
+    if (group.isThreeTier || group.bossRunIds.size > 0 || group.id.startsWith("task:")) {
       group.number = nextNumber++;
     }
   }
@@ -765,7 +773,9 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     const group = groups.get(groupId);
     if (!group) continue;
     const candidates = [...group.bossRunIds]
-      .filter((runId) => !sharedBossRuns.has(runId) || runById.get(runId)?.receipt)
+      .filter(
+        (runId) => !sharedBossRuns.has(runId) || (group.isThreeTier && runById.get(runId)?.receipt),
+      )
       .map((runId) => replyByRunId.get(runId))
       .filter((r): r is NonNullable<typeof r> => r !== undefined)
       .sort((a, b) => a.ordinal - b.ordinal);
@@ -800,7 +810,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         workers: [...selected.workers.values()],
         runIds: [...selected.bossRunIds].filter((id) => !rolledBack.has(id)),
         sharedDispatchRuns: [...selected.bossRunIds].filter(
-          (id) => sharedBossRuns.has(id) && !runById.get(id)?.receipt,
+          (id) => sharedBossRuns.has(id) && (!selected.isThreeTier || !runById.get(id)?.receipt),
         ),
         members: selected.allRootSubagents,
         workerSubagents: selected.allWorkerSubagents,

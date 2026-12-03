@@ -3120,12 +3120,14 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       if (callerScope.coreTaskRole === "worker")
-        return yield* failure("capability_denied", "新增分工由当前任务经理安排。");
+        return yield* failure("capability_denied", "新增分工由上级会话安排。");
       const environmentId =
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
+        if (input.projectTaskThreadId)
+          return yield* failure("invalid_request", "加入已有任务需要使用本项目工作区。");
         if (input.afterTaskId)
           return yield* failure("invalid_request", "阶段交接仅支持本项目共享工作区。");
         yield* requireCapability(callerScope);
@@ -3370,6 +3372,7 @@ const make = Effect.gen(function* () {
         parentThreadId: scope.thread.threadId,
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId,
+        ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
         ...(coordinatesTasks && input.continueDispatch ? { continueDispatch: true } : {}),
         ...(isProjectManager
           ? {

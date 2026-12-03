@@ -170,6 +170,7 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
   coreTaskRole: Schema.optional(Schema.Literals(["manager", "worker"])),
+  projectTaskThreadId: Schema.optional(ThreadId),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -3570,6 +3571,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    projectTaskThreadId: Schema.optional(ThreadId),
     expectedProjectGoal: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     goal: Schema.optional(TrimmedNonEmptyString),
     continueDispatch: Schema.optional(Schema.Boolean),

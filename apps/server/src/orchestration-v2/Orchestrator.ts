@@ -9772,7 +9772,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Core 执行智能体负责执行当前任务。需要新增分工时请向任务经理反馈。",
+          cause: "Core 执行智能体负责执行当前任务。需要新增分工时请向派单的上级反馈。",
         });
       }
       if (
@@ -9809,12 +9809,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Parent node ${command.parentNodeId} is not part of active run ${parentRun.id}.`,
         });
       }
-      const childRole =
-        rootId === parentProjection.thread.id
-          ? "manager"
-          : parentRole === "manager"
-            ? "worker"
-            : undefined;
+      const directWorker = rootId === command.parentThreadId;
+      let projectTaskThreadId = command.projectTaskThreadId;
+      if (projectTaskThreadId) {
+        const member = yield* projectionStore
+          .getThreadShell(projectTaskThreadId)
+          .pipe(mapDispatchError(command));
+        if (
+          !directWorker ||
+          !member ||
+          member.deletedAt ||
+          member.projectId !== parentProjection.thread.projectId ||
+          member.lineage.parentThreadId !== rootId ||
+          coreTaskRole(rootId, member) !== "worker"
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "请指定本项目主对话已派发的任务执行者。",
+          });
+        }
+        projectTaskThreadId = member.lineage.projectTaskThreadId ?? member.id;
+      }
 
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
@@ -9860,12 +9876,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const childThread: OrchestrationV2AppThread = {
         ...childThreadBase,
-        ...(childRole && rootId
+        ...((directWorker || parentRole === "manager") && rootId
           ? {
               lineage: {
                 ...childThreadBase.lineage,
                 rootThreadId: rootId,
-                coreTaskRole: childRole,
+                coreTaskRole: "worker" as const,
+                ...(directWorker
+                  ? { projectTaskThreadId: projectTaskThreadId ?? childThreadId }
+                  : {}),
               },
             }
           : {}),

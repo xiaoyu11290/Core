@@ -196,6 +196,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
         "Core project main with an existing assignment: name the separate output that needs a new owner and why. Revisions to the same output use t3_thread_send.",
     }),
   ),
+  projectTaskThreadId: Schema.optional(
+    ThreadId.annotate({
+      description:
+        "Core project main only. To add a worker to an existing project task, pass the childThreadId of a worker already on that task. Omit to create a separate task card. A follow-up sent to an existing worker keeps its task.",
+    }),
+  ),
   afterTaskId: Schema.optional(
     NodeId.annotate({
       description:
