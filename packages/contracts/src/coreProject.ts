@@ -195,6 +195,14 @@ const CoreTaskActivity = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         memberId: NodeId,
+        sources: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              memberId: NodeId,
+              files: Schema.Array(Schema.String),
+            }),
+          ),
+        ),
         at: Schema.NullOr(Schema.String),
         text: Schema.String,
       }),

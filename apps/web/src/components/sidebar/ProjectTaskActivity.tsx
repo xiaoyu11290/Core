@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
+  CornerDownRightIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -44,7 +45,12 @@ type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
 function activitySections(activity: CoreTaskActivity) {
   const dispatches = new Map(activity.dispatches?.map((dispatch) => [dispatch.memberId, dispatch]));
   for (const entry of activity.entries) {
-    if (entry.kind === "dispatch" && entry.memberId && entry.id === `dispatch/${entry.memberId}`) {
+    if (
+      entry.kind === "dispatch" &&
+      entry.memberId &&
+      !dispatches.has(entry.memberId) &&
+      entry.id === `dispatch/${entry.memberId}`
+    ) {
       dispatches.set(entry.memberId, { memberId: entry.memberId, at: entry.at, text: entry.text });
     }
   }
@@ -460,6 +466,35 @@ export function ProjectTaskActivityView({
                   )}
                   {section.dispatch ? (
                     <li className="my-2">
+                      {section.dispatch.sources?.length ? (
+                        <div className="ml-3 border-l border-border pl-3 pb-1.5 text-xs text-muted-foreground">
+                          {section.dispatch.sources.map((source) => {
+                            const from = byId.get(source.memberId);
+                            if (!from) return null;
+                            return (
+                              <div key={source.memberId} className="mb-1 break-words">
+                                {source.files.length
+                                  ? t("projectActivity.referencedReport", { name: from.title })
+                                  : t("projectActivity.followedReport", {
+                                      name: from.title,
+                                      status: t(`projectTasks.${from.status}`),
+                                    })}
+                                {source.files.length > 0 && (
+                                  <span className="ml-1 font-mono text-2xs [overflow-wrap:anywhere]">
+                                    {source.files.join(" · ")}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                          <div className="flex items-start gap-1 font-medium text-foreground">
+                            <CornerDownRightIcon aria-hidden className="size-3.5 shrink-0" />
+                            {t("projectActivity.handoffTo", {
+                              name: assignee?.title || t("projectTasks.worker"),
+                            })}
+                          </div>
+                        </div>
+                      ) : null}
                       <details className="group/round rounded-lg border border-border/65">
                         <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
                           <ChevronRightIcon

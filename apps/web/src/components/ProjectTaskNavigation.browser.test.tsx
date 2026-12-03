@@ -156,6 +156,20 @@ it("opens each task directly in the project panel and returns to the list with t
                     { ...members[0]!, id: retry, status: "completed" },
                   ]
                 : members,
+            dispatches:
+              task === tasks[0]
+                ? [
+                    {
+                      memberId: retry,
+                      at,
+                      text: entries[1]!.text,
+                      sources: [
+                        { memberId: firstRound, files: [] },
+                        { memberId: members[1]!.id, files: ["artifacts/spec.md"] },
+                      ],
+                    },
+                  ]
+                : [],
             workers: members,
             total: entries.length,
             entries,
@@ -193,6 +207,15 @@ it("opens each task directly in the project panel and returns to the list with t
       });
       await expect.element(initialGoal).toBeVisible();
       await expect.element(retryGoal).toBeVisible();
+      await expect.element(retry.getByText("artifacts/spec.md")).toBeVisible();
+      await expect
+        .element(
+          retry.getByText(`Main chat received ${first!.title}’s report (Failed)`, { exact: true }),
+        )
+        .toBeVisible();
+      await expect
+        .element(retry.getByText(`Main chat assigned ${first!.title}`, { exact: true }))
+        .toBeVisible();
       await expect.element(firstRound.getByText("Connection closed")).not.toBeVisible();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
       await initialGoal.click();

@@ -746,6 +746,29 @@ it.effect(
         firstPage.total,
       );
       assert.equal(nextPage.entries.at(-1)?.kind, "summary");
+      yield* sql`INSERT OR REPLACE INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+        VALUES (${projectId},'Artifacts','/work','[]',${time(0)},${time(0)})`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',
+        '[design](file:///work/artifacts/spec.md)') WHERE subagent_id='A'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('handoff',${threadId},4,'codex','completed',${time(20)},${time(22)},'{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('handoff-input',${threadId},'handoff','user',0,${time(20)},${time(20)},
+          '{"createdBy":"agent","delegatedCompletion":{"parentRunId":"origin","taskIds":["B"]}}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,origin,status,started_at,updated_at,payload_json)
+        VALUES ('model',${threadId},'handoff','root','codex','app_owned','running',${time(21)},${time(21)},
+          ${JSON.stringify({ prompt: "Build from `artifacts/spec.md`" })})`;
+      const handoffPage = (yield* core.taskBoard({ ...input, activityOffset: 24 })).activity!;
+      assert.deepEqual(
+        handoffPage.dispatches?.find((round) => round.memberId === "model")?.sources,
+        [
+          { memberId: NodeId.make("A"), files: ["artifacts/spec.md"] },
+          { memberId: NodeId.make("B"), files: [] },
+        ],
+      );
     }).pipe(Effect.provide(testLayer([]))),
 );
 

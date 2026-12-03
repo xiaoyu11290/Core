@@ -9,12 +9,37 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
+import {
+  extractMarkdownLinkHrefs,
+  parseMarkdownFileLink,
+  resolveMarkdownFileLinkTarget,
+} from "@t3tools/shared/markdownLinks";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const failureContextSeparator = "\n\nLast assistant message before the run failed:\n\n";
+
+function mentionedFiles(text: string, cwd: string): Set<string> {
+  const paths = new Set<string>();
+  const references = [
+    ...extractMarkdownLinkHrefs(text),
+    ...Array.from(text.matchAll(/`([^`\n]+)`/gu), (match) => match[1]!),
+    ...Array.from(
+      text.matchAll(/(?:^|\s)((?:[.\w-]+\/)+[\w.-]+\.[a-z0-9]+)(?=$|[\s,;，。])/gimu),
+      (match) => match[1]!,
+    ),
+  ];
+  for (const ref of references) {
+    const resolved = resolveMarkdownFileLinkTarget(ref, cwd);
+    const file = resolved && parseMarkdownFileLink(resolved);
+    const relative = file && workspaceRelativeFilePath(file.path, cwd);
+    if (relative) paths.add(relative);
+  }
+  return paths;
+}
 
 export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(function* (input: {
   projectId: ProjectId;
@@ -53,6 +78,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       sourceId: string;
       dispatchAt: string | null;
       dispatchText: string | null;
+      dispatchRun: string | null;
       total: number;
     }
   >`
@@ -113,10 +139,10 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       JOIN orchestration_v2_projection_runs r ON r.thread_id=t.thread_id AND r.status!='rolled_back'
         AND COALESCE(json_extract(r.payload_json,'$.delegatedTaskId'),json_extract(t.payload_json,'$.forkedFrom.nodeId'))=w.subagent_id
     ), assignments AS (
-      SELECT subagent_id, thread_id, child_thread_id, started_at, completed_at, status, payload_json,
+      SELECT subagent_id, run_id, thread_id, child_thread_id, started_at, completed_at, status, payload_json,
         ${rootRole} AS role, 'boss' AS parent_role, NULL AS parent_member FROM root_work
       UNION ALL
-      SELECT subagent_id, thread_id, child_thread_id, started_at, completed_at, status, payload_json,
+      SELECT subagent_id, run_id, thread_id, child_thread_id, started_at, completed_at, status, payload_json,
         'worker', 'manager', parent_member_id FROM worker_work
     ), dispatches AS (
       SELECT s.*, COALESCE(json_extract(s.payload_json,'$.prompt'),'') AS brief FROM assignments s
@@ -269,7 +295,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       SELECT id, answered, 4, 'answer', answer_author, member, parent_member, body,COALESCE(response_thread,thread_id),COALESCE(response_request,turn_item_id) FROM answers
     )
     SELECT e.*,a.answer_author AS answerRole,a.answer_thread AS answerThreadId,
-      d.started_at AS dispatchAt,d.brief AS dispatchText,COUNT(*) OVER() AS total FROM events e
+      d.run_id AS dispatchRun,d.started_at AS dispatchAt,d.brief AS dispatchText,COUNT(*) OVER() AS total FROM events e
       LEFT JOIN answers a ON e.kind IN ('answer','question') AND a.id=CASE WHEN e.kind='question' THEN 'answer/'||substr(e.id,5) ELSE e.id END
       LEFT JOIN dispatches d ON d.subagent_id=e.memberId
       WHERE e.kind NOT IN ('answer','question','workerUpdate','managerUpdate') OR length(trim(text))>0
@@ -281,11 +307,52 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   });
 
   const membersById = new Map(allMemberList.map((member) => [member.id, member]));
-  const dispatches = new Map<NodeId, { memberId: NodeId; at: string | null; text: string }>();
-  for (const { memberId, dispatchAt, dispatchText } of rows) {
-    if (memberId && dispatchText !== null && !dispatches.has(memberId)) {
-      dispatches.set(memberId, { memberId, at: dispatchAt, text: dispatchText });
+  // Receipts and file references can precede every event on the current page.
+  const receipts =
+    !input.isThreeTier && input.members.length > 1
+      ? yield* sql<{
+          memberId: NodeId;
+          receivedAt: string;
+          runId: string;
+          result: string;
+          cwd: string;
+        }>`
+    SELECT s.subagent_id AS memberId,m.created_at AS receivedAt,m.run_id AS runId,
+      CASE WHEN s.status='completed' THEN COALESCE(json_extract(s.payload_json,'$.result'),'') ELSE '' END AS result,
+      COALESCE(p.workspace_root,'') AS cwd
+    FROM json_each(${encodeIds(input.runIds)}) r
+    JOIN orchestration_v2_projection_messages m ON m.run_id=r.value AND m.thread_id=${input.root} AND m.role='user'
+    JOIN json_each(m.payload_json,'$.delegatedCompletion.taskIds') ids
+    JOIN orchestration_v2_projection_subagents s ON s.subagent_id=ids.value AND s.thread_id=m.thread_id
+    LEFT JOIN projection_projects p ON p.project_id=${input.projectId}
+    WHERE s.subagent_id IN (SELECT value FROM json_each(${rootMemberIds}))
+      AND s.completed_at<=m.created_at ORDER BY m.created_at,s.subagent_id`
+      : [];
+  const reports = receipts.map(({ result, ...receipt }) => ({
+    ...receipt,
+    files: mentionedFiles(result, receipt.cwd),
+  }));
+  type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
+  const dispatches = new Map<NodeId, Dispatch>();
+  for (const { memberId, dispatchAt, dispatchText, dispatchRun } of rows) {
+    if (!memberId || dispatchText === null || dispatches.has(memberId)) continue;
+    const references = reports.length
+      ? mentionedFiles(dispatchText, reports[0]!.cwd)
+      : new Set<string>();
+    const sources = new Map<NodeId, { memberId: NodeId; files: string[] }>();
+    for (const report of reports) {
+      if (!dispatchAt || report.receivedAt > dispatchAt || report.memberId === memberId) continue;
+      const files = [...report.files].filter((path) => references.has(path));
+      if (files.length || report.runId === dispatchRun) {
+        sources.set(report.memberId, { memberId: report.memberId, files });
+      }
     }
+    dispatches.set(memberId, {
+      memberId,
+      at: dispatchAt,
+      text: dispatchText,
+      ...(sources.size ? { sources: [...sources.values()] } : {}),
+    });
   }
   return {
     taskId: input.taskId,
