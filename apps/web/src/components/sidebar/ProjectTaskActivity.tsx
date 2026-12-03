@@ -447,6 +447,7 @@ export function ProjectTaskActivityView({
               const prev = previous?.dispatch ? previous.dispatch.at : previous?.entry.at;
               const date = at ? day.format(new Date(at)) : null;
               const newDay = date && (!prev || date !== day.format(new Date(prev)));
+              const assignee = section.dispatch ? byId.get(section.dispatch.memberId) : undefined;
               const key = section.dispatch
                 ? `round/${section.dispatch.memberId}`
                 : section.entry.id;
@@ -458,14 +459,42 @@ export function ProjectTaskActivityView({
                     </li>
                   )}
                   {section.dispatch ? (
-                    <li className="my-3 rounded-lg border border-border/65 p-2">
-                      <h4 className="mb-1 px-1 text-sm font-semibold break-words">
-                        {dispatchGoal(
-                          section.dispatch.text,
-                          byId.get(section.dispatch.memberId)?.title || t("projectActivity.brief"),
-                        )}
-                      </h4>
-                      <ol>{section.entries.map((entry) => renderEntry(entry, date))}</ol>
+                    <li className="my-2">
+                      <details className="group/round rounded-lg border border-border/65">
+                        <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                          <ChevronRightIcon
+                            aria-hidden
+                            className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open/round:rotate-90"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-semibold break-words">
+                              {dispatchGoal(
+                                section.dispatch.text,
+                                assignee?.title || t("projectActivity.brief"),
+                              )}
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                              {section.dispatch.at && (
+                                <time dateTime={section.dispatch.at} className="tabular-nums">
+                                  {clock.format(new Date(section.dispatch.at))}
+                                </time>
+                              )}
+                              {assignee && (
+                                <span
+                                  className={
+                                    assignee.status === "failed" ? "text-destructive" : undefined
+                                  }
+                                >
+                                  {t(`projectTasks.${assignee.status}`)}
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                        </summary>
+                        <ol className="px-2 pb-1">
+                          {section.entries.map((entry) => renderEntry(entry, date))}
+                        </ol>
+                      </details>
                     </li>
                   ) : (
                     renderEntry(section.entry, date)

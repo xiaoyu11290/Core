@@ -183,17 +183,29 @@ it("opens each task directly in the project panel and returns to the list with t
       .not.toBeInTheDocument();
     await expect.element(mainEditor).toBeVisible();
     if (task === tasks[0]) {
+      const initialGoal = activity.getByText(/integrate the modules\./);
+      const retryGoal = activity.getByText("重新验证移动端。", { exact: true });
       const firstRound = activity.getByRole("listitem").filter({
-        has: page.getByRole("heading", { name: /integrate the modules/ }),
+        has: page.getByText(/integrate the modules\./),
       });
       const retry = activity.getByRole("listitem").filter({
-        has: page.getByRole("heading", { name: "重新验证移动端。" }),
+        has: page.getByText("重新验证移动端。", { exact: true }),
       });
+      await expect.element(initialGoal).toBeVisible();
+      await expect.element(retryGoal).toBeVisible();
+      await expect.element(firstRound.getByText("Connection closed")).not.toBeVisible();
+      await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
+      await initialGoal.click();
       await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
       await expect.element(firstRound.getByText("Mobile check passed")).not.toBeInTheDocument();
+      await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
+      await retryGoal.click();
       await expect.element(retry.getByText("Mobile check passed")).toBeVisible();
       await retry.getByRole("button", { name: "Assignment details" }).click();
       await expect.element(retry.getByText(/Full retry brief/)).toBeVisible();
+      await retryGoal.click();
+      await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
+      await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
       const agents = activity.getByRole("list", { name: "Active agents" });
       await expect.poll(() => agents.getByRole("link").elements().length).toBe(2);
       const pauseFirst = agents.getByRole("button", { name: `Pause ${first!.title}` });
