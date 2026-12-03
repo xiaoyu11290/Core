@@ -1,6 +1,13 @@
-import { NodeId, type CoreTaskActivityEntry } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  NodeId,
+  type CoreTaskActivityEntry,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { activityParticipants } from "./projectTaskActivityParticipants";
+import { activityParticipants, taskWorkerThreads } from "./projectTaskActivityParticipants";
 
 const worker = NodeId.make("worker");
 const manager = NodeId.make("manager");
@@ -60,4 +67,29 @@ describe("task activity participants", () => {
       recipientId: worker,
     });
   });
+});
+
+it("uses the latest dispatch per scoped thread, including terminal retries and legacy members", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const row = {
+    id: worker,
+    title: "worker",
+    detail: "",
+    model: null,
+    driver: ProviderDriverKind.make("codex"),
+    instanceId: ProviderInstanceId.make("codex"),
+    threadId: ThreadId.make("shared"),
+    environmentId: null,
+    status: "running" as const,
+  };
+  const retry = {
+    ...row,
+    id: NodeId.make("retry"),
+    environmentId: local,
+    status: "failed" as const,
+  };
+  const other = { ...row, environmentId: remote, status: "cancelled" as const };
+  const rows = [row, other, retry, { ...row, role: "manager" as const, id: manager }];
+  expect([...taskWorkerThreads(rows, local).values()]).toEqual([retry, other]);
 });

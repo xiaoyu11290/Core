@@ -1,4 +1,10 @@
-import type { CoreTaskActivityEntry, CoreTaskActorRole } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type {
+  CoreTaskActivity,
+  CoreTaskActivityEntry,
+  CoreTaskActorRole,
+  EnvironmentId,
+} from "@t3tools/contracts";
 
 export function activityParticipants(entry: CoreTaskActivityEntry) {
   const handoff = entry.kind === "dispatch" || entry.kind === "received";
@@ -21,4 +27,20 @@ export function activityParticipants(entry: CoreTaskActivityEntry) {
     recipientId:
       entry.recipientMemberId ?? (!entry.recipientRole && handoff ? entry.memberId : null),
   };
+}
+
+export function taskWorkerThreads(
+  members: CoreTaskActivity["members"],
+  environmentId: EnvironmentId,
+) {
+  // Members are all assignments of the selected task in dispatch order, regardless of activity page.
+  const threads = new Map<string, CoreTaskActivity["members"][number]>();
+  for (const member of members) {
+    if (member.role === "manager") continue;
+    const key = member.threadId
+      ? scopedThreadKey(scopeThreadRef(member.environmentId ?? environmentId, member.threadId))
+      : member.id;
+    threads.set(key, member);
+  }
+  return threads;
 }

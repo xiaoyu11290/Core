@@ -77,9 +77,10 @@ it("opens each task directly in the project panel and returns to the list with t
       reply: null,
     }),
   );
-  using _board = answerRpc("core.taskBoard", ({ activityTaskId }: CoreTaskBoardInput) => {
+  using _board = answerRpc("core.taskBoard", (input: CoreTaskBoardInput) => {
+    const { activityTaskId, activityOffset = 0 } = input;
     const task = tasks.find((t) => t.id === activityTaskId);
-    const members = (task === tasks[0] ? workers : []).map((worker) => ({
+    const members = (task === tasks[0] ? workers : workers.slice(1, 2)).map((worker) => ({
       id: NodeId.make(`node-${worker.id}`),
       threadId: worker.id,
       environmentId: null,
@@ -88,11 +89,12 @@ it("opens each task directly in the project panel and returns to the list with t
       title: worker.title,
       model: null,
       detail: "",
-      status: dispatchedCommands().some(
-        (c) => c.type === "run.interrupt" && c.threadId === worker.id,
-      )
-        ? "interrupted"
-        : worker.runs[0]!.status,
+      status:
+        task === tasks[1]
+          ? "completed"
+          : dispatchedCommands().some((c) => c.type === "run.interrupt" && c.threadId === worker.id)
+            ? "interrupted"
+            : worker.runs[0]!.status,
     }));
     const firstRound = NodeId.make("measure-initial");
     const retry = NodeId.make("measure-retry");
@@ -122,6 +124,13 @@ it("opens each task directly in the project panel and returns to the list with t
               text: "Connection closed",
             },
             {
+              id: "initial-receipt",
+              kind: "received",
+              memberId: firstRound,
+              at,
+              text: "",
+            },
+            {
               id: "retry-delivered",
               kind: "delivery",
               memberId: retry,
@@ -138,6 +147,17 @@ it("opens each task directly in the project panel and returns to the list with t
         at,
         text: `Finished: ${task.title}`,
       });
+    if (task === tasks[0]) {
+      for (let i = entries.length; i < 25; i++) {
+        entries.push({
+          id: `update-${i}`,
+          kind: "managerUpdate",
+          memberId: null,
+          at,
+          text: `Update ${i}`,
+        });
+      }
+    }
     return Effect.succeed({
       open: tasks.slice(0, 1),
       closed: tasks.slice(1),
@@ -151,9 +171,9 @@ it("opens each task directly in the project panel and returns to the list with t
             members:
               task === tasks[0]
                 ? [
-                    ...members,
                     { ...members[0]!, id: firstRound, status: "failed" },
                     { ...members[0]!, id: retry, status: "completed" },
+                    ...members,
                   ]
                 : members,
             dispatches:
@@ -172,7 +192,7 @@ it("opens each task directly in the project panel and returns to the list with t
                 : [],
             workers: members,
             total: entries.length,
-            entries,
+            entries: entries.slice(activityOffset, activityOffset + 24),
           }
         : null,
     });
@@ -207,18 +227,43 @@ it("opens each task directly in the project panel and returns to the list with t
       });
       await expect.element(initialGoal).toBeVisible();
       await expect.element(retryGoal).toBeVisible();
-      await expect.element(retry.getByText("artifacts/spec.md")).toBeVisible();
-      await expect
-        .element(
-          retry.getByText(`Main chat received ${first!.title}’s report (Failed)`, { exact: true }),
-        )
-        .toBeVisible();
-      await expect
-        .element(retry.getByText(`Main chat assigned ${first!.title}`, { exact: true }))
-        .toBeVisible();
+      await expect.element(retry.getByText("artifacts/spec.md")).not.toBeInTheDocument();
+      const graph = activity.element();
+      const edge = () =>
+        graph.querySelector<SVGGElement>(
+          '[data-branch-from="measure-initial"][data-branch-to="measure-retry"]',
+        );
+      const sourceDot = () => edge()?.querySelector("circle")?.getBoundingClientRect();
+      const center = (rect?: DOMRect) => (rect ? rect.top + rect.height / 2 : -1);
+      await expect.poll(() => graph.querySelectorAll("[data-branch-from]").length).toBe(2);
+      expect(edge()?.querySelector("path")?.getAttribute("stroke-dasharray")).toBe("3 3");
+      expect(
+        Math.abs(
+          center(sourceDot()) -
+            center(
+              initialGoal
+                .element()
+                .closest("summary")!
+                .querySelector("svg")!
+                .getBoundingClientRect(),
+            ),
+        ),
+      ).toBeLessThan(6);
       await expect.element(firstRound.getByText("Connection closed")).not.toBeVisible();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
       await initialGoal.click();
+      await expect
+        .poll(() =>
+          Math.abs(
+            center(sourceDot()) -
+              center(
+                graph
+                  .querySelector('[data-task-event-id="initial-receipt"] > span')!
+                  .getBoundingClientRect(),
+              ),
+          ),
+        )
+        .toBeLessThan(1);
       await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
       await expect.element(firstRound.getByText("Mobile check passed")).not.toBeInTheDocument();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
@@ -229,8 +274,12 @@ it("opens each task directly in the project panel and returns to the list with t
       await retryGoal.click();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
       await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
-      const agents = activity.getByRole("list", { name: "Active agents" });
-      await expect.poll(() => agents.getByRole("link").elements().length).toBe(2);
+      const agents = activity.getByRole("list", { name: "Execution chats" });
+      await expect.poll(() => agents.getByRole("link").elements().length).toBe(3);
+      await expect.element(agents.getByRole("link", { name: /archive.*Completed/i })).toBeVisible();
+      await activity.getByRole("button", { name: "Later activity" }).click();
+      await expect.element(retryGoal).not.toBeInTheDocument();
+      await expect.poll(() => agents.getByRole("link").elements().length).toBe(3);
       const pauseFirst = agents.getByRole("button", { name: `Pause ${first!.title}` });
       await pauseFirst.click();
       await expect.element(pauseFirst).toBeDisabled();
@@ -241,19 +290,29 @@ it("opens each task directly in the project panel and returns to the list with t
         type: "run.updated",
         payload: { ...main.runs[0]!, status: "running", completedAt: null },
       });
-      await expect.element(agents.getByText(first!.title)).not.toBeInTheDocument();
+      await expect
+        .element(
+          agents.getByRole("link", { name: new RegExp(first!.title + ".*Interrupted", "i") }),
+        )
+        .toBeVisible();
+      await expect.element(pauseFirst).not.toBeInTheDocument();
       await expect
         .element(agents.getByRole("button", { name: `Pause ${second!.title}` }))
         .toBeEnabled();
     } else {
-      await expect.element(activity.getByText("No active agents")).toBeVisible();
+      const agents = activity.getByRole("list", { name: "Execution chats" });
+      await expect.poll(() => agents.getByRole("link").elements().length).toBe(1);
+      await expect
+        .element(agents.getByRole("link", { name: new RegExp(second!.title + ".*Completed", "i") }))
+        .toBeVisible();
+      await expect.element(agents.getByRole("button")).not.toBeInTheDocument();
     }
     await activity.getByRole("button", { name: "Back to project tasks" }).click();
     await expect.element(taskList).toBeVisible();
   }
   await taskList.getByRole("button", { name: /Check the measurements/ }).click();
   await screen
-    .getByRole("list", { name: "Active agents" })
+    .getByRole("list", { name: "Execution chats" })
     .getByRole("link", { name: new RegExp(second!.title) })
     .click();
   await expect

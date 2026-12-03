@@ -1,8 +1,4 @@
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   AuthOrchestrationOperateScope,
@@ -16,7 +12,6 @@ import {
 } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
-  CornerDownRightIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -37,7 +32,8 @@ import { publicDispatchCopy } from "../chat/coreProjectTimeline";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
-import { activityParticipants } from "./projectTaskActivityParticipants";
+import { DispatchBranches } from "./DispatchBranches";
+import { activityParticipants, taskWorkerThreads } from "./projectTaskActivityParticipants";
 
 type Member = CoreTaskActivity["members"][number];
 type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
@@ -93,7 +89,7 @@ function dispatchGoal(text: string, assignee: string): string {
   return first && first.length <= 160 ? first : assignee;
 }
 
-function ActiveWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
+function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
   const { t } = useI18n();
   const env = useEnvironment(member.environmentId);
   const target =
@@ -123,7 +119,7 @@ function ActiveWorker({ member, host }: { member: Member; host: ScopedThreadRef 
     }
   };
   return (
-    <li className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-border/65 pl-1.5">
+    <li className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-border/65 px-1.5">
       <ProjectWorkerLink
         target={target}
         host={host}
@@ -134,16 +130,18 @@ function ActiveWorker({ member, host }: { member: Member; host: ScopedThreadRef 
         providerInstanceId={member.instanceId}
         model={member.model ?? undefined}
       />
-      <Button
-        size="icon-xs"
-        variant="ghost-muted"
-        aria-label={label}
-        title={label}
-        disabled={!canOperate || !runId || runId === pauseRequestedFor}
-        onClick={() => void pause()}
-      >
-        <PauseIcon />
-      </Button>
+      {isOrchestrationV2WorkActive(member.status) && (
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={label}
+          title={label}
+          disabled={!canOperate || !runId || runId === pauseRequestedFor}
+          onClick={() => void pause()}
+        >
+          <PauseIcon />
+        </Button>
+      )}
     </li>
   );
 }
@@ -377,6 +375,7 @@ export function ProjectTaskActivityView({
   });
   const byId = new Map(activity?.members.map((m) => [m.id, m]));
   const sections = activity ? activitySections(activity) : [];
+  const rounds = sections.flatMap((section) => section.dispatch ?? []);
   const renderEntry = (entry: CoreTaskActivityEntry, date: string | null) => (
     <ActivityCard
       key={entry.id}
@@ -398,17 +397,7 @@ export function ProjectTaskActivityView({
       }
     />
   );
-  const activeWorkers = new Map<string, Member>();
-  for (const member of activity?.workers ?? activity?.members ?? []) {
-    if (member.role !== "manager" && isOrchestrationV2WorkActive(member.status)) {
-      const key = member.threadId
-        ? scopedThreadKey(
-            scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId),
-          )
-        : member.id;
-      activeWorkers.set(key, member);
-    }
-  }
+  const workers = taskWorkerThreads(activity?.members ?? [], host.environmentId);
   return (
     <section
       aria-label={t("projectActivity.title")}
@@ -428,116 +417,102 @@ export function ProjectTaskActivityView({
               {activity.title || t("projectTasks.untitled")}
             </h3>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <span>{t("projectActivity.title")}</span>
-              {activeWorkers.size > 0 ? (
+              {workers.size > 0 ? (
                 <>
-                  <span>{t("projectActivity.activeWorkers")}</span>
+                  <span>{t("projectActivity.workerThreads")}</span>
                   <ul
-                    aria-label={t("projectActivity.activeWorkers")}
+                    aria-label={t("projectActivity.workerThreads")}
                     className="flex min-w-0 flex-wrap gap-1"
                   >
-                    {Array.from(activeWorkers, ([key, member]) => (
-                      <ActiveWorker key={key} member={member} host={host} />
+                    {Array.from(workers, ([key, member]) => (
+                      <TaskWorker key={key} member={member} host={host} />
                     ))}
                   </ul>
                 </>
               ) : (
-                <span>{t("projectActivity.noActiveWorkers")}</span>
+                <span>{t("projectActivity.noWorkerThreads")}</span>
               )}
             </div>
           </header>
-          <ol aria-label={t("projectActivity.title")}>
-            {sections.map((section, index) => {
-              const at = section.dispatch ? section.dispatch.at : section.entry.at;
-              const previous = sections[index - 1];
-              const prev = previous?.dispatch ? previous.dispatch.at : previous?.entry.at;
-              const date = at ? day.format(new Date(at)) : null;
-              const newDay = date && (!prev || date !== day.format(new Date(prev)));
-              const assignee = section.dispatch ? byId.get(section.dispatch.memberId) : undefined;
-              const key = section.dispatch
-                ? `round/${section.dispatch.memberId}`
-                : section.entry.id;
-              return (
-                <Fragment key={key}>
-                  {newDay && (
-                    <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
-                      {date}
-                    </li>
-                  )}
-                  {section.dispatch ? (
-                    <li className="my-2">
-                      {section.dispatch.sources?.length ? (
-                        <div className="ml-3 border-l border-border pl-3 pb-1.5 text-xs text-muted-foreground">
-                          {section.dispatch.sources.map((source) => {
-                            const from = byId.get(source.memberId);
-                            if (!from) return null;
-                            return (
-                              <div key={source.memberId} className="mb-1 break-words">
-                                {source.files.length
-                                  ? t("projectActivity.referencedReport", { name: from.title })
-                                  : t("projectActivity.followedReport", {
-                                      name: from.title,
-                                      status: t(`projectTasks.${from.status}`),
-                                    })}
-                                {source.files.length > 0 && (
-                                  <span className="ml-1 font-mono text-2xs [overflow-wrap:anywhere]">
-                                    {source.files.join(" · ")}
+          <DispatchBranches rounds={rounds}>
+            <ol aria-label={t("projectActivity.title")}>
+              {sections.map((section, index) => {
+                const at = section.dispatch ? section.dispatch.at : section.entry.at;
+                const previous = sections[index - 1];
+                const prev = previous?.dispatch ? previous.dispatch.at : previous?.entry.at;
+                const date = at ? day.format(new Date(at)) : null;
+                const newDay = date && (!prev || date !== day.format(new Date(prev)));
+                const assignee = section.dispatch ? byId.get(section.dispatch.memberId) : undefined;
+                const sources = section.dispatch?.sources
+                  ?.map((source) => byId.get(source.memberId)?.title)
+                  .filter(Boolean);
+                const handoff = sources?.length
+                  ? t("projectActivity.branchFrom", {
+                      names: sources.join(locale.startsWith("zh") ? "、" : ", "),
+                    })
+                  : undefined;
+                const key = section.dispatch
+                  ? `round/${section.dispatch.memberId}`
+                  : section.entry.id;
+                return (
+                  <Fragment key={key}>
+                    {newDay && (
+                      <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
+                        {date}
+                      </li>
+                    )}
+                    {section.dispatch ? (
+                      <li className="my-2">
+                        <details
+                          data-round={section.dispatch.memberId}
+                          className="group/round rounded-lg border border-border/65"
+                        >
+                          <summary
+                            aria-description={handoff}
+                            className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+                          >
+                            <ChevronRightIcon
+                              aria-hidden
+                              className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open/round:rotate-90"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-sm font-semibold break-words">
+                                {dispatchGoal(
+                                  section.dispatch.text,
+                                  assignee?.title || t("projectActivity.brief"),
+                                )}
+                              </span>
+                              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                                {section.dispatch.at && (
+                                  <time dateTime={section.dispatch.at} className="tabular-nums">
+                                    {clock.format(new Date(section.dispatch.at))}
+                                  </time>
+                                )}
+                                {assignee && (
+                                  <span
+                                    className={
+                                      assignee.status === "failed" ? "text-destructive" : undefined
+                                    }
+                                  >
+                                    {t(`projectTasks.${assignee.status}`)}
                                   </span>
                                 )}
-                              </div>
-                            );
-                          })}
-                          <div className="flex items-start gap-1 font-medium text-foreground">
-                            <CornerDownRightIcon aria-hidden className="size-3.5 shrink-0" />
-                            {t("projectActivity.handoffTo", {
-                              name: assignee?.title || t("projectTasks.worker"),
-                            })}
-                          </div>
-                        </div>
-                      ) : null}
-                      <details className="group/round rounded-lg border border-border/65">
-                        <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                          <ChevronRightIcon
-                            aria-hidden
-                            className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open/round:rotate-90"
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-semibold break-words">
-                              {dispatchGoal(
-                                section.dispatch.text,
-                                assignee?.title || t("projectActivity.brief"),
-                              )}
+                              </span>
                             </span>
-                            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                              {section.dispatch.at && (
-                                <time dateTime={section.dispatch.at} className="tabular-nums">
-                                  {clock.format(new Date(section.dispatch.at))}
-                                </time>
-                              )}
-                              {assignee && (
-                                <span
-                                  className={
-                                    assignee.status === "failed" ? "text-destructive" : undefined
-                                  }
-                                >
-                                  {t(`projectTasks.${assignee.status}`)}
-                                </span>
-                              )}
-                            </span>
-                          </span>
-                        </summary>
-                        <ol className="px-2 pb-1">
-                          {section.entries.map((entry) => renderEntry(entry, date))}
-                        </ol>
-                      </details>
-                    </li>
-                  ) : (
-                    renderEntry(section.entry, date)
-                  )}
-                </Fragment>
-              );
-            })}
-          </ol>
+                          </summary>
+                          <ol className="px-2 pb-1">
+                            {section.entries.map((entry) => renderEntry(entry, date))}
+                          </ol>
+                        </details>
+                      </li>
+                    ) : (
+                      renderEntry(section.entry, date)
+                    )}
+                  </Fragment>
+                );
+              })}
+            </ol>
+          </DispatchBranches>
           {!activity.entries.length && (
             <p className="p-2 text-xs text-muted-foreground">{t("projectActivity.noHistory")}</p>
           )}
