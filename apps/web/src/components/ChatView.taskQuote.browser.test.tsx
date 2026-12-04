@@ -1,0 +1,100 @@
+import "~/index.css";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  dispatchedCommands,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    original<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+it("requires a quote in task chats and sends the selected passage with its source", async () => {
+  await page.viewport(1440, 900);
+  const main = threadWithHistory("quote-main", 1);
+  const child = {
+    ...threadWithHistory("quote-worker", 1),
+    workerOf: main.id,
+    coreTaskRole: "worker" as const,
+  };
+  using _environment = installFakeEnvironment([main, child], {
+    acceptCommands: true,
+    projectOrganization: true,
+    coreProjectTasks: true,
+    projectRoots: { [PROJECT_ID]: main.id },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
+    onboardingCompletedAt: "2026-01-01T00:00:00Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${child.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const editor = screen.getByTestId("composer-editor").last();
+  await expect.element(editor).toBeVisible();
+  await editor.fill("Check the quoted result");
+  const send = screen
+    .getByRole("button", {
+      name: /^(Submit message|Quote a passage to comment or follow up before sending\.)$/,
+    })
+    .last();
+  await expect.element(send).toBeDisabled();
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  expect(
+    dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+  ).toHaveLength(0);
+  await screen.getByRole("button", { name: "Quote and comment", exact: true }).last().click();
+  await expect.element(send).toBeEnabled();
+  await screen.getByRole("button", { name: "Cancel reply", exact: true }).click();
+  await expect.element(send).toBeDisabled();
+  await screen.getByText("Answer 0 for quote-worker.", { exact: true }).click();
+  const source = document.querySelector<HTMLElement>(
+    `[data-assistant-citation-source][data-assistant-citation-thread="${child.id}"]`,
+  )!;
+  const paragraph = source.querySelector("p")!;
+  const range = document.createRange();
+  range.selectNodeContents(paragraph);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+  await page.getByRole("button", { name: "Cite selection in composer", exact: true }).click();
+  await expect.element(send).toBeEnabled();
+  await send.click();
+  await vi.waitFor(() => {
+    const command = dispatchedCommands().find((command) => command.type === "message.dispatch");
+    expect(command?.type === "message.dispatch" ? command.context?.records : []).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "response",
+          citation: expect.objectContaining({
+            threadId: child.id,
+            text: "Answer 0 for quote-worker.",
+          }),
+        }),
+      ]),
+    );
+  });
+});

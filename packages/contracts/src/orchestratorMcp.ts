@@ -608,6 +608,18 @@ export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadRe
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   continueDispatch,
+  projectTaskThreadId: Schema.optional(
+    ThreadId.annotate({
+      description:
+        "Core main: assign this send to an existing project task, independently of where the child chat was created. Omit to continue its latest assignment.",
+    }),
+  ),
+  newProjectTaskTitle: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Core main: reuse this child chat for a new project task with this title. Mutually exclusive with projectTaskThreadId; later sends can use the returned projectTaskThreadId.",
+    }),
+  ),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
@@ -624,6 +636,7 @@ export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInp
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   threadId: ThreadId,
+  projectTaskThreadId: Schema.optional(ThreadId),
   link: Schema.optional(Schema.String),
   messageId: MessageId,
   runId: RunId,

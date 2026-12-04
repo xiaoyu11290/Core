@@ -4122,6 +4122,48 @@ const make = Effect.gen(function* () {
       });
       const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
       const ownerRun = parent && ThreadManagementService.latestActiveRun(parent);
+      if (input.projectTaskThreadId && input.newProjectTaskTitle) {
+        return yield* failure("invalid_request", "请选择已有任务或创建新任务，不能同时指定。");
+      }
+      if (
+        (input.projectTaskThreadId || input.newProjectTaskTitle) &&
+        (!scope.coreProjectMain || !parent || !ownerRun)
+      ) {
+        return yield* failure("invalid_request", "只有项目主对话可以指定本次派单的任务归属。");
+      }
+      const assignments =
+        parent && scope.coreProjectMain
+          ? (yield* threadManagement
+              .getThreadRecords(parent.thread.id, ["subagents"])
+              .pipe(Effect.mapError(threadManagementFailure))).subagents
+          : [];
+      const requestedTask = input.projectTaskThreadId;
+      const matched = requestedTask
+        ? assignments.find(
+            (task) =>
+              task.projectTaskThreadId === requestedTask || task.childThreadId === requestedTask,
+          )
+        : undefined;
+      if (requestedTask && !matched)
+        return yield* failure("invalid_request", "目标任务不属于本项目。");
+      const latestRun =
+        parent && scope.coreProjectMain
+          ? (yield* threadManagement
+              .getThreadRecords(input.threadId, ["runs"], {
+                runStatuses: ["running", "queued"],
+                includeLatestRun: true,
+              })
+              .pipe(Effect.mapError(threadManagementFailure))).runs.toSorted(
+              (a, b) => b.ordinal - a.ordinal,
+            )[0]
+          : undefined;
+      const previous =
+        assignments.find((task) => task.id === latestRun?.delegatedTaskId) ??
+        latestCoreTaskForOwner(assignments, input.threadId);
+      const projectTaskThreadId =
+        input.newProjectTaskTitle && ownerRun
+          ? ThreadId.make(`project-task:${commandId}`)
+          : (matched?.projectTaskThreadId ?? requestedTask ?? previous?.projectTaskThreadId);
       if (
         scope.coreProjectMain &&
         parent &&
@@ -4154,7 +4196,8 @@ const make = Effect.gen(function* () {
             .taskRouting(parent.thread.id, ownerRun.id)
             .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
           const issue = coreTaskSendIssue(context, input.threadId);
-          if (issue && !writingHandoff) return yield* failure("invalid_request", issue);
+          if (issue && !writingHandoff && !input.projectTaskThreadId && !input.newProjectTaskTitle)
+            return yield* failure("invalid_request", issue);
           if (context?.steering && context.owners.length && input.freshContext)
             return yield* failure(
               "invalid_request",
@@ -4169,6 +4212,14 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           ...(input.continueDispatch ? { continueDispatch: true } : {}),
+          ...(projectTaskThreadId ? { projectTaskThreadId } : {}),
+          ...(input.newProjectTaskTitle
+            ? { projectTaskTitle: input.newProjectTaskTitle }
+            : matched?.projectTaskTitle
+              ? { projectTaskTitle: matched.projectTaskTitle }
+              : previous?.projectTaskTitle
+                ? { projectTaskTitle: previous.projectTaskTitle }
+                : {}),
           // A linked environment's agent has no thread here; the link names it.
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
@@ -4209,6 +4260,9 @@ const make = Effect.gen(function* () {
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
+        ...(result.run.projectTaskThreadId
+          ? { projectTaskThreadId: result.run.projectTaskThreadId }
+          : {}),
         messageId,
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),

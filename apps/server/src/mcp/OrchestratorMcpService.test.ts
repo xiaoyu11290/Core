@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  ComposerContextId,
   ContextTransferId,
   EnvironmentId,
   GitCommandError,
@@ -5674,12 +5675,56 @@ describe("OrchestratorMcpService thread stop", () => {
               );
 
               const continuing = yield* started(false);
+              const quotedHistory = yield* engine.getThreadProjection(firstAck.childThreadId!);
+              const quotedItem = quotedHistory.turnItems.findLast(
+                (item) => item.type === "assistant_message" || item.type === "user_message",
+              );
+              assert.isDefined(quotedItem);
+              if (quotedItem?.type !== "assistant_message" && quotedItem?.type !== "user_message")
+                throw new Error("Missing fixture response");
+              const refused = yield* Effect.flip(
+                engine.dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make("core:unquoted"),
+                  threadId: firstAck.childThreadId!,
+                  messageId: MessageId.make("core:unquoted"),
+                  text: "Unquoted",
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" },
+                  createdBy: "user",
+                  creationSource: "web",
+                }),
+              );
+              assert.include(String(refused.cause), "请先引用");
               yield* engine.dispatch({
                 type: "message.dispatch",
                 commandId: CommandId.make("core:worker-follow-up"),
                 threadId: firstAck.childThreadId!,
                 messageId: MessageId.make("core:worker-follow-up-input"),
                 text: "Recheck outline.md",
+                context: {
+                  version: 1,
+                  records: [
+                    {
+                      version: 1,
+                      kind: "response",
+                      contextId: ComposerContextId.make("response-fixture"),
+                      label: "Quoted delivery",
+                      itemId: quotedItem.id,
+                      citation: {
+                        version: 1,
+                        environmentId: EnvironmentId.make("test"),
+                        threadId: firstAck.childThreadId!,
+                        messageId: quotedItem.messageId,
+                        text: quotedItem.text,
+                        start: 0,
+                        end: quotedItem.text.length,
+                        prefix: "",
+                        suffix: "",
+                      },
+                    },
+                  ],
+                },
                 attachments: [],
                 dispatchMode: { type: "start_immediately" },
                 createdBy: "user",
@@ -5709,6 +5754,102 @@ describe("OrchestratorMcpService thread stop", () => {
               assert.isFalse(
                 sibling.activity!.entries.some((e) => e.text.includes("Recheck outline.md")),
               );
+              const commentBoard = yield* gate.taskBoard({
+                ...boardInput,
+                activityTaskId: firstCard,
+              });
+              assert.equal(commentBoard.activity?.comments?.[0]?.quotedMemberId, firstAck.taskId);
+              const reused = yield* mcp.sendToThread(
+                { ...scope, coreProjectMain: true },
+                {
+                  threadId: firstAck.childThreadId!,
+                  message: "Research for paper",
+                  newProjectTaskTitle: "Write paper",
+                  continueDispatch: true,
+                  clientRequestId: "cross-task-paper",
+                },
+              );
+              const reusedRun = (yield* engine.getThreadProjection(
+                firstAck.childThreadId!,
+              )).runs.find((run) => run.id === reused.runId)!;
+              assert.notEqual(reusedRun.projectTaskThreadId, firstAck.childThreadId);
+              const paper = yield* gate.taskBoard({
+                ...boardInput,
+                activityTaskId: `task:${reusedRun.projectTaskThreadId}`,
+              });
+              assert.equal(paper.activity?.title, "Write paper");
+              assert.deepEqual(paper.activity?.comments, []);
+              assert.isFalse(
+                paper.activity!.entries.some((entry) => entry.text.includes("Recheck outline.md")),
+              );
+              const paperStarted = yield* started(false);
+              const commentFinished = yield* finishing(firstAck.childThreadId!);
+              yield* finish.get(firstAck.childThreadId!)!("completed");
+              yield* Fiber.join(commentFinished);
+              yield* worker.drain();
+              yield* Fiber.join(paperStarted);
+              const paperHistory = yield* engine.getThreadProjection(firstAck.childThreadId!);
+              const paperInput = paperHistory.turnItems.find(
+                (item) => item.type === "user_message" && item.runId === reused.runId,
+              );
+              if (paperInput?.type !== "user_message") throw new Error("Missing paper input");
+              yield* engine.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("core:paper-comment"),
+                threadId: firstAck.childThreadId!,
+                messageId: MessageId.make("core:paper-comment"),
+                text: "Paper comment only",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+                createdBy: "user",
+                creationSource: "web",
+                context: {
+                  version: 1,
+                  records: [
+                    {
+                      version: 1,
+                      kind: "response",
+                      contextId: ComposerContextId.make("paper-quote"),
+                      label: "Paper",
+                      itemId: paperInput.id,
+                      citation: {
+                        version: 1,
+                        environmentId: EnvironmentId.make("test"),
+                        threadId: firstAck.childThreadId!,
+                        messageId: paperInput.messageId,
+                        text: paperInput.text,
+                        start: 0,
+                        end: paperInput.text.length,
+                        prefix: "",
+                        suffix: "",
+                      },
+                    },
+                  ],
+                },
+              });
+              const paperWithComment = yield* gate.taskBoard({
+                ...boardInput,
+                activityTaskId: `task:${reusedRun.projectTaskThreadId}`,
+              });
+              assert.equal(paperWithComment.activity?.comments?.[0]?.quotedMemberId, reused.taskId);
+              const pptWithComment = yield* gate.taskBoard({
+                ...boardInput,
+                activityTaskId: firstCard,
+              });
+              assert.deepEqual(
+                pptWithComment.activity?.comments?.map((comment) => comment.text),
+                ["Recheck outline.md"],
+              );
+              const continued = yield* mcp.sendToThread(
+                { ...scope, coreProjectMain: true },
+                {
+                  threadId: firstAck.childThreadId!,
+                  message: "Continue the paper",
+                  continueDispatch: true,
+                  clientRequestId: "paper-continuation",
+                },
+              );
+              assert.equal(continued.projectTaskThreadId, reusedRun.projectTaskThreadId);
               return;
             }
             // Complete in reverse order. The manager handles the first report while its sibling still runs.

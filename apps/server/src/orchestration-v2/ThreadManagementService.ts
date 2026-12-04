@@ -153,6 +153,8 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly continueDispatch?: boolean;
+  readonly projectTaskThreadId?: ThreadId;
+  readonly projectTaskTitle?: string;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -931,6 +933,8 @@ const make = Effect.gen(function* () {
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.continueDispatch ? { continueDispatch: true } : {}),
+      ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
+      ...(input.projectTaskTitle ? { projectTaskTitle: input.projectTaskTitle } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       text: input.text,
       attachments: input.attachments,

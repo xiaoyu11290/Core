@@ -9,6 +9,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
   extractMarkdownLinkHrefs,
   parseMarkdownFileLink,
@@ -299,13 +300,25 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       d.run_id AS dispatchRun,d.started_at AS dispatchAt,d.brief AS dispatchText,COUNT(*) OVER() AS total FROM events e
       LEFT JOIN answers a ON e.kind IN ('answer','question') AND a.id=CASE WHEN e.kind='question' THEN 'answer/'||substr(e.id,5) ELSE e.id END
       LEFT JOIN dispatches d ON d.subagent_id=e.memberId
-      WHERE e.kind NOT IN ('answer','question','workerUpdate','managerUpdate') OR length(trim(text))>0
+      WHERE (e.kind NOT IN ('answer','question','workerUpdate','managerUpdate') OR length(trim(text))>0)
+        AND NOT EXISTS (SELECT 1 FROM assignments s WHERE s.subagent_id=e.memberId AND json_type(s.payload_json,'$.quote')='object')
       ORDER BY at IS NULL,at,rank,e.id LIMIT 24 OFFSET ${input.offset}`;
 
   const withModel = (member: CoreTaskMember) => ({
     ...member,
     model: member.model ?? null,
   });
+  const comments = yield* sql<
+    Omit<NonNullable<CoreTaskActivity["comments"]>[number], "notified"> & { notified: number }
+  >`
+    SELECT s.subagent_id AS memberId, json_extract(s.payload_json,'$.quote.delegatedTaskId') AS quotedMemberId,
+      json_extract(s.payload_json,'$.quote.snippet') AS snippet,
+      json_extract(s.payload_json,'$.prompt') AS text,
+      json_extract(s.payload_json,'$.result') AS result, s.status, s.started_at AS at,
+      json_extract(s.payload_json,'$.completionDelivery.state') IN ('delivered','acknowledged') AS notified
+    FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}) wanted
+    JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
+    WHERE json_type(s.payload_json,'$.quote')='object' ORDER BY s.started_at,s.rowid`;
 
   const membersById = new Map(allMemberList.map((member) => [member.id, member]));
   // Receipts and file references can precede every event on the current page.
@@ -335,6 +348,13 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   }));
   type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
   const dispatches = new Map<NodeId, Dispatch>();
+  const quotedRounds = comments.length
+    ? yield* sql<Dispatch>`
+    SELECT s.subagent_id AS memberId,s.started_at AS at,COALESCE(json_extract(s.payload_json,'$.prompt'),'') AS text
+    FROM json_each(${encodeIds(comments.map((comment) => comment.quotedMemberId))}) wanted
+    JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
+    WHERE s.subagent_id IN (SELECT value FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}))`
+    : [];
   for (const { memberId, dispatchAt, dispatchText, dispatchRun } of rows) {
     if (!memberId || dispatchText === null || dispatches.has(memberId)) continue;
     const references = reports.length
@@ -355,6 +375,8 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       ...(sources.size ? { sources: [...sources.values()] } : {}),
     });
   }
+  for (const round of quotedRounds)
+    if (!dispatches.has(round.memberId)) dispatches.set(round.memberId, round);
   return {
     taskId: input.taskId,
     rootThreadId: input.root,
@@ -364,6 +386,13 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     workers: input.workers.map(withModel),
     members: allMemberList.map(withModel),
     dispatches: [...dispatches.values()],
+    comments: comments.map((comment) => ({
+      ...comment,
+      notified: !!comment.notified,
+      text: replaceComposerContextReferences(comment.text, (ref) =>
+        ref.kind === "response" ? "" : ref.label,
+      ).trim(),
+    })),
     entries: rows.map(
       ({
         id,

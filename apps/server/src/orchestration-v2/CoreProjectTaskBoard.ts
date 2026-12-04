@@ -44,6 +44,7 @@ type RootSubagentRow = CoreTaskMember & {
   rawChildThreadId: ThreadId | null;
   childTitle: string | null;
   projectTaskThreadId: ThreadId | null;
+  projectTaskTitle: string | null;
   coreTaskRole: string | null;
   model: string | null;
 };
@@ -239,9 +240,15 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     sql<RootSubagentRow>`
       SELECT s.subagent_id AS id, s.thread_id AS rootThreadId, s.run_id AS runId, s.started_at AS startedAt,
         s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
+        (SELECT r.run_id FROM orchestration_v2_projection_runs r
+          WHERE r.thread_id=s.child_thread_id AND r.status IN ('queued','preparing','starting','running','waiting')
+            AND COALESCE(json_extract(r.payload_json,'$.delegatedTaskId'),json_extract(child.payload_json,'$.forkedFrom.nodeId'))=s.subagent_id
+          ORDER BY r.ordinal DESC LIMIT 1) AS activeRunId,
         s.child_thread_id AS rawChildThreadId, child.title AS childTitle,
         json_extract(child.payload_json,'$.lineage.coreTaskRole') AS coreTaskRole,
-        json_extract(child.payload_json,'$.lineage.projectTaskThreadId') AS projectTaskThreadId,
+        COALESCE(json_extract(s.payload_json,'$.projectTaskThreadId'),
+          json_extract(child.payload_json,'$.lineage.projectTaskThreadId')) AS projectTaskThreadId,
+        json_extract(s.payload_json,'$.projectTaskTitle') AS projectTaskTitle,
         COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                  child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
         COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
@@ -414,6 +421,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       threadId: row.threadId,
       environmentId: row.environmentId,
       status: row.status,
+      activeRunId: row.activeRunId ?? null,
       detail: row.detail,
       model: row.model,
       role: isManager ? "manager" : "worker",
@@ -438,7 +446,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         number: null,
         createdAt: row.startedAt,
         creationOrder: creationCounter++,
-        title: row.childTitle?.trim() || row.title || sourceRequest?.title || "",
+        title:
+          row.projectTaskTitle || row.childTitle?.trim() || row.title || sourceRequest?.title || "",
         updatedAt: row.updatedAt,
         running: false,
         summaryAfter: "",
@@ -472,7 +481,11 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       group.manager = member;
       group.managerCompletedAt = row.completedAt;
     }
-    if ((isManager || row.projectTaskThreadId === row.rawChildThreadId) && row.childTitle?.trim())
+    if (row.projectTaskTitle) group.title = row.projectTaskTitle;
+    else if (
+      (isManager || row.projectTaskThreadId === row.rawChildThreadId) &&
+      row.childTitle?.trim()
+    )
       group.title = row.childTitle.trim();
     else if (!group.title && row.title) group.title = row.title;
     if (row.updatedAt > group.updatedAt) group.updatedAt = row.updatedAt;

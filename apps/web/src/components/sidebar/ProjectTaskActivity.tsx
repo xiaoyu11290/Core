@@ -27,7 +27,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { CoreMark } from "../CoreMark";
-import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
+import { ProjectWorkerLink, WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { publicDispatchCopy } from "../chat/coreProjectTimeline";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -71,6 +71,13 @@ function activitySections(activity: CoreTaskActivity) {
   }
   const start = (section: (typeof sections)[number]) =>
     (section.dispatch ? section.dispatch.at : section.entry.at) ?? "\uffff";
+  for (const comment of activity.comments ?? []) {
+    const dispatch = dispatches.get(comment.quotedMemberId);
+    if (dispatch && !groups.has(dispatch.memberId)) {
+      groups.set(dispatch.memberId, []);
+      sections.push({ dispatch, entries: [] });
+    }
+  }
   return sections.sort((left, right) => start(left).localeCompare(start(right)));
 }
 
@@ -97,7 +104,8 @@ function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef })
       ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
       : null;
   const shell = useQuietThreadShell(target);
-  const runId = shell?.source.activeRunId;
+  const runId =
+    member.activeRunId ?? (member.activeRunId === undefined ? shell?.source.activeRunId : null);
   const canOperate = useEnvironmentScope(
     target?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -125,7 +133,7 @@ function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef })
         host={host}
         title={name}
         status={member.status}
-        shell={shell}
+        shell={runId === shell?.source.activeRunId ? shell : null}
         driver={member.driver}
         providerInstanceId={member.instanceId}
         model={member.model ?? undefined}
@@ -513,6 +521,61 @@ export function ProjectTaskActivityView({
                             {section.entries.map((entry) => renderEntry(entry, date))}
                           </ol>
                         </details>
+                        {activity.comments
+                          ?.filter(
+                            (comment) => comment.quotedMemberId === section.dispatch.memberId,
+                          )
+                          .map((comment) => (
+                            <details
+                              key={comment.memberId}
+                              data-user-comment={comment.memberId}
+                              className="mt-1.5 ml-3 rounded-md border border-border/65 px-2.5 py-2"
+                            >
+                              <summary className="flex cursor-pointer list-none items-center gap-2 text-xs [&::-webkit-details-marker]:hidden">
+                                <UserRoundIcon className="size-3.5 shrink-0" />
+                                <span>{t("projectActivity.userComment")}</span>
+                                <span className="min-w-0 flex-1 truncate">
+                                  {byId.get(comment.memberId)?.title} ·{" "}
+                                  {comment.snippet || comment.text}
+                                </span>
+                                <WorkerStatusRing
+                                  state={comment.status}
+                                  label={t(`projectTasks.${comment.status}`)}
+                                />
+                              </summary>
+                              <div className="mt-2 space-y-2">
+                                <div className="border-l-2 border-border pl-2">
+                                  <span className="text-xs text-muted-foreground">
+                                    {t("projectActivity.quotedText")}
+                                  </span>
+                                  <ActivityBody
+                                    text={comment.snippet}
+                                    cwd={project?.workspaceRoot}
+                                    thread={host}
+                                  />
+                                </div>
+                                <ActivityBody
+                                  text={comment.text}
+                                  cwd={project?.workspaceRoot}
+                                  thread={host}
+                                />
+                                {comment.result && (
+                                  <ActivityBody
+                                    text={comment.result}
+                                    cwd={project?.workspaceRoot}
+                                    thread={host}
+                                  />
+                                )}
+                                <p className="text-xs text-muted-foreground">
+                                  {t(
+                                    comment.notified
+                                      ? "projectActivity.commentNotified"
+                                      : "projectActivity.commentNotNotified",
+                                  )}
+                                </p>
+                              </div>
+                            </details>
+                          ))}
                       </li>
                     ) : (
                       renderEntry(section.entry, date)

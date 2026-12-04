@@ -200,7 +200,8 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell } from "~/state/entities";
+import { readThreadShell, readThreadTurnItems } from "~/state/entities";
+import { responseContextRecord } from "~/lib/composerContextRecords";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
@@ -956,7 +957,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const codexPluginPicker =
     selectedProviderEntry?.driverKind === "codex" && multipleModelSelections === null;
+  const isTaskChild =
+    activeThread?.lineage.coreTaskRole === "worker" ||
+    activeThread?.lineage.coreTaskRole === "manager";
+  const quoteRequired =
+    isTaskChild &&
+    (activeThread?.itemCount ?? 0) > 0 &&
+    !activeThread?.source.pendingRuntimeRequest &&
+    !activePendingProgress &&
+    composerDraft.replyTo?.citation.threadId !== activeThreadId;
   const sendDisabledReason =
+    (quoteRequired ? t("projectActivity.quoteRequired") : null) ??
     externalSendDisabledReason ??
     (composerDraft.goalMode && multipleModelSelections !== null ? t("coreMenu.selectOne") : null) ??
     (!codexPluginPicker && collectCodexPluginMentions(prompt).length > 0
@@ -2704,9 +2715,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           id: "reply-to",
           variant: "default",
           icon: <ReplyIcon />,
-          title: replyTo.subagents
-            ? `Replying to ${replyTo.subagents.map((subagent) => subagent.title).join(", ")}`
-            : "Replying to",
+          title: isTaskChild
+            ? `${t("projectActivity.quotedText")}: ${replyTo.citation.text}`
+            : replyTo.subagents?.length
+              ? `Replying to ${replyTo.subagents.map((subagent) => subagent.title).join(", ")}`
+              : "Replying to",
           description: (
             <button
               type="button"
@@ -3268,12 +3281,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         focusComposer();
         return true;
       },
-      citeAssistantText: (citation, sourceAnchor) =>
-        insertComposerTextStable(
+      citeAssistantText: (citation, sourceAnchor) => {
+        if (isTaskChild) {
+          if (pendingUserInputs.length > 0 || citation.threadId !== activeThreadId) return false;
+          const item = readThreadTurnItems(routeThreadRef).find(
+            (row) =>
+              row.item.type === "assistant_message" && row.item.messageId === citation.messageId,
+          );
+          if (!item) return false;
+          setComposerDraftReplyTo(
+            composerDraftTarget,
+            responseContextRecord({ citation, itemId: item.sourceItemId, subagents: [] }),
+          );
+          focusComposer();
+          return true;
+        }
+        return insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
           "cursor",
           { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
-        ),
+        );
+      },
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
@@ -3824,7 +3852,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           maxPromptEffort={composerProviderState.composerFrameClassName === "ultrathink-frame"}
         />
       )}
-      <ComposerBanner.Dock>
+      <ComposerBanner.Dock className={replyTo ? "relative z-40" : undefined}>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           {showComposerTopDrawer ? (

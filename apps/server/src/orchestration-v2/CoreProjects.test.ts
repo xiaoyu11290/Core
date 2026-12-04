@@ -820,6 +820,49 @@ it.effect(
         modern.entries.map((entry) => entry.text),
         "Checked focus order",
       );
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,
+        '$.projectTaskThreadId','paper','$.projectTaskTitle','Write paper') WHERE subagent_id='B-second'`;
+      for (const [id, task, quoted, status] of [
+        ["comment-ppt", "child-B", "B", "completed"],
+        ["comment-paper", "paper", "B-second", "running"],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents
+          (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+          VALUES (${id},${threadId},${task === "paper" ? "other" : "origin"},'root','codex','child-B','app_owned',${status},${time(20)},${status === "completed" ? time(21) : null},${time(21)},
+            ${JSON.stringify({ createdBy: "user", projectTaskThreadId: task, quote: { delegatedTaskId: quoted, snippet: quoted + " quote" }, prompt: id, result: status === "completed" ? "PPT comment delivery" : null, completionDelivery: { state: "delivered" } })})`;
+      }
+      const ppt = yield* core.taskBoard({ ...input, activityTaskId: "task:child-B" });
+      const paper = yield* core.taskBoard({ ...input, activityTaskId: "task:paper" });
+      assert.equal(ppt.closed.find((task) => task.id === "task:child-B")?.state, "completed");
+      assert.equal(paper.open.find((task) => task.id === "task:paper")?.state, "active");
+      assert.deepEqual(
+        ppt.activity?.comments?.map((comment) => [
+          comment.memberId,
+          comment.quotedMemberId,
+          comment.result,
+        ]),
+        [["comment-ppt", "B", "PPT comment delivery"]],
+      );
+      assert.deepEqual(
+        paper.activity?.comments?.map((comment) => [
+          comment.memberId,
+          comment.quotedMemberId,
+          comment.status,
+        ]),
+        [["comment-paper", "B-second", "running"]],
+      );
+      assert.isFalse(
+        ppt.activity!.entries.some(
+          (entry) => entry.memberId === "B-second" || entry.memberId === "comment-paper",
+        ),
+      );
+      assert.isFalse(
+        paper.activity!.entries.some(
+          (entry) => entry.memberId === "B" || entry.memberId === "comment-ppt",
+        ),
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id IN ('comment-ppt','comment-paper')`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_remove(payload_json,'$.projectTaskThreadId','$.projectTaskTitle') WHERE subagent_id='B-second'`;
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_remove(payload_json,'$.lineage.coreTaskRole') WHERE thread_id='child-B'`;
       yield* sql`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<25)
         INSERT INTO orchestration_v2_projection_messages

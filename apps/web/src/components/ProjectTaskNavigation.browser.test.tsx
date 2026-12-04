@@ -193,6 +193,21 @@ it("opens each task directly in the project panel and returns to the list with t
                   ]
                 : [],
             workers: members,
+            comments:
+              task === tasks[0]
+                ? [
+                    {
+                      memberId: retry,
+                      quotedMemberId: firstRound,
+                      snippet: "First round passage",
+                      text: "Please check this detail",
+                      result: "Comment delivery",
+                      notified: true,
+                      at,
+                      status: "completed",
+                    },
+                  ]
+                : [],
             total: entries.length,
             entries: entries.slice(activityOffset, activityOffset + 24),
           }
@@ -229,6 +244,19 @@ it("opens each task directly in the project panel and returns to the list with t
       });
       await expect.element(initialGoal).toBeVisible();
       await expect.element(retryGoal).toBeVisible();
+      const comment = activity.getByText("User comment", { exact: true });
+      await expect.element(comment).toBeVisible();
+      const commentCard = comment.element().closest("details")!;
+      expect(commentCard.previousElementSibling?.getAttribute("data-round")).toBe(
+        "measure-initial",
+      );
+      expect(commentCard.hasAttribute("data-round")).toBe(false);
+      await expect
+        .element(activity.getByText("Comment delivery", { exact: true }))
+        .not.toBeVisible();
+      await comment.click();
+      await expect.element(activity.getByText("Comment delivery", { exact: true })).toBeVisible();
+      await expect.element(activity.getByText("Main chat notified", { exact: true })).toBeVisible();
       await expect.element(retry.getByText("artifacts/spec.md")).not.toBeInTheDocument();
       const graph = activity.element();
       const edge = () =>

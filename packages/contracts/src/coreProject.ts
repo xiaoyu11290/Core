@@ -147,6 +147,7 @@ const CoreTaskMember = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   environmentId: Schema.NullOr(EnvironmentId),
   status: OrchestrationV2Subagent.fields.status,
+  activeRunId: Schema.optionalKey(Schema.NullOr(RunId)),
   detail: Schema.String,
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   role: Schema.optionalKey(Schema.Literals(["manager", "worker"])),
@@ -192,6 +193,20 @@ const CoreTaskActivity = Schema.Struct({
   manager: Schema.optionalKey(Schema.NullOr(CoreTaskActivityMember)),
   workers: Schema.optionalKey(Schema.Array(CoreTaskActivityMember)),
   members: Schema.Array(CoreTaskActivityMember),
+  comments: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        memberId: NodeId,
+        quotedMemberId: NodeId,
+        snippet: Schema.String,
+        text: Schema.String,
+        result: Schema.NullOr(Schema.String),
+        notified: Schema.Boolean,
+        at: Schema.NullOr(Schema.String),
+        status: OrchestrationV2Subagent.fields.status,
+      }),
+    ),
+  ),
   dispatches: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

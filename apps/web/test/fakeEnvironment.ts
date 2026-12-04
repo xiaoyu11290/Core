@@ -240,6 +240,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly coreTaskRole?: "worker" | "manager";
   readonly workerOf?: ThreadId;
   readonly quotaStop?: { parentThreadId: ThreadId; resetAt: string };
   readonly projectId?: ProjectId;
@@ -348,6 +349,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
       parentThreadId:
         thread.workerOf ?? thread.quotaStop?.parentThreadId ?? thread.sideChatOf ?? null,
       relationshipToParent: thread.workerOf || thread.quotaStop ? "subagent" : null,
+      ...(thread.coreTaskRole ? { coreTaskRole: thread.coreTaskRole } : {}),
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
     forkedFrom: null,
