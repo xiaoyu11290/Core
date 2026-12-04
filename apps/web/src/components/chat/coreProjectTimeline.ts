@@ -72,8 +72,6 @@ function hasVisibleToolResult(item: ToolItem) {
   return visible;
 }
 
-const workerSlot = "[[worker]]";
-
 export function publicDispatchCopy(prompt: string) {
   const first =
     prompt
@@ -81,11 +79,46 @@ export function publicDispatchCopy(prompt: string) {
       .split(/\r?\n/u, 1)[0] ?? "";
   const sentence = /^(?:派单说明[：:]|Dispatch:)\s*(.{1,240})$/u.exec(first)?.[1];
   if (sentence) {
-    const [before, after, extra] = sentence.split(workerSlot);
+    const [before, after, extra] = sentence.split(/\[\[[^\]\n]+\]\]/u);
     if (after !== undefined && extra === undefined) return { before: before ?? "", after };
   }
   const goal = /^(?:本次任务[：:]|Task:)\s*(.{1,200})$/u.exec(first)?.[1]?.trim();
   return goal ? { before: goal + " ", after: "" } : null;
+}
+
+/** A scan-friendly label only; the dispatch event retains the original prompt. */
+export function dispatchSummary(prompt: string, assignee: string, distinctTitle = false): string {
+  const plain = (text: string) =>
+    text
+      .replace(/(?:请|让|由)\s*\[\[[^\]\n]+\]\]/gu, " ")
+      .replace(/\[\[[^\]\n]+\]\]/gu, " ")
+      .replace(/!?\[([^\]]+)\]\([^)]*\)/gu, "$1")
+      .replace(/[*_`~#]+/gu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+  const title = plain(assignee);
+  let goal = plain(prompt.replace(/^Act as the [^\n]+ sub-agent for this task\.\s*/u, "")).replace(
+    /^(?:派单说明|本次任务|Dispatch|Task)\s*[：:]\s*/iu,
+    "",
+  );
+  const namedExecutor = goal.startsWith(`由 ${title} `) || goal.startsWith(`由${title} `);
+  if (namedExecutor) goal = goal.slice(goal.indexOf(title) + title.length).trim();
+  goal = goal
+    .replace(/^由\s+\S+\s+/u, "")
+    .replace(/^(?:(?:请|让|由)\s+|请(?=\S)|(?:Ask|Have)\s+(?:to\s+|.+?\s+to\s+))/iu, "")
+    .replace(/^(?:直接把你提出的|请务必|直接|负责)\s*/u, "")
+    .replace(/(方案\s*[A-Z])\s*[（(][^）)]*[）)]/gu, "$1")
+    .replace(/[（(][^）)]{24,}[）)]/gu, "")
+    .split(/(?:用户已批准|无需再询问确认|无需再次确认|请务必)/u, 1)[0]!
+    .trim();
+  const sentence = goal.match(/^.*?[。！？]|^.*?[.!?](?:\s|$)/u)?.[0]?.trim() ?? goal;
+  const conciseTitle =
+    distinctTitle &&
+    !namedExecutor &&
+    title.length <= 56 &&
+    !/^(?:任务轮次|执行者|子对话|新对话|worker|thread(?:\s.*)?)$/iu.test(title);
+  const result = (conciseTitle && sentence.length > 56 ? title : sentence) || title;
+  return result.length > 56 ? result.slice(0, 55).trimEnd() + "…" : result;
 }
 
 function normalizedCopy(text: string) {

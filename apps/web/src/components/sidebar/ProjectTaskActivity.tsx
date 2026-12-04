@@ -28,7 +28,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { CoreMark } from "../CoreMark";
 import { ProjectWorkerLink, WorkerStatusRing } from "../chat/ProjectWorkerLink";
-import { publicDispatchCopy } from "../chat/coreProjectTimeline";
+import { dispatchSummary } from "../chat/coreProjectTimeline";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -134,21 +134,6 @@ function activitySections(activity: CoreTaskActivity) {
     (left, right) =>
       start(left).localeCompare(start(right)) || Number(!!left.dispatch) - Number(!!right.dispatch),
   );
-}
-
-function dispatchGoal(text: string, assignee: string): string {
-  const copy = publicDispatchCopy(text);
-  if (copy) {
-    const lead = copy.before.trim();
-    if (/^(?:请|让)$/u.test(lead) || !lead) return copy.after.trim() || assignee;
-    return (copy.after ? `${copy.before}${assignee}${copy.after}` : lead).trim() || assignee;
-  }
-  const first = text
-    .replace(/^Act as the [^\n]+ sub-agent for this task\.\s*/u, "")
-    .trim()
-    .split(/\r?\n/u, 1)[0]
-    ?.trim();
-  return first && first.length <= 160 ? first : assignee;
 }
 
 function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
@@ -324,7 +309,9 @@ function ActivityCard({
   const actor = actorId ? members.get(actorId) : undefined;
   const recipient = recipientId ? members.get(recipientId) : undefined;
   const bodyMember =
-    (entry.memberId ? members.get(entry.memberId) : undefined) ?? actor ?? recipient;
+    actorRole === "boss" && kind === "managerUpdate"
+      ? undefined
+      : ((entry.memberId ? members.get(entry.memberId) : undefined) ?? actor ?? recipient);
   const env = useEnvironment(bodyMember?.environmentId ?? null);
   const target =
     bodyMember?.threadId && (!bodyMember.environmentId || env)
@@ -559,17 +546,24 @@ export function ProjectTaskActivityView({
                               <span className="hidden text-xs text-muted-foreground group-open/round:block">
                                 {locale === "zh-CN" ? "收起细节" : "Hide details"}
                               </span>
-                              <span className="block text-sm font-semibold break-words">
+                              <span className="line-clamp-2 text-sm font-semibold break-words">
                                 {!section.entries.some((entry) => entry.kind === "dispatch") &&
                                 activity.comments?.some(
                                   (comment) =>
                                     comment.memberId === section.dispatch.memberId &&
                                     comment.quotedMemberId === comment.memberId,
                                 )
-                                  ? assignee?.title || t("projectActivity.brief")
-                                  : dispatchGoal(
+                                  ? dispatchSummary(
+                                      assignee?.title || t("projectActivity.brief"),
+                                      "",
+                                    )
+                                  : dispatchSummary(
                                       section.dispatch.text,
                                       assignee?.title || t("projectActivity.brief"),
+                                      !!assignee?.title &&
+                                        activity.members.filter(
+                                          (member) => member.title === assignee.title,
+                                        ).length === 1,
                                     )}
                               </span>
                               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

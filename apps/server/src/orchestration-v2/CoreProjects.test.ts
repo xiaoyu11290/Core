@@ -647,6 +647,9 @@ it.effect(
         closedOffset: 0,
         activityTaskId: "origin",
       };
+      const fullBrief =
+        "派单说明：请 [[gemini-4-hydrogen]] 调研**矩阵论**考试范围。\n" +
+        "完整原始要求。".repeat(40);
       for (const [ordinal, id, when, body] of [
         [1, "origin", 0, { text: "Ship the report", createdBy: "user" }],
         [
@@ -669,7 +672,7 @@ it.effect(
         VALUES (${"m-" + id},${threadId},${id},'user',0,${time(when)},${time(when)},${JSON.stringify(body)})`;
       }
       for (const [id, start, end, job] of [
-        ["A", 1, 11, "Draft the changes"],
+        ["A", 1, 11, fullBrief],
         ["B", 2, 7, "Check the keyboard"],
         ["C", 3, 9, "Check contrast"],
       ] as const) {
@@ -694,6 +697,7 @@ it.effect(
         VALUES ('question',${threadId},'origin','root',5,'user_input_request','completed',${time(6)},
           ${JSON.stringify({ startedAt: time(4), completedAt: time(6), questions: [{ id: "target", question: "Which build?" }], questionAnswer: { answers: { target: { answers: ["macOS"] } } } })})`;
       for (const [id, run, when, phase, text] of [
+        ["single-progress", "origin", 1, "commentary", "First worker started"],
         ["plan", "origin", 4, "final_answer", "Three workers assigned"],
         ["progress", "origin", 6, "commentary", "Checking the first draft"],
         ["unrelated", "other", 17, "final_answer", "Unrelated conclusion"],
@@ -706,6 +710,13 @@ it.effect(
       const before = yield* core.taskBoard(input);
       assert.isFalse(before.closed.find((task) => task.id === "origin")?.reply?.isSummary);
       const entries = before.activity!.entries;
+      assert.equal(entries.find((e) => e.text === "First worker started")?.memberId, "A");
+      assert.equal(
+        entries.find((e) => e.text === "First worker started")?.actorMemberId,
+        undefined,
+      );
+      assert.equal(entries.find((e) => e.text === "First worker started")?.recipientRole, "user");
+      assert.equal(entries.find((e) => e.text === "Checking the first draft")?.memberId, null);
       assert.deepEqual(
         entries.filter((e) => e.kind === "workerUpdate").map((e) => e.text),
         ["Checked focus order", "Verified buttons"],
@@ -717,7 +728,7 @@ it.effect(
       assert.deepEqual(
         entries.filter((e) => e.kind === "dispatch").map((e) => [e.memberId, e.text]),
         [
-          ["A", "Draft the changes"],
+          ["A", fullBrief],
           ["B", "Check the keyboard"],
           ["C", "Check contrast"],
         ],

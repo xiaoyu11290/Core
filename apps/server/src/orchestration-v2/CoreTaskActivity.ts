@@ -259,7 +259,14 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       UNION ALL
       SELECT 'assistant/'||i.turn_item_id, COALESCE(json_extract(i.payload_json,'$.completedAt'),i.updated_at), 7,
         CASE WHEN i.turn_item_id=${input.summaryId} THEN 'summary' ELSE 'managerUpdate' END,
-        'boss', NULL, NULL, json_extract(i.payload_json,'$.text'), i.thread_id, i.turn_item_id
+        'boss', CASE WHEN i.turn_item_id IS NOT ${input.summaryId} THEN (
+          -- A root run can dispatch several workers. Attach progress only while its
+          -- run identifies exactly one started assignment; never guess by wall time alone.
+          SELECT MIN(d.subagent_id) FROM dispatches d
+          WHERE d.thread_id=i.thread_id AND d.run_id=i.run_id
+            AND d.started_at<=COALESCE(json_extract(i.payload_json,'$.completedAt'),i.updated_at)
+          HAVING COUNT(*)=1
+        ) END, NULL, json_extract(i.payload_json,'$.text'), i.thread_id, i.turn_item_id
         FROM related x JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
         WHERE x.actor_role='boss' AND x.run_id NOT IN (SELECT value FROM json_each(${sharedRuns}))
           AND i.type='assistant_message' AND i.status='completed'
@@ -463,7 +470,11 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         let recipient: Participant | null = memberId ? parent : human;
         switch (kind) {
           case "managerUpdate":
-            if (sourceThreadId === managerThreadId) recipient = null;
+            if (actorRole === "boss") {
+              // memberId associates the round; the root still speaks to the user.
+              author = { role: "boss", id: null };
+              recipient = human;
+            } else if (sourceThreadId === managerThreadId) recipient = null;
             break;
           case "request":
             author = human;

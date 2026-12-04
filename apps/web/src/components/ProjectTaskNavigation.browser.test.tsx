@@ -38,7 +38,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("opens task activity with user comments and requests in causal order", async () => {
+async function setupActivity() {
+  await using resources = new AsyncDisposableStack();
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("task-list-main", 1), title: "Task list main" };
   const historical = threadWithHistory("historical-chat", 1);
@@ -54,12 +55,14 @@ it("opens task activity with user comments and requests in causal order", async 
     };
   });
   const [first, second] = workers;
-  using _environment = installFakeEnvironment([main, historical, ...workers], {
-    acceptCommands: true,
-    projectOrganization: true,
-    coreProjectTasks: true,
-    projectRoots: { [PROJECT_ID]: main.id },
-  });
+  resources.use(
+    installFakeEnvironment([main, historical, ...workers], {
+      acceptCommands: true,
+      projectOrganization: true,
+      coreProjectTasks: true,
+      projectRoots: { [PROJECT_ID]: main.id },
+    }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     language: "en",
@@ -78,201 +81,231 @@ it("opens task activity with user comments and requests in causal order", async 
       reply: null,
     }),
   );
-  using _board = answerRpc("core.taskBoard", (input: CoreTaskBoardInput) => {
-    const { activityTaskId, activityOffset = 0 } = input;
-    const task = tasks.find((t) => t.id === activityTaskId);
-    const members = (task === tasks[0] ? workers : workers.slice(1, 2)).map((worker) => ({
-      id: NodeId.make(`node-${worker.id}`),
-      threadId: worker.id,
-      environmentId: null,
-      driver: ProviderDriverKind.make("codex"),
-      instanceId: ProviderInstanceId.make("codex"),
-      title: worker.title,
-      model: null,
-      detail: "",
-      status:
-        task === tasks[1]
-          ? "completed"
-          : dispatchedCommands().some((c) => c.type === "run.interrupt" && c.threadId === worker.id)
-            ? "interrupted"
-            : worker.runs[0]!.status,
-    }));
-    const firstRound = NodeId.make("measure-initial");
-    const retry = NodeId.make("measure-retry");
-    const at = task?.updatedAt ?? null;
-    const entries: CoreTaskActivityEntry[] =
-      task === tasks[0]
-        ? [
-            {
-              id: `dispatch/${firstRound}`,
-              kind: "dispatch",
-              memberId: firstRound,
-              at,
-              text: "Dispatch: Ask [[worker]] to integrate the modules.\nFull integration brief",
-            },
-            {
-              id: `dispatch/${retry}`,
-              kind: "dispatch",
-              memberId: retry,
-              at: "2026-01-01T10:00:02Z",
-              text: "派单说明：请 [[worker]] 重新验证移动端。\nFull retry brief",
-            },
-            {
-              id: "initial-failed",
-              kind: "failed",
-              memberId: firstRound,
-              at,
-              text: "Connection closed",
-            },
-            {
-              id: "initial-receipt",
-              kind: "received",
-              memberId: firstRound,
-              at,
-              text: "",
-            },
-            {
-              id: "user-followup",
-              kind: "request",
-              memberId: retry,
-              at: "2026-01-01T10:00:02Z",
-              text: "Please restore the missing buildings",
-            },
-            {
-              id: "retry-delivered",
-              kind: "delivery",
-              memberId: retry,
-              at: "2026-01-01T10:00:03Z",
-              text: "Mobile check passed",
-            },
-            {
-              id: "retry-received",
-              kind: "received",
-              actorRole: "boss",
-              memberId: retry,
-              at: "2026-01-01T10:00:03Z",
-              text: "",
-            },
-            {
-              id: "comment-execution-delivered",
-              kind: "delivery",
-              memberId: NodeId.make("measure-comment"),
-              at: "2026-01-01T10:00:01Z",
-              text: "Follow-up verification passed",
-            },
-            {
-              id: "legacy-request",
-              kind: "request",
-              memberId: NodeId.make("measure-raw"),
-              at: "2026-01-01T10:00:03Z",
-              text: "Restore the lecture halls",
-            },
-            {
-              id: "legacy-delivery",
-              kind: "delivery",
-              memberId: NodeId.make("measure-raw"),
-              at: "2026-01-01T10:00:04Z",
-              text: "Lecture halls restored",
-            },
-          ]
-        : [];
-    if (task)
-      entries.push({
-        id: `summary-${task.id}`,
-        kind: "summary",
-        memberId: null,
-        at: "2026-01-01T10:00:05Z",
-        text: `Finished: ${task.title}`,
-      });
-    if (task === tasks[0]) {
-      for (let i = entries.length; i < 25; i++) {
+  resources.use(
+    answerRpc("core.taskBoard", (input: CoreTaskBoardInput) => {
+      const { activityTaskId, activityOffset = 0 } = input;
+      const task = tasks.find((t) => t.id === activityTaskId);
+      const members = (task === tasks[0] ? workers : workers.slice(1, 2)).map((worker) => ({
+        id: NodeId.make(`node-${worker.id}`),
+        threadId: worker.id,
+        environmentId: null,
+        driver: ProviderDriverKind.make("codex"),
+        instanceId: ProviderInstanceId.make("codex"),
+        title: worker.title,
+        model: null,
+        detail: "",
+        status:
+          task === tasks[1]
+            ? "completed"
+            : dispatchedCommands().some(
+                  (c) => c.type === "run.interrupt" && c.threadId === worker.id,
+                )
+              ? "interrupted"
+              : worker.runs[0]!.status,
+      }));
+      const firstRound = NodeId.make("measure-initial");
+      const retry = NodeId.make("measure-retry");
+      const at = task?.updatedAt ?? null;
+      const entries: CoreTaskActivityEntry[] =
+        task === tasks[0]
+          ? [
+              {
+                id: `dispatch/${firstRound}`,
+                kind: "dispatch",
+                memberId: firstRound,
+                at,
+                text: "Dispatch: Ask [[worker]] to integrate the modules.\nFull integration brief",
+              },
+              {
+                id: `dispatch/${retry}`,
+                kind: "dispatch",
+                memberId: retry,
+                at: "2026-01-01T10:00:02Z",
+                text:
+                  "派单说明：请 [[gemini-4-hydrogen]] **重新验证移动端。**\nFull retry brief\n无需再询问确认。" +
+                  "完整要求。".repeat(40),
+              },
+              {
+                id: "initial-stage-update",
+                kind: "managerUpdate",
+                actorRole: "boss",
+                recipientRole: "user",
+                memberId: firstRound,
+                at: "2026-01-01T10:00:00.500Z",
+                text: "Started the initial integration",
+              },
+              {
+                id: "initial-failed",
+                kind: "failed",
+                memberId: firstRound,
+                at,
+                text: "Connection closed",
+              },
+              {
+                id: "initial-receipt",
+                kind: "received",
+                memberId: firstRound,
+                at,
+                text: "",
+              },
+              {
+                id: "user-followup",
+                kind: "request",
+                memberId: retry,
+                at: "2026-01-01T10:00:02Z",
+                text: "Please restore the missing buildings",
+              },
+              {
+                id: "retry-delivered",
+                kind: "delivery",
+                memberId: retry,
+                at: "2026-01-01T10:00:03Z",
+                text: "Mobile check passed",
+              },
+              {
+                id: "retry-received",
+                kind: "received",
+                actorRole: "boss",
+                memberId: retry,
+                at: "2026-01-01T10:00:03Z",
+                text: "",
+              },
+              {
+                id: "comment-execution-delivered",
+                kind: "delivery",
+                memberId: NodeId.make("measure-comment"),
+                at: "2026-01-01T10:00:01Z",
+                text: "Follow-up verification passed",
+              },
+              {
+                id: "legacy-request",
+                kind: "request",
+                memberId: NodeId.make("measure-raw"),
+                at: "2026-01-01T10:00:03Z",
+                text: "Restore the lecture halls",
+              },
+              {
+                id: "legacy-delivery",
+                kind: "delivery",
+                memberId: NodeId.make("measure-raw"),
+                at: "2026-01-01T10:00:04Z",
+                text: "Lecture halls restored",
+              },
+            ]
+          : [];
+      if (task)
         entries.push({
-          id: `update-${i}`,
-          kind: "managerUpdate",
+          id: `summary-${task.id}`,
+          kind: "summary",
           memberId: null,
-          at,
-          text: `Update ${i}`,
+          at: "2026-01-01T10:00:05Z",
+          text: `Finished: ${task.title}`,
         });
+      if (task === tasks[0]) {
+        for (let i = entries.length; i < 25; i++) {
+          entries.push({
+            id: `update-${i}`,
+            kind: "managerUpdate",
+            memberId: null,
+            at,
+            text: `Update ${i}`,
+          });
+        }
       }
-    }
-    return Effect.succeed({
-      open: tasks.slice(0, 1),
-      closed: tasks.slice(1),
-      closedTotal: 1,
-      nextWakeAt: null,
-      activity: task
-        ? {
-            taskId: task.id,
-            rootThreadId: historical.id,
-            title: task.title,
-            number: task.number,
-            members:
-              task === tasks[0]
-                ? [
-                    { ...members[0]!, id: firstRound, status: "failed" },
-                    { ...members[0]!, id: retry, status: "completed" },
-                    {
-                      ...members[0]!,
-                      id: NodeId.make("measure-raw"),
-                      title: "Legacy building follow-up",
-                      status: "completed",
-                    },
-                    { ...members[0]!, id: NodeId.make("measure-comment"), status: "completed" },
-                    ...members,
-                  ]
-                : members,
-            dispatches:
-              task === tasks[0]
-                ? [
-                    {
-                      memberId: retry,
-                      at: "2026-01-01T10:00:02Z",
-                      text: entries[1]!.text,
-                      sources: [
-                        { memberId: firstRound, files: [] },
-                        { memberId: members[1]!.id, files: ["artifacts/spec.md"] },
-                      ],
-                    },
-                  ]
-                : [],
-            workers: members,
-            comments:
-              task === tasks[0]
-                ? [
-                    {
-                      memberId: NodeId.make("measure-comment"),
-                      quotedMemberId: firstRound,
-                      snippet: "First round passage",
-                      text:
-                        "Please check this detail. ".repeat(24) + "Keep the last sentence visible.",
-                      result: "Comment delivery",
-                      notified: true,
-                      at: "2026-01-01T10:00:01Z",
-                      status: "completed",
-                    },
-                    {
-                      memberId: retry,
-                      quotedMemberId: retry,
-                      snippet: "Earlier building report",
-                      text: "Please restore the missing buildings",
-                      result: null,
-                      notified: true,
-                      at: "2026-01-01T10:00:02Z",
-                      status: "completed",
-                    },
-                  ]
-                : [],
-            total: entries.length,
-            entries: entries.slice(activityOffset, activityOffset + 24),
-          }
-        : null,
-    });
-  });
+      return Effect.succeed({
+        open: tasks.slice(0, 1),
+        closed: tasks.slice(1),
+        closedTotal: 1,
+        nextWakeAt: null,
+        activity: task
+          ? {
+              taskId: task.id,
+              rootThreadId: historical.id,
+              title: task.title,
+              number: task.number,
+              members:
+                task === tasks[0]
+                  ? [
+                      { ...members[0]!, id: firstRound, status: "failed" },
+                      { ...members[0]!, id: retry, status: "completed" },
+                      {
+                        ...members[0]!,
+                        id: NodeId.make("measure-raw"),
+                        title: "Legacy building follow-up",
+                        status: "completed",
+                      },
+                      { ...members[0]!, id: NodeId.make("measure-comment"), status: "completed" },
+                      ...members,
+                    ]
+                  : members,
+              dispatches:
+                task === tasks[0]
+                  ? [
+                      {
+                        memberId: retry,
+                        at: "2026-01-01T10:00:02Z",
+                        text: entries[1]!.text,
+                        sources: [
+                          { memberId: firstRound, files: [] },
+                          { memberId: members[1]!.id, files: ["artifacts/spec.md"] },
+                        ],
+                      },
+                    ]
+                  : [],
+              workers: members,
+              comments:
+                task === tasks[0]
+                  ? [
+                      {
+                        memberId: NodeId.make("measure-comment"),
+                        quotedMemberId: firstRound,
+                        snippet: "First round passage",
+                        text:
+                          "Please check this detail. ".repeat(24) +
+                          "Keep the last sentence visible.",
+                        result: "Comment delivery",
+                        notified: true,
+                        at: "2026-01-01T10:00:01Z",
+                        status: "completed",
+                      },
+                      {
+                        memberId: retry,
+                        quotedMemberId: retry,
+                        snippet: "Earlier building report",
+                        text: "Please restore the missing buildings",
+                        result: null,
+                        notified: true,
+                        at: "2026-01-01T10:00:02Z",
+                        status: "completed",
+                      },
+                    ]
+                  : [],
+              total: entries.length,
+              entries: entries.slice(activityOffset, activityOffset + 24),
+            }
+          : null,
+      });
+    }),
+  );
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
   );
   await router.load();
-  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const screen = resources.use(await render(<AppRoot router={router} />, { router: false }));
+  return Object.assign(resources.move(), {
+    screen,
+    tasks,
+    first,
+    second,
+    main,
+    historical,
+    router,
+  });
+}
+
+it("opens task activity with user comments and requests in causal order", async () => {
+  await using fixture = await setupActivity();
+  const { screen, tasks, first, second, main } = fixture;
   const mainEditor = screen.getByRole("textbox");
   const taskList = screen.getByRole("region", { name: "Project tasks" });
   await expect.element(taskList).toBeVisible();
@@ -303,7 +336,7 @@ it("opens task activity with user comments and requests in causal order", async 
         legacyRound.getBoundingClientRect().top,
       );
       const initialGoal = activity.getByText(/integrate the modules\./);
-      const retryGoal = activity.getByText("重新验证移动端。", { exact: true });
+      const retryGoal = activity.getByText("重新验证移动端。", { exact: true }).first();
       const firstRound = activity.getByRole("listitem").filter({
         has: page.getByText(/integrate the modules\./),
       });
@@ -343,6 +376,37 @@ it("opens task activity with user comments and requests in causal order", async 
       const sourceDot = () => edge()?.querySelector("circle")?.getBoundingClientRect();
       const center = (rect?: DOMRect) => (rect ? rect.top + rect.height / 2 : -1);
       await expect.poll(() => graph.querySelectorAll("[data-branch-from]").length).toBe(2);
+      const stage = activity.getByText("Started the initial integration");
+      await expect.element(stage).not.toBeVisible();
+      expect(stage.element().closest("details")?.dataset.round).toBe("measure-initial");
+      const checkGutter = () => {
+        const container = graph.getBoundingClientRect();
+        const cardLeft = graph.querySelector("details[data-round]")!.getBoundingClientRect().left;
+        for (const node of graph.querySelectorAll(
+          "[data-branch-from] path, [data-branch-from] circle",
+        )) {
+          const rect = node.getBoundingClientRect();
+          expect(rect.left - 0.8).toBeGreaterThanOrEqual(container.left);
+          expect(rect.right + 0.8).toBeLessThan(cardLeft);
+        }
+        for (const event of graph.querySelectorAll("[data-task-event], [data-user-comment]")) {
+          if (event.closest("details")) continue;
+          expect(event.getBoundingClientRect().left).toBeGreaterThan(cardLeft);
+        }
+      };
+      graph.style.height = `${graph.getBoundingClientRect().height}px`;
+      for (const width of [320, 360, 400]) {
+        graph.style.width = `${width}px`;
+        graph.style.flex = "none";
+        expect(graph.getBoundingClientRect().width).toBe(width);
+        await expect.poll(checkGutter).toBeUndefined();
+        retryGoal.element().scrollIntoView();
+        expect(graph.scrollTop).toBeGreaterThan(0);
+        checkGutter();
+      }
+      graph.style.removeProperty("width");
+      graph.style.removeProperty("flex");
+      graph.style.removeProperty("height");
       expect(edge()?.querySelector("path")?.getAttribute("stroke-dasharray")).toBe("3 3");
       expect(
         Math.abs(
@@ -372,6 +436,8 @@ it("opens task activity with user comments and requests in causal order", async 
         )
         .toBeLessThan(1);
       await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
+      await expect.element(stage).toBeVisible();
+      checkGutter();
       await expect.element(firstRound.getByText("Mobile check passed")).not.toBeInTheDocument();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
       await expect
@@ -439,6 +505,13 @@ it("opens task activity with user comments and requests in causal order", async 
     await activity.getByRole("button", { name: "Back to project tasks" }).click();
     await expect.element(taskList).toBeVisible();
   }
+});
+
+it("opens original and execution chats from task activity without replacing the main chat", async () => {
+  await using fixture = await setupActivity();
+  const { screen, second, historical, main, router } = fixture;
+  const taskList = screen.getByRole("region", { name: "Project tasks" });
+  await expect.element(taskList).toBeVisible();
   await taskList.getByRole("button", { name: /Check the measurements/ }).click();
   await screen.getByRole("link", { name: "Original chat", exact: true }).click();
   await expect

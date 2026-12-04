@@ -36,7 +36,7 @@ function layoutBranches(rounds: readonly Round[]) {
   );
   return {
     branches,
-    gutter: ends.length ? Math.min(54, 11 + ends.length * 8) : 0,
+    gutter: ends.length ? Math.min(70, 22 + ends.length * 8) : 0,
     lanes: ends.length,
   };
 }
@@ -87,7 +87,7 @@ export function DispatchBranches({
         const source = cards.get(branch.from);
         const head = target?.querySelector("summary > svg")?.getBoundingClientRect();
         if (!target || !head) return [];
-        const x = target.getBoundingClientRect().left - bounds.left;
+        const x = target.getBoundingClientRect().left - bounds.left - 4;
         const y = head.top - bounds.top + head.height / 2 + branch.slot;
         const event =
           source?.open &&
@@ -99,13 +99,11 @@ export function DispatchBranches({
         const origin =
           anchor && source
             ? {
-                x: event
-                  ? anchor.left - bounds.left + anchor.width / 2
-                  : source.getBoundingClientRect().left - bounds.left,
+                x: source.getBoundingClientRect().left - bounds.left - 6,
                 y: anchor.top - bounds.top + anchor.height / 2 + (event ? 0 : 4),
               }
             : null;
-        const rail = x - 10 - branch.lane * ((layout.gutter - 13) / layout.lanes);
+        const rail = layout.gutter - 16 - branch.lane * ((layout.gutter - 22) / layout.lanes);
         const startY = origin?.y ?? y - 15;
         const direction = y >= startY ? 1 : -1;
         const bend = Math.min(5, Math.abs(y - startY) / 2);
@@ -133,7 +131,12 @@ export function DispatchBranches({
   }, [layout]);
 
   return (
-    <div ref={root} className="relative flow-root" style={{ paddingLeft: layout.gutter }}>
+    <div
+      ref={root}
+      data-dispatch-branches
+      className="relative flow-root"
+      style={{ paddingLeft: layout.gutter }}
+    >
       {children}
       {layout.branches.length > 0 && (
         <svg
