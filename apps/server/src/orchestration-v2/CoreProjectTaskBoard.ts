@@ -19,6 +19,7 @@ import { readTaskActivity } from "./CoreTaskActivity.ts";
 
 type BossRunRow = {
   id: string;
+  rootThreadId: ThreadId;
   ordinal: number;
   title: string | null;
   actor: string | null;
@@ -35,6 +36,7 @@ type BossRunRow = {
 };
 
 type RootSubagentRow = CoreTaskMember & {
+  rootThreadId: ThreadId;
   runId: string | null;
   startedAt: string;
   updatedAt: string;
@@ -64,6 +66,8 @@ type ManagerRunRow = {
 
 type TaskGroup = {
   id: string;
+  rootThreadId: ThreadId;
+  includeLocalProgress: boolean;
   isThreeTier: boolean;
   revision: string;
   number: number | null;
@@ -187,10 +191,18 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   config: ProjectCoordinator,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const root = input.rootThreadId;
+  const historicalRoots = yield* sql<{ id: ThreadId }>`
+    SELECT t.thread_id AS id FROM orchestration_v2_projection_threads t
+    WHERE t.project_id=${input.projectId} AND t.deleted_at IS NULL
+      AND json_extract(t.payload_json,'$.lineage.parentThreadId') IS NULL
+      AND json_extract(t.payload_json,'$.forkedFrom') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents parent
+        WHERE parent.child_thread_id=t.thread_id)
+      AND EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents s WHERE s.thread_id=t.thread_id)`;
+  const roots = encodeIds([...new Set([input.rootThreadId, ...historicalRoots.map((r) => r.id)])]);
   // The chat snapshot drops old turns. Read only labels and status from the durable projections.
   const [runs, rootSubagents] = yield* Effect.all([
-    sql<BossRunRow>`SELECT r.run_id AS id, r.ordinal AS ordinal, r.status,
+    sql<BossRunRow>`SELECT r.run_id AS id, r.thread_id AS rootThreadId, r.ordinal AS ordinal, r.status,
       r.requested_at AS requestedAt, COALESCE(r.completed_at,r.requested_at) AS at,
       m.created_at AS inputAt, json_type(m.payload_json,'$.delegatedCompletion')='object' AS receipt,
       COALESCE(json_extract(m.payload_json,'$.delegatedCompletion.taskIds'),
@@ -223,9 +235,9 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       LEFT JOIN orchestration_v2_projection_runtime_requests answered ON m.message_id GLOB 'async-answer:*'
         AND answered.runtime_request_id=substr(m.message_id,14) AND answered.thread_id=r.thread_id
       LEFT JOIN orchestration_v2_projection_nodes question ON question.node_id=answered.node_id
-      WHERE r.thread_id=${root} ORDER BY r.ordinal`,
+      WHERE r.thread_id IN (SELECT value FROM json_each(${roots})) ORDER BY r.requested_at,r.ordinal`,
     sql<RootSubagentRow>`
-      SELECT s.subagent_id AS id, s.run_id AS runId, s.started_at AS startedAt,
+      SELECT s.subagent_id AS id, s.thread_id AS rootThreadId, s.run_id AS runId, s.started_at AS startedAt,
         s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
         s.child_thread_id AS rawChildThreadId, child.title AS childTitle,
         json_extract(child.payload_json,'$.lineage.coreTaskRole') AS coreTaskRole,
@@ -242,7 +254,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         substr(COALESCE(NULLIF(json_extract(s.payload_json,'$.result'),''),json_extract(s.payload_json,'$.progress'),''),1,240) AS detail
       FROM orchestration_v2_projection_subagents s
       LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id
-      WHERE s.thread_id=${root} ORDER BY s.started_at,s.rowid`,
+      WHERE s.thread_id IN (SELECT value FROM json_each(${roots})) ORDER BY s.started_at,s.rowid`,
   ]);
 
   const rolledBack = new Set<string>();
@@ -419,6 +431,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         : null;
       group = {
         id: taskId,
+        rootThreadId: row.rootThreadId,
+        includeLocalProgress: isManager,
         isThreeTier: isManager,
         revision: row.id,
         number: null,
@@ -560,6 +574,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         if (run.notification || (run.actor !== "user" && !legacyAssignedRuns.has(run.id))) continue;
         group = {
           id: run.id,
+          rootThreadId: run.rootThreadId,
+          includeLocalProgress: true,
           isThreeTier: false,
           revision: run.id,
           number: null,
@@ -620,6 +636,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         if (row.runId) continue;
         group = {
           id: member.id,
+          rootThreadId: row.rootThreadId,
+          includeLocalProgress: true,
           isThreeTier: false,
           revision: member.id,
           number: null,
@@ -689,6 +707,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     const members = [...group.members.values()];
     bucket.push({
       id: group.id,
+      rootThreadId: group.rootThreadId,
       revision: group.revision,
       reply: null,
       number: group.number,
@@ -756,7 +775,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       FROM json_each(${encodeIds([...visibleRunIds])}) wanted
       CROSS JOIN orchestration_v2_projection_turn_items i ON i.turn_item_id = (
         SELECT candidate.turn_item_id FROM orchestration_v2_projection_turn_items candidate
-        WHERE candidate.thread_id=${root} AND candidate.run_id=wanted.value AND candidate.type='assistant_message'
+        WHERE candidate.thread_id IN (SELECT value FROM json_each(${roots})) AND candidate.run_id=wanted.value AND candidate.type='assistant_message'
           AND candidate.status='completed' AND COALESCE(json_extract(candidate.payload_json,'$.phase'),'final_answer')='final_answer'
           AND length(trim(json_extract(candidate.payload_json,'$.text')))>0
           AND trim(json_extract(candidate.payload_json,'$.text'))!=${quietChildReceipt}
@@ -800,11 +819,12 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const activity = selected
     ? yield* readTaskActivity({
         projectId: input.projectId,
-        root,
+        root: selected.rootThreadId,
         taskId: selected.id,
         title: selected.title,
         number: selected.number,
         isThreeTier: selected.isThreeTier,
+        includeLocalProgress: selected.includeLocalProgress,
         managerThreadId: selected.managerThreadId,
         manager: selected.manager,
         workers: [...selected.workers.values()],

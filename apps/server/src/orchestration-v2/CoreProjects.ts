@@ -625,6 +625,9 @@ const make = Effect.gen(function* () {
     const config = (yield* settings.getSettings).projectCoordinators[input.projectId];
     if (!config?.enabled || config.rootThreadId !== input.rootThreadId)
       return yield* err("项目主会话已变更，请重新打开任务列表。");
+    const mismatched = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
+      WHERE thread_id=${input.rootThreadId} AND project_id!=${input.projectId}`;
+    if (mismatched.length) return yield* err("项目主会话不属于当前项目。");
     return yield* sql
       .withTransaction(readProjectTaskBoard(input, config))
       .pipe(Effect.provideService(SqlClient.SqlClient, sql));

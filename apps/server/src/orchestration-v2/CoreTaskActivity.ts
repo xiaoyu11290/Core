@@ -48,6 +48,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   title: string;
   number: number | null;
   isThreeTier: boolean;
+  includeLocalProgress: boolean;
   managerThreadId: ThreadId | null;
   manager: CoreTaskMember | null;
   workers: readonly CoreTaskMember[];
@@ -63,7 +64,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   const allMemberList = [...input.members, ...input.workerSubagents];
   const managerThreadId = input.managerThreadId;
   const rootRole = input.isThreeTier ? "manager" : "worker";
-  const includeLocalProgress = input.isThreeTier ? 1 : 0;
+  const includeLocalProgress = input.includeLocalProgress ? 1 : 0;
   const sharedRuns = encodeIds(input.sharedDispatchRuns);
 
   // Expand up to 2 delegation hops: Boss (root) -> Task Manager -> Execution Workers.
@@ -240,7 +241,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
           AND COALESCE(json_extract(i.payload_json,'$.phase'),'final_answer') IN ('commentary','final_answer')
           AND trim(json_extract(i.payload_json,'$.text'))!=${quietChildReceipt}
       UNION ALL
-      -- Retain local progress in historical manager tasks.
+      -- Role-less historical assignments and managers retain their local progress.
       SELECT 'assistant/'||i.turn_item_id, COALESCE(json_extract(i.payload_json,'$.completedAt'),i.updated_at), 3,
         CASE WHEN x.actor_role='worker' THEN 'workerUpdate' ELSE 'managerUpdate' END,x.actor_role,x.member,NULL,json_extract(i.payload_json,'$.text'),i.thread_id,i.turn_item_id
       FROM related x JOIN root_work s ON s.subagent_id=x.member AND s.child_thread_id=x.thread_id
@@ -356,6 +357,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   }
   return {
     taskId: input.taskId,
+    rootThreadId: input.root,
     title: input.title,
     number: input.number,
     manager: input.manager ? withModel(input.manager) : null,

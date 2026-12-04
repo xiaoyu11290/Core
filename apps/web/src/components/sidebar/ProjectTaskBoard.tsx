@@ -57,6 +57,7 @@ function continueTask(task: CoreProjectTask, host: ScopedThreadRef, onReply: Non
         citation: {
           version: 1,
           ...host,
+          ...(task.rootThreadId ? { threadId: task.rootThreadId } : {}),
           messageId: task.reply.messageId,
           ...opening,
         },

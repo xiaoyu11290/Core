@@ -41,6 +41,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
 it("opens each task directly in the project panel and returns to the list with the main chat present", async () => {
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("task-list-main", 1), title: "Task list main" };
+  const historical = threadWithHistory("historical-chat", 1);
   const workers = ["measure", "calibrate", "archive"].map((name) => {
     const worker = threadWithHistory(name, 1);
     return {
@@ -53,7 +54,7 @@ it("opens each task directly in the project panel and returns to the list with t
     };
   });
   const [first, second] = workers;
-  using _environment = installFakeEnvironment([main, ...workers], {
+  using _environment = installFakeEnvironment([main, historical, ...workers], {
     acceptCommands: true,
     projectOrganization: true,
     coreProjectTasks: true,
@@ -166,6 +167,7 @@ it("opens each task directly in the project panel and returns to the list with t
       activity: task
         ? {
             taskId: task.id,
+            rootThreadId: historical.id,
             title: task.title,
             number: task.number,
             members:
@@ -310,6 +312,16 @@ it("opens each task directly in the project panel and returns to the list with t
     await activity.getByRole("button", { name: "Back to project tasks" }).click();
     await expect.element(taskList).toBeVisible();
   }
+  await taskList.getByRole("button", { name: /Check the measurements/ }).click();
+  await screen.getByRole("link", { name: "Original chat", exact: true }).click();
+  await expect
+    .element(screen.getByText(`${historical.id}: question 0`, { exact: true }))
+    .toBeVisible();
+  await screen
+    .getByRole("region", { name: "Workspace panel: Side chat" })
+    .getByRole("button", { name: "Project tasks", exact: true })
+    .click();
+  await expect.element(taskList).toBeVisible();
   await taskList.getByRole("button", { name: /Check the measurements/ }).click();
   await screen
     .getByRole("list", { name: "Execution chats" })

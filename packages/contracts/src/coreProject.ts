@@ -186,6 +186,7 @@ const CoreTaskActivityEntry = Schema.Struct({
 export type CoreTaskActivityEntry = typeof CoreTaskActivityEntry.Type;
 const CoreTaskActivity = Schema.Struct({
   taskId: Schema.String,
+  rootThreadId: Schema.optionalKey(ThreadId),
   title: Schema.String,
   number: Schema.NullOr(NonNegativeInt),
   manager: Schema.optionalKey(Schema.NullOr(CoreTaskActivityMember)),
@@ -220,6 +221,7 @@ const CoreTaskSourceRequest = Schema.Struct({
 export type CoreTaskSourceRequest = typeof CoreTaskSourceRequest.Type;
 const CoreProjectTask = Schema.Struct({
   id: Schema.String,
+  rootThreadId: Schema.optionalKey(ThreadId),
   revision: Schema.String,
   reply: Schema.NullOr(
     Schema.Struct({

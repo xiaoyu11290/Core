@@ -445,6 +445,82 @@ it.effect("remembers only exact project decisions from the latest human message,
   }).pipe(Effect.provide(testLayer([]))),
 );
 
+it.effect(
+  "includes dispatched historical project roots without rebinding or crossing projects",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const settings = yield* ServerSettingsService;
+      const before = yield* settings.getSettings;
+      const at = "2026-10-03T10:00:00.000Z";
+      for (const [root, project, payload, dispatched] of [
+        ["old-root", projectId, {}, true],
+        ["old-second", projectId, {}, true],
+        ["pure-chat", projectId, {}, false],
+        ["foreign-root", "other-project", {}, true],
+        ["nested-worker", projectId, { lineage: { parentThreadId: "old-root" } }, true],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${root},${project},${root},'codex','approval-required','default',${at},${at},${JSON.stringify(payload)})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES (${root + "-run"},${root},1,'codex','completed',${at},${at},'{}')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES (${root + "-input"},${root},${root + "-run"},'user',0,${at},${at},
+          ${JSON.stringify({ text: root, createdBy: "user" })})`;
+        if (dispatched)
+          yield* sql`INSERT INTO orchestration_v2_projection_subagents
+          (subagent_id,thread_id,run_id,parent_node_id,provider,origin,status,started_at,completed_at,updated_at,payload_json)
+          VALUES (${root + "-dispatch"},${root},${root + "-run"},'node','codex','app_owned','completed',${at},${at},${at},'{}')`;
+      }
+      const input = { projectId, rootThreadId: threadId, closedOffset: 0 };
+      const board = yield* core.taskBoard({ ...input, activityTaskId: "old-root-run" });
+      assert.deepEqual(board.closed.map((task) => task.id).sort(), [
+        "old-root-run",
+        "old-second-run",
+      ]);
+      assert.equal(board.closedTotal, 2);
+      assert.deepEqual(
+        (yield* core.taskBoard({ ...input, closedOffset: 1 })).closed,
+        board.closed.slice(1),
+      );
+      assert.equal(
+        board.closed.find((task) => task.id === "old-root-run")?.rootThreadId,
+        "old-root",
+      );
+      assert.equal(
+        board.activity?.entries.find((entry) => entry.kind === "request")?.sourceThreadId,
+        "old-root",
+      );
+      assert.equal(
+        (yield* core.taskBoard({ ...input, activityTaskId: "foreign-root-run" })).activity,
+        null,
+      );
+      assert.isTrue(
+        yield* Effect.isFailure(
+          core.taskBoard({ ...input, rootThreadId: ThreadId.make("old-root") }),
+        ),
+      );
+      assert.deepEqual(
+        (yield* settings.getSettings).projectCoordinators,
+        before.projectCoordinators,
+      );
+      yield* settings.updateSettings({
+        projectCoordinators: {
+          [projectId]: { enabled: true, rootThreadId: ThreadId.make("foreign-root") },
+        },
+      });
+      assert.isTrue(
+        yield* Effect.isFailure(
+          core.taskBoard({ ...input, rootThreadId: ThreadId.make("foreign-root") }),
+        ),
+      );
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
 it.effect("keeps workers, result wakes and retries on their original project task", () =>
   Effect.gen(function* () {
     const core = yield* CoreProjects;
@@ -632,10 +708,10 @@ it.effect(
       const entries = before.activity!.entries;
       assert.deepEqual(
         entries.filter((e) => e.kind === "workerUpdate").map((e) => e.text),
-        ["Checked focus order"],
+        ["Checked focus order", "Verified buttons"],
       );
       assert.deepEqual(
-        entries.find((entry) => entry.id === "note/worker-note")?.recipientRole,
+        entries.find((entry) => entry.text === "Checked focus order")?.recipientRole,
         "boss",
       );
       assert.deepEqual(
@@ -724,11 +800,27 @@ it.effect(
       })).activity!.entries.map((e) => e.text);
       assert.include(firstWork, "First assignment only");
       assert.notInclude(firstWork, "Second assignment only");
-      assert.notInclude(firstWork, "I will open the browser");
+      assert.include(firstWork, "I will open the browser");
       assert.include(secondWork, "Second assignment only");
       assert.include(secondWork, "Connection closed");
       assert.notInclude(secondWork.join(" "), "I will open the browser");
       assert.notInclude(secondWork, "First assignment only");
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.lineage.coreTaskRole','worker') WHERE thread_id='child-B'`;
+      const modern = (yield* core.taskBoard({ ...input, activityTaskId: "task:child-B" }))
+        .activity!;
+      assert.notInclude(
+        modern.entries.map((entry) => entry.text),
+        "I will open the browser",
+      );
+      assert.notInclude(
+        modern.entries.map((entry) => entry.text),
+        "Verified buttons",
+      );
+      assert.include(
+        modern.entries.map((entry) => entry.text),
+        "Checked focus order",
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_remove(payload_json,'$.lineage.coreTaskRole') WHERE thread_id='child-B'`;
       yield* sql`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<25)
         INSERT INTO orchestration_v2_projection_messages
           (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)

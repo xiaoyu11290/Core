@@ -416,6 +416,15 @@ export function ProjectTaskActivityView({
               )}
               {activity.title || t("projectTasks.untitled")}
             </h3>
+            {activity.rootThreadId && (
+              <ProjectWorkerLink
+                target={scopeThreadRef(host.environmentId, activity.rootThreadId)}
+                host={host}
+                title={locale === "zh-CN" ? "原对话" : "Original chat"}
+                status="completed"
+                showStatus={false}
+              />
+            )}
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {workers.size > 0 ? (
                 <>
