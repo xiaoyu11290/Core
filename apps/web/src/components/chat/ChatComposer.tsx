@@ -2717,7 +2717,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           variant: "default",
           icon: <ReplyIcon />,
           title: isTaskChild
-            ? t("projectActivity.quotedText")
+            ? `${t("projectActivity.quotedText")}:`
             : replyTo.subagents?.length
               ? `Replying to ${replyTo.subagents.map((subagent) => subagent.title).join(", ")}`
               : "Replying to",

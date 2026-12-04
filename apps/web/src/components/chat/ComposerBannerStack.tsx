@@ -191,9 +191,9 @@ function NoticeCard({
           {item.layout === "inline" ? (
             <NoticeText
               detailsLabel={translateWebSource(releaseLocale, "Show notice details")}
-              className="min-w-0 truncate leading-7 sm:leading-6"
+              className="flex min-w-0 flex-1 items-baseline gap-1 leading-7 sm:leading-6 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:truncate"
             >
-              <span className="font-medium">{item.title}</span> {item.description}
+              <span className="shrink-0 font-medium">{item.title}</span> {item.description}
             </NoticeText>
           ) : (
             <>

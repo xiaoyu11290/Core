@@ -95,11 +95,23 @@ it("requires a quote in task chats and sends the selected passage with its sourc
   const infoRect = details.element().getBoundingClientRect();
   const closeRect = close.element().getBoundingClientRect();
   expect(Math.abs(infoRect.y - closeRect.y)).toBeLessThan(2);
+  const preview = banner.querySelector<HTMLButtonElement>("button:not([data-slot])")!;
+  const previewRect = preview.getBoundingClientRect();
+  expect(previewRect.width).toBeGreaterThan(120);
+  expect(infoRect.left - previewRect.right).toBeLessThan(10);
+  expect(preview.scrollWidth).toBeGreaterThan(preview.clientWidth);
+  const firstCharacters = document.createRange();
+  firstCharacters.setStart(preview.firstChild!, 0);
+  firstCharacters.setEnd(preview.firstChild!, 8);
+  const charactersRect = firstCharacters.getBoundingClientRect();
+  expect(charactersRect.left).toBeGreaterThanOrEqual(previewRect.left);
+  expect(charactersRect.right).toBeLessThan(previewRect.right);
+  expect(Math.abs(charactersRect.y - infoRect.y)).toBeLessThan(10);
   await details.hover();
   await expect.element(page.getByRole("dialog", { name: "Notice details" })).toBeVisible();
   await expect
     .element(page.getByRole("dialog", { name: "Notice details" }))
-    .toHaveTextContent(`Quoted passage ${passage}`);
+    .toHaveTextContent(`Quoted passage: ${passage}`);
   await userEvent.keyboard("{Escape}");
   await send.click();
   await vi.waitFor(() => {
