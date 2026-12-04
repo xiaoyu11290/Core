@@ -50,13 +50,28 @@ function activitySections(activity: CoreTaskActivity) {
       dispatches.set(entry.memberId, { memberId: entry.memberId, at: entry.at, text: entry.text });
     }
   }
+  for (const entry of activity.entries) {
+    if (!entry.memberId || dispatches.has(entry.memberId)) continue;
+    const member = activity.members.find((candidate) => candidate.id === entry.memberId);
+    if (member) {
+      dispatches.set(member.id, {
+        memberId: member.id,
+        at: entry.at,
+        text: member.title || activity.title,
+      });
+    }
+  }
   const sections: Array<
     | { entry: CoreTaskActivityEntry; dispatch?: never }
     | { dispatch: Dispatch; entries: CoreTaskActivityEntry[] }
   > = [];
   const groups = new Map<Member["id"], CoreTaskActivityEntry[]>();
   for (const entry of activity.entries) {
-    const dispatch = entry.memberId && dispatches.get(entry.memberId);
+    const dispatch = entry.memberId
+      ? dispatches.get(entry.memberId)
+      : entry.kind === "summary" && dispatches.size === 1
+        ? dispatches.values().next().value
+        : undefined;
     if (!dispatch) {
       sections.push({ entry });
       continue;
@@ -493,6 +508,12 @@ export function ProjectTaskActivityView({
                               className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open/round:rotate-90"
                             />
                             <span className="min-w-0 flex-1">
+                              <span className="block text-xs text-muted-foreground group-open/round:hidden">
+                                {locale === "zh-CN" ? "展开细节" : "Show details"}
+                              </span>
+                              <span className="hidden text-xs text-muted-foreground group-open/round:block">
+                                {locale === "zh-CN" ? "收起细节" : "Hide details"}
+                              </span>
                               <span className="block text-sm font-semibold break-words">
                                 {dispatchGoal(
                                   section.dispatch.text,

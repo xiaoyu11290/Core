@@ -132,6 +132,13 @@ it("opens each task directly in the project panel and returns to the list with t
               text: "",
             },
             {
+              id: "user-followup",
+              kind: "request",
+              memberId: retry,
+              at,
+              text: "Please restore the missing buildings",
+            },
+            {
               id: "retry-delivered",
               kind: "delivery",
               memberId: retry,
@@ -297,7 +304,11 @@ it("opens each task directly in the project panel and returns to the list with t
       await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
       await expect.element(firstRound.getByText("Mobile check passed")).not.toBeInTheDocument();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
+      await expect
+        .element(retry.getByText("Please restore the missing buildings"))
+        .not.toBeVisible();
       await retryGoal.click();
+      await expect.element(retry.getByText("Please restore the missing buildings")).toBeVisible();
       await expect.element(retry.getByText("Mobile check passed")).toBeVisible();
       await retry.getByRole("button", { name: "Assignment details" }).click();
       await expect.element(retry.getByText(/Full retry brief/)).toBeVisible();

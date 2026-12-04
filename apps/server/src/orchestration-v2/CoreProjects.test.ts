@@ -793,6 +793,23 @@ it.effect(
         (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
         VALUES ('private-commentary','child-B','first','child-node',4,'assistant_message','completed',${time(5)},
           '{"messageId":"private","phase":"commentary","text":"I will open the browser"}')`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.createdBy','user') WHERE subagent_id='B-second'`;
+      const followup = (yield* core.taskBoard({ ...input, activityTaskId: "other" })).activity!;
+      assert.equal(
+        followup.dispatches?.find((round) => round.memberId === "B-second")?.text,
+        "Check the keyboard",
+      );
+      assert.isFalse(followup.entries.some((entry) => entry.id === "dispatch/B-second"));
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt','[Prior passage](t3-context://v1/response/historical) Please fix the buildings') WHERE subagent_id='B-second'`;
+      const quotedFollowup = (yield* core.taskBoard({ ...input, activityTaskId: "other" }))
+        .activity!;
+      assert.equal(
+        quotedFollowup.dispatches?.find((round) => round.memberId === "B-second")?.text,
+        "Check the keyboard",
+      );
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt','Review again') WHERE subagent_id='B-second'`;
+
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_remove(payload_json,'$.createdBy') WHERE subagent_id='B-second'`;
       const firstWork = (yield* core.taskBoard(input)).activity!.entries.map((e) => e.text);
       const secondWork = (yield* core.taskBoard({
         ...input,

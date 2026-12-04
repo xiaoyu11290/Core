@@ -147,8 +147,31 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       SELECT subagent_id, run_id, thread_id, child_thread_id, started_at, completed_at, status, payload_json,
         'worker', 'manager', parent_member_id FROM worker_work
     ), dispatches AS (
-      SELECT s.*, COALESCE(json_extract(s.payload_json,'$.prompt'),'') AS brief FROM assignments s
-      WHERE COALESCE(json_extract(s.payload_json,'$.createdBy'),'agent')='agent'
+      SELECT s.*, COALESCE(
+        CASE WHEN json_extract(s.payload_json,'$.createdBy')='user' THEN COALESCE((
+          SELECT json_extract(original.payload_json,'$.prompt')
+          FROM orchestration_v2_projection_messages m
+          JOIN json_each(m.payload_json,'$.context.records') context
+          JOIN orchestration_v2_projection_turn_items item ON item.thread_id=s.child_thread_id
+            AND item.turn_item_id=json_extract(context.value,'$.itemId')
+          JOIN orchestration_v2_projection_runs run ON run.thread_id=item.thread_id AND run.run_id=item.run_id
+          JOIN orchestration_v2_projection_threads child ON child.thread_id=item.thread_id
+          JOIN orchestration_v2_projection_subagents original
+            ON original.subagent_id=COALESCE(json_extract(run.payload_json,'$.delegatedTaskId'),
+              json_extract(child.payload_json,'$.forkedFrom.nodeId'))
+            AND original.thread_id=s.thread_id AND original.child_thread_id=s.child_thread_id
+          WHERE m.thread_id=s.child_thread_id AND m.created_at=s.started_at
+            AND json_extract(context.value,'$.kind')='response'
+            AND original.started_at<s.started_at LIMIT 1
+        ), (
+          SELECT json_extract(original.payload_json,'$.prompt')
+          FROM orchestration_v2_projection_subagents original
+          WHERE original.thread_id=s.thread_id AND original.child_thread_id=s.child_thread_id
+            AND original.started_at<s.started_at
+            AND COALESCE(json_extract(original.payload_json,'$.createdBy'),'agent')='agent'
+          ORDER BY original.started_at DESC,original.rowid DESC LIMIT 1
+        ), json_extract(s.payload_json,'$.title')) END, json_extract(s.payload_json,'$.prompt'),'') AS brief FROM assignments s
+      WHERE json_type(s.payload_json,'$.quote') IS NULL
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
           JOIN orchestration_v2_projection_messages m ON m.message_id=json_extract(r.payload_json,'$.userMessageId')
           WHERE r.thread_id=s.child_thread_id AND json_extract(r.payload_json,'$.delegatedTaskId')=s.subagent_id
@@ -221,6 +244,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       UNION ALL
       SELECT 'dispatch/'||s.subagent_id, s.started_at, 1, 'dispatch', s.parent_role, s.subagent_id, s.parent_member,
         s.brief, s.thread_id, s.subagent_id FROM dispatches s
+        WHERE COALESCE(json_extract(s.payload_json,'$.createdBy'),'agent')='agent'
       UNION ALL
       SELECT 'instruction/'||m.message_id,m.created_at,1,'dispatch',s.parent_role,s.subagent_id,s.parent_member,
         json_extract(m.payload_json,'$.text'),m.thread_id,m.message_id
