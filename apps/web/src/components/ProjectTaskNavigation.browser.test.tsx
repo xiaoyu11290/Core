@@ -38,7 +38,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("opens each task directly in the project panel and returns to the list with the main chat present", async () => {
+it("opens task activity with user comments and requests in causal order", async () => {
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("task-list-main", 1), title: "Task list main" };
   const historical = threadWithHistory("historical-chat", 1);
@@ -114,7 +114,7 @@ it("opens each task directly in the project panel and returns to the list with t
               id: `dispatch/${retry}`,
               kind: "dispatch",
               memberId: retry,
-              at,
+              at: "2026-01-01T10:00:02Z",
               text: "派单说明：请 [[worker]] 重新验证移动端。\nFull retry brief",
             },
             {
@@ -135,15 +135,44 @@ it("opens each task directly in the project panel and returns to the list with t
               id: "user-followup",
               kind: "request",
               memberId: retry,
-              at,
+              at: "2026-01-01T10:00:02Z",
               text: "Please restore the missing buildings",
             },
             {
               id: "retry-delivered",
               kind: "delivery",
               memberId: retry,
-              at,
+              at: "2026-01-01T10:00:03Z",
               text: "Mobile check passed",
+            },
+            {
+              id: "retry-received",
+              kind: "received",
+              actorRole: "boss",
+              memberId: retry,
+              at: "2026-01-01T10:00:03Z",
+              text: "",
+            },
+            {
+              id: "comment-execution-delivered",
+              kind: "delivery",
+              memberId: NodeId.make("measure-comment"),
+              at: "2026-01-01T10:00:01Z",
+              text: "Follow-up verification passed",
+            },
+            {
+              id: "legacy-request",
+              kind: "request",
+              memberId: NodeId.make("measure-raw"),
+              at: "2026-01-01T10:00:03Z",
+              text: "Restore the lecture halls",
+            },
+            {
+              id: "legacy-delivery",
+              kind: "delivery",
+              memberId: NodeId.make("measure-raw"),
+              at: "2026-01-01T10:00:04Z",
+              text: "Lecture halls restored",
             },
           ]
         : [];
@@ -152,7 +181,7 @@ it("opens each task directly in the project panel and returns to the list with t
         id: `summary-${task.id}`,
         kind: "summary",
         memberId: null,
-        at,
+        at: "2026-01-01T10:00:05Z",
         text: `Finished: ${task.title}`,
       });
     if (task === tasks[0]) {
@@ -182,6 +211,12 @@ it("opens each task directly in the project panel and returns to the list with t
                 ? [
                     { ...members[0]!, id: firstRound, status: "failed" },
                     { ...members[0]!, id: retry, status: "completed" },
+                    {
+                      ...members[0]!,
+                      id: NodeId.make("measure-raw"),
+                      title: "Legacy building follow-up",
+                      status: "completed",
+                    },
                     { ...members[0]!, id: NodeId.make("measure-comment"), status: "completed" },
                     ...members,
                   ]
@@ -191,7 +226,7 @@ it("opens each task directly in the project panel and returns to the list with t
                 ? [
                     {
                       memberId: retry,
-                      at,
+                      at: "2026-01-01T10:00:02Z",
                       text: entries[1]!.text,
                       sources: [
                         { memberId: firstRound, files: [] },
@@ -212,7 +247,7 @@ it("opens each task directly in the project panel and returns to the list with t
                         "Please check this detail. ".repeat(24) + "Keep the last sentence visible.",
                       result: "Comment delivery",
                       notified: true,
-                      at,
+                      at: "2026-01-01T10:00:01Z",
                       status: "completed",
                     },
                     {
@@ -222,7 +257,7 @@ it("opens each task directly in the project panel and returns to the list with t
                       text: "Please restore the missing buildings",
                       result: null,
                       notified: true,
-                      at,
+                      at: "2026-01-01T10:00:02Z",
                       status: "completed",
                     },
                   ]
@@ -247,12 +282,26 @@ it("opens each task directly in the project panel and returns to the list with t
   for (const task of tasks) {
     await taskList.getByRole("button", { name: new RegExp(task.title) }).click();
     const activity = screen.getByRole("region", { name: "Activity" });
-    await expect.element(activity.getByText(`Finished: ${task.title}`)).toBeVisible();
+    if (task === tasks[0]) {
+      await expect.element(activity.getByText(`Finished: ${task.title}`)).not.toBeVisible();
+    } else {
+      await expect.element(activity.getByText(`Finished: ${task.title}`)).toBeVisible();
+    }
     await expect
       .element(activity.getByText(`Finished: ${tasks.find((t) => t.id !== task.id)!.title}`))
       .not.toBeInTheDocument();
     await expect.element(mainEditor).toBeVisible();
     if (task === tasks[0]) {
+      const legacyRequest = activity.getByText("Restore the lecture halls");
+      await expect.element(legacyRequest).toBeVisible();
+      expect(legacyRequest.element().closest("details")).toBeNull();
+      const legacyRound = activity
+        .element()
+        .querySelector<HTMLDetailsElement>("[data-round=measure-raw]")!;
+      expect(legacyRound.open).toBe(false);
+      expect(legacyRequest.element().getBoundingClientRect().top).toBeLessThan(
+        legacyRound.getBoundingClientRect().top,
+      );
       const initialGoal = activity.getByText(/integrate the modules\./);
       const retryGoal = activity.getByText("重新验证移动端。", { exact: true });
       const firstRound = activity.getByRole("listitem").filter({
@@ -266,12 +315,20 @@ it("opens each task directly in the project panel and returns to the list with t
       const comment = activity.getByText("User comment", { exact: true }).first();
       await expect.element(comment).toBeVisible();
       const commentCard = comment.element().closest("[data-user-comment]")!;
-      expect(
-        commentCard.parentElement?.querySelector("[data-round]")?.getAttribute("data-round"),
-      ).toBe("measure-initial");
       expect(commentCard.hasAttribute("data-round")).toBe(false);
       expect(commentCard.closest("details")).toBeNull();
       expect(getComputedStyle(commentCard).borderLeftWidth).toBe("1px");
+      expect(initialGoal.element().getBoundingClientRect().top).toBeLessThan(
+        commentCard.getBoundingClientRect().top,
+      );
+      const commentRound = activity
+        .element()
+        .querySelector<HTMLDetailsElement>('[data-round="measure-comment"]')!;
+      expect(commentRound.open).toBe(false);
+      expect(commentCard.getBoundingClientRect().top).toBeLessThan(
+        commentRound.getBoundingClientRect().top,
+      );
+      await expect.element(activity.getByText("Follow-up verification passed")).not.toBeVisible();
       await expect.element(activity.getByText(/Keep the last sentence visible/)).toBeVisible();
       await expect.element(activity.getByText("Comment delivery", { exact: true })).toBeVisible();
       await expect
@@ -317,15 +374,30 @@ it("opens each task directly in the project panel and returns to the list with t
       await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
       await expect.element(firstRound.getByText("Mobile check passed")).not.toBeInTheDocument();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
-      await expect.element(retry.getByText("Please restore the missing buildings")).toBeVisible();
-      const followup = retry.getByText("Please restore the missing buildings").element();
-      expect(followup.closest("details")).toBeNull();
-      expect(getComputedStyle(followup.closest("[data-user-comment]")!).borderLeftWidth).toBe(
-        "1px",
+      await expect
+        .element(activity.getByText("Please restore the missing buildings"))
+        .toBeVisible();
+      const followup = activity.getByText("Please restore the missing buildings").element();
+      expect(commentCard.getBoundingClientRect().top).toBeLessThan(
+        followup.getBoundingClientRect().top,
       );
+      expect(followup.getBoundingClientRect().top).toBeLessThan(
+        retryGoal.element().getBoundingClientRect().top,
+      );
+      expect(followup.closest("details")).toBeNull();
+      expect(
+        getComputedStyle(followup.closest("[data-user-comment], [data-task-event]")!)
+          .borderLeftWidth,
+      ).toBe("1px");
       await retryGoal.click();
-      await expect.element(retry.getByText("Please restore the missing buildings")).toBeVisible();
+      await expect
+        .element(activity.getByText("Please restore the missing buildings"))
+        .toBeVisible();
       await expect.element(retry.getByText("Mobile check passed")).toBeVisible();
+      await expect.element(retry.getByText(`Finished: ${task.title}`)).toBeVisible();
+      expect(followup.getBoundingClientRect().top).toBeLessThan(
+        retry.getByText("Mobile check passed").element().getBoundingClientRect().top,
+      );
       await retry.getByRole("button", { name: "Assignment details" }).click();
       await expect.element(retry.getByText(/Full retry brief/)).toBeVisible();
       await retryGoal.click();

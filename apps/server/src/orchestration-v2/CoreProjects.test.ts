@@ -831,6 +831,35 @@ it.effect(
       assert.equal(inlineComment?.text, "Please fix the buildings");
       assert.equal(inlineComment?.snippet, "Full original passage");
       assert.isNull(inlineComment?.result);
+      const request = contextualFollowup.entries.find(
+        (entry) => entry.kind === "request" && entry.memberId === "B-second",
+      )!;
+      const execution = contextualFollowup.entries.find((entry) => entry.kind === "failed")!;
+      assert.equal(request.memberId, inlineComment?.memberId);
+      assert.equal(request.at, inlineComment?.at);
+      assert.isTrue(request.at! < execution.at!);
+      assert.equal(execution.memberId, inlineComment?.memberId);
+      assert.equal(
+        contextualFollowup.dispatches?.find((round) => round.memberId === request.memberId)?.at,
+        request.at,
+      );
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_remove(payload_json,'$.createdBy') WHERE subagent_id='B-second'`;
+      const legacyRequest = (yield* core.taskBoard({ ...input, activityTaskId: "other" }))
+        .activity!;
+      assert.isEmpty(legacyRequest.comments!);
+      assert.equal(
+        legacyRequest.entries.find(
+          (entry) => entry.kind === "request" && entry.memberId === "B-second",
+        )?.memberId,
+        "B-second",
+      );
+      assert.isBelow(
+        legacyRequest.entries.findIndex(
+          (entry) => entry.kind === "request" && entry.memberId === "B-second",
+        ),
+        legacyRequest.entries.findIndex((entry) => entry.kind === "failed"),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.createdBy','user') WHERE subagent_id='B-second'`;
       assert.equal(
         contextualFollowup.dispatches?.find((round) => round.memberId === "B-second")?.text,
         "Check the keyboard",
@@ -879,6 +908,10 @@ it.effect(
       }
       const ppt = yield* core.taskBoard({ ...input, activityTaskId: "task:child-B" });
       const paper = yield* core.taskBoard({ ...input, activityTaskId: "task:paper" });
+      assert.isTrue(
+        ppt.activity!.entries.find((entry) => entry.memberId === "B" && entry.kind === "delivery")!
+          .at! < ppt.activity!.comments![0]!.at!,
+      );
       assert.equal(ppt.closed.find((task) => task.id === "task:child-B")?.state, "completed");
       assert.equal(paper.open.find((task) => task.id === "task:paper")?.state, "active");
       assert.deepEqual(
