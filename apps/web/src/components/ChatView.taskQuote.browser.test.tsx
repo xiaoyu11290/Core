@@ -30,6 +30,10 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
 it("requires a quote in task chats and sends the selected passage with its source", async () => {
   await page.viewport(1440, 900);
   const main = threadWithHistory("quote-main", 1);
+  const passage =
+    "接入正式校园数据后，仍需复核地标入镜、阴影覆盖和实际设备帧率，并在 Safari 与实体触控设备上复测。".repeat(
+      6,
+    );
   const child = {
     ...threadWithHistory("quote-worker", 1),
     workerOf: main.id,
@@ -74,6 +78,7 @@ it("requires a quote in task chats and sends the selected passage with its sourc
     `[data-assistant-citation-source][data-assistant-citation-thread="${child.id}"]`,
   )!;
   const paragraph = source.querySelector("p")!;
+  paragraph.textContent = passage;
   const range = document.createRange();
   range.selectNodeContents(paragraph);
   const selection = window.getSelection()!;
@@ -82,6 +87,20 @@ it("requires a quote in task chats and sends the selected passage with its sourc
   document.dispatchEvent(new Event("selectionchange"));
   await page.getByRole("button", { name: "Cite selection in composer", exact: true }).click();
   await expect.element(send).toBeEnabled();
+  const details = screen.getByRole("button", { name: "Show notice details", exact: true });
+  await expect.element(details).toBeVisible();
+  const close = screen.getByRole("button", { name: "Cancel reply", exact: true });
+  const banner = close.element().closest("[data-slot=composer-banner]")!;
+  expect(banner.querySelectorAll("svg.lucide-info")).toHaveLength(1);
+  const infoRect = details.element().getBoundingClientRect();
+  const closeRect = close.element().getBoundingClientRect();
+  expect(Math.abs(infoRect.y - closeRect.y)).toBeLessThan(2);
+  await details.hover();
+  await expect.element(page.getByRole("dialog", { name: "Notice details" })).toBeVisible();
+  await expect
+    .element(page.getByRole("dialog", { name: "Notice details" }))
+    .toHaveTextContent(`Quoted passage ${passage}`);
+  await userEvent.keyboard("{Escape}");
   await send.click();
   await vi.waitFor(() => {
     const command = dispatchedCommands().find((command) => command.type === "message.dispatch");
@@ -91,7 +110,7 @@ it("requires a quote in task chats and sends the selected passage with its sourc
           kind: "response",
           citation: expect.objectContaining({
             threadId: child.id,
-            text: "Answer 0 for quote-worker.",
+            text: passage,
           }),
         }),
       ]),

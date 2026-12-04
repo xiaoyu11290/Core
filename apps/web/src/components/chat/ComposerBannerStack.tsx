@@ -16,6 +16,7 @@ export type ComposerBannerGroup = "environment" | "attention";
 
 export interface ComposerBannerStackItem {
   readonly id: string;
+  readonly layout?: "inline" | "wrap-actions";
   readonly variant: ComposerBannerVariant;
   readonly group?: ComposerBannerGroup;
   readonly icon: ReactNode;
@@ -182,33 +183,44 @@ function NoticeCard({
       density="comfortable"
       data-chat-composer-collapsed-controls="true"
     >
-      <ComposerBanner.Row layout="wrap-actions">
+      <ComposerBanner.Row layout={item.layout ?? "wrap-actions"}>
         <ComposerBanner.Icon className="h-(--composer-banner-icon-column) self-start">
           {item.icon}
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="items-baseline whitespace-nowrap">
-          <NoticeText
-            detailsLabel={
-              typeof item.title === "string"
-                ? `${translateWebSource(releaseLocale, "Show full title")}: ${item.title}`
-                : translateWebSource(releaseLocale, "Show title details")
-            }
-            className="min-w-0 truncate font-medium leading-7 sm:leading-6"
-          >
-            {item.title}
-          </NoticeText>
-          {item.description ? (
+          {item.layout === "inline" ? (
             <NoticeText
-              detailsLabel={
-                typeof item.title === "string"
-                  ? `${translateWebSource(releaseLocale, "Show details")}: ${item.title}`
-                  : translateWebSource(releaseLocale, "Show notice details")
-              }
-              className="w-0 min-w-0 grow truncate text-muted-foreground @max-[400px]:sr-only"
+              detailsLabel={translateWebSource(releaseLocale, "Show notice details")}
+              className="min-w-0 truncate leading-7 sm:leading-6"
             >
-              {item.description}
+              <span className="font-medium">{item.title}</span> {item.description}
             </NoticeText>
-          ) : null}
+          ) : (
+            <>
+              <NoticeText
+                detailsLabel={
+                  typeof item.title === "string"
+                    ? `${translateWebSource(releaseLocale, "Show full title")}: ${item.title}`
+                    : translateWebSource(releaseLocale, "Show title details")
+                }
+                className="min-w-0 truncate font-medium leading-7 sm:leading-6"
+              >
+                {item.title}
+              </NoticeText>
+              {item.description ? (
+                <NoticeText
+                  detailsLabel={
+                    typeof item.title === "string"
+                      ? `${translateWebSource(releaseLocale, "Show details")}: ${item.title}`
+                      : translateWebSource(releaseLocale, "Show notice details")
+                  }
+                  className="w-0 min-w-0 grow truncate text-muted-foreground @max-[400px]:sr-only"
+                >
+                  {item.description}
+                </NoticeText>
+              ) : null}
+            </>
+          )}
         </ComposerBanner.Content>
         {item.actions || item.onDismiss ? (
           <ComposerBanner.Actions className="min-w-14 sm:min-w-12">

@@ -2713,17 +2713,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? [
         {
           id: "reply-to",
+          layout: "inline",
           variant: "default",
           icon: <ReplyIcon />,
           title: isTaskChild
-            ? `${t("projectActivity.quotedText")}: ${replyTo.citation.text}`
+            ? t("projectActivity.quotedText")
             : replyTo.subagents?.length
               ? `Replying to ${replyTo.subagents.map((subagent) => subagent.title).join(", ")}`
               : "Replying to",
           description: (
             <button
               type="button"
-              className="cursor-pointer hover:text-foreground"
+              className="inline cursor-pointer text-start hover:text-foreground"
               onClick={() => {
                 const { citation } = replyTo;
                 const source = readThreadShell(
@@ -2732,7 +2733,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 void navigate(assistantCitationNavigation(citation, source));
               }}
             >
-              {assistantCitationLabel(replyTo.citation)}
+              {isTaskChild ? replyTo.citation.text : assistantCitationLabel(replyTo.citation)}
             </button>
           ),
           dismissLabel: "Cancel reply",
