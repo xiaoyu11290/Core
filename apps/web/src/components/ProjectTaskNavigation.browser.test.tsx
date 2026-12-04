@@ -182,6 +182,7 @@ it("opens each task directly in the project panel and returns to the list with t
                 ? [
                     { ...members[0]!, id: firstRound, status: "failed" },
                     { ...members[0]!, id: retry, status: "completed" },
+                    { ...members[0]!, id: NodeId.make("measure-comment"), status: "completed" },
                     ...members,
                   ]
                 : members,
@@ -204,11 +205,22 @@ it("opens each task directly in the project panel and returns to the list with t
               task === tasks[0]
                 ? [
                     {
-                      memberId: retry,
+                      memberId: NodeId.make("measure-comment"),
                       quotedMemberId: firstRound,
                       snippet: "First round passage",
-                      text: "Please check this detail",
+                      text:
+                        "Please check this detail. ".repeat(24) + "Keep the last sentence visible.",
                       result: "Comment delivery",
+                      notified: true,
+                      at,
+                      status: "completed",
+                    },
+                    {
+                      memberId: retry,
+                      quotedMemberId: retry,
+                      snippet: "Earlier building report",
+                      text: "Please restore the missing buildings",
+                      result: null,
                       notified: true,
                       at,
                       status: "completed",
@@ -251,19 +263,20 @@ it("opens each task directly in the project panel and returns to the list with t
       });
       await expect.element(initialGoal).toBeVisible();
       await expect.element(retryGoal).toBeVisible();
-      const comment = activity.getByText("User comment", { exact: true });
+      const comment = activity.getByText("User comment", { exact: true }).first();
       await expect.element(comment).toBeVisible();
-      const commentCard = comment.element().closest("details")!;
-      expect(commentCard.previousElementSibling?.getAttribute("data-round")).toBe(
-        "measure-initial",
-      );
+      const commentCard = comment.element().closest("[data-user-comment]")!;
+      expect(
+        commentCard.parentElement?.querySelector("[data-round]")?.getAttribute("data-round"),
+      ).toBe("measure-initial");
       expect(commentCard.hasAttribute("data-round")).toBe(false);
-      await expect
-        .element(activity.getByText("Comment delivery", { exact: true }))
-        .not.toBeVisible();
-      await comment.click();
+      expect(commentCard.closest("details")).toBeNull();
+      expect(getComputedStyle(commentCard).borderLeftWidth).toBe("1px");
+      await expect.element(activity.getByText(/Keep the last sentence visible/)).toBeVisible();
       await expect.element(activity.getByText("Comment delivery", { exact: true })).toBeVisible();
-      await expect.element(activity.getByText("Main chat notified", { exact: true })).toBeVisible();
+      await expect
+        .element(activity.getByText("Main chat notified", { exact: true }).first())
+        .toBeVisible();
       await expect.element(retry.getByText("artifacts/spec.md")).not.toBeInTheDocument();
       const graph = activity.element();
       const edge = () =>
@@ -304,9 +317,12 @@ it("opens each task directly in the project panel and returns to the list with t
       await expect.element(firstRound.getByText("Connection closed")).toBeVisible();
       await expect.element(firstRound.getByText("Mobile check passed")).not.toBeInTheDocument();
       await expect.element(retry.getByText("Mobile check passed")).not.toBeVisible();
-      await expect
-        .element(retry.getByText("Please restore the missing buildings"))
-        .not.toBeVisible();
+      await expect.element(retry.getByText("Please restore the missing buildings")).toBeVisible();
+      const followup = retry.getByText("Please restore the missing buildings").element();
+      expect(followup.closest("details")).toBeNull();
+      expect(getComputedStyle(followup.closest("[data-user-comment]")!).borderLeftWidth).toBe(
+        "1px",
+      );
       await retryGoal.click();
       await expect.element(retry.getByText("Please restore the missing buildings")).toBeVisible();
       await expect.element(retry.getByText("Mobile check passed")).toBeVisible();

@@ -87,6 +87,7 @@ function activitySections(activity: CoreTaskActivity) {
   const start = (section: (typeof sections)[number]) =>
     (section.dispatch ? section.dispatch.at : section.entry.at) ?? "\uffff";
   for (const comment of activity.comments ?? []) {
+    if (comment.memberId === comment.quotedMemberId) continue;
     const dispatch = dispatches.get(comment.quotedMemberId);
     if (dispatch && !groups.has(dispatch.memberId)) {
       groups.set(dispatch.memberId, []);
@@ -229,14 +230,16 @@ function ActivityBody({
   text,
   cwd,
   thread,
+  collapsible = true,
 }: {
   text: string;
   cwd: string | undefined;
   thread: ScopedThreadRef | undefined;
+  collapsible?: boolean;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
-  const long = text.length > 420;
+  const long = collapsible && text.length > 420;
   return (
     <div className="mt-1.5 min-w-0 text-sm leading-relaxed break-words">
       <ChatMarkdown
@@ -357,6 +360,7 @@ function ActivityCard({
         {showBody && (
           <ActivityBody
             text={text}
+            collapsible={kind !== "request"}
             cwd={
               bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId
                 ? undefined
@@ -539,47 +543,69 @@ export function ProjectTaskActivityView({
                             </span>
                           </summary>
                           <ol className="px-2 pb-1">
-                            {section.entries.map((entry) => renderEntry(entry, date))}
+                            {section.entries
+                              .filter((entry) => entry.kind !== "request")
+                              .map((entry) => renderEntry(entry, date))}
                           </ol>
                         </details>
+                        <ol>
+                          {section.entries
+                            .filter(
+                              (entry) =>
+                                entry.kind === "request" &&
+                                !activity.comments?.some(
+                                  (comment) =>
+                                    comment.memberId === entry.memberId &&
+                                    comment.quotedMemberId === entry.memberId &&
+                                    comment.at === entry.at,
+                                ),
+                            )
+                            .map((entry) => renderEntry(entry, date))}
+                        </ol>
                         {activity.comments
                           ?.filter(
                             (comment) => comment.quotedMemberId === section.dispatch.memberId,
                           )
                           .map((comment) => (
-                            <details
+                            <article
                               key={comment.memberId}
                               data-user-comment={comment.memberId}
-                              className="mt-1.5 ml-3 rounded-md border border-border/65 px-2.5 py-2"
+                              className="mt-2 ml-2 min-w-0 border-l border-border py-1 pl-4"
                             >
-                              <summary className="flex cursor-pointer list-none items-center gap-2 text-xs [&::-webkit-details-marker]:hidden">
+                              <header className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                                 <UserRoundIcon className="size-3.5 shrink-0" />
                                 <span>{t("projectActivity.userComment")}</span>
                                 <span className="min-w-0 flex-1 truncate">
-                                  {byId.get(comment.memberId)?.title} ·{" "}
-                                  {comment.snippet || comment.text}
+                                  <Participant
+                                    member={byId.get(comment.memberId)}
+                                    role={undefined}
+                                    host={host}
+                                  />
                                 </span>
                                 <WorkerStatusRing
                                   state={comment.status}
                                   label={t(`projectTasks.${comment.status}`)}
                                 />
-                              </summary>
+                              </header>
+                              <ActivityBody
+                                text={comment.text}
+                                collapsible={false}
+                                cwd={project?.workspaceRoot}
+                                thread={host}
+                              />
                               <div className="mt-2 space-y-2">
-                                <div className="border-l-2 border-border pl-2">
-                                  <span className="text-xs text-muted-foreground">
-                                    {t("projectActivity.quotedText")}
-                                  </span>
-                                  <ActivityBody
-                                    text={comment.snippet}
-                                    cwd={project?.workspaceRoot}
-                                    thread={host}
-                                  />
-                                </div>
-                                <ActivityBody
-                                  text={comment.text}
-                                  cwd={project?.workspaceRoot}
-                                  thread={host}
-                                />
+                                {comment.snippet && (
+                                  <div className="text-muted-foreground">
+                                    <span className="text-xs text-muted-foreground">
+                                      {t("projectActivity.quotedText")}
+                                    </span>
+                                    <ActivityBody
+                                      text={comment.snippet}
+                                      cwd={project?.workspaceRoot}
+                                      thread={host}
+                                    />
+                                  </div>
+                                )}
                                 {comment.result && (
                                   <ActivityBody
                                     text={comment.result}
@@ -595,7 +621,7 @@ export function ProjectTaskActivityView({
                                   )}
                                 </p>
                               </div>
-                            </details>
+                            </article>
                           ))}
                       </li>
                     ) : (

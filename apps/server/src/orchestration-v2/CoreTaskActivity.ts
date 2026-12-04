@@ -335,14 +335,18 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   const comments = yield* sql<
     Omit<NonNullable<CoreTaskActivity["comments"]>[number], "notified"> & { notified: number }
   >`
-    SELECT s.subagent_id AS memberId, json_extract(s.payload_json,'$.quote.delegatedTaskId') AS quotedMemberId,
-      json_extract(s.payload_json,'$.quote.snippet') AS snippet,
+    SELECT s.subagent_id AS memberId, COALESCE(json_extract(s.payload_json,'$.quote.delegatedTaskId'),s.subagent_id) AS quotedMemberId,
+      COALESCE(json_extract(s.payload_json,'$.quote.snippet'), (
+        SELECT group_concat(COALESCE(json_extract(context.value,'$.citation.text'),json_extract(context.value,'$.label')),char(10))
+        FROM orchestration_v2_projection_messages m JOIN json_each(m.payload_json,'$.context.records') context
+        WHERE m.thread_id=s.child_thread_id AND m.created_at=s.started_at AND json_extract(context.value,'$.kind')='response'
+      ),'') AS snippet,
       json_extract(s.payload_json,'$.prompt') AS text,
-      json_extract(s.payload_json,'$.result') AS result, s.status, s.started_at AS at,
+      CASE WHEN json_type(s.payload_json,'$.quote')='object' THEN json_extract(s.payload_json,'$.result') END AS result, s.status, s.started_at AS at,
       json_extract(s.payload_json,'$.completionDelivery.state') IN ('delivered','acknowledged') AS notified
     FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
-    WHERE json_type(s.payload_json,'$.quote')='object' ORDER BY s.started_at,s.rowid`;
+    WHERE json_type(s.payload_json,'$.quote')='object' OR json_extract(s.payload_json,'$.createdBy')='user' ORDER BY s.started_at,s.rowid`;
 
   const membersById = new Map(allMemberList.map((member) => [member.id, member]));
   // Receipts and file references can precede every event on the current page.
@@ -375,7 +379,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   const quotedRounds = comments.length
     ? yield* sql<Dispatch>`
     SELECT s.subagent_id AS memberId,s.started_at AS at,COALESCE(json_extract(s.payload_json,'$.prompt'),'') AS text
-    FROM json_each(${encodeIds(comments.map((comment) => comment.quotedMemberId))}) wanted
+    FROM json_each(${encodeIds(comments.filter((comment) => comment.memberId !== comment.quotedMemberId).map((comment) => comment.quotedMemberId))}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
     WHERE s.subagent_id IN (SELECT value FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}))`
     : [];
@@ -410,13 +414,20 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     workers: input.workers.map(withModel),
     members: allMemberList.map(withModel),
     dispatches: [...dispatches.values()],
-    comments: comments.map((comment) => ({
-      ...comment,
-      notified: !!comment.notified,
-      text: replaceComposerContextReferences(comment.text, (ref) =>
-        ref.kind === "response" ? "" : ref.label,
-      ).trim(),
-    })),
+    comments: comments.map((comment) => {
+      const references: string[] = [];
+      const text = replaceComposerContextReferences(comment.text, (ref) => {
+        if (ref.kind !== "response") return ref.label;
+        references.push(ref.label);
+        return "";
+      }).trim();
+      return {
+        ...comment,
+        notified: !!comment.notified,
+        snippet: comment.snippet || references.join("\n"),
+        text,
+      };
+    }),
     entries: rows.map(
       ({
         id,

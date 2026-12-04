@@ -807,6 +807,35 @@ it.effect(
         quotedFollowup.dispatches?.find((round) => round.memberId === "B-second")?.text,
         "Check the keyboard",
       );
+      assert.equal(
+        quotedFollowup.comments?.find((comment) => comment.memberId === "B-second")?.text,
+        "Please fix the buildings",
+      );
+      assert.equal(
+        quotedFollowup.comments?.find((comment) => comment.memberId === "B-second")?.snippet,
+        "Prior passage",
+      );
+      assert.equal(
+        quotedFollowup.comments?.find((comment) => comment.memberId === "B-second")?.quotedMemberId,
+        "B-second",
+      );
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('followup-context','child-B','second','user',0,${time(16)},${time(16)},
+          ${JSON.stringify({ createdBy: "user", text: "[Prior passage](t3-context://v1/response/historical) Please fix the buildings", context: { records: [{ kind: "response", itemId: "private-commentary", label: "Prior passage", citation: { text: "Full original passage" } }] } })})`;
+      const contextualFollowup = (yield* core.taskBoard({ ...input, activityTaskId: "other" }))
+        .activity!;
+      const inlineComment = contextualFollowup.comments?.find(
+        (comment) => comment.memberId === "B-second",
+      );
+      assert.equal(inlineComment?.text, "Please fix the buildings");
+      assert.equal(inlineComment?.snippet, "Full original passage");
+      assert.isNull(inlineComment?.result);
+      assert.equal(
+        contextualFollowup.dispatches?.find((round) => round.memberId === "B-second")?.text,
+        "Check the keyboard",
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id='followup-context'`;
       yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt','Review again') WHERE subagent_id='B-second'`;
 
       yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_remove(payload_json,'$.createdBy') WHERE subagent_id='B-second'`;
