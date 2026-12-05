@@ -24,7 +24,7 @@ _Counterform website example. Codex builds the type specimen and Claude Code che
 
 ## How the agents work together
 
-You give the main chat a goal. It assigns each worker a task with inputs and acceptance criteria. Core’s server runs the selected coding agents through provider adapters and tracks each assignment in its own conversation. Workers report back with results and file references. The main chat checks the deliverables and can send a specific change back to the original worker.
+You give the main chat a goal. It assigns each task to a manager with inputs and acceptance criteria. The manager delegates the details to one or more coding agents, checks their results, and reports the outcome and file references to the main chat. The main chat gives you the final result. Open the manager’s conversation to follow an assignment or open its execution conversations for implementation details.
 
 ## What goes into project memory?
 

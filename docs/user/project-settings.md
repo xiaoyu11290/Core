@@ -48,6 +48,14 @@ Settings that are environment-wide stay read-only while a project is selected. W
 targets disagree, a control shows **Mixed** until you choose one value. Appearance, keyboard,
 and other phone-only settings ignore the filter.
 
+## Follow work in the main chat
+
+Choose **Project tasks** in the main chat to see each request, its workers and their latest results. Workers assigned to the same request share a task number. The list above the composer shows who is still working. Select a worker to open its conversation alongside the main chat, or use its stop button to interrupt that worker.
+
+Open **Project review** to see outcomes across tasks. Select a task in the review, or expand it in the task list and choose **View activity**. The timeline shows each assignment, progress update, worker hand-in and recorded receipt in time order. The closing reply is the main chat's recorded answer after the work settled. For older tasks, the timeline includes the messages and progress still present in the project's history.
+
+Expand a task and select **Continue this task** to send a follow-up with the previous response attached. Follow-ups sent this way and automatic worker reports stay under the original number. You can reopen a closed task or snooze one for an hour. A snoozed worker keeps running.
+
 ## Pin and archive projects
 
 Pinned projects come first in the project pickers: the project picker on a new thread, the
@@ -285,3 +293,7 @@ On mobile, use **Settings → Source control** to change selected environment de
 T3 Code only pulls when it can fast-forward and the checkout has no changed files, untracked files,
 or local commits. It skips checkouts on another branch or without an upstream. If a checkout has
 local work, resolve it yourself before automatic pulls can resume.
+
+## Managing tasks in a project conversation
+
+Open **Project tasks** to see the work dispatched from the main conversation. Select a task to follow its assignments, questions and answers, progress and delivery. Ask the main conversation to continue a named task to keep its history together. Independent deliverables have separate cards. Several workers can contribute to the same card when their work is part of one deliverable.

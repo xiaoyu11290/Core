@@ -22,6 +22,10 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 export type SettingsPath =
   | "/settings/core"
   | "/settings/projects"
+  | "/settings/mcp"
+  | "/settings/skills"
+  | "/settings/plugins"
+  | "/settings/prompts"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -101,6 +105,10 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/core": msg("Project coordination"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
+  "/settings/mcp": msg("MCP"),
+  "/settings/skills": msg("Skills"),
+  "/settings/plugins": msg("Plugins"),
+  "/settings/prompts": msg("Prompts"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -148,6 +156,10 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     ],
   },
   {
+    heading: msg("Agent resources"),
+    paths: ["/settings/mcp", "/settings/skills", "/settings/plugins", "/settings/prompts"],
+  },
+  {
     heading: msg("Projects & code"),
     paths: [
       "/settings/projects",
@@ -169,6 +181,13 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     ],
   },
 ];
+
+export const SETTINGS_RESOURCE_PATHS: ReadonlySet<string> = new Set([
+  "/settings/mcp",
+  "/settings/skills",
+  "/settings/plugins",
+  "/settings/prompts",
+]);
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -232,6 +251,30 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  {
+    id: "project-resource-mcp",
+    title: "MCP",
+    to: "/settings/mcp",
+    searchTerms: ["项目 MCP", "服务", "server"],
+  },
+  {
+    id: "project-resource-skills",
+    title: "Skills",
+    to: "/settings/skills",
+    searchTerms: ["项目技能", "skill", "启用"],
+  },
+  {
+    id: "project-resource-plugins",
+    title: "Plugins",
+    to: "/settings/plugins",
+    searchTerms: ["项目插件", "plugin", "市场"],
+  },
+  {
+    id: "project-resource-prompts",
+    title: "Prompts",
+    to: "/settings/prompts",
+    searchTerms: ["项目提示词", "prompt", "预设"],
+  },
   {
     id: "core-worker-policy",
     title: "子对话模型选择",
@@ -1491,6 +1534,10 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/core": null,
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
+  "/settings/mcp": null,
+  "/settings/skills": null,
+  "/settings/plugins": null,
+  "/settings/prompts": null,
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,

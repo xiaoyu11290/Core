@@ -29,12 +29,16 @@ function entryId(kind: "r" | "d", sourceId: string) {
   return kind + "/" + digest(sourceId);
 }
 
+export function projectReportId(taskId: string) {
+  return entryId("r", taskId);
+}
+
 export function memoryEntryVersion(entry: MemoryEntry) {
   return digest(JSON.stringify([entry.title, entry.source, entry.date, entry.text, entry.review]));
 }
 
 /** Stable when delivery bookkeeping changes; a new report invalidates the previous verdict. */
-export function reportRevision(entry: MemoryEntry) {
+export function reportRevision(entry: Pick<MemoryEntry, "id" | "source" | "text">) {
   return digest(JSON.stringify([entry.id, entry.source, entry.text]));
 }
 
@@ -132,7 +136,7 @@ export function projectMemoryEntries(
     )
       continue;
     const entry: MemoryEntry = {
-      id: entryId("r", task.id),
+      id: projectReportId(task.id),
       title: oneLine(task.title || task.result, 65),
       date: DateTime.formatIso(task.updatedAt),
       source: task.childThreadId,

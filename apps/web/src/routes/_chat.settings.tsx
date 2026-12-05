@@ -27,6 +27,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
+  SETTINGS_RESOURCE_PATHS,
 } from "../components/settings/settingsSearch";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
@@ -97,7 +98,11 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
-  if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname === "/settings/projects") {
+  if (
+    SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
+    pathname === "/settings/projects" ||
+    SETTINGS_RESOURCE_PATHS.has(pathname)
+  ) {
     return children;
   }
   if (scope.kind === "unavailable")
@@ -138,7 +143,7 @@ function SettingsContentLayout() {
     <AppRouteModal backdrop="flat" label={translateWebSource(locale, "Settings")}>
       <div className="relative flex min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:mask-none">
         <SettingsSidebarNav pathname={location.pathname} />
-        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div {...contentArea} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
             <SettingsBreadcrumb pathname={location.pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
@@ -171,7 +176,8 @@ function SettingsRouteLayout() {
       singleEnvironment={
         pathname === "/settings/core" ||
         pathname === "/settings/providers" ||
-        pathname === "/settings/secrets"
+        pathname === "/settings/secrets" ||
+        SETTINGS_RESOURCE_PATHS.has(pathname)
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

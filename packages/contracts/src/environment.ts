@@ -103,6 +103,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
   coreProjectThreadSearch: Schema.optionalKey(Schema.Boolean),
   coreProjectMemory: Schema.optionalKey(Schema.Boolean),
+  coreProjectTasks: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
@@ -121,6 +122,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
   /** Hide the switch when absent; older servers silently drop per-project provider patches. */
   projectProviderInstanceOverrides: Schema.optionalKey(Schema.Boolean),
+  projectAgentMcpProbe: Schema.optionalKey(Schema.Boolean),
+  projectAgentSkillAssignments: Schema.optionalKey(Schema.Boolean),
+  projectAgentResourceSafeWrites: Schema.optionalKey(Schema.Boolean),
   threadSnooze: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),

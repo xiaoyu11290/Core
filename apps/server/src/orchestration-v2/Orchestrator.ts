@@ -5,12 +5,14 @@ import {
 } from "./projectCoordinator.ts";
 import { newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
+import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
+  ProjectCoordinator,
   ProjectId,
 } from "@t3tools/contracts";
 import {
@@ -31,6 +33,7 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
+  type ResponseContextRecord,
   CommandId,
   type GuestMessageId,
   isCompactionCommandMessage,
@@ -84,6 +87,7 @@ import {
   ThreadId,
   TurnItemId,
   TrimmedNonEmptyString,
+  coreTaskRole,
   isProjectWorker,
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
@@ -933,6 +937,7 @@ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  project: ProjectCoordinator | undefined,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
   return taskIds
@@ -943,12 +948,31 @@ function delegatedCompletionWakeDetail(
         : "";
       const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}${contact}`;
       if (task?.result != null) {
-        const detail = `${label}:\n${task.result}`;
-        const bytes = Buffer.byteLength(detail);
-        if (bytes <= remainingBytes) {
-          remainingBytes -= bytes;
-          return detail;
+        const source =
+          project &&
+          task.origin === "app_owned" &&
+          task.status === "completed" &&
+          task.result.trim()
+            ? task.childThreadId
+            : null;
+        let header = label;
+        if (Buffer.byteLength(task.result) <= remainingBytes) {
+          if (source) {
+            const id = projectReportId(taskId);
+            const revision = reportRevision({ id, source, text: task.result });
+            header += ` sourceThreadId=${source} entryId=${id} revision=${revision}`;
+            const review = project?.reportReviews?.[id];
+            if (review?.revision === revision) header += ` [${review.outcome}: ${review.note}]`;
+          }
+          const detail = `${header}:\n${task.result}`;
+          const bytes = Buffer.byteLength(detail);
+          if (bytes <= remainingBytes) {
+            remainingBytes -= bytes;
+            return detail;
+          }
         }
+        if (source)
+          return `${label}. Read t3_project_memory with entryId=${projectReportId(taskId)} for the report and revision.`;
       }
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
@@ -1591,6 +1615,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const completionWakeText = Effect.fn("Orchestrator.completionWakeText")(function* (
+    thread: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+    ids: ReadonlyArray<string>,
+    tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    const coordinator = settings?.projectCoordinators[thread.projectId];
+    return delegatedCompletionWakeDetail(
+      ids,
+      tasks,
+      coordinator?.enabled && coordinator.rootThreadId === thread.id ? coordinator : undefined,
+    );
+  });
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -3657,7 +3694,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...message,
-            text: delegatedCompletionWakeDetail(remainingTaskIds, remainingTasks),
+            text: yield* completionWakeText(projection.thread, remainingTaskIds, remainingTasks),
             delegatedCompletion: {
               parentRunId: parentRun.id,
               generation: delivery.generation,
@@ -7611,7 +7648,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? ""
         : delegatedCompletion === undefined
           ? command.text
-          : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+          : yield* completionWakeText(
+              projection.thread,
+              delegatedCompletion.taskIds,
+              projection.subagents,
+            );
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
         ? null
@@ -7979,6 +8020,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
+        ...(command.projectTaskThreadId
+          ? { projectTaskThreadId: command.projectTaskThreadId }
+          : {}),
         ...(freshContext ? { freshContext: true } : {}),
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -8399,6 +8443,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
+        ...(command.projectTaskThreadId
+          ? { projectTaskThreadId: command.projectTaskThreadId }
+          : {}),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
       };
@@ -9196,6 +9243,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
+      ...(command.projectTaskThreadId ? { projectTaskThreadId: command.projectTaskThreadId } : {}),
       ...wakeWorkStartedAt(projection, command),
     };
     const attempt: OrchestrationV2RunAttempt = {
@@ -9724,7 +9772,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "项目目标已变更，请按最新状态重新安排。",
         });
       }
-      if ((yield* ConfirmedProjectDispatch) === command.commandId) {
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const binding = settings.projectCoordinators[parentProjection.thread.projectId];
+      const rootId = binding?.enabled ? binding.rootThreadId : undefined;
+      const parentRole = coreTaskRole(rootId, parentProjection.thread);
+      if (parentRole === "worker") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Core 执行智能体负责执行当前任务。需要新增分工时请向派单的上级反馈。",
+        });
+      }
+      if (
+        (yield* ConfirmedProjectDispatch) === command.commandId &&
+        rootId === command.parentThreadId
+      ) {
         const context = yield* projectionStore
           .getCoreTaskRouting(command.parentThreadId, command.parentRunId)
           .pipe(mapDispatchError(command));
@@ -9754,6 +9816,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Parent node ${command.parentNodeId} is not part of active run ${parentRun.id}.`,
         });
+      }
+      const directWorker = rootId === command.parentThreadId;
+      let projectTaskThreadId = command.projectTaskThreadId;
+      let projectTaskTitle: string | undefined;
+      if (projectTaskThreadId) {
+        const assignments = yield* projectionStore
+          .getThreadRecords(command.parentThreadId, ["subagents"])
+          .pipe(mapDispatchError(command));
+        const assignedTask = assignments.subagents.find(
+          (task) => task.projectTaskThreadId === projectTaskThreadId,
+        );
+        const member = yield* projectionStore
+          .getThreadShell(projectTaskThreadId)
+          .pipe(mapDispatchError(command));
+        if (
+          !directWorker ||
+          (!assignedTask &&
+            (!member ||
+              member.deletedAt ||
+              member.projectId !== parentProjection.thread.projectId ||
+              member.lineage.parentThreadId !== rootId ||
+              coreTaskRole(rootId, member) !== "worker"))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "请指定本项目主对话已派发的任务执行者。",
+          });
+        }
+        projectTaskThreadId =
+          assignedTask?.projectTaskThreadId ?? member?.lineage.projectTaskThreadId ?? member?.id;
+        projectTaskTitle = assignedTask?.projectTaskTitle;
       }
 
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
@@ -9786,19 +9880,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
+      const childThreadBase = makeSubagentChildThread({
+        parentThread: parentProjection.thread,
+        childThreadId,
+        parentNodeId: taskNodeId,
+        activeProviderThreadId: null,
+        providerInstanceId: command.modelSelection.instanceId,
+        modelSelection: command.modelSelection,
+        title: taskTitle,
+        now,
+        createdBy: command.createdBy,
+        creationSource: command.creationSource,
+      });
       const childThread: OrchestrationV2AppThread = {
-        ...makeSubagentChildThread({
-          parentThread: parentProjection.thread,
-          childThreadId,
-          parentNodeId: taskNodeId,
-          activeProviderThreadId: null,
-          providerInstanceId: command.modelSelection.instanceId,
-          modelSelection: command.modelSelection,
-          title: taskTitle,
-          now,
-          createdBy: command.createdBy,
-          creationSource: command.creationSource,
-        }),
+        ...childThreadBase,
+        ...((directWorker || parentRole === "manager") && rootId
+          ? {
+              lineage: {
+                ...childThreadBase.lineage,
+                rootThreadId: rootId,
+                coreTaskRole: "worker" as const,
+                ...(directWorker
+                  ? { projectTaskThreadId: projectTaskThreadId ?? childThreadId }
+                  : {}),
+              },
+            }
+          : {}),
         runtimeMode: yield* creationRuntimeMode(
           command,
           parentProjection.thread.projectId,
@@ -9820,6 +9927,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
+        ...(directWorker ? { projectTaskThreadId: projectTaskThreadId ?? childThreadId } : {}),
+        ...(projectTaskTitle ? { projectTaskTitle } : {}),
         threadId: command.parentThreadId,
         runId: parentRun.id,
         parentNodeId: command.parentNodeId,
@@ -9927,6 +10036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const childMessageCommand = {
         type: "message.dispatch",
+        ...(task.projectTaskThreadId ? { projectTaskThreadId: task.projectTaskThreadId } : {}),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         commandId: command.commandId,
@@ -10014,6 +10124,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (!startsAttempt) return;
     const child = yield* projectionStore.getThread(command.threadId);
     const parentThreadId = child.lineage.parentThreadId;
+    const response = command.context?.records.find(
+      (record): record is ResponseContextRecord =>
+        record.kind === "response" && "citation" in record,
+    );
+    let quote: OrchestrationV2Subagent["quote"];
+    if (
+      response &&
+      command.createdBy === "user" &&
+      (child.lineage.coreTaskRole === "worker" || child.lineage.coreTaskRole === "manager")
+    ) {
+      const item =
+        response.citation.threadId === child.id
+          ? yield* projectionStore.getTurnItem({ threadId: child.id, itemId: response.itemId })
+          : null;
+      const quotedRun = item?.runId
+        ? (yield* projectionStore.getThreadRecords(child.id, ["runs"], { runIds: [item.runId] }))
+            .runs[0]
+        : undefined;
+      const quotedTaskId =
+        quotedRun?.delegatedTaskId ??
+        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+      if (
+        !item ||
+        (item.type !== "assistant_message" && item.type !== "user_message") ||
+        !quotedRun ||
+        !quotedTaskId ||
+        item.messageId !== response.citation.messageId
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "引用消息不存在或不属于此子对话，请重新引用。",
+        });
+      }
+      quote = {
+        messageId: response.citation.messageId,
+        itemId: item.id,
+        runId: quotedRun.id,
+        delegatedTaskId: quotedTaskId,
+        snippet: response.citation.text,
+      };
+    }
     // A send with no sender thread comes from a client acting for the owner, like a user send.
     if (
       child.lineage.relationshipToParent !== "subagent" ||
@@ -10052,6 +10204,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         subagentIds: [
           ...(child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : []),
           ...(latestFollowupId === undefined ? [] : [latestFollowupId]),
+          ...(quote ? [quote.delegatedTaskId] : []),
         ],
       })
       .pipe(mapDispatchError(command));
@@ -10061,7 +10214,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.childThreadId === child.id &&
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
-    if (original === undefined || original.result === null) return;
+    if (
+      original === undefined ||
+      (original.result === null && !quote && !command.projectTaskThreadId)
+    )
+      return;
+    const quotedAssignment = quote
+      ? parent.subagents.find((task) => task.id === quote?.delegatedTaskId)
+      : undefined;
+    if (quote && (!quotedAssignment || quotedAssignment.childThreadId !== child.id)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "无法确定引用消息所属的派单轮次。",
+      });
+    }
+    if (quote && quotedAssignment?.quote)
+      quote = { ...quote, delegatedTaskId: quotedAssignment.quote.delegatedTaskId };
+    const projectTaskThreadId =
+      quotedAssignment?.projectTaskThreadId ??
+      command.projectTaskThreadId ??
+      child.lineage.projectTaskThreadId;
     const openFollowup = parent.subagents.find(
       (task) =>
         task.id === latestFollowupId &&
@@ -10079,17 +10252,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: child.id,
         runId: run.id,
         occurredAt: message.createdAt,
-        payload: { ...run, delegatedTaskId: openFollowup.id },
+        payload: {
+          ...run,
+          delegatedTaskId: openFollowup.id,
+          ...(openFollowup.projectTaskThreadId
+            ? { projectTaskThreadId: openFollowup.projectTaskThreadId }
+            : {}),
+        },
       });
       return;
     }
-    const owner = followUpOwnerRun(parent.runs);
+    const owner =
+      (quotedAssignment?.runId
+        ? parent.runs.find((candidate) => candidate.id === quotedAssignment.runId)
+        : undefined) ?? followUpOwnerRun(parent.runs);
     if (owner === null || owner.rootNodeId === null) return;
     const now = message.createdAt;
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
     const task: OrchestrationV2Subagent = {
       ...original,
+      quote,
+      projectTaskThreadId,
+      projectTaskTitle: quotedAssignment?.projectTaskTitle ?? command.projectTaskTitle,
       continueDispatch: command.continueDispatch,
       createdBy: command.createdBy,
       driver: adapter.driver,
@@ -10159,7 +10344,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: child.id,
       runId: run.id,
       occurredAt: now,
-      payload: { ...run, delegatedTaskId: taskId },
+      payload: {
+        ...run,
+        delegatedTaskId: taskId,
+        ...(projectTaskThreadId ? { projectTaskThreadId } : {}),
+      },
     });
     yield* emitEvent({
       type: "node.updated",
@@ -11396,13 +11585,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
+      const answerAuthor = command.answerAuthor ?? { type: "user" as const };
       const resolvedRequest = {
         ...runtimeRequest,
         status: "resolved" as const,
         resolvedAt: now,
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
-        ...(answers === undefined ? {} : { answers }),
+        ...(answers === undefined ? {} : { answers, answerAuthor }),
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
@@ -11551,6 +11741,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               request: {
                 type: "delegated-question.answer",
+                answerAuthor,
                 childThreadId: source.threadId,
                 requestId: source.requestId,
                 answers,
@@ -14689,7 +14880,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? undefined
               : {
                   ...message,
-                  text: delegatedCompletionWakeDetail(
+                  text: yield* completionWakeText(
+                    input.parentProjection.thread,
                     taskIds,
                     input.parentProjection.subagents.map((task) =>
                       task.id === input.updatedTask.id ? input.updatedTask : task,
@@ -15449,12 +15641,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const managerId = newTask ? command.parentThreadId : command.senderThreadId;
     if (!managerId) return;
     const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
-    if (
-      !Object.values(settings.projectCoordinators).some(
-        (c) => c.enabled && c.rootThreadId === managerId,
-      )
-    )
+    if (!Object.values(settings.projectCoordinators).some((c) => c.enabled && c.rootThreadId))
       return;
+    const managerShell = yield* projectionStore
+      .getThreadShell(managerId)
+      .pipe(mapDispatchError(command));
+    const coordinator = managerShell
+      ? settings.projectCoordinators[managerShell.projectId]
+      : undefined;
+    const isCoordinator =
+      managerShell !== null &&
+      coordinator?.enabled === true &&
+      (coordinator.rootThreadId === managerId ||
+        coreTaskRole(coordinator.rootThreadId, managerShell) === "manager");
+    if (!isCoordinator) return;
     if (!newTask) {
       const target = yield* projectionStore
         .getThread(command.threadId)
@@ -15731,11 +15931,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
+        const coreChild =
+          thread.lineage.coreTaskRole === "worker" || thread.lineage.coreTaskRole === "manager";
+        const hasQuote = command.context?.records.some(
+          (record) => record.kind === "response" && "citation" in record,
+        );
+        if (
+          coreChild &&
+          command.createdBy === "user" &&
+          !hasQuote &&
+          !command.notification &&
+          !command.usageLimitContinuationOfRunId &&
+          !command.restartContinuationOfRunId &&
+          !command.messageId.startsWith("async-answer:")
+        ) {
+          const requests = yield* projectionStore
+            .getThreadRecords(thread.id, ["runtimeRequests"], {
+              runtimeRequestStatuses: ["pending"],
+            })
+            .pipe(mapDispatchError(command));
+          if (
+            requests.runtimeRequests.length === 0 &&
+            (yield* projectionStore.getMessageCount(thread.id).pipe(mapDispatchError(command))) > 0
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "请先引用一段要评论或跟进的对话内容。",
+            });
+          }
+        }
         const guestSend =
           command.guestMessageId === undefined
             ? undefined
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
-        const dispatched =
+        const attributed =
           guestSend === undefined
             ? withoutGuestAttribution(command)
             : {
@@ -15743,6 +15973,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
+        const dispatched =
+          (hasQuote && coreChild) || command.projectTaskThreadId
+            ? {
+                ...attributed,
+                dispatchMode: { type: "queue_after_active" as const },
+                deliveryIntent: undefined,
+              }
+            : attributed;
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;

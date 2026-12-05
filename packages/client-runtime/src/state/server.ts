@@ -1458,6 +1458,13 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
       refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
     }),
+    coreTaskBoard: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "core:task-board",
+      tag: WS_METHODS.coreTaskBoard,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+    }),
     coreOpenProject: createEnvironmentRpcCommand(runtime, {
       label: "core:open-project",
       tag: WS_METHODS.coreOpenProject,

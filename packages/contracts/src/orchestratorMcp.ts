@@ -196,6 +196,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
         "Core project main with an existing assignment: name the separate output that needs a new owner and why. Revisions to the same output use t3_thread_send.",
     }),
   ),
+  projectTaskThreadId: Schema.optional(
+    ThreadId.annotate({
+      description:
+        "Core project main only. To add a worker to an existing project task, pass the childThreadId of a worker already on that task. Omit to create a separate task card. A follow-up sent to an existing worker keeps its task.",
+    }),
+  ),
   afterTaskId: Schema.optional(
     NodeId.annotate({
       description:
@@ -602,6 +608,18 @@ export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadRe
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   continueDispatch,
+  projectTaskThreadId: Schema.optional(
+    ThreadId.annotate({
+      description:
+        "Core main: assign this send to an existing project task, independently of where the child chat was created. Omit to continue its latest assignment.",
+    }),
+  ),
+  newProjectTaskTitle: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Core main: reuse this child chat for a new project task with this title. Mutually exclusive with projectTaskThreadId; later sends can use the returned projectTaskThreadId.",
+    }),
+  ),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
@@ -618,6 +636,7 @@ export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInp
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   threadId: ThreadId,
+  projectTaskThreadId: Schema.optional(ThreadId),
   link: Schema.optional(Schema.String),
   messageId: MessageId,
   runId: RunId,

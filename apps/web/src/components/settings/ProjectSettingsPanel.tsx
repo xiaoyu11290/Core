@@ -746,6 +746,7 @@ function ProjectDetail({
           {group.memberProjects.map((member) => (
             <ProjectAgentResources
               key={member.physicalProjectKey}
+              projectKey={group.projectKey}
               environmentId={member.environmentId}
               cwd={member.workspaceRoot}
             />

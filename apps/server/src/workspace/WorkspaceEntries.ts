@@ -461,6 +461,12 @@ export const make = Effect.gen(function* () {
                   .slice(offset, offset + ENTRY_STAT_CONCURRENCY)
                   .map(async (child): Promise<ProjectEntry | undefined> => {
                     if (child.name === ".git") return undefined;
+                    const entryPath = target.relativePath
+                      ? `${target.relativePath}/${child.name}`
+                      : child.name;
+                    // The skill picker needs the link itself, including parked relative links.
+                    if (input.includeSymbolicLinks && child.isSymbolicLink())
+                      return { path: entryPath, kind: "directory", symbolicLink: true };
                     const stat = child.isSymbolicLink()
                       ? await statSymlinkTarget(child.name)
                       : input.includeModifiedAt
@@ -471,9 +477,7 @@ export const make = Effect.gen(function* () {
                     const info = stat ?? child;
                     if (!info.isDirectory() && !info.isFile()) return undefined;
                     return {
-                      path: target.relativePath
-                        ? `${target.relativePath}/${child.name}`
-                        : child.name,
+                      path: entryPath,
                       kind: info.isDirectory() ? "directory" : "file",
                       ...(input.includeModifiedAt && stat
                         ? { modifiedAt: stat.mtime.getTime() }

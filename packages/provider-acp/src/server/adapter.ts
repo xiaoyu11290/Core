@@ -8392,6 +8392,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             coreProjectMain: turnInput.coreProjectMain === true,
+            coreProjectManager: turnInput.runtimePolicy.coreTaskRole === "manager",
             hasT3Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
           } satisfies T3AcpInstructionState;

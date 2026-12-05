@@ -1,3 +1,5 @@
+import { ManagerAvatar } from "./ManagerAvatar";
+import { managerActivityAuthorRef, type ActivityAuthor } from "./managerActivityAuthor";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
@@ -94,6 +96,9 @@ export function ProjectWorkerLink({
   providerInstanceId,
   model,
   copyMarkdown,
+  dispatchSummary,
+  showStatus = true,
+  activityAuthor,
 }: {
   target: ScopedThreadRef | null;
   host?: ScopedThreadRef;
@@ -104,6 +109,10 @@ export function ProjectWorkerLink({
   providerInstanceId?: OrchestrationV2Subagent["providerInstanceId"] | undefined;
   model?: string | undefined;
   copyMarkdown?: string;
+  dispatchSummary?: string | null;
+  showStatus?: boolean;
+  /** Only the author chip receives the entry. Older servers omit attribution. */
+  activityAuthor?: ActivityAuthor;
 }) {
   const { locale } = useI18n();
   const waitingForUser =
@@ -125,6 +134,20 @@ export function ProjectWorkerLink({
   );
   const kind =
     presentation?.driverKind ?? driver ?? (instanceId && ProviderDriverKind.make(instanceId));
+  const providerIcon = kind && (
+    <span aria-hidden="true">
+      <ProviderInstanceIcon
+        driverKind={kind}
+        instanceId={instanceId}
+        displayName={presentation?.providerDisplayName ?? instanceId ?? kind}
+        acpRegistryAgentId={presentation?.acpRegistryAgentId}
+        acpRegistryIconUrl={presentation?.acpRegistryIconUrl}
+        className="z-auto"
+        iconClassName="size-[1em] text-muted-foreground"
+      />
+    </span>
+  );
+  const managerAvatarRef = managerActivityAuthorRef(activityAuthor, target);
   const chip = (
     <ContextChip
       kind="thread"
@@ -149,28 +172,22 @@ export function ProjectWorkerLink({
         ) : undefined
       }
     >
-      {kind && (
-        <span aria-hidden="true">
-          <ProviderInstanceIcon
-            driverKind={kind}
-            instanceId={instanceId}
-            displayName={presentation?.providerDisplayName ?? instanceId ?? kind}
-            acpRegistryAgentId={presentation?.acpRegistryAgentId}
-            acpRegistryIconUrl={presentation?.acpRegistryIconUrl}
-            className="z-auto"
-            iconClassName="size-[1em] text-muted-foreground"
-          />
-        </span>
+      {managerAvatarRef ? (
+        <ManagerAvatar manager={managerAvatarRef} fallback={providerIcon} />
+      ) : (
+        providerIcon
       )}
       <WorkerLinkLabel title={title} enabled={target !== null} />
-      <WorkerStatusRing state={state} label={label} />
+      {showStatus && <WorkerStatusRing state={state} label={label} />}
     </ContextChip>
   );
   return (
     <Tooltip>
       <TooltipTrigger render={chip} />
       <TooltipPopup>
+        {dispatchSummary !== undefined && <div>{title}</div>}
         {[presentation?.label ?? modelName, label].filter(Boolean).join(" · ")}
+        {dispatchSummary && <div>{dispatchSummary}</div>}
       </TooltipPopup>
     </Tooltip>
   );

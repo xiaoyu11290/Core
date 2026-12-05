@@ -347,6 +347,36 @@ describe("ClaudeAdapterV2 native resume history", () => {
 });
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
+  it("permits only coordination tools on manager queries, including inherited MCP servers", async () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "task-manager",
+      resume: false,
+      cwd: "/workspace",
+      coordinatorRole: "manager",
+    });
+    const hook = options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const check = (tool_name: string) =>
+      hook(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name,
+          tool_input: {},
+          tool_use_id: "test-tool",
+          session_id: "task-manager",
+          transcript_path: "/transcript.jsonl",
+          cwd: "/workspace",
+        },
+        undefined,
+        { signal: new AbortController().signal },
+      );
+    assert.deepEqual(await check("mcp__t3-code__delegate_task"), {});
+    assert.deepEqual(await check("ToolSearch"), {});
+    for (const name of ["Bash", "mcp__external__read_file", "mcp__t3-code__send_to_user"]) {
+      assert.nestedPropertyVal(await check(name), "hookSpecificOutput.permissionDecision", "deny");
+    }
+  });
+
   it.each([
     "-- --thinking-display omitted",
     "--thinking-display summarized -- --thinking-display omitted",

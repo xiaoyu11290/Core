@@ -110,6 +110,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     confirmThreadDelete: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
@@ -174,6 +175,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     .not.toBeInTheDocument();
   await expect.element(header).toHaveAttribute("aria-current", "page");
   await expect.element(left.getByText(main.title, { exact: true })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Discussions", exact: true }).click();
   await expect.element(discussions).toBeVisible();
   await expect
     .element(discussions.getByRole("button", { name: "Filter discussions" }))
@@ -275,7 +277,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await left.getByRole("button", { name: "Expand render" }).click();
   await left.getByText(second.title, { exact: true }).click();
   await expect.element(planEditor).toHaveTextContent("Keep the plan");
-  const standaloneGroup = screen.getByRole("navigation", { name: "Chats without a project" });
+  const standaloneGroup = screen.getByRole("navigation", { name: "Conversations" });
   expect(
     standaloneGroup
       .getByText(scratch.title, { exact: true })
@@ -309,7 +311,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await expect
     .poll(() => dispatchedCommands().map((c) => [c.type, "threadId" in c ? c.threadId : ""]))
     .toContainEqual(["thread.delete", discard.id]);
-  await standaloneGroup.getByRole("button", { name: "Collapse Chats without a project" }).click();
+  await standaloneGroup.getByRole("button", { name: "Collapse Conversations" }).click();
   await expect.element(standaloneGroup.getByText(scratch.title)).not.toBeInTheDocument();
   await expect.element(planEditor).toBeVisible();
   expect(openProject).not.toHaveBeenCalled();
@@ -450,6 +452,7 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(

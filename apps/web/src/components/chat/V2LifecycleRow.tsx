@@ -1,13 +1,8 @@
 import ChatMarkdown from "../ChatMarkdown";
-import {
-  formatComposerContextReference,
-  toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { useContext } from "react";
-import { publicDispatchCopy } from "./coreProjectTimeline";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
-import { CoreProjectTimeline } from "./coreProjectTimeline";
+import { CoreProjectTimeline, publicDispatchCopy } from "./coreProjectTimeline";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
@@ -493,48 +488,42 @@ function SubagentTimelineLink(props: {
     const owner = formatSubagentDisplayTitle(
       child?.title || (threadId === null && remote?.title) || props.title,
     );
-    const workerLink = (
-      <ProjectWorkerLink
-        host={props.parentRef}
-        target={open ? target : null}
-        title={owner}
-        shell={child}
-        status={status ?? liveStatus}
-        driver={props.driver}
-        providerInstanceId={agent?.modelSelection?.instanceId ?? props.providerInstanceId}
-        model={agent?.executedModel ?? agent?.modelSelection?.model ?? agent?.model ?? undefined}
-        {...(target ? { copyMarkdown: formatThreadLink(target, owner) } : {})}
-      />
-    );
     const copy = props.event ? null : publicDispatchCopy(props.prompt);
-    if (copy) {
-      const contextId = toComposerContextId(props.subagentId);
-      const slot = formatComposerContextReference({ kind: "thread", contextId, label: owner });
-      return (
-        <blockquote
-          data-v2-item-type="subagent"
-          className="core-project-dispatch ms-1 min-w-0 py-1 pe-1"
-        >
-          <ChatMarkdown
-            text={copy.before + slot + copy.after}
-            threadRef={props.parentRef}
-            environmentId={props.parentRef.environmentId}
-            cwd={undefined}
-            parseRawHtml={false}
-            renderContextReference={(ref) =>
-              ref.kind === "thread" && ref.contextId === contextId ? workerLink : ref.label
-            }
-          />
-        </blockquote>
-      );
-    }
+    const summary = copy
+      ? (
+          copy.before.trim().replace(/^(?:由|让|已?派|交给|by|assigned to)$/iu, "") +
+          " " +
+          copy.after.trim().replace(/^(?:负责|to\s+|[，,:：])\s*/iu, "")
+        ).trim()
+      : "";
     return (
-      <p
+      <div
         data-v2-item-type="subagent"
-        className="min-w-0 break-words px-1 py-1 text-sm leading-chat-reply"
+        className="core-project-dispatch flex min-w-0 items-center gap-2 px-1 py-1"
       >
-        {workerLink}
-      </p>
+        <ProjectWorkerLink
+          host={props.parentRef}
+          target={open ? target : null}
+          title={owner}
+          shell={child}
+          status={status ?? liveStatus}
+          driver={props.driver}
+          providerInstanceId={agent?.modelSelection?.instanceId ?? props.providerInstanceId}
+          model={agent?.executedModel ?? agent?.modelSelection?.model ?? agent?.model ?? undefined}
+          dispatchSummary={subagentCardDetail(summary)}
+          {...(target ? { copyMarkdown: formatThreadLink(target, owner) } : {})}
+        />
+        {summary && (
+          <div data-dispatch-summary="" className="min-w-0 text-muted-foreground">
+            <ChatMarkdown
+              text={summary}
+              threadRef={props.parentRef}
+              cwd={undefined}
+              parseRawHtml={false}
+            />
+          </div>
+        )}
+      </div>
     );
   }
   const detail = subagentCardDetail(settled ? result || progress : progress || result);

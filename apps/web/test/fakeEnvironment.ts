@@ -108,11 +108,12 @@ const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   projectRoots: Readonly<Record<string, ThreadId>> = {},
   projectOrganization = false,
+  coreProjectTasks = false,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, projectOrganization },
+      capabilities: { ...descriptor.capabilities, projectOrganization, coreProjectTasks },
     },
     auth,
     cwd: "/workspace/render",
@@ -239,6 +240,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly coreTaskRole?: "worker" | "manager";
   readonly workerOf?: ThreadId;
   readonly quotaStop?: { parentThreadId: ThreadId; resetAt: string };
   readonly projectId?: ProjectId;
@@ -347,6 +349,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
       parentThreadId:
         thread.workerOf ?? thread.quotaStop?.parentThreadId ?? thread.sideChatOf ?? null,
       relationshipToParent: thread.workerOf || thread.quotaStop ? "subagent" : null,
+      ...(thread.coreTaskRole ? { coreTaskRole: thread.coreTaskRole } : {}),
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
     forkedFrom: null,
@@ -614,6 +617,7 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly projectOrganization?: boolean;
+    readonly coreProjectTasks?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<
       Pick<OrchestrationProjectShell, "id" | "title" | "pinnedAt">
@@ -631,6 +635,7 @@ export function installFakeEnvironment(
       options?.providers ?? [CODEX_PROVIDER],
       options?.projectRoots,
       options?.projectOrganization,
+      options?.coreProjectTasks,
     ),
     ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,

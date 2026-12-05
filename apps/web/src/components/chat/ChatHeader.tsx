@@ -15,7 +15,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ChevronDownIcon, PanelsLeftRightIcon } from "lucide-react";
+import { ChevronDownIcon, ListChecksIcon, PanelsLeftRightIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -51,6 +51,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 
 interface ChatHeaderProps {
+  onOpenTasks?: (() => void) | undefined;
   projectRole?: ProjectRole | "other";
   workerStatus?: React.ReactNode;
   onReturnToProjectSplit?: (() => void) | undefined;
@@ -80,6 +81,7 @@ function resolveRenameCommit(input: {
 }
 
 export const ChatHeader = memo(function ChatHeader({
+  onOpenTasks,
   projectRole,
   workerStatus,
   onReturnToProjectSplit,
@@ -443,6 +445,17 @@ export const ChatHeader = memo(function ChatHeader({
             </Tooltip>
           )}
           {workerStatus}
+          {onOpenTasks && (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              aria-label={residualT("projectTasks.title")}
+              onClick={onOpenTasks}
+            >
+              <ListChecksIcon aria-hidden />
+              {residualT("projectTasks.title")}
+            </Button>
+          )}
           {onReturnToProjectSplit && (
             <Tooltip>
               <TooltipTrigger

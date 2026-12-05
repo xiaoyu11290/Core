@@ -6,6 +6,7 @@ import type { CoreProposal, EnvironmentId, ModelSelection, ThreadId } from "@t3t
 import { GitBranchIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import { projectModelName } from "../../deepSeekHarness";
+import { useI18n } from "../../i18n/WebI18nContext";
 import { useEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -34,6 +35,7 @@ function Proposal({
   proposal: CoreProposal;
 }) {
   const gt = useGT();
+  const { t } = useI18n();
   const decide = useAtomCommand(serverEnvironment.coreDecision, { reportFailure: true });
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
@@ -75,9 +77,16 @@ function Proposal({
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
+  const dispatchTargetLabel =
+    proposal.dispatcherRole === "manager"
+      ? proposal.dispatcherTitle
+        ? t("coreDispatch.managerToWorker", { manager: proposal.dispatcherTitle })
+        : t("coreDispatch.managerToWorkerUnnamed")
+      : gt("New worker chat");
   return (
     <section
       aria-label={gt("Confirm the worker model")}
+      data-core-dispatch-role={proposal.dispatcherRole ?? "boss"}
       className="mx-auto mb-2 w-full max-w-(--chat-content-max-width) rounded-xl border border-border bg-card px-3 py-2 text-sm shadow-sm"
     >
       <div className="flex items-center gap-2">
@@ -92,7 +101,7 @@ function Proposal({
         </span>
       </div>
       <div className="mt-1 text-xs text-muted-foreground">
-        {gt("New worker chat")} · {label(proposal.recommendation)}
+        {dispatchTargetLabel} · {label(proposal.recommendation)}
       </div>
       <div className="mt-2 flex items-center gap-1">
         <Button size="xs" disabled={pending} onClick={() => void answer("accept")}>

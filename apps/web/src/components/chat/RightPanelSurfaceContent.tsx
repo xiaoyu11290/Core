@@ -8,12 +8,13 @@ import type {
   PreviewAnnotationPayload,
   ProjectId,
   ResolvedKeybindingsConfig,
+  ResponseContextRecord,
   ScopedThreadRef,
   ThreadId,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { fileBasename, isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { lazy, Suspense } from "react";
@@ -50,6 +51,7 @@ const ProjectChildrenPanel = lazy(() =>
     default: module.ProjectChildrenPanel,
   })),
 );
+const ProjectTaskBoard = lazy(() => import("../sidebar/ProjectTaskBoard"));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -101,6 +103,7 @@ export function RightPanelSurfaceContent(props: {
     readonly rootId: ThreadId;
     readonly onOpenBrowser: (() => void) | undefined;
     readonly onManageFolders: (() => void) | undefined;
+    readonly onReplyToTask?: ((record: ResponseContextRecord) => boolean) | undefined;
   } | null;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
@@ -122,6 +125,19 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       const key = scopedThreadKey(threadRef);
+      if (surface.view === "tasks") {
+        return (
+          <Suspense fallback={null}>
+            <ProjectTaskBoard
+              key={key}
+              root={scopeThreadRef(props.environmentId, projectWorkspace.rootId)}
+              host={threadRef}
+              projectId={files.projectId}
+              onReply={projectWorkspace.onReplyToTask}
+            />
+          </Suspense>
+        );
+      }
       if (surface.view === "threads") {
         return (
           <Suspense fallback={null}>

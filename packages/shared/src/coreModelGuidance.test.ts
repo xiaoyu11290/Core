@@ -78,6 +78,28 @@ describe("work-specific model guidance", () => {
     }
   });
 
+  it.each([
+    ["acpRegistry", "glm-5.3"],
+    ["opencode", "zai/glm-5.4"],
+    ["acpRegistry", "mimo-v2-pro"],
+    ["opencode", "xiaomi/mimo-v2-flash"],
+    ["opencode", "opencode/mimo-v2.6-flash-free"],
+    ["acpRegistry", "mimo-v2.6-pro"],
+    ["kiro", "claude-opus-5.5"],
+    ["kiro", "kimi-k3"],
+    ["claudeAgent", "doubao-seed-evolving"],
+    ["claudeAgent", "deepseek-flash"],
+    ["claudeAgent", "deepseek-v4-pro"],
+    ["grok", "grok-4.6"],
+    ["opencode", "x-ai/grok-4.7"],
+    ["opencode", "qwen/qwen3-coder-next"],
+    ["acpRegistry", "moonshotai/kimi-k3"],
+  ])("offers a concrete assignment on %s for %s", (driver, slug) => {
+    expect(coreModelGuidance(driver, { slug }, false)).toBeTruthy();
+    expect(coreModelAssignment(slug)).toBeDefined();
+    expect(coreModelGuidance(driver, { slug: "private/" + slug }, false)).toBeUndefined();
+  });
+
   it("recognizes HY chat aliases without downgrading specialist or unknown tools", () => {
     for (const slug of [
       "hy4std",

@@ -1,4 +1,8 @@
-import { CORE_PROJECT_DIRECTOR, isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
+import {
+  CORE_PROJECT_DIRECTOR,
+  CORE_TASK_MANAGER,
+  isCoreSlashCommand,
+} from "@t3tools/shared/coreProjectRole";
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
@@ -81,6 +85,7 @@ Investigate with read-only actions and do not edit files or otherwise execute th
 
 export interface T3AcpInstructionState {
   readonly coreProjectMain?: boolean;
+  readonly coreProjectManager?: boolean;
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
@@ -102,6 +107,9 @@ export function t3AcpPromptWithInstructions(input: {
         ? "## T3 Code interaction mode: Plan (project director)\nKeep the project plan across turns. For a plan document, assign one worker interactionMode default with a read-only brief to return the proposal. Reserve worker Plan mode for an explicit request to put that worker in interactive Plan mode. Once the user requests delivery, dispatch implementation workers with interactionMode default while you continue coordinating and reviewing."
         : T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS;
+  if (input.state.coreProjectManager) {
+    return prependT3OrchestrationInstructions(input.prompt, CORE_TASK_MANAGER);
+  }
   if (input.state.coreProjectMain) {
     return `<t3_code_instructions>\n${modeInstructions}\n\n${CORE_MAIN_TASK_ROUTING}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
   }

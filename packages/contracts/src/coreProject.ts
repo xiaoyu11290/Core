@@ -1,5 +1,17 @@
 import * as Schema from "effect/Schema";
-import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  NonNegativeInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "./baseSchemas.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { OrchestrationV2Subagent } from "./orchestrationV2.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 import type {
@@ -24,6 +36,37 @@ export interface CoreConversationRef {
     | undefined;
   readonly deletedAt?: string | OrchestrationV2AppThread["deletedAt"] | undefined;
   readonly archivedAt?: string | OrchestrationV2AppThread["archivedAt"] | undefined;
+}
+
+/** Task roles are assigned by the server when it creates a delegated conversation. */
+export function coreTaskRole(
+  rootId: ThreadId | null | undefined,
+  thread: CoreConversationRef,
+): "manager" | "worker" | undefined {
+  const lineage = thread.lineage;
+  if (
+    !rootId ||
+    thread.id === rootId ||
+    lineage.rootThreadId !== rootId ||
+    lineage.relationshipToParent !== "subagent" ||
+    lineage.parentThreadId === null ||
+    lineage.sideChat ||
+    thread.delegatedFrom != null
+  )
+    return;
+  if (lineage.parentThreadId === rootId && lineage.coreTaskRole === "manager") return "manager";
+  if (lineage.coreTaskRole === "worker") return "worker";
+}
+
+export function isOwnedExecutionThread(
+  manager: Pick<OrchestrationV2AppThread, "id" | "lineage" | "projectId">,
+  target: CoreConversationRef & Pick<OrchestrationV2AppThread, "projectId">,
+): boolean {
+  return (
+    manager.projectId === target.projectId &&
+    target.lineage.parentThreadId === manager.id &&
+    coreTaskRole(manager.lineage.rootThreadId, target) === "worker"
+  );
 }
 
 /** The caller resolves the project binding from the thread's own environment and project. */
@@ -67,6 +110,9 @@ export const CoreProposal = Schema.Struct({
   recommendation: ModelSelection,
   choices: Schema.Array(ModelSelection),
   deadline: Schema.NullOr(Schema.Number),
+  dispatcherRole: Schema.optionalKey(Schema.Literals(["boss", "manager"])),
+  dispatcherThreadId: Schema.optionalKey(ThreadId),
+  dispatcherTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type CoreProposal = typeof CoreProposal.Type;
 export const CoreDecision = Schema.Struct({
@@ -76,6 +122,158 @@ export const CoreDecision = Schema.Struct({
   selection: Schema.optionalKey(ModelSelection),
 });
 export type CoreDecision = typeof CoreDecision.Type;
+export const CoreTaskBoardInput = Schema.Struct({
+  projectId: ProjectId,
+  rootThreadId: ThreadId,
+  closedOffset: NonNegativeInt,
+  activityTaskId: Schema.optionalKey(Schema.String),
+  activityOffset: Schema.optionalKey(NonNegativeInt),
+});
+export type CoreTaskBoardInput = typeof CoreTaskBoardInput.Type;
+export const CoreTaskActorRole = Schema.Literals([
+  "user",
+  "boss",
+  "manager",
+  "worker",
+  "agent",
+  "unknown",
+]);
+export type CoreTaskActorRole = typeof CoreTaskActorRole.Type;
+const CoreTaskMember = Schema.Struct({
+  id: NodeId,
+  title: Schema.String,
+  driver: ProviderDriverKind,
+  instanceId: ProviderInstanceId,
+  threadId: Schema.NullOr(ThreadId),
+  environmentId: Schema.NullOr(EnvironmentId),
+  status: OrchestrationV2Subagent.fields.status,
+  activeRunId: Schema.optionalKey(Schema.NullOr(RunId)),
+  detail: Schema.String,
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  role: Schema.optionalKey(Schema.Literals(["manager", "worker"])),
+});
+export type CoreTaskMember = typeof CoreTaskMember.Type;
+const CoreTaskActivityMember = Schema.Struct({
+  ...CoreTaskMember.fields,
+  model: Schema.NullOr(Schema.String),
+});
+const CoreTaskActivityEntry = Schema.Struct({
+  id: Schema.String,
+  at: Schema.NullOr(Schema.String),
+  kind: Schema.Literals([
+    "request",
+    "dispatch",
+    "workerUpdate",
+    "delivery",
+    "failed",
+    "interrupted",
+    "cancelled",
+    "received",
+    "managerUpdate",
+    "summary",
+    "question",
+    "answer",
+  ]),
+  actorRole: Schema.optionalKey(CoreTaskActorRole),
+  recipientRole: Schema.optionalKey(CoreTaskActorRole),
+  actorMemberId: Schema.optionalKey(NodeId),
+  recipientMemberId: Schema.optionalKey(NodeId),
+  sourceThreadId: Schema.optionalKey(ThreadId),
+  sourceId: Schema.optionalKey(Schema.String),
+  memberId: Schema.NullOr(NodeId),
+  parentMemberId: Schema.optionalKey(Schema.NullOr(NodeId)),
+  text: Schema.String,
+});
+export type CoreTaskActivityEntry = typeof CoreTaskActivityEntry.Type;
+const CoreTaskActivity = Schema.Struct({
+  taskId: Schema.String,
+  rootThreadId: Schema.optionalKey(ThreadId),
+  title: Schema.String,
+  number: Schema.NullOr(NonNegativeInt),
+  manager: Schema.optionalKey(Schema.NullOr(CoreTaskActivityMember)),
+  workers: Schema.optionalKey(Schema.Array(CoreTaskActivityMember)),
+  members: Schema.Array(CoreTaskActivityMember),
+  comments: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        memberId: NodeId,
+        quotedMemberId: NodeId,
+        snippet: Schema.String,
+        text: Schema.String,
+        result: Schema.NullOr(Schema.String),
+        notified: Schema.Boolean,
+        at: Schema.NullOr(Schema.String),
+        status: OrchestrationV2Subagent.fields.status,
+      }),
+    ),
+  ),
+  dispatches: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        memberId: NodeId,
+        sources: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              memberId: NodeId,
+              files: Schema.Array(Schema.String),
+            }),
+          ),
+        ),
+        at: Schema.NullOr(Schema.String),
+        text: Schema.String,
+      }),
+    ),
+  ),
+  entries: Schema.Array(CoreTaskActivityEntry),
+  total: NonNegativeInt,
+});
+export type CoreTaskActivity = typeof CoreTaskActivity.Type;
+const CoreTaskSourceRequest = Schema.Struct({
+  runId: RunId,
+  title: Schema.String,
+  requestedAt: Schema.String,
+});
+export type CoreTaskSourceRequest = typeof CoreTaskSourceRequest.Type;
+const CoreProjectTask = Schema.Struct({
+  id: Schema.String,
+  rootThreadId: Schema.optionalKey(ThreadId),
+  revision: Schema.String,
+  reply: Schema.NullOr(
+    Schema.Struct({
+      messageId: MessageId,
+      itemId: TurnItemId,
+      text: Schema.String,
+      isSummary: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  number: Schema.NullOr(NonNegativeInt),
+  title: Schema.String,
+  updatedAt: Schema.String,
+  state: Schema.Literals([
+    "active",
+    "attention",
+    "open",
+    "snoozed",
+    "completed",
+    "stopped",
+    "closed",
+  ]),
+  executing: Schema.Boolean,
+  members: Schema.Array(CoreTaskMember),
+  manager: Schema.optionalKey(Schema.NullOr(CoreTaskMember)),
+  workers: Schema.optionalKey(Schema.Array(CoreTaskMember)),
+  sourceRequest: Schema.optionalKey(Schema.NullOr(CoreTaskSourceRequest)),
+});
+export type CoreProjectTask = typeof CoreProjectTask.Type;
+export const CoreTaskBoard = Schema.Struct({
+  open: Schema.Array(CoreProjectTask),
+  closed: Schema.Array(CoreProjectTask),
+  closedTotal: NonNegativeInt,
+  nextWakeAt: Schema.NullOr(Schema.Number),
+  counts: Schema.optionalKey(Schema.Record(Schema.String, NonNegativeInt)),
+  activity: Schema.optionalKey(Schema.NullOr(CoreTaskActivity)),
+});
+export type CoreTaskBoard = typeof CoreTaskBoard.Type;
 export const CoreMemoryFilter = Schema.Literals([
   "all",
   "pending",

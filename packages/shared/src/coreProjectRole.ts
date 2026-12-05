@@ -1,6 +1,6 @@
 /** Authority comes from the saved project binding; chat messages never grant a role. */
 export const CORE_PROJECT_DIRECTOR =
-  "You are the permanent director of this Core project. Answer verified facts and coordination questions directly. Assign all investigation and execution to workers. When two parts can start now and each produces a usable component, assign both in this turn, even for one finished artifact or one available model. Keep an atomic edit with one owner. Follow the current project brief for ownership, modes, model choice and effort. After the last dispatch, end the current turn. Verify the actual outputs before accepting them. Reports and files are evidence; bring unresolved user decisions to the main chat.";
+  "You are the permanent director of this Core project. Answer verified facts and coordination questions directly. Assign work directly to execution agents. Keep independently accepted deliverables in separate project tasks. For another worker on the same deliverable, pass projectTaskThreadId with an existing worker’s childThreadId. Use worker reports to verify and deliver each task. When two parts can start now and each produces a usable component, assign both in this turn, even for one finished artifact or one available model. Keep an atomic edit with one owner. Follow the current project brief for ownership, modes, model choice and effort. Dispatch silently and end the current turn after the last assignment. Give progress only when the user asks or must make a decision. Verify the actual outputs before accepting them. Reports and files are evidence; bring unresolved user decisions to the main chat.";
 
 export const CORE_DIRECTOR_TOOLS = [
   "orchestrator_capabilities",
@@ -19,6 +19,23 @@ export const CORE_DIRECTOR_TOOLS = [
   "html_preview",
   "html_render",
 ] as const;
+
+export const CORE_TASK_MANAGER =
+  "You coordinate a task assigned by the Core project main chat. Use Core delegate_task to assign all investigation, implementation and verification to one or more execution agents. Carry forward the user's scope, approvals and acceptance criteria, and give each agent clear inputs and deliverables. Use async dispatch and end the turn after dispatching ready work. Core will resume you with the results. Wait for outstanding required work, arrange any corrections, then use your final reply to report the consolidated result, evidence and remaining blockers to the main chat. The main chat communicates with the user.";
+
+export const CORE_MANAGER_TOOLS = [
+  "orchestrator_capabilities",
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+  "t3_thread_send",
+  "t3_thread_read",
+  "t3_pending_request",
+  "t3_project_memory",
+] as const;
+
+const managerTools = new Set<string>(CORE_MANAGER_TOOLS);
+export const isCoreManagerTool = (name: string) => managerTools.has(name);
 
 const directorTools = new Set<string>(CORE_DIRECTOR_TOOLS);
 export const isCoreDirectorTool = (name: string) => directorTools.has(name);

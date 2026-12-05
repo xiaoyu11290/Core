@@ -241,6 +241,7 @@ export function ProjectChildrenPanel({
       <ProjectDiscussionRow
         key={thread.id}
         discussion={discussion}
+        rootId={rootId}
         provider={providerById.get(thread.modelSelection?.instanceId ?? thread.providerInstanceId)}
         selected={selectedId === thread.id}
         inCenter={thread.id === centralThreadId}

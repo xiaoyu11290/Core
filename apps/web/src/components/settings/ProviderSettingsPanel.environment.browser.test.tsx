@@ -501,6 +501,19 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings provider list", () => {
+  it("shows installed versions and returns to the existing selected connection editor", async () => {
+    await setup();
+    await setProviders([provider()]);
+    await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("button", { name: "Agent applications" }));
+    await expect.element(page.getByRole("heading", { name: "Installed · 1" })).toBeVisible();
+    await expect.element(page.getByText("Update available 1.1.0")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Manage connection" }));
+    await expect
+      .element(page.getByRole("button", { name: "Select Codex" }))
+      .toHaveAttribute("aria-pressed", "true");
+  });
+
   it("selects a provider when its row is clicked near the edge", async () => {
     await setup();
     await setProviders([provider()]);
