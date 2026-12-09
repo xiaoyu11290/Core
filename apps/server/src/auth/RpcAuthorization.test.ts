@@ -6,6 +6,7 @@ import {
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
   DEFAULT_SERVER_SETTINGS,
+  clientRpcRequiredScopes,
   ProviderDriverKind,
   ProviderInstanceId,
   SecretProviderId,
@@ -36,7 +37,45 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
-  it("requires provider management for importing executable native skills", () => {});
+  it.effect("protects native data discovery, import and preview before any handler runs", () =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.agentDataTransfer;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      const handled: string[] = [];
+      const handler = group.toLayerHandler(method, (input) =>
+        Effect.sync(() => {
+          handled.push(input.action);
+          return { entries: [], warnings: [], imported: 0, skipped: 0 };
+        }),
+      );
+      const client = (
+        scopes: ReadonlyArray<
+          typeof AuthProvidersManageScope | typeof AuthOrchestrationOperateScope
+        >,
+      ) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+        );
+      const denied = yield* client([AuthOrchestrationOperateScope]);
+      const granted = yield* client([AuthProvidersManageScope]);
+      for (const input of [
+        { action: "scan" },
+        { action: "import", source: "codex", kind: "memory" },
+        { action: "read", id: "a".repeat(64) },
+      ] as const) {
+        expect(clientRpcRequiredScopes(method, input)).toEqual([AuthProvidersManageScope]);
+        expect(yield* denied[method](input).pipe(Effect.flip)).toMatchObject({
+          requiredPermission: AuthProvidersManageScope,
+        });
+        yield* granted[method](input);
+      }
+      expect(handled).toEqual(["scan", "import", "read"]);
+    }),
+  );
 
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
