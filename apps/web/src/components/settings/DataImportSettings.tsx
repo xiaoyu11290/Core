@@ -122,7 +122,8 @@ export function AppSources({
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
+  const nativeImportRequest = useRef<number | null>(null);
+  const previewRequest = useRef(0);
   const [view, setView] = useState<{ entry: NativeDataEntry; body: string } | null>(null);
   const hold = useRef(false);
   const history = useProjectImport({
@@ -142,6 +143,7 @@ export function AppSources({
     },
   });
   const refresh = useStableCallback(async () => {
+    if (nativeImportRequest.current !== null) return;
     const request = ++generation.current;
     setLoading(true);
     try {
@@ -157,10 +159,22 @@ export function AppSources({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discover native data when this environment grants access
   useEffect(() => {
-    if (!supported || !canRead) return;
+    if (!supported || !canRead) {
+      // oxlint-disable-next-line react/set-state-in-effect -- revoke data held in memory when the external authorization changes, without resetting an independent history import
+      setSnapshot(null);
+      setView(null);
+      setError("");
+      setMessage("");
+      if (nativeImportRequest.current !== null) {
+        nativeImportRequest.current = null;
+        setBusy(false);
+      }
+      return;
+    }
     void refresh();
     return () => {
       generation.current++;
+      previewRequest.current++;
     };
   }, [refresh, supported, canRead]);
   const entries = canRead
@@ -173,13 +187,18 @@ export function AppSources({
     ]),
   ].sort();
   async function importNative(source: NativeDataSource, kind: NativeDataKind) {
-    if (inFlight.current || busy || !canRead) return;
-    inFlight.current = true;
+    if (nativeImportRequest.current !== null || busy || !canRead) return;
+    // A scan already in flight describes data before this import.
+    const request = ++generation.current;
+    nativeImportRequest.current = request;
+    setLoading(false);
     setBusy(true);
     setMessage("");
     try {
       const result = await transfer({ environmentId, input: { action: "import", source, kind } });
+      if (request !== generation.current) return;
       if (result._tag === "Success") {
+        setError("");
         setSnapshot(result.value);
         setMessage(
           zh
@@ -191,16 +210,33 @@ export function AppSources({
           zh ? "导入失败，请检查连接后重试。" : "Import failed. Check the connection and retry.",
         );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      if (request === generation.current)
+        setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (nativeImportRequest.current === request) {
+        nativeImportRequest.current = null;
+        setBusy(false);
+      }
     }
-    inFlight.current = false;
-    setBusy(false);
+  }
+  function closeRecord() {
+    previewRequest.current++;
+    setView(null);
   }
   async function openRecord(entry: NativeDataEntry) {
-    const result = await transfer({ environmentId, input: { action: "read", id: entry.id } });
-    if (result._tag === "Success" && result.value.body !== undefined)
-      setView({ entry, body: result.value.body });
-    else setMessage(zh ? "无法读取这份资料。" : "Could not read this record.");
+    const request = ++previewRequest.current;
+    setView(null);
+    setMessage("");
+    const failure = zh ? "无法读取这份资料。" : "Could not read this record.";
+    try {
+      const result = await transfer({ environmentId, input: { action: "read", id: entry.id } });
+      if (request !== previewRequest.current) return;
+      if (result._tag === "Success" && result.value.body !== undefined)
+        setView({ entry, body: result.value.body });
+      else setMessage(failure);
+    } catch {
+      if (request === previewRequest.current) setMessage(failure);
+    }
   }
   if (!supported)
     return (
@@ -280,7 +316,7 @@ export function AppSources({
               disabled={busy}
               onClick={() => {
                 setSelected(expanded ? null : source);
-                setView(null);
+                closeRecord();
                 setMessage("");
               }}
               className="hover-feedback flex w-full items-center gap-3 px-4 py-3 text-start hover:bg-muted/50"
@@ -392,7 +428,7 @@ export function AppSources({
         <div className="space-y-3 border-t p-4">
           <div className="flex items-center justify-between gap-2">
             <strong className="truncate text-sm">{view.entry.name}</strong>
-            <Button size="xs" variant="ghost" onClick={() => setView(null)}>
+            <Button size="xs" variant="ghost" onClick={closeRecord}>
               {zh ? "收起" : "Close"}
             </Button>
           </div>
