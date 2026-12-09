@@ -25,6 +25,8 @@ import * as SecretResolver from "../secrets/SecretResolver.ts";
 import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import * as ProviderAccountRuntimeResolver from "./accounts/ProviderAccountRuntimeResolver.ts";
+import * as ProviderAccountStore from "./accounts/ProviderAccountStore.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
@@ -208,6 +210,9 @@ export const layer: Layer.Layer<
       Layer.provide(ProviderHostLive.layer),
       Layer.provide(Layer.succeed(HostProcess.Environment, hostEnvironment)),
       Layer.provide(SecretResolver.layer),
+      Layer.provide(
+        ProviderAccountRuntimeResolver.layer.pipe(Layer.provide(ProviderAccountStore.layer)),
+      ),
     );
 
     return layerSettingsWatcher(settingsChanges, initialSettings).pipe(

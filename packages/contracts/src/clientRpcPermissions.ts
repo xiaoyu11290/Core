@@ -23,6 +23,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsProbeMcp]: AuthTerminalOperateScope,
   [WS_METHODS.projectsAssignSkill]: AuthFilesystemWriteScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.providerAccountsAdd]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsValidate]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsUpdate]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsRemove]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsSwitch]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsRefreshQuota]: AuthOrchestrationReadScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
