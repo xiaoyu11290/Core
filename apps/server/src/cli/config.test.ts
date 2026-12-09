@@ -524,7 +524,10 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         [explicit, minimalWebFlags(dir)],
         [bootstrap, { ...minimalDesktopFlags(dir), bootstrapFd: Option.some(fd) }],
       ] as const) {
-        const inherited = { CORE_SECRET_MASTER_KEY_HEX: explicit, KEEP_UNRELATED: "yes" };
+        const inherited: NodeJS.ProcessEnv = {
+          CORE_SECRET_MASTER_KEY_HEX: explicit,
+          KEEP_UNRELATED: "yes",
+        };
         const config = yield* resolveServerConfig(flags, Option.none()).pipe(
           Effect.provideService(HostProcess.Environment, inherited),
           Effect.provide(
