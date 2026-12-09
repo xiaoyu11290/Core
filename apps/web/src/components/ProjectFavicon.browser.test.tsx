@@ -1,59 +1,34 @@
-import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import { render } from "../../test/render";
 import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 
-const state = vi.hoisted(() => ({ favicon: undefined as Atom.Atom<string | null> | undefined }));
-vi.mock(import("../state/assets"), () => ({
-  projectFaviconUrlAtom: () => {
-    if (!state.favicon) throw new Error("Favicon resource not configured");
-    return state.favicon;
-  },
-}));
-
-function setup() {
-  const activeResources = new Set<string>();
-  state.favicon = Atom.make((get) => {
-    activeResources.add("favicon");
-    get.addFinalizer(() => activeResources.delete("favicon"));
-    return null;
-  });
-  return { activeResources };
-}
-
-it("only activates the favicon resource after removing a custom icon", async () => {
-  const { activeResources } = setup();
-  const registry = AtomRegistry.make();
+it("keeps the same decorative monochrome folder for saved artwork and automatic image paths", async () => {
   const project: ProjectFaviconProject = {
     environmentId: EnvironmentId.make("test"),
     workspaceRoot: "/project",
     title: "Project",
-    faviconPath: "icon.png",
-    projectIcon: { kind: "monogram", text: "PR", color: "blue" },
+    faviconPath: "custom.svg",
+    projectIcon: null,
   };
   const view = (projectIcon: ProjectFaviconProject["projectIcon"]) => (
-    <RegistryContext value={registry}>
-      <ProjectFavicon project={{ ...project, projectIcon }} />
-    </RegistryContext>
+    <ProjectFavicon project={{ ...project, projectIcon }} className="size-5" />
   );
-  try {
-    await using screen = await render(view(project.projectIcon));
-    expect(activeResources.size).toBe(0);
-    await screen.rerender(view({ kind: "emoji", emoji: "🌱" }));
-    expect(activeResources.size).toBe(0);
-    await screen.rerender(view({ kind: "lucide", name: "leaf", color: "green" }));
-    expect(activeResources.size).toBe(0);
-    await screen.rerender(view(null));
-    expect(activeResources.size).toBe(1);
-    expect(screen.container.querySelector("svg.lucide-folder")).not.toBeNull();
-    expect(screen.container.querySelector('[data-slot="project-monogram"]')).toBeNull();
-    await screen.rerender(view(project.projectIcon));
-    await screen.rerender(view(null));
-    expect(activeResources.size).toBe(1);
-  } finally {
-    registry.dispose();
+  await using screen = await render(view(null));
+  const folder = screen.container.querySelector("svg.lucide-folder[aria-hidden=true]");
+  expect(folder).not.toBeNull();
+  for (const saved of [
+    { kind: "emoji", emoji: "🌱" },
+    { kind: "monogram", text: "PR", color: "blue" },
+    { kind: "lucide", name: "leaf", color: "green" },
+    null,
+  ] as const) {
+    await screen.rerender(view(saved));
+    expect(screen.container.querySelector("svg")).toBe(folder);
+    expect(folder?.getAttribute("stroke")).toBe("currentColor");
+    expect(folder?.classList.contains("text-icon-muted")).toBe(true);
+    expect(screen.container.querySelector("img,[data-slot=project-monogram]")).toBeNull();
+    expect(screen.container.textContent).toBe("");
   }
 });

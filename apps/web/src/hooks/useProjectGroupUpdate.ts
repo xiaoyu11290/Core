@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope, type ProjectIconOverride } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
@@ -22,8 +22,6 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 
 export type ProjectGroupUpdate = Partial<{
   title: string;
-  faviconPath: string | null;
-  projectIcon: ProjectIconOverride | null;
   pinned: boolean;
   archived: boolean;
 }>;
@@ -44,9 +42,9 @@ export function useProjectGroupUpdate() {
     reportFailure: false,
   });
 
-  const updateProjectGroup = async <TMember extends ProjectGroupMember>(
-    members: ReadonlyArray<TMember>,
-    input: ProjectGroupUpdate | ((member: TMember) => ProjectGroupUpdate),
+  const updateProjectGroup = async (
+    members: ReadonlyArray<ProjectGroupMember>,
+    input: ProjectGroupUpdate,
     failureTitle: string,
   ): Promise<AtomCommandResult<void, unknown>> => {
     const denied = checkProjectAccess(members, failureTitle);
@@ -72,7 +70,7 @@ export function useProjectGroupUpdate() {
           environmentId: member.environmentId,
           input: {
             projectId: member.id,
-            ...(typeof input === "function" ? input(member) : input),
+            ...input,
           },
         }),
         () => undefined,

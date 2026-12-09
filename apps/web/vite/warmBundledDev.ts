@@ -1,14 +1,13 @@
 import type { Plugin, ViteDevServer } from "vite-plus";
 
 // What the first page load pulls in: the app, the managed-auth shell, the chat
-// layout and its landing routes, and the sidebar's project icons.
+// layout and its landing routes.
 const STARTUP_LAZY_ENTRIES = [
   "src/main.tsx",
   "src/components/clerk/BrowserManagedAuthShell.tsx",
   "src/routes/_chat.tsx",
   "src/routes/_chat.index.tsx",
   "src/routes/_chat.$environmentId.$threadId.tsx",
-  "src/lib/lucideIconByName.ts",
 ];
 
 const WARMUP_CLIENT_ID = "t3code-startup-warmup";

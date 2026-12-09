@@ -157,11 +157,6 @@ vi.mock(import("./ProjectActionsSettings"), async (original) => ({
   ProjectActionsSettings: (() => null) as never,
 }));
 
-vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
-  ...(await original()),
-  getProjectFileQueryAtom: () => missingProjectFile,
-}));
-
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -200,7 +195,6 @@ const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
   },
 });
 const writable = () => AsyncResult.success(session([AuthOrchestrationOperateScope]));
-const missingProjectFile = Atom.make(AsyncResult.initial<never, never>());
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -397,14 +391,41 @@ async function expectProjectAccessDeniedToast(title: string) {
 }
 
 describe("project organization", () => {
-  it("links project resources to their dedicated settings page with the selected project", async () => {
+  it("keeps saved project artwork untouched without exposing customization controls", async () => {
     setup();
-    await using _screen = await mountPanel({ machine: remoteId }, "en");
-    const entry = page.getByRole("link", { name: "Skills", exact: true });
-    await expect.element(entry).toBeVisible();
-    const destination = new URL(entry.element().getAttribute("href")!, window.location.href);
-    expect(destination.pathname).toBe("/settings/skills");
-    expect(destination.searchParams.get("machine")).toBe(remoteId);
+    const custom = { kind: "emoji", emoji: "🌱" } as const;
+    state.projects = state.projects.map((project) => ({
+      ...project,
+      projectIcon: custom,
+      faviconPath: "existing.png",
+    }));
+    await using screen = await mountSettings({ project: projectKey() });
+    await expect.element(screen.getByRole("textbox", { name: "Project name" })).toBeVisible();
+    expect(screen.container.querySelector("svg.project-favicon.lucide-folder")).not.toBeNull();
+    expect(screen.container.textContent).not.toContain(custom.emoji);
+    await expect
+      .element(screen.getByRole("button", { name: "Choose icon", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Choose a project icon file" }))
+      .not.toBeInTheDocument();
+    expect(state.update).not.toHaveBeenCalled();
+    expect(
+      state.projects.every(
+        (project) => project.projectIcon === custom && project.faviconPath === "existing.png",
+      ),
+    ).toBe(true);
+  });
+  it("keeps project settings free of the retired agent-resource editors", async () => {
+    setup();
+    await using screen = await mountPanel({ machine: remoteId }, "en");
+    await expect
+      .element(screen.getByRole("button", { name: "Project management", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Skills", exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("Project agent resources")).not.toBeInTheDocument();
   });
 
   it("archives the checkout on every machine while one machine is picked", async () => {

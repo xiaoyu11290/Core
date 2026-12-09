@@ -274,15 +274,8 @@ working. Current logs, message attachments, and browser profiles are kept.
 
 ## Project icons
 
-Select the project and open Project to choose an icon, emoji, monogram, or image. The choice applies to
-every checkout in the project group and appears on connected clients. Choose **Automatic** to let
-T3 Code detect an icon again.
-
-Choose **Monogram** in the icon picker to set one or two letters or numbers and a color.
-
-When no image is found, web and desktop show a two-character monogram with a color
-from the icon palette, derived from the saved project name. For example, `Nebula` becomes `NA`,
-`Silver Orchard` becomes `SO`, and `M7 Forge` becomes `M7`.
+Web and desktop use the same monochrome folder for every project, including in Settings.
+Previously saved artwork is not displayed or changed.
 
 ## Keep the default branch current
 
