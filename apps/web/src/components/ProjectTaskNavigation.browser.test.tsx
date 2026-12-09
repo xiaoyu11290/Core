@@ -106,7 +106,7 @@ it.each(["assignment history", "linked chats"] as const)(
       const { activityTaskId, activityOffset = 0 } = input;
       if (!activityTaskId) boardReads++;
       const task = tasks.find((t) => t.id === activityTaskId);
-      if (task) expect(input.activityProgressOnly ?? false).toBe(false);
+      if (task) expect(input.activityProgressOnly).toBe(true);
       const members = (task === tasks[0] ? workers : workers.slice(1, 2)).map((worker) => ({
         id: NodeId.make(`node-${worker.id}`),
         activeRunId:
@@ -166,7 +166,8 @@ it.each(["assignment history", "linked chats"] as const)(
                 text: "",
               },
               {
-                id: "user-followup",
+                id: "input/user-followup",
+                sourceThreadId: historical.id,
                 kind: "request",
                 memberId: retry,
                 at: "2026-01-01T10:00:02.000Z",
@@ -464,8 +465,10 @@ it.each(["assignment history", "linked chats"] as const)(
         await expect.element(activity.getByRole("link", { name: "Original chat" })).toBeVisible();
         const findRound = (id: string) =>
           page.elementLocator(list.element().querySelector(`details[data-round="${id}"]`)!);
-        expect(list.element().querySelector('[data-round="measure-comment"]')).not.toBeNull();
-        await expect.element(list.getByText("Comment delivery", { exact: true })).toBeVisible();
+        expect(list.element().querySelector('[data-round="measure-comment"]')).toBeNull();
+        await expect
+          .element(list.getByText("Comment delivery", { exact: true }))
+          .not.toBeInTheDocument();
         const summaryCard = list.getByText(`Finished: ${task.title}`, { exact: true });
         expect(summaryCard.element().closest("details")).toBeNull();
         const receipt = (id: string) =>
@@ -477,15 +480,13 @@ it.each(["assignment history", "linked chats"] as const)(
         await expect.element(retryReceipt).not.toBeVisible();
         const flowOrder = Array.from(list.element().children).flatMap((row) => {
           const id =
-            row.querySelector("[data-user-comment]")?.getAttribute("data-user-comment") ??
-            row.getAttribute("data-task-event-id") ??
-            row.querySelector("details")?.dataset.round;
+            row.getAttribute("data-task-event-id") ?? row.querySelector("details")?.dataset.round;
           return id ? [id] : [];
         });
         expect(flowOrder).toEqual(
           expect.arrayContaining([
             "measure-initial",
-            "measure-comment",
+            "input/user-followup",
             "measure-retry",
             "legacy-request",
             "measure-raw",
@@ -493,9 +494,9 @@ it.each(["assignment history", "linked chats"] as const)(
           ]),
         );
         expect(flowOrder.indexOf("measure-initial")).toBeLessThan(
-          flowOrder.indexOf("measure-comment"),
+          flowOrder.indexOf("input/user-followup"),
         );
-        expect(flowOrder.indexOf("measure-comment")).toBeLessThan(
+        expect(flowOrder.indexOf("input/user-followup")).toBeLessThan(
           flowOrder.indexOf("measure-retry"),
         );
         expect(flowOrder.indexOf("legacy-request")).toBeLessThan(flowOrder.indexOf("measure-raw"));
@@ -664,16 +665,10 @@ it.each(["assignment history", "linked chats"] as const)(
         ).toBeNull();
         await expect
           .element(list.getByText("Review the original integration decision", { exact: true }))
-          .toBeVisible();
+          .not.toBeInTheDocument();
         await expect
           .element(list.getByText("Check the second paragraph too", { exact: true }))
-          .toBeVisible();
-        expect(
-          list
-            .getByText("Review the original integration decision", { exact: true })
-            .element()
-            .closest("details"),
-        ).toBeNull();
+          .not.toBeInTheDocument();
         await expect.poll(() => agents.getByRole("link").elements().length).toBe(3);
         const pauseFirst = agents.getByRole("button", { name: `Pause ${first!.title}` });
         await pauseFirst.click();
@@ -1405,7 +1400,8 @@ async function setupActivity() {
                 text: "",
               },
               {
-                id: "user-followup",
+                id: "input/user-followup",
+                sourceThreadId: historical.id,
                 kind: "request",
                 memberId: retry,
                 at: "2026-01-01T10:00:02Z",
@@ -1562,7 +1558,7 @@ async function setupActivity() {
   });
 }
 
-it("opens task activity with user comments and requests in causal order", async () => {
+it("shows task requests and genuine deliveries without reviving discussion comment cards", async () => {
   await using fixture = await setupActivity();
   const { screen, tasks, first, second, main } = fixture;
   const mainEditor = screen.getByRole("textbox");
@@ -1606,28 +1602,16 @@ it("opens task activity with user comments and requests in causal order", async 
       });
       await expect.element(initialGoal).toBeVisible();
       await expect.element(retryGoal).toBeVisible();
-      const comment = activity.getByText("User comment", { exact: true }).first();
-      await expect.element(comment).toBeVisible();
-      const commentCard = comment.element().closest("[data-user-comment]")!;
-      expect(commentCard.hasAttribute("data-round")).toBe(false);
-      expect(commentCard.closest("details")).toBeNull();
-      expect(getComputedStyle(commentCard).borderLeftWidth).toBe("1px");
-      expect(initialGoal.element().getBoundingClientRect().top).toBeLessThan(
-        commentCard.getBoundingClientRect().top,
-      );
-      const commentRound = activity
-        .element()
-        .querySelector<HTMLDetailsElement>('[data-round="measure-comment"]')!;
-      expect(commentRound.open).toBe(false);
-      expect(commentCard.getBoundingClientRect().top).toBeLessThan(
-        commentRound.getBoundingClientRect().top,
-      );
-      await expect.element(activity.getByText("Follow-up verification passed")).not.toBeVisible();
-      await expect.element(activity.getByText(/Keep the last sentence visible/)).toBeVisible();
-      await expect.element(activity.getByText("Comment delivery", { exact: true })).toBeVisible();
-      await expect
-        .element(activity.getByText("Main chat notified", { exact: true }).first())
-        .toBeVisible();
+      expect(activity.element().querySelector("[data-user-comment]")).toBeNull();
+      expect(activity.element().querySelector('[data-round="measure-comment"]')).toBeNull();
+      for (const text of [
+        "User comment",
+        "Follow-up verification passed",
+        "Comment delivery",
+        "Main chat notified",
+      ]) {
+        await expect.element(activity.getByText(text, { exact: true })).not.toBeInTheDocument();
+      }
       await expect.element(retry.getByText("artifacts/spec.md")).not.toBeInTheDocument();
       const graph = activity.element().querySelector<HTMLElement>("[data-task-journal-scroll]")!;
       const edge = () =>
@@ -1707,17 +1691,16 @@ it("opens task activity with user comments and requests in causal order", async 
         .element(activity.getByText("Please restore the missing buildings"))
         .toBeVisible();
       const followup = activity.getByText("Please restore the missing buildings").element();
-      expect(commentCard.getBoundingClientRect().top).toBeLessThan(
+      expect(initialGoal.element().getBoundingClientRect().top).toBeLessThan(
         followup.getBoundingClientRect().top,
       );
       expect(followup.getBoundingClientRect().top).toBeLessThan(
         retryGoal.element().getBoundingClientRect().top,
       );
       expect(followup.closest("details")).toBeNull();
-      expect(
-        getComputedStyle(followup.closest("[data-user-comment], [data-task-event]")!)
-          .borderLeftWidth,
-      ).toBe("1px");
+      expect(followup.closest("[data-task-event]")?.getAttribute("data-task-event")).toBe(
+        "request",
+      );
       await retryGoal.click();
       await expect
         .element(activity.getByText("Please restore the missing buildings"))

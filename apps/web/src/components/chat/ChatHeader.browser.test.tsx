@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -94,6 +94,41 @@ it("keeps the project main title static for pointer and context clicks", async (
   await expect
     .element(screen.getByRole("button", { name: /Thread actions/ }))
     .not.toBeInTheDocument();
+});
+
+it("uses a neutral folder for the project breadcrumb even when a custom icon is saved", async () => {
+  const project = {
+    id: ProjectId.make("test"),
+    environmentId: EnvironmentId.make("environment"),
+    title: "Design",
+    workspaceRoot: "/fixture/design",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    projectIcon: { kind: "emoji", emoji: "📚" } as const,
+  };
+  const onProjectHome = vi.fn();
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={project.environmentId}
+      activeThreadId={ThreadId.make("draft")}
+      activeThreadTitle="New task"
+      isServerThread={false}
+      activeProject={project}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={false}
+      onNewThreadInProject={() => {}}
+      onProjectHome={onProjectHome}
+    />,
+  );
+  const crumb = screen.getByRole("button", { name: /Design/ });
+  expect(crumb.element().querySelector("svg.lucide-folder[aria-hidden]")).not.toBeNull();
+  expect(crumb.element().textContent).not.toContain("📚");
+  await crumb.click();
+  expect(onProjectHome).toHaveBeenCalledOnce();
 });
 
 it("opens the draft project menu in the current language and retains the settings action", async () => {
