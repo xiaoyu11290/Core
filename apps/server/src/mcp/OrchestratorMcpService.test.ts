@@ -5441,7 +5441,7 @@ describe("OrchestratorMcpService thread stop", () => {
               threadId,
               commandId: CommandId.make("core:approve-plan"),
               messageId: MessageId.make("core:execute-plan"),
-              text: "按计划执行",
+              text: "开始开发，推理强度为max",
               attachments: [],
               dispatchMode: { type: "start_immediately" as const },
               deliveryIntent: "auto" as const,
