@@ -1474,6 +1474,18 @@ it.effect(
       assert.equal(board.closedTotal, 1);
       assert.equal(board.activity, null);
       assert.equal(board.closed[0]?.rootThreadId, "old-second");
+
+      // An imported or replayed receipt in a different main conversation cannot change this task.
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=json_set(payload_json,'$.notification.source.taskIds',json_array('old-second-dispatch'))
+        WHERE message_id='old-root-input'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='running' WHERE run_id='old-root-run'`;
+      const afterOtherMainWoke = yield* core.taskBoard({
+        ...input,
+        activityTaskId: "task:preserved-task",
+      });
+      assert.deepEqual(afterOtherMainWoke.open, []);
+      assert.deepEqual(afterOtherMainWoke.closed, board.closed);
       const savedChat = yield* sql<{ id: string }>`SELECT thread_id AS id
         FROM orchestration_v2_projection_threads WHERE thread_id='old-root' AND deleted_at IS NULL`;
       assert.equal(savedChat[0]?.id, "old-root");

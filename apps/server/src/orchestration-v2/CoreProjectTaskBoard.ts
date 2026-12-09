@@ -406,6 +406,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     }
   };
 
+  const collectWakeRuns = (assignmentId: string, group: TaskGroup, out: Set<string>) => {
+    for (const wake of routedRunsBySubagentId.get(assignmentId) ?? []) {
+      if (runById.get(wake)?.rootThreadId === group.rootThreadId)
+        collectRunWithContinuations(wake, out, group.id);
+    }
+  };
+
   const managerSubagents = scopedSubagents.filter((s) => s.coreTaskRole === "manager");
   const managerAssignmentIds = encodeIds(managerSubagents.map((s) => s.id));
   const managerThreadIds = [
@@ -579,10 +586,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         }
       }
     }
-    for (const wakeRunId of routedRunsBySubagentId.get(row.id) ?? []) {
-      if (runById.get(wakeRunId)?.rootThreadId === group.rootThreadId)
-        collectRunWithContinuations(wakeRunId, group.bossRunIds, group.id);
-    }
+    collectWakeRuns(row.id, group, group.bossRunIds);
   }
 
   // Enrich 3-tier tasks with Layer 3 Workers, Manager runs, and Boss wake run states.
@@ -633,9 +637,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     const wakeRunIds = new Set<string>();
     for (const rootSub of group.allRootSubagents) {
       if (assignmentById.get(rootSub.id)?.directDiscussion) continue;
-      for (const wakeId of routedRunsBySubagentId.get(rootSub.id) ?? []) {
-        collectRunWithContinuations(wakeId, wakeRunIds, group.id);
-      }
+      collectWakeRuns(rootSub.id, group, wakeRunIds);
     }
     const orderedWakeRuns = [...wakeRunIds]
       .map((id) => runById.get(id))
