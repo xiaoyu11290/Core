@@ -280,7 +280,13 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
   tag: TTag,
-  makeInput: (session: RpcSession) => Effect.Effect<EnvironmentRpcInput<TTag>>,
+  makeInput: (
+    session: RpcSession,
+  ) => Effect.Effect<
+    EnvironmentRpcInput<TTag>,
+    EnvironmentRpcStreamFailure<TTag>,
+    EnvironmentSupervisor.EnvironmentSupervisor
+  >,
   mapStream: (
     session: RpcSession,
     stream: Stream.Stream<EnvironmentRpcStreamValue<TTag>, EnvironmentRpcStreamFailure<TTag>>,
@@ -323,7 +329,11 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
               let expectedFailureRetries = 0;
               // Not reset by a first value: a stream can emit before every chunk failure.
               let streamFailureRetries = 0;
-              const subscribeToSession = (): Stream.Stream<A, EnvironmentRpcStreamFailure<TTag>> =>
+              const subscribeToSession = (): Stream.Stream<
+                A,
+                EnvironmentRpcStreamFailure<TTag>,
+                EnvironmentSupervisor.EnvironmentSupervisor
+              > =>
                 Stream.suspend(() =>
                   Stream.unwrap(
                     Effect.gen(function* () {
@@ -501,6 +511,14 @@ export function subscribe<TTag extends EnvironmentSubscriptionRpcTag>(
 > {
   return subscribeDynamic(tag, () => Effect.succeed(input), options);
 }
+
+export const subscribeProviderAccountChanges = () =>
+  subscribeDynamicMapped(
+    WS_METHODS.providerAccountsSubscribe,
+    () => authorizeRequest(WS_METHODS.providerAccountsSubscribe, {}).pipe(Effect.as({})),
+    (_session, stream) => stream,
+    { onExpectedFailure: () => Effect.void },
+  );
 
 export const subscribeVcsBranch = (
   input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsBranch>,

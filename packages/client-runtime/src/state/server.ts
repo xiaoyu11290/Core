@@ -56,6 +56,7 @@ import {
   runStream,
   runStreamInSession,
   subscribe,
+  subscribeProviderAccountChanges,
   subscribeDynamicWithSession,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
@@ -1451,8 +1452,8 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const accountChanges = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:provider:account-changes",
-    subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.providerAccountsSubscribe>) =>
-      subscribe(WS_METHODS.providerAccountsSubscribe, input),
+    subscribe: (_input: EnvironmentRpcInput<typeof WS_METHODS.providerAccountsSubscribe>) =>
+      subscribeProviderAccountChanges(),
     idleTtlMs: 0,
   });
   const accountListRefresh = Atom.family((environmentId: EnvironmentId) => {

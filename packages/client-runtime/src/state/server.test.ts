@@ -1,4 +1,6 @@
 import {
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   EnvironmentId,
   ProviderDriverKind,
   ServerSelfUpdateError,
@@ -34,6 +36,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { RpcClientError } from "effect/rpc";
 import * as Socket from "effect/socket/Socket";
 
@@ -114,6 +117,104 @@ function session(client: WsRpcProtocolClient): RpcSession {
     closed: Effect.never,
   };
 }
+
+describe("provider account query authorization", () => {
+  it.effect.each([true, false])("honors the paired session's read grant (%s)", (canRead) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const list = vi.fn(() => Effect.succeed({ instances: [] }));
+        const subscribed = yield* Deferred.make<void>();
+        const subscribe = vi.fn(() =>
+          Stream.fromEffect(Deferred.succeed(subscribed, undefined).pipe(Effect.as(0))),
+        );
+        const client = {
+          [WS_METHODS.providerAccountsList]: list,
+          [WS_METHODS.providerAccountsSubscribe]: subscribe,
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected",
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(
+            Option.some<PreparedConnection>({
+              target: TARGET,
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: TARGET.httpBaseUrl,
+              socketUrl: TARGET.wsBaseUrl,
+              httpAuthorization: null,
+            }),
+          ),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+        const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+          run: (_id, effect) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          followStream: (_id, stream) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const authHttp = HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            expect(url.pathname).toBe("/api/auth/session");
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                authenticated: true,
+                auth: {
+                  policy: "loopback-browser",
+                  bootstrapMethods: ["one-time-token"],
+                  sessionMethods: ["browser-session-cookie"],
+                  sessionCookieName: "test",
+                },
+                permissions: [canRead ? AuthOrchestrationReadScope : AuthProvidersManageScope],
+              }),
+            );
+          }),
+        );
+        const runtime = Atom.runtime(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+            Layer.succeed(HttpClient.HttpClient, authHttp),
+            Layer.succeed(Persistence.EnvironmentCacheStore, {
+              loadServerConfig: () => Effect.succeedNone,
+            } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+          ),
+        );
+        const atoms = createServerEnvironmentAtoms(runtime, {
+          initialConfigValueAtom: () => Atom.make(CONFIG),
+        });
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+          Effect.sync(() => value.dispose()),
+        );
+        const query = atoms.providerAccountsList({
+          environmentId: TARGET.environmentId,
+          input: { includeQuotas: true },
+        });
+        yield* AtomRegistry.mount(registry, query);
+        const result = yield* Effect.exit(
+          AtomRegistry.getResult(registry, query, {
+            suspendOnWaiting: true,
+          }),
+        );
+        if (canRead) {
+          expect(result).toEqual(Exit.succeed({ instances: [] }));
+          expect(list).toHaveBeenCalledWith({ includeQuotas: true });
+          yield* Deferred.await(subscribed);
+          expect(subscribe).toHaveBeenCalledWith({});
+        } else {
+          expect(String(result)).toContain("This connection requires orchestration:read.");
+          expect(list).not.toHaveBeenCalled();
+          expect(subscribe).not.toHaveBeenCalled();
+        }
+      }),
+    ),
+  );
+});
 
 describe("update restart reconnect nudges", () => {
   it.effect("retries a desktop commit that was lost before delivery", () =>
