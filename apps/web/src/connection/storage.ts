@@ -16,7 +16,6 @@ import {
   Persistence,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
@@ -30,7 +29,7 @@ import {
   pullRequestRoutingPermissionFor,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@t3tools/contracts";
+import { EnvironmentId, ServerConfig, VcsListRefsResult } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,6 +41,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { clearLegacyProjectFavicons } from "../assets/projectFaviconCache";
+
+import * as ThreadCacheJournal from "./threadCacheJournal";
 
 const DATABASE_NAME = "t3code:connection-runtime";
 const DATABASE_VERSION = 5;
@@ -448,10 +449,6 @@ function removeDatabaseValuesInRange(
   );
 }
 
-function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
-  return `${environmentId}:${threadId}`;
-}
-
 function queryCacheKey(environmentId: EnvironmentId, key: string) {
   return `${environmentId}:v1:${key}`;
 }
@@ -727,7 +724,24 @@ export const layer = Layer.effectContext(
       format: "full",
       yieldToHost: yieldToBrowserTask,
     });
-    const threadWriteOrder = makeThreadCacheWriteOrder();
+    const threadJournal = <A>(
+      operation: "load-thread" | "save-thread" | "remove-thread" | "clear-environment",
+      run: (db: IDBDatabase) => Promise<A>,
+    ) =>
+      withDatabase(database, (opened) =>
+        Effect.tryPromise({
+          try: () => run(opened),
+          catch: (cause) => catalogError(operation, cause),
+        }),
+      ).pipe(Effect.mapError((cause) => persistenceError(operation, cause)));
+    const threadCacheFences = {
+      acquire: (env, id) =>
+        threadJournal("load-thread", (db) => ThreadCacheJournal.acquireThreadFence(db, env, id)),
+      reset: (env, id, fence, seen, next) =>
+        threadJournal("remove-thread", (db) =>
+          ThreadCacheJournal.resetThreadFence(db, env, id, fence, seen, next),
+        ),
+    } satisfies NonNullable<typeof Persistence.EnvironmentCacheStore.Service.threadCacheFences>;
 
     const targetStore = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
@@ -919,59 +933,53 @@ export const layer = Layer.effectContext(
             : persistenceError("save-server-config", cause),
         ),
       ),
+      threadCacheFences,
       loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
-        function (environmentId, threadId) {
-          return readDatabaseValue(
-            database,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-          ).pipe(
-            Effect.flatMap((raw) => {
-              if (typeof raw !== "string") {
-                return Effect.succeedNone;
-              }
-              return decodeOrDiscardOrchestrationCache(
-                decodeStoredThreadSnapshot(raw).pipe(
-                  Effect.mapError((cause) => persistenceError("load-thread", cause)),
-                  Effect.map((stored) =>
-                    stored.environmentId === environmentId && stored.threadId === threadId
-                      ? Option.some(stored.snapshot)
-                      : Option.none(),
-                  ),
-                ),
-                removeDatabaseValue(
-                  database,
-                  THREAD_STORE_NAME,
-                  threadCacheKey(environmentId, threadId),
-                ),
-              );
-            }),
-            Effect.mapError((cause) => persistenceError("load-thread", cause)),
+        function* (environmentId, threadId, fence) {
+          const raw = yield* threadJournal("load-thread", (db) =>
+            ThreadCacheJournal.readThreadBody(db, environmentId, threadId, fence),
+          );
+          if (raw === undefined) return Option.none();
+          // Decode outside the transaction; discard only the exact bad record, not a replacement.
+          return yield* decodeStoredThreadSnapshot(raw).pipe(
+            Effect.map((stored) =>
+              stored.environmentId === environmentId &&
+              stored.threadId === threadId &&
+              stored.snapshot.projection.thread.id === threadId
+                ? Option.some(stored.snapshot)
+                : Option.none(),
+            ),
+            Effect.catch(() =>
+              threadJournal("load-thread", (db) =>
+                ThreadCacheJournal.discardUnchangedThreadBody(db, environmentId, threadId, raw),
+              ).pipe(Effect.as(Option.none())),
+            ),
           );
         },
       ),
-      saveThread: Effect.fn("storage.saveThread")(
-        function* (environmentId, snapshot) {
-          const key = threadCacheKey(environmentId, snapshot.projection.thread.id);
-          const isLatest = threadWriteOrder.beginSave(environmentId, snapshot.projection.thread.id);
-          const encoded = yield* encodeStoredThreadSnapshot({
+      saveThread: Effect.fn("storage.saveThread")(function* (environmentId, snapshot, expected) {
+        if (expected === null) return;
+        const threadId = snapshot.projection.thread.id;
+        const fence = expected ?? (yield* threadCacheFences.acquire(environmentId, threadId));
+        if (snapshot.snapshotSequence < fence.sequence) return;
+        const expectedRevision = fence.revision ?? null;
+        const encoded = yield* encodeStoredThreadSnapshot({
+          environmentId,
+          threadId,
+          snapshot,
+        }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+        yield* threadJournal("save-thread", (db) =>
+          ThreadCacheJournal.commitThreadBody(
+            db,
             environmentId,
-            threadId: snapshot.projection.thread.id,
-            snapshot,
-          }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
-          if (!isLatest()) return;
-          // An older copy of a thread now too large to keep would paint stale on reopen.
-          yield* Option.match(encoded, {
-            onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-            onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
-          });
-        },
-        Effect.mapError((cause) =>
-          cause._tag === "ConnectionPersistenceError"
-            ? cause
-            : persistenceError("save-thread", cause),
-        ),
-      ),
+            threadId,
+            fence,
+            expectedRevision,
+            snapshot.snapshotSequence,
+            Option.getOrNull(encoded),
+          ),
+        );
+      }),
       loadVcsRefs: Effect.fn("Persistence.EnvironmentCacheStore.loadVcsRefs")(
         function (environmentId, cwd) {
           return readDatabaseValue(
@@ -1040,25 +1048,27 @@ export const layer = Layer.effectContext(
         },
       ),
       removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
-        function (environmentId, threadId) {
-          threadWriteOrder.removeThread(environmentId, threadId);
-          return removeDatabaseValue(
-            database,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-          ).pipe(Effect.mapError((cause) => persistenceError("remove-thread", cause)));
+        function (environmentId, threadId, expected) {
+          if (expected === null) return Effect.void;
+          return threadJournal("remove-thread", (db) =>
+            ThreadCacheJournal.resetThreadFence(
+              db,
+              environmentId,
+              threadId,
+              expected,
+              expected?.sequence ?? Infinity,
+              0,
+            ),
+          ).pipe(Effect.asVoid);
         },
       ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
-        threadWriteOrder.clearEnvironment(environmentId);
         return Effect.all(
           [
             Effect.promise(() => clearLegacyProjectFavicons(environmentId)),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
-            removeDatabaseValuesInRange(
-              database,
-              THREAD_STORE_NAME,
-              IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`),
+            threadJournal("clear-environment", (db) =>
+              ThreadCacheJournal.clearThreadEnvironment(db, environmentId),
             ),
             removeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId),
             removeDatabaseValuesInRange(

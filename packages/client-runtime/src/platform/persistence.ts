@@ -84,6 +84,21 @@ export class ConnectionRegistrationStore extends Context.Service<
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionRegistrationStore") {}
 
+/** Captured by a mounted history, not refreshed when a queued writer happens to run. */
+export interface ThreadCacheFence {
+  readonly environmentGeneration: string | null;
+  readonly threadGeneration: string | null;
+  readonly sequence: number;
+  /** Last body this view observed; same-cursor repairs still have distinct revisions. */
+  readonly revision?: string | null;
+}
+
+export function sameThreadCacheGeneration(a: ThreadCacheFence, b: ThreadCacheFence): boolean {
+  return (
+    a.environmentGeneration === b.environmentGeneration && a.threadGeneration === b.threadGeneration
+  );
+}
+
 export class EnvironmentCacheStore extends Context.Service<
   EnvironmentCacheStore,
   {
@@ -96,9 +111,25 @@ export class EnvironmentCacheStore extends Context.Service<
       snapshot: OrchestrationV2ShellSnapshot,
       origin?: ShellCacheOrigin,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /** Shared storage may fence competing windows. Single-writer adapters need not implement this. */
+    readonly threadCacheFences?: {
+      readonly acquire: (
+        environmentId: EnvironmentId,
+        threadId: ThreadId,
+      ) => Effect.Effect<ThreadCacheFence, ConnectionPersistenceError>;
+      /** Only an authoritative rewind/removal may invalidate a generation, never an ordinary save. */
+      readonly reset: (
+        environmentId: EnvironmentId,
+        threadId: ThreadId,
+        fence: ThreadCacheFence,
+        observedThrough: number,
+        nextSequence: number,
+      ) => Effect.Effect<ThreadCacheFence | null, ConnectionPersistenceError>;
+    };
     readonly loadThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
+      fence?: ThreadCacheFence | null,
     ) => Effect.Effect<
       Option.Option<OrchestrationV2ThreadDetailSnapshot>,
       ConnectionPersistenceError
@@ -106,10 +137,12 @@ export class EnvironmentCacheStore extends Context.Service<
     readonly saveThread: (
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,
+      fence?: ThreadCacheFence | null,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
+      fence?: ThreadCacheFence | null,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly loadServerConfig: (
       environmentId: EnvironmentId,

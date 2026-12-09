@@ -126,6 +126,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
+  readonly threadCacheFences?: NonNullable<
+    Persistence.EnvironmentCacheStore["Service"]["threadCacheFences"]
+  >;
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
@@ -239,9 +242,12 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
             })
           : Option.none(),
       ),
-    saveThread: (environmentId, thread) =>
+    ...(options?.threadCacheFences === undefined
+      ? {}
+      : { threadCacheFences: options.threadCacheFences }),
+    saveThread: (environmentId, thread, fence) =>
       Ref.update(savedThreads, (current) => [...current, thread]).pipe(
-        Effect.andThen(options?.saveThread?.(environmentId, thread) ?? Effect.void),
+        Effect.andThen(options?.saveThread?.(environmentId, thread, fence) ?? Effect.void),
       ),
     removeThread: (_environmentId, threadId) =>
       Ref.update(removedThreads, (current) => [...current, threadId]),
@@ -547,6 +553,53 @@ describe("EnvironmentThreads", () => {
         expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
         expect(yield* Ref.get(h.loaderCalls)).toBe(1);
         expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "rotates only for a live authoritative rewind and flushes the restored history with its new lease",
+    () =>
+      Effect.gen(function* () {
+        const initial = { environmentGeneration: null, threadGeneration: null, sequence: 20 };
+        const next = { environmentGeneration: null, threadGeneration: "restored", sequence: 3 };
+        const resets: number[][] = [];
+        const writes: [number, string | null | undefined][] = [];
+        let acquired = 0;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeHarness({
+              loadCached: Effect.succeedSome({ snapshotSequence: 20, projection: BASE_PROJECTION }),
+              threadCacheFences: {
+                acquire: () =>
+                  Effect.sync(() => {
+                    acquired++;
+                    return initial;
+                  }),
+                reset: (_env, _id, actual, seen, n) =>
+                  Effect.sync(() => {
+                    expect(actual).toBe(initial);
+                    resets.push([seen, n]);
+                    return next;
+                  }),
+              },
+              saveThread: (_env, data, fence) =>
+                Effect.sync(() => {
+                  writes.push([data.snapshotSequence, fence?.threadGeneration]);
+                }),
+            });
+            yield* awaitThreadState(h.observed, (state) => state.status === "live");
+            expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(20);
+            yield* h.replaceSession;
+            yield* Queue.offer(h.inputs, snapshot(BASE_PROJECTION, 3));
+            yield* awaitThreadState(h.observed, (state) => state.sequence === 3);
+            yield* Queue.offer(h.inputs, titleUpdated("After restore", 4));
+            yield* awaitThreadState(h.observed, (state) => state.sequence === 4);
+          }),
+        );
+        expect(acquired).toBe(1);
+        expect(resets).toEqual([[20, 3]]);
+        expect(writes.at(-1)).toEqual([4, "restored"]);
+        expect(writes.every(([, generation]) => generation === "restored")).toBe(true);
       }),
   );
 

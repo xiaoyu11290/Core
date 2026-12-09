@@ -165,7 +165,10 @@ function settleTurnItems(
   return changed ? { ...projection, turnItems, visibleTurnItems } : projection;
 }
 
+type CacheFence = Persistence.ThreadCacheFence | null | undefined;
+
 interface ThreadResumeSnapshot {
+  readonly cacheFence?: CacheFence;
   readonly state: EnvironmentThreadState;
   readonly sequence: number;
   readonly persisted: boolean;
@@ -237,18 +240,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const environmentId = supervisor.target.environmentId;
-  const candidate = resumeCache?.snapshot;
+  const owner = {};
+  if (resumeCache) resumeCache.owner = owner;
+  // Capture once per mounted history, before any network fetch. A stale window must not acquire
+  // a new generation merely because it reconnects, flushes the queue, or closes.
+  const fences = cache.threadCacheFences;
+  let cacheFence: CacheFence = fences
+    ? yield* fences.acquire(environmentId, threadId).pipe(Effect.orElseSucceed(() => null))
+    : undefined;
+  const previous = resumeCache?.snapshot;
+  const candidate =
+    !fences ||
+    (cacheFence &&
+      previous?.cacheFence &&
+      Persistence.sameThreadCacheGeneration(cacheFence, previous.cacheFence) &&
+      (previous.sequence > cacheFence.sequence ||
+        (previous.sequence === cacheFence.sequence &&
+          previous.cacheFence.revision === cacheFence.revision)))
+      ? previous
+      : undefined;
   const retained =
     candidate &&
     Option.isSome(candidate.state.data) &&
     hasMissingPendingQuestionCard(candidate.state.data.value)
       ? undefined
       : candidate;
-  const owner = {};
-  if (resumeCache) resumeCache.owner = owner;
   const loaded =
     retained === undefined
-      ? yield* cache.loadThread(environmentId, threadId).pipe(
+      ? yield* cache.loadThread(environmentId, threadId, cacheFence).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Could not load cached thread.").pipe(
               Effect.annotateLogs({
@@ -289,6 +308,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
   let committed: ThreadResumeSnapshot = {
+    cacheFence,
     state: initialState,
     sequence: initialSequence,
     persisted: retained?.persisted ?? Option.isSome(cached),
@@ -311,6 +331,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     else if (owns && current.status === "live" && Option.isSome(current.data))
       announceRequests(current.data.value.runtimeRequests);
     committed = {
+      cacheFence,
       state: current,
       sequence,
       acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
@@ -320,18 +341,48 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     };
     if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   });
-  const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
+  interface PendingSave {
+    readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+    readonly fence: CacheFence;
+  }
+  const persistence = yield* Queue.sliding<PendingSave>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
+  let queuedFence = cacheFence;
   let savedSnapshot = queuedSnapshot;
   const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
     Effect.suspend(() => {
       queuedSnapshot = snapshot;
-      return Queue.offer(persistence, snapshot);
+      queuedFence = cacheFence;
+      return Queue.offer(persistence, { snapshot, fence: cacheFence });
     });
 
-  const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
-    snapshot: OrchestrationV2ThreadDetailSnapshot,
+  const resetCache = Effect.fn("EnvironmentThreadState.resetCache")(function* (
+    observedThrough: number,
+    next: number,
   ) {
+    if (!fences || !cacheFence || (resumeCache && resumeCache.owner !== owner)) return;
+    const prior = cacheFence;
+    // In-flight saves retain prior; a failed/contended rotation cannot bless this view as new.
+    cacheFence = null;
+    queuedSnapshot = undefined;
+    savedSnapshot = undefined;
+    cacheFence = yield* fences
+      .reset(environmentId, threadId, prior, observedThrough, next)
+      .pipe(Effect.orElseSucceed(() => null));
+  });
+  const installSnapshotSequence = Effect.fnUntraced(function* (sequence: number) {
+    const observedThrough = Math.max(
+      yield* SubscriptionRef.get(lastSequence),
+      cacheFence?.sequence ?? 0,
+    );
+    if (sequence < observedThrough) yield* resetCache(observedThrough, sequence);
+    yield* SubscriptionRef.set(lastSequence, sequence);
+  });
+  const persist = Effect.fn("EnvironmentThreadState.persist")(function* ({
+    snapshot,
+    fence,
+  }: PendingSave) {
+    if (fence !== cacheFence || fence === null) return;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (committed.state.status === "deleted") return;
     if (
@@ -344,9 +395,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       )
     )
       return;
-    yield* cache.saveThread(environmentId, snapshot).pipe(
+    yield* cache.saveThread(environmentId, snapshot, fence).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
+          if (fence !== cacheFence) return;
           savedSnapshot = snapshot;
           if (
             !matchesThreadSnapshot(
@@ -380,18 +432,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         onNone: () => Effect.void,
         onSome: (projection) =>
           !current.history.expanded
-            ? persist(
-                snapshotToPersist(
+            ? persist({
+                fence: committed.cacheFence,
+                snapshot: snapshotToPersist(
                   snapshotSequence,
                   projection,
                   current.history,
                   committed.acceptsBoundedSnapshots === true,
                 ),
-              )
+              })
             : // The consumer may still be waiting out its delay; an expanded thread queues
               // only cache repairs, which must survive leaving the thread.
               queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
-              ? persist(queuedSnapshot)
+              ? persist({ snapshot: queuedSnapshot, fence: queuedFence })
               : Effect.void,
       });
     }),
@@ -499,8 +552,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       history: EMPTY_THREAD_HISTORY_META,
       sequence: yield* SubscriptionRef.get(lastSequence),
     });
-    yield* remember;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
+    if (fences) {
+      yield* resetCache(
+        Math.max(yield* SubscriptionRef.get(lastSequence), cacheFence?.sequence ?? 0),
+        0,
+      );
+      yield* remember;
+      return;
+    }
+    yield* remember;
     yield* cache.removeThread(environmentId, threadId).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not remove the cached thread.").pipe(
@@ -653,7 +714,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
-      yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
+      yield* installSnapshotSequence(item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
         item.hasMoreHistory !== undefined ||
@@ -911,7 +972,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             queuedSnapshot ??
             Option.getOrUndefined(
               yield* cache
-                .loadThread(environmentId, threadId)
+                .loadThread(environmentId, threadId, cacheFence)
                 .pipe(Effect.orElseSucceed(() => Option.none())),
             );
           if (saved === undefined) return;
@@ -1052,7 +1113,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               // snapshots still go through applyItem (resetHistory).
               yield* applyLock.withPermits(1)(
                 Effect.gen(function* () {
-                  yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
+                  yield* installSnapshotSequence(httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
                       ? {

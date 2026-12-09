@@ -96,28 +96,37 @@ describe("ConnectionStorage.makeCatalogBackend", () => {
   );
 });
 
+// IDB completes the transaction after every request queued by earlier success handlers.
+function emptyThreadDatabase() {
+  return Object.assign(new EventTarget(), {
+    close: vi.fn(),
+    transaction: () => {
+      let pending = 0;
+      const tx = {
+        oncomplete: null as (() => void) | null,
+        objectStore: () => ({
+          get: () => {
+            pending++;
+            const req = { result: undefined, onsuccess: null as (() => void) | null };
+            queueMicrotask(() => {
+              req.onsuccess?.();
+              if (--pending === 0) tx.oncomplete?.();
+            });
+            return req;
+          },
+        }),
+      };
+      return tx;
+    },
+  }) as unknown as IDBDatabase;
+}
+
 describe("IndexedDB connection recovery", () => {
   it.effect("reopens after a forced close and finalizes the current connection", () =>
     Effect.gen(function* () {
       vi.stubGlobal("window", {});
-      const makeDatabase = () =>
-        Object.assign(new EventTarget(), {
-          close: vi.fn(),
-          transaction: () => ({
-            objectStore: () => ({
-              get: () => {
-                const request = Object.assign(new EventTarget(), {
-                  result: undefined,
-                  error: null,
-                });
-                queueMicrotask(() => request.dispatchEvent(new Event("success")));
-                return request;
-              },
-            }),
-          }),
-        }) as unknown as IDBDatabase;
-      const first = makeDatabase();
-      const second = makeDatabase();
+      const first = emptyThreadDatabase();
+      const second = emptyThreadDatabase();
       const databases = [first, second];
       let openCount = 0;
       const open = vi.fn(() => {
@@ -163,18 +172,7 @@ describe("IndexedDB connection closed without a close event", () => {
           throw new DOMException("The database connection is closing.", "InvalidStateError");
         },
       }) as unknown as IDBDatabase;
-      const fresh = Object.assign(new EventTarget(), {
-        close: vi.fn(),
-        transaction: () => ({
-          objectStore: () => ({
-            get: () => {
-              const request = Object.assign(new EventTarget(), { result: undefined, error: null });
-              queueMicrotask(() => request.dispatchEvent(new Event("success")));
-              return request;
-            },
-          }),
-        }),
-      }) as unknown as IDBDatabase;
+      const fresh = emptyThreadDatabase();
       const databases = [closing, fresh];
       let openCount = 0;
       const open = vi.fn(() => {
