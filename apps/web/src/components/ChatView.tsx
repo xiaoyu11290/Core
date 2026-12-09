@@ -1125,14 +1125,18 @@ export default function ChatView(props: ChatViewProps) {
   const activeRightPanelSurface = getActiveRightPanelSurface(rightPanelState);
   const activeRightPanelKind = activeRightPanelSurface?.kind ?? null;
   const diffOpen = activeRightPanelKind === "diff";
-  const pairedDiscussion = rightPanelState.pairedDiscussionId && !embedded && rightPanelState.isOpen
-    ? rightPanelState.surfaces.find((tab) => tab.kind === "side-chat" && tab.id === rightPanelState.pairedDiscussionId)
-    : undefined;
+  const pairedDiscussion =
+    rightPanelState.pairedDiscussionId && !embedded && rightPanelState.isOpen
+      ? rightPanelState.surfaces.find(
+          (tab) => tab.kind === "side-chat" && tab.id === rightPanelState.pairedDiscussionId,
+        )
+      : undefined;
   const companion = pairedDiscussion?.kind === "side-chat" ? pairedDiscussion : undefined;
   const fileLayout = useFileWorkspaceLayout(
     activeThreadRef,
     activeRightPanelSurface,
     companion,
+    companion ? rightPanelState.pairedDiscussionReveal : undefined,
     embedded,
     fileWidth,
     rightPanelState.maximized === true,
@@ -1200,7 +1204,9 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelMaximized =
     canMaximizeRightPanel &&
     (fileLayout
-      ? !(embedded ? fileLayout.owner === "main" || fileLayout.panes.discussion : fileLayout.panes.main)
+      ? !(embedded
+          ? fileLayout.owner === "main" || fileLayout.panes.discussion
+          : fileLayout.panes.main)
       : embedded || rightPanelState.maximized === true);
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && panelShown && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
@@ -3519,7 +3525,9 @@ export default function ChatView(props: ChatViewProps) {
     <RightPanelSurfaceContent
       key={scopedThreadKey(activeThreadRef)}
       surface={renderedRightPanelSurface}
-      companion={companion && fileLayout ? { discussion: companion, panes: fileLayout.panes } : undefined}
+      companion={
+        companion && fileLayout ? { discussion: companion, panes: fileLayout.panes } : undefined
+      }
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
       threadRef={activeThreadRef}
       environmentId={activeThread.environmentId}
@@ -3664,7 +3672,11 @@ export default function ChatView(props: ChatViewProps) {
             )
           }
           onActivate={(surface) => {
-            if (fileLayout && !fileLayout.panes.file && (surface.kind === "file" || surface.kind === "preview")) {
+            if (
+              fileLayout &&
+              !fileLayout.panes.file &&
+              (surface.kind === "file" || surface.kind === "preview")
+            ) {
               fileLayout.revealFile();
             }
             activateRightPanelSurfaceStable(surface);

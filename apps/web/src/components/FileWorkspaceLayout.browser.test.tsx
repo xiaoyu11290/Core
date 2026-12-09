@@ -185,6 +185,19 @@ it("keeps both conversations and their active file mounted across focus, restore
   expect(editor("main")).toBe(mainEditor);
   expect(router.state.location.pathname).toBe(path);
 
+  // An explicit request for a discussion wins even when a main-owned document was focused.
+  panel.openSideChat(mainRef, child.id, main.id);
+  await show([false, true, false]);
+  workspace.style.setProperty("max-width", "1050px");
+  await show([false, true, true]);
+  await vi.waitFor(() => expect(fileHost()?.textContent).toContain("main-notes.txt"));
+  await choose("Focus file");
+  await show([false, false, true]);
+  panel.openSideChat(mainRef, child.id, main.id);
+  await show([false, true, true]);
+  panel.openFile(mainRef, "main-notes.txt");
+  await show([true, false, true]);
+
   // Interactive designs use an existing browser tab, not a new editor or a new thread.
   workspace.style.removeProperty("max-width");
   panel.openSideChat(mainRef, child.id, main.id);
@@ -194,4 +207,4 @@ it("keeps both conversations and their active file mounted across focus, restore
   await show([false, false, true]);
   await choose("Automatic split");
   await show([true, true, true]);
-}, 60_000);
+});

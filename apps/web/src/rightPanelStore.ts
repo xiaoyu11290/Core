@@ -9,6 +9,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
+import { createRightPanelWindowStorage } from "./rightPanelWindowStorage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import {
   DEFAULT_PROJECT_VIEW,
@@ -119,6 +120,8 @@ export interface ThreadRightPanelState {
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
   pairedDiscussionId?: string;
+  /** Explicitly picking a discussion while a document is open brings the discussion into view. */
+  pairedDiscussionReveal?: number;
   projectTabsInitialized?: true;
   taskActivity?: { id: string; offset: number } | null;
   dismissedDeviceSurfaceIds?: string[];
@@ -397,7 +400,10 @@ const updateThreadStateMap = (
     if (pair !== next.pairedDiscussionId) {
       next = { ...next };
       if (pair) next.pairedDiscussionId = pair;
-      else delete next.pairedDiscussionId;
+      else {
+        delete next.pairedDiscussionId;
+        delete next.pairedDiscussionReveal;
+      }
     }
   }
   if (
@@ -544,7 +550,12 @@ const selectTool = (
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ) => {
-  const next = userAction(state, threadKey, updater);
+  const next = userAction(state, threadKey, (current) => {
+    const updated = updater(current);
+    if (updated === current || updated.pairedDiscussionReveal === undefined) return updated;
+    const { pairedDiscussionReveal: _reveal, ...rest } = updated;
+    return rest;
+  });
   const panels = next.byThreadKey;
   const selected = panels[threadKey];
   if (panels === state.byThreadKey || !selected?.isOpen || !selected.activeSurfaceId) return next;
@@ -719,7 +730,13 @@ export function migratePersistedRightPanelState(
                   (tab) =>
                     tab.kind === "side-chat" && tab.id === validThreadState?.pairedDiscussionId,
                 )
-                  ? { pairedDiscussionId: validThreadState!.pairedDiscussionId! }
+                  ? {
+                      pairedDiscussionId: validThreadState!.pairedDiscussionId!,
+                      ...(Number.isSafeInteger(validThreadState?.pairedDiscussionReveal) &&
+                      (validThreadState?.pairedDiscussionReveal ?? 0) > 0
+                        ? { pairedDiscussionReveal: validThreadState!.pairedDiscussionReveal! }
+                        : {}),
+                    }
                   : {}),
                 ...(projectViews.size > 0 || validThreadState?.projectTabsInitialized === true
                   ? { projectTabsInitialized: true as const }
@@ -761,6 +778,32 @@ export function migratePersistedRightPanelState(
   return { byThreadKey, threadPanelVisibilityByThreadKey };
 }
 
+// Avoid serializing every conversation on a focus change in an unrelated window.
+const persistedThread = (thread: ThreadRightPanelState) =>
+  thread.surfaces.some((s) => s.kind === "pull-request" && s.revealUrl !== undefined)
+    ? { ...thread, surfaces: thread.surfaces.map(withoutReveal) }
+    : thread;
+const hiddenInline = { inlineOpen: false, popoverOpen: false };
+const browserStorage = (key: "localStorage" | "sessionStorage") => {
+  try {
+    return typeof window === "undefined" ? undefined : window[key];
+  } catch {
+    return undefined;
+  }
+};
+const local = browserStorage("localStorage");
+const session = browserStorage("sessionStorage");
+const persistedPanels =
+  local || session
+    ? createRightPanelWindowStorage(
+        local,
+        session,
+        RIGHT_PANEL_STORAGE_VERSION,
+        migratePersistedRightPanelState,
+      )
+    : createJSONStorage<ReturnType<typeof migratePersistedRightPanelState>>(() =>
+        resolveStorage(undefined),
+      );
 export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
@@ -906,12 +949,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   : current;
               const next = upsertSurface(base, surface);
               if (projectRootId) delete next.maximized;
-              if (
-                isWorkspaceDocument(getActiveRightPanelSurface(current)) &&
-                current.pairedDiscussionId !== surface.id
-              ) {
+              if (isWorkspaceDocument(getActiveRightPanelSurface(current))) {
                 next.activeSurfaceId = current.activeSurfaceId;
                 next.pairedDiscussionId = surface.id;
+                next.pairedDiscussionReveal = (current.pairedDiscussionReveal ?? 0) + 1;
               }
               if (!projectRootId || next.surfaces !== base.surfaces) return next;
               return {
@@ -1478,26 +1519,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: persistedPanels,
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey)
-              ? []
-              : [
-                  [
-                    threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
-                  ],
-                ],
+            isPullRequestsPanelKey(threadKey) ? [] : [[threadKey, persistedThread(threadState)]],
           ),
         ),
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
-            ([threadKey, visibility]) =>
-              visibility.inlineOpen ? [] : [[threadKey, { inlineOpen: false, popoverOpen: false }]],
+            ([threadKey, visibility]) => (visibility.inlineOpen ? [] : [[threadKey, hiddenInline]]),
           ),
         ),
       }),

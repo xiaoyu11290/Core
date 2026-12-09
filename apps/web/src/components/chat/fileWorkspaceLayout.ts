@@ -30,6 +30,7 @@ export function fileWorkspaceVisibility(
   child: boolean,
   focus: FileWorkspaceFocus,
   owner: "main" | "discussion" = child ? "discussion" : "main",
+  discussionFirst = false,
 ) {
   if (
     !child &&
@@ -38,7 +39,8 @@ export function fileWorkspaceVisibility(
     focus = "auto";
   if (focus === "auto") {
     if (width === "wide" && child) return { main: true, discussion: true, file: true };
-    focus = owner === "main" ? "main-file" : "discussion-file";
+    if (discussionFirst && child) focus = width === "compact" ? "discussion" : "discussion-file";
+    else focus = owner === "main" ? "main-file" : "discussion-file";
   }
   return {
     main:
@@ -74,6 +76,7 @@ export function useFileWorkspaceLayout(
   ref: ScopedThreadRef | null,
   surface: RightPanelSurface | null,
   pairedDiscussion: Extract<RightPanelSurface, { kind: "side-chat" }> | undefined,
+  discussionReveal: number | undefined,
   embedded: boolean,
   width: FileWorkspaceWidth,
   maximized: boolean,
@@ -93,7 +96,7 @@ export function useFileWorkspaceLayout(
   const ownerRef = owner === "main" ? ref : childRef;
   const ownerKey = ownerRef ? scopedThreadKey(ownerRef) : null;
   const childKey = childRef ? scopedThreadKey(childRef) : null;
-  const workspaceKey = JSON.stringify([ref && scopedThreadKey(ref), childKey]);
+  const workspaceKey = JSON.stringify([ref && scopedThreadKey(ref), childKey, discussionReveal]);
   const requestKey = JSON.stringify([
     ownerKey,
     file?.id,
@@ -112,14 +115,15 @@ export function useFileWorkspaceLayout(
   const current =
     selection?.workspaceKey === workspaceKey &&
     (selection.requestKey === requestKey ||
-      fileWorkspaceVisibility(width, child, selection.focus, owner).file)
+      fileWorkspaceVisibility(width, child, selection.focus, owner, discussionReveal !== undefined)
+        .file)
       ? selection
       : null;
   const focus = current?.focus ?? (maximized ? "file" : "auto");
   const setFocus = (focus: FileWorkspaceFocus) => setSelection({ workspaceKey, requestKey, focus });
   const temporarilyFocus = (action: "panel" | "maximize", target: FileWorkspaceFocus) =>
     setSelection({ workspaceKey, requestKey, focus: target, restore: { action, focus } });
-  const panes = fileWorkspaceVisibility(width, child, focus, owner);
+  const panes = fileWorkspaceVisibility(width, child, focus, owner, discussionReveal !== undefined);
   const backToDiscussion = () => setFocus(panes.main ? "main-discussion" : "discussion");
   const revealFile = () =>
     setFocus(
