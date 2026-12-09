@@ -237,7 +237,7 @@ export default function ProjectTaskBoard({
               ? {
                   activityTaskId: selected.id,
                   activityOffset: selected.offset,
-                  // Include user comments and request/receipt chronology in the open journal.
+                  activityProgressOnly: true,
                 }
               : {}),
           },

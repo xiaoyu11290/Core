@@ -45,22 +45,35 @@ import "./projectTaskActivity.css";
 
 type Member = CoreTaskActivity["members"][number];
 type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
-type Comment = NonNullable<CoreTaskActivity["comments"]>[number];
-type RoundSection = {
-  dispatch: Dispatch;
-  entries: CoreTaskActivityEntry[];
-  entry?: never;
-  comment?: never;
-};
-type SingleSection =
-  | { entry: CoreTaskActivityEntry; dispatch?: never; comment?: never }
-  | { comment: Comment; dispatch?: never; entry?: never };
+type RoundSection = { dispatch: Dispatch; entries: CoreTaskActivityEntry[]; entry?: never };
+type SingleSection = { entry: CoreTaskActivityEntry; dispatch?: never };
 type ActivitySection = SingleSection | RoundSection;
 
 function activitySections(activity: CoreTaskActivity) {
   const members = new Map(activity.members.map((member) => [member.id, member]));
   const dispatches = new Map(activity.dispatches?.map((dispatch) => [dispatch.memberId, dispatch]));
-  for (const entry of activity.entries) {
+  // Old servers can return the full journal even when the client requested stage progress.
+  // A result attached to the original dispatch is a delivery; a reply in its own discussion isn't.
+  const legacyComments = new Map(activity.comments?.map((c) => [c.memberId, c]));
+  const discussionRows = new Set(
+    activity.entries.flatMap((entry) =>
+      entry.memberId && entry.id === `comment/${entry.memberId}` ? [entry.memberId] : [],
+    ),
+  );
+  const entriesOnPage = activity.entries.filter((entry) => {
+    if (entry.id.startsWith("comment/")) return false;
+    const id = entry.memberId;
+    if (!id) return true;
+    const onMain = entry.sourceThreadId != null && entry.sourceThreadId === activity.rootThreadId;
+    if (entry.kind === "request" && onMain) return true;
+    const comment = legacyComments.get(id);
+    return (
+      (!discussionRows.has(id) ||
+        (entry.kind === "delivery" && entry.sourceId != null && entry.sourceId !== id)) &&
+      (!comment || (comment.quotedMemberId === id && entry.kind !== "request"))
+    );
+  });
+  for (const entry of entriesOnPage) {
     if (
       entry.kind === "dispatch" &&
       entry.memberId &&
@@ -70,10 +83,9 @@ function activitySections(activity: CoreTaskActivity) {
       dispatches.set(entry.memberId, { memberId: entry.memberId, at: entry.at, text: entry.text });
     }
   }
-  for (const entry of activity.entries) {
-    if (!entry.memberId || entry.id.startsWith("comment/") || dispatches.has(entry.memberId))
-      continue;
-    const member = activity.members.find((candidate) => candidate.id === entry.memberId);
+  for (const entry of entriesOnPage) {
+    if (!entry.memberId || dispatches.has(entry.memberId)) continue;
+    const member = members.get(entry.memberId);
     if (member) {
       dispatches.set(member.id, {
         memberId: member.id,
@@ -84,14 +96,9 @@ function activitySections(activity: CoreTaskActivity) {
   }
   const sections: ActivitySection[] = [];
   const groups = new Map<Member["id"], CoreTaskActivityEntry[]>();
-  for (const entry of activity.entries) {
+  for (const entry of entriesOnPage) {
     if (entry.kind === "request") {
-      if (
-        !activity.comments?.some(
-          (comment) => comment.memberId === entry.memberId && comment.at === entry.at,
-        )
-      )
-        sections.push({ entry });
+      sections.push({ entry });
       const dispatch = entry.memberId ? dispatches.get(entry.memberId) : undefined;
       if (dispatch && !groups.has(dispatch.memberId)) {
         const entries: CoreTaskActivityEntry[] = [];
@@ -102,7 +109,7 @@ function activitySections(activity: CoreTaskActivity) {
     }
     const receipt =
       entry.kind === "summary"
-        ? activity.entries.findLast(
+        ? entriesOnPage.findLast(
             (candidate) =>
               candidate.kind === "received" &&
               candidate.actorRole === "boss" &&
@@ -116,7 +123,7 @@ function activitySections(activity: CoreTaskActivity) {
       ? dispatches.get(entry.memberId)
       : entry.kind === "summary" && !entry.userFacing
         ? ((receipt?.memberId &&
-          activity.entries.some(
+          entriesOnPage.some(
             (request) => request.kind === "request" && request.memberId === receipt.memberId,
           )
             ? dispatches.get(receipt.memberId)
@@ -135,27 +142,12 @@ function activitySections(activity: CoreTaskActivity) {
     }
   }
   const start = (section: (typeof sections)[number]) =>
-    section.dispatch?.at ?? section.comment?.at ?? section.entry?.at ?? "\uffff";
-  for (const comment of activity.comments ?? []) {
-    const onPage = activity.entries.some(
-      (e) =>
-        e.memberId === comment.memberId ||
-        (e.at === comment.at && e.memberId === comment.quotedMemberId),
-    );
-    if (!onPage) continue;
-    sections.push({ comment });
-    if (comment.memberId === comment.quotedMemberId) continue;
-    const dispatch = dispatches.get(comment.quotedMemberId);
-    if (dispatch && !groups.has(dispatch.memberId)) {
-      groups.set(dispatch.memberId, []);
-      sections.push({ dispatch, entries: [] });
-    }
-  }
+    section.dispatch?.at ?? section.entry?.at ?? "\uffff";
   sections.sort(
     (a, b) =>
       start(a).localeCompare(start(b)) || Number(Boolean(a.dispatch)) - Number(Boolean(b.dispatch)),
   );
-  const latestDeliveryId = activity.entries.findLast(
+  const latestDeliveryId = entriesOnPage.findLast(
     (e) => e.kind === "delivery" && subagentCardDetail(e.text),
   )?.id;
   type StageSection = RoundSection & { rounds: RoundSection[] };
@@ -707,7 +699,7 @@ export function ProjectTaskActivityView({
   const formatTime = (at: string | null) =>
     at ? clock.format(new Date(at)) : t("projectActivity.unknownTime");
   const sectionTime = (section: ActivitySection) =>
-    section.dispatch?.at ?? section.comment?.at ?? section.entry?.at ?? null;
+    section.dispatch?.at ?? section.entry?.at ?? null;
   const renderEntry = (entry: CoreTaskActivityEntry, legacyReceipt?: CoreTaskActivityEntry) => (
     <ActivityCard
       key={entry.id}
@@ -858,15 +850,7 @@ export function ProjectTaskActivityView({
                       .length === 1;
                   const sources = sourceNames(dispatch);
                   return (
-                    <Fragment
-                      key={
-                        dispatch
-                          ? `round/${dispatch.memberId}`
-                          : section.comment
-                            ? `comment/${section.comment.memberId}`
-                            : section.entry?.id
-                      }
-                    >
+                    <Fragment key={dispatch ? `round/${dispatch.memberId}` : section.entry?.id}>
                       {newDay && (
                         <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
                           {date}
@@ -934,72 +918,6 @@ export function ProjectTaskActivityView({
                               })}
                             </ol>
                           </details>
-                        </ActivityTimelineRow>
-                      ) : section.comment ? (
-                        <ActivityTimelineRow>
-                          <article
-                            key={section.comment.memberId}
-                            data-user-comment={section.comment.memberId}
-                            className="mt-2 ml-2 min-w-0 border-l border-border py-1 pl-4"
-                          >
-                            <header className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                              <UserRoundIcon className="size-3.5 shrink-0" />
-                              <span>{t("projectActivity.userComment")}</span>
-                              <span className="min-w-0 flex-1 truncate">
-                                <Participant
-                                  member={byId.get(section.comment.memberId)}
-                                  role={undefined}
-                                  host={host}
-                                />
-                              </span>
-                              <WorkerStatusRing
-                                state={section.comment.status}
-                                label={t(`projectTasks.${section.comment.status}`)}
-                              />
-                            </header>
-                            <ActivityBody
-                              text={section.comment.text}
-                              collapsible={false}
-                              cwd={undefined}
-                              thread={host}
-                            />
-                            <div className="mt-2 space-y-2">
-                              {section.comment.snippet && (
-                                <div className="text-muted-foreground">
-                                  <span className="text-xs text-muted-foreground">
-                                    {t("projectActivity.quotedText")}
-                                  </span>
-                                  <ActivityBody
-                                    text={section.comment.snippet}
-                                    cwd={undefined}
-                                    thread={host}
-                                  />
-                                </div>
-                              )}
-                              {section.comment.result && (
-                                <ChildDeliveryBody
-                                  text={section.comment.result}
-                                  host={host}
-                                  target={(() => {
-                                    const producer = byId.get(section.comment.memberId);
-                                    return producer?.threadId
-                                      ? scopeThreadRef(
-                                          producer.environmentId ?? host.environmentId,
-                                          producer.threadId,
-                                        )
-                                      : undefined;
-                                  })()}
-                                />
-                              )}
-                              <p className="text-xs text-muted-foreground">
-                                {t(
-                                  section.comment.notified
-                                    ? "projectActivity.commentNotified"
-                                    : "projectActivity.commentNotNotified",
-                                )}
-                              </p>
-                            </div>
-                          </article>
                         </ActivityTimelineRow>
                       ) : entry ? (
                         renderEntry(entry)
