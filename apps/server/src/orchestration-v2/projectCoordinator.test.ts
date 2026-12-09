@@ -24,6 +24,9 @@ import {
   prepareProjectIndex,
   projectDispatchIssue,
   editorialWorker,
+  WORKER_DIRECTORY_BYTES,
+  workerNoteDirectory,
+  workerReportInScope,
   projectTurnText,
   requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
@@ -62,6 +65,53 @@ const gpt = {
 };
 
 describe("native project coordination", () => {
+  it("bounds the actual UTF-8 routing directory without cropping a preference or losing an explicit Chinese request", () => {
+    const entries = Array.from(
+      { length: 32 },
+      (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(240 - `方向${i}：`.length)] as const,
+    );
+    const notes = { 模型池: Object.fromEntries(entries) };
+    const request = "指定专家31完成人工复核；不得删除数据。";
+    const prior = entries
+      .map(([model, note]) => JSON.stringify(["模型池", model, note]))
+      .join("\n");
+    const directory = workerNoteDirectory(notes, {}, request, true);
+    expect(Buffer.byteLength(prior)).toBeGreaterThan(23_000);
+    expect(Buffer.byteLength(directory)).toBeLessThanOrEqual(WORKER_DIRECTORY_BYTES);
+    expect(directory.split("\n")[0]).toBe(JSON.stringify(["模型池", ...entries[31]!]));
+    expect(directory).toContain("orchestrator_capabilities");
+    const offline = workerNoteDirectory(notes, {}, request, false);
+    expect(offline).toContain(entries[31]![1]);
+    expect(offline).not.toContain("orchestrator_capabilities");
+    expect(
+      projectTurnText(
+        config,
+        rootThread,
+        request,
+        [],
+        "mixed",
+        false,
+        true,
+        undefined,
+        undefined,
+        notes,
+      ),
+    ).toContain(request);
+  });
+  it("admits legacy reports only for the same assignment and owner; known other cards never match", () => {
+    const run = {
+      projectTaskThreadId: ThreadId.make("card-A"),
+      delegatedTaskId: NodeId.make("assignment"),
+    };
+    const old = { id: run.delegatedTaskId, childThreadId: child };
+    expect(workerReportInScope(old, child, run)).toBe(true);
+    expect(workerReportInScope({ ...old, id: NodeId.make("unrelated") }, child, run)).toBe(false);
+    expect(
+      workerReportInScope({ ...old, projectTaskThreadId: ThreadId.make("card-B") }, child, run),
+    ).toBe(false);
+    expect(workerReportInScope({ ...old, childThreadId: root }, child, run)).toBe(false);
+    expect(workerReportInScope(old, child, {})).toBe(false);
+  });
   it("recognizes the writing assignment on existing slides using only the user's effective notes", () => {
     const shared = {
       a: { layout: "Slide layout and rendering", writer: "学术润色、初稿逻辑重组" },

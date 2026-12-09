@@ -19,6 +19,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   ProjectId,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
@@ -393,6 +394,11 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly projectIndex?: boolean;
+  readonly contextFixture?: {
+    readonly nativeId?: () => string;
+    readonly notes?: Record<string, Record<string, string>>;
+    readonly reports?: OrchestrationV2ThreadProjection["subagents"];
+  };
   readonly projectOwnerMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
   readonly text: string;
   readonly manualContinuation?: boolean;
@@ -1079,8 +1085,30 @@ function makeLocalCommandHarness(input: {
   const sideChatSession = {
     driver: providerThread.driver,
     providerSession,
-    ensureThread: () => Effect.succeed(sideChatThread),
-    resumeThread: () => Effect.succeed(sideChatThread),
+    ensureThread: () =>
+      Effect.succeed(
+        input.contextFixture?.nativeId
+          ? {
+              ...sideChatThread,
+              nativeThreadRef: {
+                ...sideChatThread.nativeThreadRef,
+                nativeId: input.contextFixture.nativeId(),
+              },
+            }
+          : sideChatThread,
+      ),
+    resumeThread: () =>
+      Effect.succeed(
+        input.contextFixture?.nativeId
+          ? {
+              ...sideChatThread,
+              nativeThreadRef: {
+                ...sideChatThread.nativeThreadRef,
+                nativeId: input.contextFixture.nativeId(),
+              },
+            }
+          : sideChatThread,
+      ),
     forkThread,
     startTurn,
     resumeTurn: input.nativeResumeUnsupported
@@ -1194,7 +1222,11 @@ function makeLocalCommandHarness(input: {
     Effect.succeed({} as never),
   );
   const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
-    Effect.succeed(id === parentThreadId ? parentRecords : projection),
+    Effect.succeed(
+      id === parentThreadId
+        ? { ...parentRecords, subagents: input.contextFixture?.reports ?? parentRecords.subagents }
+        : projection,
+    ),
   );
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
@@ -1269,6 +1301,7 @@ function makeLocalCommandHarness(input: {
                   [projection.thread.projectId]: {
                     enabled: true,
                     rootThreadId: input.projectOwnerMode ? parentThreadId : threadId,
+                    modelUsageNotes: input.contextFixture?.notes ?? {},
                     decisions: {
                       entry: { text: "核对导入账本", sourceThreadId: threadId },
                     },
@@ -2183,6 +2216,135 @@ effectIt.effect(
         expect(prompts[2]).toContain("核对人 (existing-worker)");
         expect(prompts[2]).toContain("继续梳理进度");
       }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+effectIt.effect(
+  "bounds model routing context in a real turn, skips only accepted copies and replays on a fresh native session",
+  () =>
+    Effect.gen(function* () {
+      const notes = {
+        模型池: Object.fromEntries(
+          Array.from({ length: 32 }, (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(235)]),
+        ),
+      };
+      let nativeId = "fixture-A";
+      const request = "请让专家31核对；不能删原表。";
+      const h = makeLocalCommandHarness({
+        text: request,
+        projectIndex: true,
+        contextFixture: { notes, nativeId: () => nativeId },
+      });
+      const initial = h.projection();
+      const run = initial.runs.at(-1)!;
+      yield* Effect.gen(function* () {
+        const svc = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        const start = () => svc.start({ threadId: initial.thread.id, runId: run.id });
+        h.startTurn.mockImplementationOnce(() => Effect.die("refused"));
+        yield* Effect.exit(start());
+        h.setProjection(initial);
+        yield* start();
+        h.setProjection(initial);
+        yield* start();
+        h.setProjection(initial);
+        nativeId = "fixture-B";
+        yield* start();
+        const prompts = h.startTurn.mock.calls.map(([turn]) => turn.message.text);
+        expect(prompts).toHaveLength(4);
+        expect(prompts[0]).toBe(prompts[1]);
+        expect(prompts[1]).toContain(notes.模型池["专家31"]);
+        expect(prompts[1]).not.toContain(notes.模型池["专家28"]);
+        expect(prompts[2]).not.toContain(notes.模型池["专家31"]);
+        expect(prompts[2]).toContain(request);
+        expect(prompts[3]).toBe(prompts[1]);
+        expect(prompts.every((p) => p.includes("你是项目负责人") && p.includes(request))).toBe(
+          true,
+        );
+      }).pipe(Effect.provide(h.layer));
+    }),
+);
+
+effectIt.effect(
+  "automatic worker recall cannot cross two task cards of the same worker; shared project decisions remain available",
+  () =>
+    Effect.gen(function* () {
+      const parent = ThreadId.make("side-chat-parent"),
+        worker = ThreadId.make("thread-native-account-command");
+      const report = (
+        id: string,
+        title: string,
+      ): OrchestrationV2ThreadProjection["subagents"][number] => ({
+        id: NodeId.make(id),
+        threadId: parent,
+        runId: null,
+        parentNodeId: NodeId.make("parent-node"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerThreadId: null,
+        childThreadId: worker,
+        nativeTaskRef: null,
+        prompt: "work",
+        title,
+        model: null,
+        status: "completed",
+        result: "核对账本",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(2),
+        projectTaskThreadId: ThreadId.make(id),
+      });
+      const followup = {
+        ...report("direct", "直接讨论"),
+        projectTaskThreadId: ThreadId.make("card-A"),
+        projectTaskTitle: "账本修订",
+        createdBy: "user" as const,
+        quote: {
+          messageId: MessageId.make("quoted-message"),
+          itemId: TurnItemId.make("quoted-item"),
+          runId: RunId.make("quoted-run"),
+          delegatedTaskId: NodeId.make("card-A"),
+          snippet: "请只改第三列",
+        },
+      };
+      const reports = [
+        report("card-A", "本卡专有账本"),
+        report("card-B", "另一卡私有账本"),
+        followup,
+      ];
+      const h = makeLocalCommandHarness({
+        text: "核对账本，请只改第三列，其他不动。",
+        projectOwnerMode: "full-access",
+        contextFixture: { reports },
+      });
+      const initial = h.projection();
+      h.setProjection({
+        ...initial,
+        thread: {
+          ...initial.thread,
+          lineage: {
+            parentThreadId: parent,
+            rootThreadId: parent,
+            relationshipToParent: "subagent",
+            coreTaskRole: "worker",
+          },
+        },
+        runs: initial.runs.map((r) => ({
+          ...r,
+          projectTaskThreadId: ThreadId.make("card-A"),
+          delegatedTaskId: followup.id,
+        })),
+      });
+      yield* h.start;
+      const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
+      expect(prompt).toContain("账本修订");
+      expect(prompt).toContain("请只改第三列，其他不动。");
+      expect(prompt).toContain("只讨论选项时不修改");
+      expect(prompt).toContain("由本任务原执行者落实并核验");
+      expect(prompt).toContain("本卡专有账本");
+      expect(prompt).not.toContain("另一卡私有账本");
+      expect(prompt).toContain("核对导入账本");
     }),
 );
 

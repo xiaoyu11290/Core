@@ -1,9 +1,13 @@
+import { isQuotedProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import { CHAT_CHART_HINT } from "@t3tools/shared/chatChart";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import { codexPluginInputs } from "@t3tools/shared/codexPluginMentions";
 import {
   prepareProjectIndex,
+  workerNoteDirectory,
+  workerReportInScope,
   projectTurnText,
   type ProjectMemoryReceipt,
 } from "./projectCoordinator.ts";
@@ -210,7 +214,12 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const coordinatorSettings = yield* ServerSettings.ServerSettingsService;
-    const acceptedProjectIndexes = new Map<string, ProjectMemoryReceipt>();
+    const managedMcp = Option.getOrUndefined(yield* Effect.serviceOption(McpProviderSessions));
+    const acceptedProjectIndexes = new Map<
+      string,
+      { memory?: ProjectMemoryReceipt; directory?: string; taskScope: string | null }
+    >();
+
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
 
@@ -1028,7 +1037,9 @@ export const layer: Layer.Layer<
             ...(coreProjectMain ? {} : { subagentChildThreadIds: [owner] }),
           })).subagents
         : [];
-      const memory = coreProjectMain ? [...projection.subagents, ...reports] : reports;
+      const memory = coreProjectMain
+        ? [...projection.subagents, ...reports]
+        : reports.filter((report) => workerReportInScope(report, owner, run));
       const reusableChildThreads =
         coreProjectMain &&
         showIndex &&
@@ -1050,6 +1061,22 @@ export const layer: Layer.Layer<
                     !thread.lineage.sideChat,
                 )
                 .map((thread) => thread.id),
+            )
+          : undefined;
+      const discussion =
+        projectWorker &&
+        lineage.parentThreadId &&
+        run.delegatedTaskId &&
+        providerMessage.createdBy === "user" &&
+        !providerMessage.notification
+          ? (yield* projectionStore.getThreadRecords(lineage.parentThreadId, ["subagents"], {
+              subagentIds: [run.delegatedTaskId],
+            })).subagents.find(
+              (task) =>
+                task.id === run.delegatedTaskId &&
+                task.childThreadId === owner &&
+                task.projectTaskThreadId === run.projectTaskThreadId &&
+                isQuotedProjectDiscussion(task, lineage.parentThreadId),
             )
           : undefined;
       const routingBrief =
@@ -1074,14 +1101,48 @@ export const layer: Layer.Layer<
         /图表|画图|柱状图|架构图|流程图|交互.{0,4}(图|界面|UI)|数据.{0,4}(对比|可视化)|速度对比|\b(chart|diagram|visuali[sz]e|interactive comparison)\b/iu.test(
           providerMessage.text,
         );
+      const reviewingDelivery =
+        providerMessage.delegatedCompletion !== undefined ||
+        providerMessage.notification?.outcome === "completed" ||
+        providerMessage.notification?.outcome === "failed" ||
+        providerMessage.notification?.outcome === "cancelled";
+      const showsWorkerNotes =
+        !!coordinator?.enabled &&
+        (coreProjectMain || projectTaskRole === "manager") &&
+        !workerBranch &&
+        !isCoreSlashCommand(requestText) &&
+        !reviewingDelivery;
+      const mcpForRouting =
+        showsWorkerNotes && managedMcp ? yield* managedMcp.read(input.threadId) : undefined;
+      const canSearchNotes =
+        mcpForRouting?.threadId === input.threadId &&
+        mcpForRouting.providerInstanceId === run.providerInstanceId &&
+        mcpForRouting.capabilities?.has("orchestration") === true;
+      const directory = showsWorkerNotes
+        ? workerNoteDirectory(
+            configuration.success.coreModelUsageNotes,
+            coordinator?.modelUsageNotes,
+            providerMessage.text,
+            canSearchNotes,
+          )
+        : undefined;
+      const taskScope =
+        projectWorker && !coreProjectMain
+          ? (run.projectTaskThreadId ?? run.delegatedTaskId ?? null)
+          : null;
+      const acceptedBrief = (key: string | undefined) => {
+        const receipt = key ? acceptedProjectIndexes.get(key) : undefined;
+        return receipt?.taskScope === taskScope ? receipt : undefined;
+      };
       const prepareBrief = (key: string | undefined) => {
+        const previousDirectory = acceptedBrief(key)?.directory;
         const index =
           coordinator && showIndex
             ? prepareProjectIndex(
                 coordinator,
                 memory,
                 requestText,
-                key ? acceptedProjectIndexes.get(key) : undefined,
+                acceptedBrief(key)?.memory,
                 reusableChildThreads,
               )
             : undefined;
@@ -1100,6 +1161,15 @@ export const layer: Layer.Layer<
             },
             reusableChildThreads,
             configuration.success.coreModelUsageNotes,
+            reviewingDelivery,
+            discussion,
+            directory === undefined
+              ? undefined
+              : {
+                  directory,
+                  accepted: directory === previousDirectory,
+                  replaced: !!previousDirectory && directory !== previousDirectory,
+                },
           ),
           index,
         };
@@ -2015,10 +2085,20 @@ export const layer: Layer.Layer<
                 session.startTurn(input).pipe(
                   Effect.tap(() =>
                     Effect.sync(() => {
-                      if (!receiptKey || !brief.index || !input.message.text.endsWith(brief.text))
+                      if (
+                        !receiptKey ||
+                        (!brief.index && directory === undefined) ||
+                        !input.message.text.endsWith(brief.text)
+                      )
                         return;
+                      const old = acceptedBrief(receiptKey);
                       acceptedProjectIndexes.delete(receiptKey);
-                      acceptedProjectIndexes.set(receiptKey, brief.index.receipt);
+                      acceptedProjectIndexes.set(receiptKey, {
+                        ...old,
+                        taskScope,
+                        ...(brief.index ? { memory: brief.index.receipt } : {}),
+                        ...(directory === undefined ? {} : { directory }),
+                      });
                       if (acceptedProjectIndexes.size > 128)
                         acceptedProjectIndexes.delete(acceptedProjectIndexes.keys().next().value!);
                     }),

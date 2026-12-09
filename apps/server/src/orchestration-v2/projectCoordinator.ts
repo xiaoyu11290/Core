@@ -4,6 +4,7 @@ import { coreModelAssignment } from "@t3tools/shared/coreModelGuidance";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import {
   indexLine,
+  isQuotedProjectDiscussion,
   memoryEntryVersion,
   projectMemoryEntries,
   searchProjectMemory,
@@ -184,14 +185,69 @@ function* workerNotes(shared: WorkerNotes, project: WorkerNotes) {
   }
 }
 
-function workerNoteDirectory(shared: WorkerNotes, project: WorkerNotes) {
-  const entries: string[] = [];
-  for (const { instanceId, model, note } of workerNotes(shared, project)) {
-    if (entries.length === 32)
-      return [...entries, "更多备注请用 orchestrator_capabilities 按专长搜索。"].join("\n");
-    entries.push(JSON.stringify([instanceId, model, note]));
+// Budget the serialized directory in UTF-8 bytes, not characters or estimated tokens.
+// Rows are atomic: a truncated routing preference can reverse the user's constraint.
+export const WORKER_DIRECTORY_BYTES = 1536;
+export function workerNoteDirectory(
+  shared: WorkerNotes,
+  project: WorkerNotes,
+  request: string,
+  canSearch = false,
+) {
+  const needle = request.toLowerCase().slice(0, 4096);
+  const terms = new Set<string>();
+  for (const [word] of needle.matchAll(/[\p{Script=Han}]+|[\p{L}\d_.-]+/gu)) {
+    if (terms.size >= 48) break;
+    if (/^\p{Script=Han}/u.test(word)) {
+      for (let i = 0; i + 1 < word.length && terms.size < 48; i++) terms.add(word.slice(i, i + 2));
+    } else if (word.length > 1) terms.add(word);
   }
-  return entries.join("\n");
+  const candidates: { score: number; row: string }[] = [];
+  let total = 0;
+  for (const { instanceId, model, note } of workerNotes(shared, project)) {
+    total++;
+    // Bound the hot top-k list even for projects with thousands of saved notes.
+    // Oversized IDs are never split or emitted partially.
+    if (instanceId.length + model.length + note.length > WORKER_DIRECTORY_BYTES) continue;
+    const body = note.toLowerCase();
+    const score =
+      (model && needle.includes(model.toLowerCase()) ? 1000 + Math.min(90, model.length) : 0) +
+      (instanceId && needle.includes(instanceId.toLowerCase()) ? 100 : 0) +
+      Array.from(terms).reduce((n, term) => n + Number(body.includes(term)), 0);
+    const row = JSON.stringify([instanceId, model, note]);
+    if (Buffer.byteLength(row, "utf8") > WORKER_DIRECTORY_BYTES - 128) continue;
+    if (candidates.length === 12 && score <= candidates[11]!.score) continue;
+    const i = candidates.findIndex((old) => old.score < score);
+    candidates.splice(i < 0 ? candidates.length : i, 0, { score, row });
+    if (candidates.length > 12) candidates.pop();
+  }
+  const more = canSearch
+    ? "更多分工备注用 orchestrator_capabilities 按专长或型号搜索。"
+    : "只列部分分工备注；未列出不表示不适用。";
+  const byteSize = (s: string) => Buffer.byteLength(s, "utf8");
+  const rows: string[] = [];
+  let bytes = 0;
+  for (const { row } of candidates) {
+    const n = byteSize(row) + Number(rows.length > 0);
+    if (rows.length < 8 && bytes + n <= WORKER_DIRECTORY_BYTES - byteSize(more) - 1) {
+      rows.push(row);
+      bytes += n;
+    }
+  }
+  if (total > rows.length) rows.push(more);
+  return rows.join("\n");
+}
+
+/** Reused worker threads are not task identities. Never silently recall another card. */
+export function workerReportInScope(
+  report: Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "projectTaskThreadId">,
+  owner: ThreadId,
+  run: Pick<OrchestrationV2Run, "delegatedTaskId" | "projectTaskThreadId">,
+) {
+  if (report.childThreadId !== owner) return false;
+  if (run.projectTaskThreadId && report.projectTaskThreadId)
+    return run.projectTaskThreadId === report.projectTaskThreadId;
+  return run.delegatedTaskId !== undefined && run.delegatedTaskId === report.id;
 }
 
 export function isEditorialAssignment(text: string) {
@@ -246,6 +302,9 @@ export function projectTurnText(
   preparedIndex?: { text: string; referencedOwner?: ThreadId | undefined },
   reusableChildThreads?: ReadonlySet<ThreadId>,
   sharedWorkerNotes?: ServerSettings["coreModelUsageNotes"],
+  reviewingDelivery = false,
+  discussion?: OrchestrationV2Subagent,
+  routingNotes?: { directory: string; accepted: boolean; replaced?: boolean },
 ): string {
   if (!config?.enabled || !config.rootThreadId || isCoreSlashCommand(text)) return text;
   const root = config.rootThreadId === thread.id;
@@ -253,9 +312,19 @@ export function projectTurnText(
   const child = taskRole === "worker" || isProjectWorker(config.rootThreadId, thread);
   if (!root && !child && !workerBranch) return text;
   const noteDirectory =
-    (root || taskRole === "manager") && !workerBranch
-      ? workerNoteDirectory(sharedWorkerNotes, config.modelUsageNotes)
+    (root || taskRole === "manager") && !workerBranch && !reviewingDelivery
+      ? (routingNotes?.directory ??
+        workerNoteDirectory(sharedWorkerNotes, config.modelUsageNotes, text))
       : "";
+  const routingText = routingNotes?.accepted
+    ? ""
+    : [
+        routingNotes?.replaced &&
+          "上一次自动附加的分工备注已被本次设置或筛选取代，以当前设置为准。",
+        noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
+      ]
+        .filter(Boolean)
+        .join("\n");
   const editor =
     noteDirectory && (config.workerPolicy ?? defaultPolicy) === "mixed"
       ? editorialWorker(text, sharedWorkerNotes, config.modelUsageNotes)
@@ -274,11 +343,16 @@ export function projectTurnText(
     "历史决定和成果可用 t3_project_memory 搜索，按 entryId 读取。文件位置用于溯源，询问现状时核验。",
     index?.text,
   ].filter(Boolean);
+  const directDiscussion =
+    discussion &&
+    isQuotedProjectDiscussion(discussion, thread.lineage.parentThreadId) &&
+    `这条用户消息经 Core 归到已有任务${discussion.projectTaskTitle ? `「${discussion.projectTaskTitle}」` : ""}。在子对话直接答疑，保留用户补充的具体要求。只讨论选项时不修改；用户明确要求且属于本任务已授权范围的局部修订，由本任务原执行者落实并核验。不扩大文件或权限范围。新交付、跨卡调整、需要批准或冲突的约束，交主对话决定。仅回报结论、产物和需决定事项，不转发整段讨论。`;
   if (workerBranch) return [...shared, text].join("\n\n");
   if (taskRole === "manager")
     return [
       CORE_TASK_MANAGER,
-      noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
+      directDiscussion,
+      routingText,
       "用户指定的模型适用于整个任务链，逐级传递。未指定且项目设置为继承时，执行者默认沿用经理的模型。用 orchestrator_capabilities 核对可用模型。为每项分工指定目标、输入、权限、产物和验收条件。说明只读要求，安排互不重叠的文件写入。并行派发多项执行分工时，前几项设 continueDispatch:true，最后一项省略以结束本轮等待执行回报。复用自己已有的执行者可用 t3_thread_send。收到执行回报后核对验收条件，必要时安排补做。回报正文汇总结果、文件链接、核验和未完成事项。",
       ...shared,
       text,
@@ -290,6 +364,7 @@ export function projectTurnText(
       ...(taskRole === "worker"
         ? ["你是执行智能体，亲自完成分配的工作，在本会话向派单的上级回报执行结果、证据和阻塞。"]
         : []),
+      directDiscussion,
       "你是本项任务的执行者，在共享工作区按验收条件完成工作。用户在此补充的要求作用于本任务；涉及整个项目的变更提请负责人确认。缺少关键决定时向上级任务会话提问。回报时先写最重要的实际结果，再给可复查的文件位置或证据，并点明尚未满足的条件。比较结论带上已核实的数值、单位和基准。运行过程留在本对话，供下次续办。",
       ...shared,
       text,
@@ -300,7 +375,7 @@ export function projectTurnText(
         (thread.projectPlanDirection
           ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
           : ""),
-    noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
+    routingText,
     "你是项目负责人，用平实、果断的语气说清楚项目到了哪一步。直接回答已确认的事实、进度和项目决定。需要调查、制作、设计计划、讲解已有交付物或提出新建议时，由子对话负责。同一成果的修订和追问交回原负责人。同一组件紧接着的验证或小改动，原负责人掌握上下文且专长匹配时也优先续办。独立交付、需要不同专长或独立复核时另派。以旧文件为素材制作另一份成品时，先按新成品和用户备注选负责人，把旧文件作为输入交接；用 t3_thread_list 找人，用 t3_thread_send 交代本轮变化和验收条件。归档的分工另找负责人，休息中的可直接续办。",
     "主对话直接派执行者。分别交付的任务各自建卡；同一任务需要多名执行者时，先派第一位，后续 delegate_task 传该任务已有执行者的 childThreadId 作为 projectTaskThreadId。续办原执行者用 t3_thread_send，保留原卡和执行记录。",
     "同一文件同时只有一位写入者。已有分工时，独立组件用 independentWork.reason=separate_deliverable，deliverable 写明产物和边界；复核用 independent_review。由你核对每项执行结果；跨任务依赖用 afterTaskId 交接，已有负责人用续办。",

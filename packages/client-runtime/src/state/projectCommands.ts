@@ -247,6 +247,21 @@ export function createProjectEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd]),
       },
     }),
+    writeOfficeFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:write-office-file",
+      tag: WS_METHODS.projectsWriteOfficeFile,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd, input.relativePath]),
+      },
+      execute: (input) => requestGuarded(WS_METHODS.projectsWriteOfficeFile, input).pipe(
+        Effect.tap(() => fileMetadata.invalidate(resolveWorkspaceFilePath(input.relativePath, input.cwd))),
+      ),
+      onSuccess: ({ environmentId, input }, registry) => Effect.sync(() =>
+        fileMetadata.refreshPath(environmentId, resolveWorkspaceFilePath(input.relativePath, input.cwd), registry),
+      ),
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,

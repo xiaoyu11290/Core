@@ -57,6 +57,10 @@ interface RightPanelActionsInput {
   readonly previewPanelOpen: boolean;
   readonly rightPanelOpen: boolean;
   readonly canMaximizeRightPanel: boolean;
+  readonly fileLayout: {
+    togglePanel: (fromDiscussion: boolean) => void;
+    toggleMaximized: () => void;
+  } | null;
   readonly rightPanelMaximized: boolean;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
@@ -226,6 +230,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
   const toggleRightPanel = () => {
+    if (input.fileLayout) return input.fileLayout.togglePanel(embedded);
     if (!activeThreadRef) return;
     if (rightPanelOpen) {
       closePreviewPanel();
@@ -260,6 +265,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
+    if (input.fileLayout) return input.fileLayout.toggleMaximized();
     if (!canMaximizeRightPanel || !activeThreadRef) return;
     if (!rightPanelMaximized) requestWorkspaceFocus({ area: "panel" });
     useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);

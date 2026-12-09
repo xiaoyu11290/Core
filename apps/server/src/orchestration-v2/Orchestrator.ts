@@ -5,14 +5,13 @@ import {
 } from "./projectCoordinator.ts";
 import { newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
-import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
+import { delegatedCompletionWakeDetail } from "./delegatedCompletionWakeDetail.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
-  ProjectCoordinator,
   ProjectId,
 } from "@t3tools/contracts";
 import {
@@ -930,53 +929,6 @@ function legacyPullRequestLink(
     },
     existing?.watch,
   );
-}
-
-const DELEGATED_RESULT_INLINE_BYTES = 16_000;
-
-function delegatedCompletionWakeDetail(
-  taskIds: ReadonlyArray<string>,
-  tasks: ReadonlyArray<OrchestrationV2Subagent>,
-  project: ProjectCoordinator | undefined,
-): string {
-  let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
-  return taskIds
-    .map((taskId) => {
-      const task = tasks.find((candidate) => candidate.id === taskId);
-      const contact = task?.childConversation
-        ? ` [user participation in child: ${task.childConversation}]`
-        : "";
-      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}${contact}`;
-      if (task?.result != null) {
-        const source =
-          project &&
-          task.origin === "app_owned" &&
-          task.status === "completed" &&
-          task.result.trim()
-            ? task.childThreadId
-            : null;
-        let header = label;
-        if (Buffer.byteLength(task.result) <= remainingBytes) {
-          if (source) {
-            const id = projectReportId(taskId);
-            const revision = reportRevision({ id, source, text: task.result });
-            header += ` sourceThreadId=${source} entryId=${id} revision=${revision}`;
-            const review = project?.reportReviews?.[id];
-            if (review?.revision === revision) header += ` [${review.outcome}: ${review.note}]`;
-          }
-          const detail = `${header}:\n${task.result}`;
-          const bytes = Buffer.byteLength(detail);
-          if (bytes <= remainingBytes) {
-            remainingBytes -= bytes;
-            return detail;
-          }
-        }
-        if (source)
-          return `${label}. Read t3_project_memory with entryId=${projectReportId(taskId)} for the report and revision.`;
-      }
-      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
-    })
-    .join("\n\n");
 }
 
 function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]): boolean {

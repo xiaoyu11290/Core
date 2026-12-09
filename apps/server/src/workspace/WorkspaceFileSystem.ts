@@ -13,6 +13,7 @@ import type {
   ProjectReadFileResult,
   ProjectSkillAssignmentInput,
   ProjectWriteFileInput,
+  ProjectWriteOfficeFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts";
 import { PROJECT_SKILL_DIRECTORIES, ProjectSkillAssignmentError } from "@t3tools/contracts";
@@ -29,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import { replaceOfficeTextPackage } from "./officeTextPackage.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -156,6 +158,9 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    readonly writeOfficeFile: (
+      input: ProjectWriteOfficeFileInput,
+    ) => Effect.Effect<ProjectWriteFileResult, WorkspaceFileSystemError | WorkspaceResourceWriteError | WorkspacePaths.WorkspacePathOutsideRootError | KnownWorkspaces.UnknownWorkspaceError>;
     readonly modifyFolder: (
       input: ProjectModifyFolderInput,
     ) => Effect.Effect<
@@ -776,6 +781,29 @@ export const make = Effect.gen(function* () {
     return { relativePath };
   });
 
+  const writeOfficeFile: WorkspaceFileSystem["Service"]["writeOfficeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeOfficeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    return yield* edits.withPermit(Effect.gen(function* () {
+      const target = yield* resolveWriteTarget(input);
+      if (
+        target.realTargetPath !== target.namedTargetPath ||
+        (yield* isUserConfiguration(target.realWorkspaceRoot,target.realTargetPath)) ||
+        (yield* isServerInternalPath(target.realTargetPath))
+      ) return yield* new WorkspaceResourceWriteError({reason:"external-path"});
+      const failure = yield* Effect.tryPromise({
+        try: () => replaceOfficeTextPackage(target.realTargetPath,input.contentsBase64,input.expectedSha256),
+        catch: cause => new WorkspaceFileSystemOperationError({
+          workspaceRoot:input.cwd, relativePath:input.relativePath, resolvedPath:target.realTargetPath,
+          operationPath:target.realTargetPath, operation:"write-file", cause,
+        }),
+      });
+      if (failure) return yield* new WorkspaceResourceWriteError({reason:failure});
+      return {relativePath:target.relativePath};
+    }));
+  });
+
   const modifyFolder: WorkspaceFileSystem["Service"]["modifyFolder"] = Effect.fn(
     "WorkspaceFileSystem.modifyFolder",
   )(function* (input) {
@@ -969,6 +997,7 @@ export const make = Effect.gen(function* () {
     getMetadata,
     readFile,
     writeFile,
+    writeOfficeFile,
     modifyFolder,
     probeMcp,
     assignSkill,

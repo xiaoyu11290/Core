@@ -402,6 +402,14 @@ import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { ProjectFoldersDialog } from "./settings/ProjectFoldersDialog";
+import { FileWorkspacePanelHost } from "./chat/DiscussionFilePane";
+import { FileWorkspaceLayoutControl } from "./chat/FileWorkspaceLayoutControl";
+import {
+  FILE_DISCUSSION_GROUP_MIN,
+  FileWorkspaceContext,
+  fileWorkspaceWidth,
+  useFileWorkspaceLayout,
+} from "./chat/fileWorkspaceLayout";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
@@ -769,6 +777,14 @@ export default function ChatView(props: ChatViewProps) {
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
+  const [fileWidth, setFileWidth] = useState(() => fileWorkspaceWidth(window.innerWidth));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigation rails resize the usable workspace independently of the viewport.
+  useLayoutEffect(() => {
+    if (embedded || !workspaceLayoutElement) return;
+    const measure = () => setFileWidth(fileWorkspaceWidth(workspaceLayoutElement.clientWidth));
+    measure();
+    return observeResize(workspaceLayoutElement, measure);
+  }, [embedded, workspaceLayoutElement]);
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
     useState<TerminalLaunchContext | null>(null);
@@ -1105,10 +1121,23 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
+  const fileLayout = useFileWorkspaceLayout(
+    activeThreadRef,
+    activeRightPanelSurface,
+    embedded,
+    fileWidth,
+    rightPanelState.maximized === true,
+  );
+  const shouldUsePlanSidebarSheet =
+    !fileLayout && prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const panelShown =
+    !fileLayout ||
+    (embedded || !fileLayout.child
+      ? fileLayout.panes.file
+      : fileLayout.panes.file || fileLayout.panes.discussion);
   const activePreviewState = useThreadPreviewState(activeThreadRef);
   const activePreviewServerEpoch = activePreviewState.serverEpoch;
   const resolvePreviewRuntimeTabId = activeThreadRef
@@ -1162,7 +1191,10 @@ export default function ChatView(props: ChatViewProps) {
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
-    ownsWorkspace && canMaximizeRightPanel && rightPanelState.maximized === true;
+    canMaximizeRightPanel &&
+    (fileLayout
+      ? !(embedded ? fileLayout.panes.discussion : fileLayout.panes.main)
+      : ownsWorkspace && rightPanelState.maximized === true);
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
@@ -2584,6 +2616,7 @@ export default function ChatView(props: ChatViewProps) {
     previewPanelOpen,
     rightPanelOpen,
     canMaximizeRightPanel,
+    fileLayout,
     rightPanelMaximized,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
@@ -3458,7 +3491,7 @@ export default function ChatView(props: ChatViewProps) {
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
       threadRef={activeThreadRef}
       environmentId={activeThread.environmentId}
-      visible={rightPanelOpen}
+      visible={rightPanelOpen && panelShown}
       composerDraftTarget={composerDraftTarget}
       keybindings={keybindings}
       configuredPreviewUrls={configuredPreviewUrls}
@@ -3531,7 +3564,7 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
     rightPanelAvailable: activeProject !== null,
-    rightPanelOpen,
+    rightPanelOpen: rightPanelOpen && panelShown,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
     onToggleTerminal: toggleTerminalVisibilityStable,
     onToggleThreadPanel: toggleThreadPanelStable,
@@ -3546,13 +3579,14 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
-      showMaximizeControl={!shouldUsePlanSidebarSheet}
+      showMaximizeControl={!fileLayout && !shouldUsePlanSidebarSheet}
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
       maximized={rightPanelMaximized}
       actionLabel={fullWidthWorker ? "全宽打开子对话" : undefined}
       onToggleMaximized={fullWidthWorker ? openWorkerFullWidth : toggleRightPanelMaximizedStable}
     >
+      {fileLayout && !embedded && <FileWorkspaceLayoutControl {...fileLayout} />}
       {panelToggleControls}
     </WorkspaceTitlebarControls>
   );
@@ -3581,7 +3615,9 @@ export default function ChatView(props: ChatViewProps) {
           state={deviceState}
         />
       )}
-      {rightPanelControlsAtRoot && ownsWorkspace ? panelLayoutControls : null}
+      {rightPanelControlsAtRoot && ownsWorkspace && !(embedded && fileLayout)
+        ? panelLayoutControls
+        : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -3589,6 +3625,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        data-chat-column-thread-key={activeThreadKey ?? undefined}
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
@@ -4391,74 +4428,93 @@ export default function ChatView(props: ChatViewProps) {
         )}
       </div>
 
-      {rightPanelPresent && activeThreadRef && ownsWorkspace ? (
-        <ChatRightPanel
-          sheet={shouldUsePlanSidebarSheet}
-          workspaceLayoutElement={workspaceLayoutElement}
-          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
-          sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
-          onCloseSheet={closePreviewPanelStable}
-          open={rightPanelOpen}
-          keybindings={keybindings}
-          getShortcutContext={getShortcutContextStable}
-          maximized={rightPanelMaximized}
-          layoutControls={
-            rightPanelOpen ? (
-              <div className="mr-px flex items-center gap-1">
-                <RightPanelMaximizeControl
-                  maximized={fullWidthWorker ? false : rightPanelMaximized}
-                  actionLabel={fullWidthWorker ? "全宽打开子对话" : undefined}
-                  onToggle={fullWidthWorker ? openWorkerFullWidth : toggleRightPanelMaximizedStable}
-                />
-                {panelToggleControls}
-              </div>
-            ) : null
-          }
-          surfaces={renderedRightPanelSurfaces}
-          environmentId={activeThreadRef.environmentId}
-          activeSurfaceId={renderedRightPanelSurface?.id ?? null}
-          pendingSurfaceIds={pendingFileSurfaceIds}
-          previewSessions={activePreviewState.sessions}
-          desktopByTabId={activePreviewState.desktopByTabId}
-          previewRuntimeTabId={resolvePreviewRuntimeTabId}
-          terminalLabelsById={activeTerminalLabelsById}
-          onActivate={activateRightPanelSurfaceStable}
-          onCloseSurface={closeRightPanelSurfaceStable}
-          onRenameDevice={(surfaceId, title) => {
-            if (activeThreadRef)
-              useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
-          }}
-          onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
-          onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
-          onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
-          onMoveSurface={moveRightPanelSurfaceStable}
-          onCopyFilePath={copyRightPanelFilePathStable}
-          onAddBrowser={() => createBrowserSurface()}
-          onAddBrowserInProfile={createBrowserSurfaceStable}
-          onAddTerminal={addTerminalSurfaceStable}
-          onAddDiff={addDiffSurfaceStable}
-          onAddFiles={addFilesSurfaceStable}
-          onOpenProjectView={
-            projectWorkspaceAvailable
-              ? (view) => useRightPanelStore.getState().openProjectView(activeThreadRef, view)
-              : undefined
-          }
-          onAddPullRequest={addPullRequestSurfaceStable}
-          onAddPullRequests={addPullRequestsSurfaceStable}
-          onAddDevice={addDeviceSurfaceStable}
-          onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={isServerThread && isGitRepo}
-          filesAvailable={activeProject !== null}
-          pullRequestAvailable={pullRequestSurfaceAvailable}
-          pullRequestsAvailable={pullRequestsSurfaceAvailable}
-          deviceAvailable={activeThreadRef !== null}
-          sideChatAvailable={sideChat.available}
-          sideChatDisabledReason={sideChatDisabledReason}
+      {rightPanelPresent && activeThreadRef && (ownsWorkspace || fileLayout) ? (
+        <FileWorkspacePanelHost
+          nested={Boolean(embedded && fileLayout)}
+          visible={panelShown}
+          split={Boolean(embedded && fileLayout?.panes.file && fileLayout.panes.discussion)}
+          container={workspaceLayoutElement}
+          storageKey={`t3code:discussion-file-width:${activeThreadKey}`}
         >
-          {rightPanelContent}
-        </ChatRightPanel>
+          <ChatRightPanel
+            groupMinWidth={
+              fileLayout?.child &&
+              !embedded &&
+              fileLayout.panes.main &&
+              fileLayout.panes.discussion &&
+              fileLayout.panes.file
+                ? FILE_DISCUSSION_GROUP_MIN
+                : undefined
+            }
+            sheet={shouldUsePlanSidebarSheet}
+            workspaceLayoutElement={workspaceLayoutElement}
+            widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+            sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
+            onCloseSheet={closePreviewPanelStable}
+            open={rightPanelOpen}
+            keybindings={keybindings}
+            getShortcutContext={getShortcutContextStable}
+            maximized={Boolean(embedded && fileLayout) || rightPanelMaximized}
+            layoutControls={
+              rightPanelOpen ? (
+                <div className="mr-px flex items-center gap-1">
+                  <RightPanelMaximizeControl
+                    maximized={fullWidthWorker ? false : rightPanelMaximized}
+                    actionLabel={fullWidthWorker ? "全宽打开子对话" : undefined}
+                    onToggle={
+                      fullWidthWorker ? openWorkerFullWidth : toggleRightPanelMaximizedStable
+                    }
+                  />
+                  {panelToggleControls}
+                </div>
+              ) : null
+            }
+            surfaces={renderedRightPanelSurfaces}
+            environmentId={activeThreadRef.environmentId}
+            activeSurfaceId={renderedRightPanelSurface?.id ?? null}
+            pendingSurfaceIds={pendingFileSurfaceIds}
+            previewSessions={activePreviewState.sessions}
+            desktopByTabId={activePreviewState.desktopByTabId}
+            previewRuntimeTabId={resolvePreviewRuntimeTabId}
+            terminalLabelsById={activeTerminalLabelsById}
+            onActivate={activateRightPanelSurfaceStable}
+            onCloseSurface={closeRightPanelSurfaceStable}
+            onRenameDevice={(surfaceId, title) => {
+              if (activeThreadRef)
+                useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
+            }}
+            onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
+            onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
+            onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
+            onMoveSurface={moveRightPanelSurfaceStable}
+            onCopyFilePath={copyRightPanelFilePathStable}
+            onAddBrowser={() => createBrowserSurface()}
+            onAddBrowserInProfile={createBrowserSurfaceStable}
+            onAddTerminal={addTerminalSurfaceStable}
+            onAddDiff={addDiffSurfaceStable}
+            onAddFiles={addFilesSurfaceStable}
+            onOpenProjectView={
+              projectWorkspaceAvailable
+                ? (view) => useRightPanelStore.getState().openProjectView(activeThreadRef, view)
+                : undefined
+            }
+            onAddPullRequest={addPullRequestSurfaceStable}
+            onAddPullRequests={addPullRequestsSurfaceStable}
+            onAddDevice={addDeviceSurfaceStable}
+            onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+            browserAvailable={canOperatePreview && browserAvailable}
+            terminalAvailable={activeProject !== null && canOperateTerminal}
+            diffAvailable={isServerThread && isGitRepo}
+            filesAvailable={activeProject !== null}
+            pullRequestAvailable={pullRequestSurfaceAvailable}
+            pullRequestsAvailable={pullRequestsSurfaceAvailable}
+            deviceAvailable={activeThreadRef !== null}
+            sideChatAvailable={sideChat.available}
+            sideChatDisabledReason={sideChatDisabledReason}
+          >
+            <FileWorkspaceContext value={fileLayout}>{rightPanelContent}</FileWorkspaceContext>
+          </ChatRightPanel>
+        </FileWorkspacePanelHost>
       ) : null}
 
       <RevertConfirmHost

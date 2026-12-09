@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
@@ -26,7 +26,7 @@ import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection
 import { responseContextRecord } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadFamilies } from "../../state/threads";
-import { useQuietThreadProjection, useQuietThreadShells } from "../../state/entities";
+import { useQuietThreadProjection, useTaskBoardProjectShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
@@ -219,10 +219,8 @@ export default function ProjectTaskBoard({
     () => threadFamilies.mount(appAtomRegistry, environmentId, root.threadId),
     [environmentId, root.threadId],
   );
-  const children = useQuietThreadShells().filter(
+  const children = useTaskBoardProjectShells(scopeProjectRef(environmentId, projectId)).filter(
     (thread) =>
-      thread.environmentId === environmentId &&
-      thread.projectId === projectId &&
       !thread.deletedAt &&
       thread.id !== root.threadId &&
       (thread.lineage.rootThreadId === root.threadId ||
@@ -248,6 +246,10 @@ export default function ProjectTaskBoard({
         thread.id,
         thread.updatedAt,
         thread.latestRun?.status,
+        thread.source.latestVisibleMessage?.id,
+        thread.source.itemCount,
+        thread.source.visibleItemCount,
+        thread.hasPendingApprovals,
         thread.hasPendingUserInput,
         thread.pendingSubagentRequest,
       ]),

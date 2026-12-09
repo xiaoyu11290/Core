@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProjectId,
+  MessageId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -622,6 +623,119 @@ describe("v2 thread shell lists", () => {
     } finally {
       disposeList();
       harness.registry.dispose();
+    }
+  });
+
+  it("keeps task-board rows stable on text ticks, not on activity, membership or completion", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const run = RunId.make("board-run");
+    const message = {
+      id: MessageId.make("board-update"),
+      role: "assistant" as const,
+      text: "Starting",
+      updatedAt: v2Now,
+    };
+    let worker: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      activeRunId: run,
+      latestRunId: run,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+      latestVisibleMessage: message,
+    };
+    const peer = { ...worker, id: ThreadId.make("other-worker"), projectId: otherProjectId };
+    const siblings = Array.from({ length: 399 }, (_, i) => ({
+      ...worker,
+      id: ThreadId.make(`board-sibling-${i}`),
+    }));
+    const project = { environmentId, projectId: worker.projectId };
+    const board = threads.taskBoardProjectShellsAtom(project);
+    const live = threads.threadShellsForProjectRefsAtom([project]);
+    let seq = 0;
+    const set = (rows: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: ++seq,
+        threads: [...rows],
+      });
+    set([worker, ...siblings, peer]);
+    const unmount = [registry.mount(board), registry.mount(live)];
+    try {
+      const baseline = registry.get(board);
+      expect(baseline).toHaveLength(400);
+      let prevLive = registry.get(live),
+        liveChanges = 0,
+        liveRows = 0;
+      for (let i = 1; i <= 80; i++) {
+        const at = DateTime.add(v2Now, { seconds: i });
+        worker = {
+          ...worker,
+          updatedAt: at,
+          latestVisibleMessage: { ...message, text: "Starting" + ".".repeat(i), updatedAt: at },
+        };
+        set([worker, ...siblings, peer]);
+        const next = registry.get(live);
+        if (next !== prevLive) {
+          liveChanges++;
+          liveRows += next.length;
+        }
+        prevLive = next;
+        expect(registry.get(board)).toBe(baseline);
+      }
+      expect(liveChanges).toBe(80);
+      expect(liveRows).toBe(32_000);
+      set([worker, ...siblings, { ...peer, title: "Another project renamed" }]);
+      expect(registry.get(board)).toBe(baseline);
+      set([worker, peer]);
+      const beforeDelivery = registry.get(board);
+      // A new delivery can arrive within the same active run, even at the same wall-clock tick.
+      worker = {
+        ...worker,
+        latestVisibleMessage: {
+          ...message,
+          id: MessageId.make("board-delivery"),
+          text: "Delivered",
+        },
+      };
+      set([worker, peer]);
+      const delivery = registry.get(board);
+      expect(delivery).not.toBe(beforeDelivery);
+      expect(delivery[0]?.source.latestVisibleMessage?.text).toBe("Delivered");
+      worker = { ...worker, itemCount: 2 };
+      set([worker, peer]);
+      const tool = registry.get(board);
+      expect(tool).not.toBe(delivery);
+      worker = {
+        ...worker,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("board-approve"),
+          kind: "command",
+          createdAt: v2Now,
+        },
+      };
+      set([worker, peer]);
+      expect(registry.get(board)[0]?.hasPendingApprovals).toBe(true);
+      worker = {
+        ...worker,
+        title: "Assigned",
+        status: "completed",
+        activeRunId: null,
+        pendingRuntimeRequest: null,
+      };
+      set([worker, peer]);
+      expect(registry.get(board)[0]?.source.status).toBe("completed");
+      expect(registry.get(board)[0]?.title).toBe("Assigned");
+      const added = { ...worker, id: ThreadId.make("new-worker") };
+      set([worker, added, peer]);
+      expect(registry.get(board).map((t) => t.id)).toEqual([worker.id, added.id]);
+      set([added, peer]);
+      expect(registry.get(board).map((t) => t.id)).toEqual([added.id]);
+      set([peer]);
+      expect(registry.get(board)).toEqual([]);
+    } finally {
+      unmount.forEach((dispose) => dispose());
+      registry.dispose();
     }
   });
 

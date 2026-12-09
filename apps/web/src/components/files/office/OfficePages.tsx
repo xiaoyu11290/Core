@@ -197,7 +197,13 @@ function OfficePage(props: {
           background: page.background ?? "#fff",
         }}
       >
-        <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 block size-full" />
+        <canvas
+          ref={canvas}
+          width={0}
+          height={0}
+          aria-hidden="true"
+          className="absolute inset-0 block size-full"
+        />
         {near ? overlay?.(index) : null}
       </div>
       {footer?.(index)}

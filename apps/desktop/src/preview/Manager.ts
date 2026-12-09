@@ -76,6 +76,7 @@ import {
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
+import { publishPreviewArtifact } from "./PublishPreviewArtifact.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
@@ -2732,7 +2733,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* fileSystem.writeFile(artifactPath, data).pipe(
+    yield* publishPreviewArtifact(fileSystem, path, artifactPath, data).pipe(
       Effect.mapError(
         (cause) =>
           new PreviewOperationError({
@@ -3548,7 +3549,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* fileSystem.writeFile(artifactPath, data, { flag: "wx" }).pipe(
+    yield* publishPreviewArtifact(fileSystem, path, artifactPath, data).pipe(
       Effect.mapError(
         (cause) =>
           new PreviewOperationError({

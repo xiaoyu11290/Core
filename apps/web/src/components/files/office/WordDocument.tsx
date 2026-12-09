@@ -7,6 +7,7 @@ import { useI18n } from "~/i18n/WebI18nContext";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { FileSurfaceLoading } from "../fileSurfaceChrome";
+import { RegionOverlay, useWordSelection } from "../visualReview/RegionOverlay";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
 import { createWorkerClient } from "./worker-rpc";
@@ -146,12 +147,15 @@ export default function WordDocument(props: {
       scrollRef={scroll}
       onError={onError}
       overlay={(index) => (
-        <WordTextLayer
-          engine={opened.engine}
-          index={index}
-          page={opened.pages[index]}
-          follow={follow}
-        />
+        <>
+          <WordTextLayer
+            engine={opened.engine}
+            index={index}
+            page={opened.pages[index]}
+            follow={follow}
+          />
+          <RegionOverlay pageIndex={index} />
+        </>
       )}
     />
   );
@@ -164,6 +168,7 @@ function WordTextLayer(props: {
   follow: (link: WordLink) => void;
 }) {
   const { engine, index, page, follow } = props;
+  const selectText = useWordSelection(index);
   const [spans, setSpans] = useState<readonly WordSpan[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Request selectable text from the document worker and cancel the request when its page leaves the viewport.
   useEffect(() => {
@@ -177,6 +182,10 @@ function WordTextLayer(props: {
   }, [engine, index, page]);
   return (
     <div
+      onPointerUp={(e) => selectText(e.currentTarget)}
+      onKeyUp={(e) => {
+        if (e.shiftKey) selectText(e.currentTarget);
+      }}
       className="absolute inset-0 select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
       style={{
         containerType: "inline-size",
@@ -188,6 +197,7 @@ function WordTextLayer(props: {
       {spans.map((span, index) => {
         const text = (
           <span
+            data-review-word
             dir={span.dir}
             role={span.link ? "link" : undefined}
             tabIndex={span.link ? 0 : undefined}

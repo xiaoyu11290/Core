@@ -1,6 +1,10 @@
 import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { useEffect } from "react";
+import {
+  type AtomCommandResult,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -8,9 +12,15 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/sta
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
+  clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getUnsavedProjectFileQueryData,
 } from "./projectFilesQueryState";
+
+import { createMarkdownSaveGuard } from "./markdownSaveGuard";
+import { isMarkdownPreviewFile } from "./filePreviewMode";
+
+const markdownGuard = createMarkdownSaveGuard();
 
 export interface FileSaveTarget {
   readonly environmentId: EnvironmentId;
@@ -124,6 +134,9 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   return {
     /** Holds the file's session open until the returned release runs. */
     acquire,
+    discard(target: FileSaveTarget) {
+      sessions.get(fileSaveKey(target))?.coordinator.discard();
+    },
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
       const session = sessions.get(fileSaveKey(target));
@@ -138,7 +151,11 @@ function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): stri
 
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
-  canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
+  canPersist: (target) =>
+    (!isMarkdownPreviewFile(target.relativePath) ||
+      markdownGuard.base(fileSaveKey(target)) !== undefined) &&
+    markdownGuard.problem(fileSaveKey(target)) !== "conflict" &&
+    readEnvironmentScope(target.environmentId, AuthFilesystemWriteScope),
   subscribeWritable: ({ environmentId }, onWritable) => {
     let writable = readEnvironmentScope(environmentId, AuthFilesystemWriteScope);
     return appAtomRegistry.subscribe(
@@ -150,13 +167,41 @@ const fileSaveSessions = createFileSaveSessions({
       },
     );
   },
-  persist: ({ environmentId, cwd, relativePath }, contents) =>
-    runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+  persist: async (target, contents) => {
+    const { environmentId, cwd, relativePath } = target;
+    const key = fileSaveKey(target);
+    const base = markdownGuard.base(key);
+    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
-      input: { cwd, relativePath, contents },
-    }),
-  confirm: ({ environmentId, cwd, relativePath }, contents) =>
-    confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+      input: {
+        cwd,
+        relativePath,
+        contents,
+        ...(base !== undefined ? { expectedContents: base } : {}),
+      },
+    });
+    if (result._tag === "Failure" && base !== undefined) {
+      const err = squashAtomCommandFailure(result);
+      markdownGuard.failed(
+        key,
+        typeof err === "object" &&
+          err !== null &&
+          "failure" in err &&
+          err.failure === "changed_since_read",
+      );
+    }
+    return result;
+  },
+  confirm: (target, contents) => {
+    const done = confirmProjectFileQueryData(
+      target.environmentId,
+      target.cwd,
+      target.relativePath,
+      contents,
+    );
+    markdownGuard.acknowledged(fileSaveKey(target), contents, done);
+    return done;
+  },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
 });
@@ -173,6 +218,26 @@ export function useFileSaveSession(
   );
 }
 
-export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
+export function useFileWriteProblem(target: FileSaveTarget) {
+  const key = fileSaveKey(target);
+  return useSyncExternalStore(
+    markdownGuard.subscribe,
+    () => markdownGuard.problem(key),
+    () => null,
+  );
+}
+export function discardConflictedDraft(target: FileSaveTarget): void {
+  if (markdownGuard.problem(fileSaveKey(target)) !== "conflict") return;
+  fileSaveSessions.discard(target);
+  clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
+  markdownGuard.discard(fileSaveKey(target));
+}
+export function changeFileSaveSession(
+  target: FileSaveTarget,
+  contents: string,
+  before?: string,
+): void {
+  if (before !== undefined && isMarkdownPreviewFile(target.relativePath))
+    markdownGuard.observeEdit(fileSaveKey(target), before);
   fileSaveSessions.change(target, contents);
 }

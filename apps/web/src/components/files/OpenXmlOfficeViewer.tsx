@@ -4,7 +4,10 @@ import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { OFFICE_EDIT_MAX_BYTES } from "@t3tools/contracts";
+import { OfficeEditSourceContext, OfficeOriginalBytesContext } from "./office/officeEditSource";
+import { VisualReviewToolbar } from "./visualReview/VisualReviewProvider";
+import { lazy, Suspense, useContext, useEffect, useState } from "react";
 import {
   FileSurfaceLoading,
   FileSurfaceNotice,
@@ -48,6 +51,8 @@ export default function OfficeViewer(props: {
   const { locale: previewLocale } = useI18n();
   const [error, setError] = useState<Error | null>(null);
   const [prepared, setPrepared] = useState<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>();
+  const writable = useContext(OfficeEditSourceContext) !== null;
+  const [original, setOriginal] = useState<ArrayBuffer | null>(null);
   const [details, setDetails] = useState("");
   const fail = useStableCallback((cause: unknown) =>
     setError(
@@ -97,8 +102,11 @@ export default function OfficeViewer(props: {
     });
     void readOfficeFile(props.src, controller.signal)
       .then((bytes) => {
-        if (!controller.signal.aborted)
-          worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
+        if (controller.signal.aborted) return;
+        if (writable && props.kind !== "xlsx" && bytes.byteLength <= OFFICE_EDIT_MAX_BYTES)
+          setOriginal(bytes.slice(0));
+        else setOriginal(null);
+        worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
       })
       .catch(failure);
     return () => {
@@ -106,7 +114,7 @@ export default function OfficeViewer(props: {
       worker.terminate();
       clearTimeout(timer);
     };
-  }, [props.src, props.kind, props.sizeBytes, fail]);
+  }, [props.src, props.kind, props.sizeBytes, fail, writable]);
   if (error?.message)
     return (
       <div
@@ -128,6 +136,7 @@ export default function OfficeViewer(props: {
     <div className="flex min-h-0 flex-1 flex-col">
       {details ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
+          {props.kind === "docx" ? <VisualReviewToolbar /> : null}
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {details}
             {props.kind !== "xlsx" ? translateWebSource(previewLocale, " · Fit to width") : ""}
@@ -151,7 +160,9 @@ export default function OfficeViewer(props: {
             onError={fail}
           />
         ) : (
-          <Viewer bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
+          <OfficeOriginalBytesContext.Provider value={prepared.truncated ? null : original}>
+            <Viewer bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
+          </OfficeOriginalBytesContext.Provider>
         )}
       </Suspense>
     </div>

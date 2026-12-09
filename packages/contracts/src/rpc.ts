@@ -275,6 +275,7 @@ import {
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
+  ProjectWriteOfficeFileInput,
   ProjectWriteFileResult,
 } from "./project.ts";
 import {
@@ -440,6 +441,7 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsWriteOfficeFile: "projects.writeOfficeFile",
   projectsModifyFolder: "projects.modifyFolder",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
@@ -1473,6 +1475,12 @@ const WsProjectsAssignSkillRpc = Rpc.make(WS_METHODS.projectsAssignSkill, {
   error: Schema.Union([ProjectSkillAssignmentError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsWriteOfficeFileRpc = Rpc.make(WS_METHODS.projectsWriteOfficeFile, {
+  payload: ProjectWriteOfficeFileInput,
+  success: ProjectWriteFileResult,
+  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
@@ -2334,6 +2342,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsWriteOfficeFileRpc,
   WsProjectsModifyFolderRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

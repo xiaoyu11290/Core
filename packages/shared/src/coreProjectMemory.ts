@@ -33,6 +33,24 @@ export function projectReportId(taskId: string) {
   return entryId("r", taskId);
 }
 
+/** A quoted, server-resolved user follow-up on an owned card is discussion, not a new delivery.
+ * Without the verified quote the release schema cannot classify an ordinary delivery safely. */
+export function isQuotedProjectDiscussion(
+  task: OrchestrationV2Subagent,
+  owningThread: ThreadId | null | undefined,
+) {
+  return (
+    !!owningThread &&
+    task.threadId === owningThread &&
+    task.origin === "app_owned" &&
+    task.createdBy === "user" &&
+    !!task.childThreadId &&
+    !!task.projectTaskThreadId &&
+    !!task.quote?.delegatedTaskId &&
+    !!task.quote.runId
+  );
+}
+
 export function memoryEntryVersion(entry: MemoryEntry) {
   return digest(JSON.stringify([entry.title, entry.source, entry.date, entry.text, entry.review]));
 }
@@ -131,6 +149,7 @@ export function projectMemoryEntries(
       task.threadId !== config.rootThreadId ||
       task.origin !== "app_owned" ||
       task.status !== "completed" ||
+      isQuotedProjectDiscussion(task, config.rootThreadId) ||
       !task.childThreadId ||
       !task.result?.trim()
     )

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { AnnotationBounds, AnnotationViewport } from "./previewAnnotationGeometry.ts";
 import { AssistantCitation } from "./assistantCitations.ts";
 import {
   EnvironmentId,
@@ -147,6 +148,11 @@ export const ElementContextRecord = Schema.Struct({
 });
 export type ElementContextRecord = typeof ElementContextRecord.Type;
 
+export const COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS = 50;
+const PreviewBounds = Schema.Array(AnnotationBounds).check(
+  Schema.isMaxLength(COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS),
+);
+
 // `optionalKey` rejects explicit undefined within one record, so only that record is dropped.
 export const PreviewAnnotationContextRecord = Schema.Struct({
   ...recordBase,
@@ -159,6 +165,10 @@ export const PreviewAnnotationContextRecord = Schema.Struct({
   styleChanges: Schema.Array(ShortString).check(Schema.isMaxLength(200)),
   elements: Schema.optionalKey(Schema.Array(ElementContextDetails).check(Schema.isMaxLength(50))),
   elementIds: Schema.optionalKey(Schema.Array(ShortString).check(Schema.isMaxLength(50))),
+  viewport: Schema.optionalKey(AnnotationViewport),
+  elementBounds: Schema.optionalKey(PreviewBounds),
+  regionBounds: Schema.optionalKey(PreviewBounds),
+  strokeBounds: Schema.optionalKey(PreviewBounds),
   regionCount: Schema.optionalKey(NonNegativeInt),
   strokeCount: Schema.optionalKey(NonNegativeInt),
   styleChangeDetails: Schema.optionalKey(

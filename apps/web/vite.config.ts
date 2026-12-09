@@ -108,6 +108,18 @@ const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 
 
 const browserTestProject = {
   extends: true,
+  // Vitest seeds its dynamic-import helper in the worker body, too late for static PPTX engine dependencies.
+  plugins: [
+    {
+      name: "test:presentation-worker-imports",
+      enforce: "pre",
+      transform(code, id) {
+        if (!id.split("?", 1)[0]?.endsWith("/src/components/files/office/presentation.worker.ts"))
+          return;
+        return `import "/test/presentationWorkerVitestShim.js";\n${code}`;
+      },
+    } satisfies Plugin,
+  ],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [

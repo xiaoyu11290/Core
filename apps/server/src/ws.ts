@@ -2997,6 +2997,15 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectsWriteOfficeFile]: (input) =>
+          workspaceFileSystem.writeOfficeFile(input).pipe(
+            Effect.mapError((cause) => new ProjectWriteFileError({
+              cwd: input.cwd,
+              relativePath: input.relativePath,
+              ...projectFileFailureContext(cause),
+              cause,
+            })),
+          ),
         [WS_METHODS.projectsModifyFolder]: (input) =>
           workspaceFileSystem.modifyFolder(input).pipe(
             Effect.mapError(

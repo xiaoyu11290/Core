@@ -538,6 +538,16 @@ export const ProjectWriteFileInput = Schema.Struct({
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
+/** A bounded whole-package transfer; larger files remain readable and are never partially saved. */
+export const OFFICE_EDIT_MAX_BYTES = 5 * 1024 * 1024;
+export const ProjectWriteOfficeFileInput = Schema.Struct({
+  cwd: ProjectWriteFileInput.fields.cwd,
+  relativePath: ProjectWriteFileInput.fields.relativePath.check(Schema.isPattern(/\.(?:pptx|docx)$/i)),
+  expectedSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  contentsBase64: Schema.String.check(Schema.isMinLength(4), Schema.isMaxLength(4 * Math.ceil(OFFICE_EDIT_MAX_BYTES / 3))),
+});
+export type ProjectWriteOfficeFileInput = typeof ProjectWriteOfficeFileInput.Type;
+
 export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });

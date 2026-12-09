@@ -1,3 +1,4 @@
+import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
 import { readCoreTaskRouting, type CoreTaskRouting } from "./CoreTaskRouting.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
@@ -7921,11 +7922,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT
               t.thread_id,
               t.payload_json,
-              (SELECT json_extract(pt.payload_json,'$.tokenUsage')
-                 FROM orchestration_v2_projection_provider_turns pt
-                WHERE pt.provider_thread_id = t.active_provider_thread_id
-                  AND json_type(pt.payload_json,'$.tokenUsage') = 'object'
-                ORDER BY julianday(json_extract(pt.payload_json,'$.tokenUsage.updatedAt')) DESC, pt.ordinal DESC LIMIT 1) AS context_usage_json,
+              (${sql.literal(latestShellContextUsageSql)}) AS context_usage_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
                   AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
