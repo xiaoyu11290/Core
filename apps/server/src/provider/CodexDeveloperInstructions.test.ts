@@ -1,6 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { CORE_PROJECT_DIRECTOR } from "@t3tools/shared/coreProjectRole";
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -48,7 +49,8 @@ describe("Codex orchestration context", () => {
     const section = (core: boolean) =>
       buildCodexAdditionalContext({ model: "gpt-6.2-sol" }, true, core).t3_code_orchestration_01!
         .value;
-    NodeAssert.match(section(true), /Assign all investigation and execution/);
+    NodeAssert.ok(section(true).includes(CORE_PROJECT_DIRECTOR));
+    NodeAssert.ok(!section(false).includes(CORE_PROJECT_DIRECTOR));
     NodeAssert.match(section(true), /end the current turn/);
     const manager = buildCodexAdditionalContext({ model: "gpt-6.2-sol" }, true, true);
     NodeAssert.equal(manager.t3_code_tools, undefined);
