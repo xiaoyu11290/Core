@@ -38,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as RcMap from "effect/RcMap";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -138,6 +139,23 @@ const card = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, r: Row) {
     ...(dispatcherTitle ? { dispatcherTitle } : {}),
   } satisfies CoreProposal;
 });
+// These are snapshot invalidations, not an event log. One signal is enough; subscribe
+// before reading SQLite so a concurrent completion is never lost. The last caller
+// releasing its scope removes the key, including on disconnect.
+const keyedInvalidations = <K>() =>
+  Effect.gen(function* () {
+    const topics = yield* RcMap.make({ lookup: (_key: K) => PubSub.sliding<void>(1) });
+    return {
+      subscribe: (key: K) => RcMap.get(topics, key).pipe(Effect.flatMap(PubSub.subscribe)),
+      publish: (key: K) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const topic = yield* RcMap.getOption(topics, key);
+            if (Option.isSome(topic)) yield* PubSub.publish(topic.value, undefined);
+          }),
+        ),
+    };
+  });
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient,
     settings = yield* ServerSettingsService,
@@ -145,7 +163,8 @@ const make = Effect.gen(function* () {
   const providers = yield* ProviderRegistry,
     projects = yield* ProjectService,
     launch = yield* ThreadLaunchService;
-  const changes = yield* PubSub.unbounded<ThreadId>(),
+  const cardChanges = yield* keyedInvalidations<ThreadId>(),
+    completions = yield* keyedInvalidations<CommandId>(),
     scope = yield* Effect.scope;
   const lock = yield* KeyedLock.make<string>();
   const row = (id: CommandId) =>
@@ -153,7 +172,8 @@ const make = Effect.gen(function* () {
       Effect.map((xs) => xs[0]),
       Effect.mapError(errorOf),
     );
-  const notice = (id: ThreadId) => PubSub.publish(changes, id);
+  const complete = (r: Pick<Row, "id" | "thread_id">) =>
+    completions.publish(r.id).pipe(Effect.andThen(cardChanges.publish(r.thread_id)));
   const failDispatch = (r: Row, message: string) =>
     sql`UPDATE core_dispatch SET state='failed', error=${message}, command_json='{}', choices_json='[]' WHERE id=${r.id} AND state=${r.state}`;
   const execute = Effect.fn("core.execute")(function* (id: CommandId) {
@@ -262,11 +282,11 @@ const make = Effect.gen(function* () {
           ? cause
           : undefined;
       yield* failDispatch(r, stale?.message ?? errorOf(failure).message);
-      yield* notice(r.thread_id);
+      yield* complete(r);
       return stale;
     }
     yield* sql`UPDATE core_dispatch SET state='done', task_id=${outcome.success}, command_json='{}', choices_json='[]' WHERE id=${id}`;
-    yield* notice(r.thread_id);
+    yield* complete(r);
   });
   const decide = Effect.fn("core.decide")(function* (
     input: CoreDecision,
@@ -285,7 +305,7 @@ const make = Effect.gen(function* () {
             if (r.state === "failed") return yield* err("这张派单已标记为失败，无需取消。");
             if (r.state === "pending") {
               yield* sql`UPDATE core_dispatch SET state='cancelled', command_json='{}', choices_json='[]' WHERE id=${r.id}`;
-              yield* notice(r.thread_id);
+              yield* complete(r);
             }
             return;
           }
@@ -298,7 +318,7 @@ const make = Effect.gen(function* () {
               conf.coreConfirmationSeconds;
             const deadline = now + seconds * 1000;
             yield* sql`UPDATE core_dispatch SET deadline=${deadline} WHERE id=${r.id}`;
-            yield* notice(r.thread_id);
+            yield* cardChanges.publish(r.thread_id);
             yield* schedule(r, deadline);
             return;
           }
@@ -349,7 +369,7 @@ const make = Effect.gen(function* () {
         yield* lock.withLock(r.id, execute(r.id));
       } else if (yield* Effect.isFailure(card(sql, r))) {
         yield* failDispatch(r, "无法读取待确认的派单，请重新派单。");
-        yield* notice(r.thread_id);
+        yield* complete(r);
       } else if (r.deadline !== null) {
         yield* schedule(r, r.deadline);
       }
@@ -363,7 +383,7 @@ const make = Effect.gen(function* () {
   ) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const sub = yield* PubSub.subscribe(changes);
+        const sub = yield* completions.subscribe(cmd.commandId);
         yield* Effect.gen(function* () {
           if (yield* row(cmd.commandId)) return;
           const config = yield* settings.getSettings;
@@ -415,7 +435,7 @@ const make = Effect.gen(function* () {
             VALUES(${cmd.commandId},${channelThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(checkedCommand)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline}) RETURNING id,thread_id`;
           if (rows[0]) {
             yield* schedule(rows[0], deadline);
-            yield* notice(channelThreadId);
+            yield* cardChanges.publish(channelThreadId);
           }
         }).pipe(Effect.uninterruptible);
         for (;;) {
@@ -436,13 +456,10 @@ const make = Effect.gen(function* () {
   const watch = (id: ThreadId) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const sub = yield* PubSub.subscribe(changes);
+        const sub = yield* cardChanges.subscribe(id);
         return Stream.concat(
           Stream.fromEffect(list(id)),
-          Stream.fromSubscription(sub).pipe(
-            Stream.filter((t) => t === id),
-            Stream.mapEffect(() => list(id)),
-          ),
+          Stream.fromSubscription(sub).pipe(Stream.mapEffect(() => list(id))),
         );
       }),
     );

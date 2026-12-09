@@ -195,6 +195,70 @@ it.effect("dispatches two projects independently while neither is open", () => {
   }).pipe(Effect.provide(testLayer(dispatched, 10)));
 });
 
+it.effect("does not reread a waiting dispatch when other cards change in either project", () => {
+  const dispatched: ModelSelection[] = [];
+  return Effect.gen(function* () {
+    const gate = yield* CoreProjects;
+    const otherProject = ProjectId.make("project:noisy");
+    const otherRoot = ThreadId.make("thread:noisy");
+    yield* (yield* ServerSettingsService).updateSettings({
+      projectCoordinators: { [otherProject]: { enabled: true, rootThreadId: otherRoot } },
+    });
+    const target = command("quiet-request");
+    const traced = traceSqlRouting();
+    const reads = () =>
+      traced.queries.filter(({ query }) => query.includes("SELECT * FROM core_dispatch WHERE id="))
+        .length;
+    const first = yield* gate
+      .request(projectId, target, choices)
+      .pipe(traced.trace, Effect.forkScoped);
+    yield* waiting(gate);
+    yield* TestClock.adjust(0);
+    const before = reads();
+    assert.isAtLeast(before, 1);
+
+    for (let i = 0; i < 8; i++) {
+      const local = i % 2 === 0;
+      const root = local ? threadId : otherRoot;
+      const cmd = { ...command("sibling-" + i), parentThreadId: root };
+      const sibling = yield* gate
+        .request(local ? projectId : otherProject, cmd, choices)
+        .pipe(Effect.result, Effect.forkScoped);
+      yield* gate.watch(root).pipe(
+        Stream.filter((cards) => cards.some((card) => card.id === cmd.commandId)),
+        Stream.runHead,
+      );
+      yield* gate.decide({ threadId: root, id: cmd.commandId, action: "cancel" });
+      assert.equal((yield* Fiber.join(sibling))._tag, "Failure");
+    }
+    yield* TestClock.adjust(0);
+    assert.equal(reads() - before, 0, "unrelated creates/cancels must not requery this command");
+    yield* gate.decide({ threadId, id: target.commandId, action: "choose", selection: alternate });
+    assert.equal(yield* Fiber.join(first), taskId);
+    assert.deepStrictEqual(dispatched, [alternate]);
+  }).pipe(Effect.provide(testLayer(dispatched)));
+});
+
+it.effect("shares a durable result across retries when another waiter disconnects", () => {
+  const dispatched: ModelSelection[] = [];
+  return Effect.gen(function* () {
+    const gate = yield* CoreProjects;
+    const cmd = command("same-request");
+    const request = gate.request(projectId, cmd, choices);
+    const active = yield* request.pipe(Effect.forkScoped);
+    yield* waiting(gate);
+    const disconnected = yield* request.pipe(Effect.forkScoped);
+    const retry = yield* request.pipe(Effect.forkScoped);
+    yield* TestClock.adjust(0);
+    yield* Fiber.interrupt(disconnected);
+    yield* gate.decide({ threadId, id: cmd.commandId, action: "accept" });
+    assert.equal(yield* Fiber.join(active), taskId);
+    assert.equal(yield* Fiber.join(retry), taskId);
+    assert.equal(yield* request, taskId);
+    assert.deepStrictEqual(dispatched, [recommendation]);
+  }).pipe(Effect.provide(testLayer(dispatched)));
+});
+
 it.effect.each([
   { defaultSeconds: 10, projectSeconds: undefined },
   { defaultSeconds: 20, projectSeconds: undefined },
