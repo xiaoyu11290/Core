@@ -1,3 +1,5 @@
+import { takeMasterKeyOverride } from "@t3tools/shared/secretMasterKey";
+import * as Redacted from "effect/Redacted";
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
@@ -87,6 +89,7 @@ const DESKTOP_BACKEND_ENV_NAMES = [
   "T3CODE_PORT",
   "T3CODE_MODE",
   "T3CODE_NO_BROWSER",
+  "CORE_SECRET_MASTER_KEY_HEX",
   "T3CODE_HOST",
   "T3CODE_DESKTOP_WS_URL",
   "T3CODE_DESKTOP_LAN_HOST",
@@ -551,7 +554,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
-      readonly secretMasterKeyHex: Option.Option<string>;
+      readonly secretMasterKeyHex: Option.Option<Redacted.Redacted<string>>;
     },
   ): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
@@ -570,6 +573,10 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       host: backendExposure.bindHost,
       desktopBootstrapToken: input.bootstrapToken,
       desktopBootstrapSecret: input.bootstrapSecret,
+      ...Option.match(input.secretMasterKeyHex, {
+        onNone: () => ({}),
+        onSome: (secretMasterKeyHex) => ({ secretMasterKeyHex }),
+      }),
       shellEnvironmentPrepared: input.shellEnvironmentPrepared,
       tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
       tailscaleServePort: backendExposure.tailscaleServePort,
@@ -603,10 +610,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
-        ...Option.match(input.secretMasterKeyHex, {
-          onNone: () => ({}),
-          onSome: (secretMasterKeyHex) => ({ CORE_SECRET_MASTER_KEY_HEX: secretMasterKeyHex }),
-        }),
       },
       extendEnv: true,
       bootstrap,
@@ -798,7 +801,7 @@ export const make = Effect.gen(function* () {
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const hostEnv = yield* HostProcess.Environment;
+  const explicitMasterKey = takeMasterKeyOverride(yield* HostProcess.Environment);
   const electronSafeStorage = yield* Effect.serviceOption(ElectronSafeStorage.ElectronSafeStorage);
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
@@ -875,17 +878,20 @@ export const make = Effect.gen(function* () {
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
     const shellEnvironmentPrepared = yield* shellEnvironment.installIntoProcess;
-    const secretMasterKeyHex = Option.isSome(electronSafeStorage)
-      ? yield* resolveDesktopSecretMasterKeyHex({
-          baseDir: environment.baseDir,
-          bridge: makeDesktopSafeStorageKeyBridge(electronSafeStorage.value),
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-          Effect.provideService(SecureRandom.SecureRandom, random),
-          Effect.provideService(HostProcess.Environment, hostEnv),
-        )
-      : Option.none<string>();
+    const secretMasterKeyHex =
+      explicitMasterKey !== undefined
+        ? Option.some(explicitMasterKey)
+        : Option.isSome(electronSafeStorage)
+          ? yield* resolveDesktopSecretMasterKeyHex({
+              baseDir: environment.baseDir,
+              bridge: makeDesktopSafeStorageKeyBridge(electronSafeStorage.value),
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.provideService(SecureRandom.SecureRandom, random),
+              Effect.map(Option.map((key) => Redacted.make(key))),
+            )
+          : Option.none<Redacted.Redacted<string>>();
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,

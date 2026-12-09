@@ -1,3 +1,4 @@
+import * as Redacted from "effect/Redacted";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -392,6 +393,27 @@ describe("DesktopBackendConfiguration", () => {
     ),
   );
 
+  it.effect("sends vault key only over the private bootstrap and not to child environments", () => {
+    const key = "cd".repeat(32);
+    const env = { CORE_SECRET_MASTER_KEY_HEX: key };
+    return withHarness(
+      Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        const [primary, restart] = yield* Effect.all([
+          configuration.resolvePrimary,
+          configuration.resolvePrimary,
+        ]);
+        for (const config of [primary, restart]) {
+          assert.equal(config.bootstrapDelivery, "fd3");
+          assert.equal(config.env.CORE_SECRET_MASTER_KEY_HEX, undefined);
+          assert.isDefined(config.bootstrap.secretMasterKeyHex);
+          assert.equal(Redacted.value(config.bootstrap.secretMasterKeyHex!), key);
+          assert.notInclude(JSON.stringify(config.bootstrap), key);
+        }
+        assert.notProperty(env, "CORE_SECRET_MASTER_KEY_HEX");
+      }),
+    ).pipe(Effect.provideService(HostProcess.Environment, env));
+  });
   it.effect("resolvePrimary starts from server.asar without materializing the WSL tree", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

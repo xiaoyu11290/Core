@@ -1,3 +1,5 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { takeMasterKeyOverride } from "@t3tools/shared/secretMasterKey";
 import * as NetService from "@t3tools/shared/Net";
 import {
   OtlpHeadersFromString,
@@ -273,6 +275,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ) => Effect.Effect<number, NetService.NetError | CliError.UserError>;
   },
 ) {
+  const explicitMasterKey = takeMasterKeyOverride(yield* HostProcess.Environment);
   const { findAvailablePort } = yield* NetService.NetService;
   const selectAutomaticPort = options?.selectAutomaticPort ?? findAvailablePort;
   const path = yield* Path.Path;
@@ -386,6 +389,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   );
   const desktopBootstrapToken = bootstrap?.desktopBootstrapToken;
   const desktopBootstrapSecret = bootstrap?.desktopBootstrapSecret;
+  const secretMasterKeyHex = bootstrap?.secretMasterKeyHex ?? explicitMasterKey;
   const shellEnvironmentPrepared = bootstrap?.shellEnvironmentPrepared;
   const desktopTelemetryFd = bootstrap?.desktopTelemetryFd;
   const desktopTelemetryControlFd = bootstrap?.desktopTelemetryControlFd;
@@ -519,6 +523,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     noBrowser,
     startupPresentation,
     desktopBootstrapToken,
+    ...(secretMasterKeyHex === undefined ? {} : { secretMasterKeyHex }),
     ...(desktopBootstrapSecret === undefined ? {} : { desktopBootstrapSecret }),
     ...(shellEnvironmentPrepared === undefined ? {} : { shellEnvironmentPrepared }),
     desktopTelemetryFd,

@@ -7,7 +7,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { publishMasterKey } from "@t3tools/shared/secretMasterKey";
+import * as Redacted from "effect/Redacted";
 import * as ServerConfig from "../config.ts";
 
 /** Magic header identifying an AEAD-encrypted Core secret envelope (version 1). */
@@ -148,8 +149,9 @@ export const makeMasterKeyResolver = Effect.fn("SecretEnvelopeCipher.makeMasterK
 
     const getMasterKey: Effect.Effect<Uint8Array, SecretEnvelopeError> = Effect.gen(function* () {
       if (cachedKey !== null) return cachedKey;
-      const hostEnv = yield* HostProcess.Environment;
-      const envHex = hostEnv.CORE_SECRET_MASTER_KEY_HEX?.trim();
+      const envHex = serverConfig.secretMasterKeyHex
+        ? Redacted.value(serverConfig.secretMasterKeyHex)
+        : undefined;
       if (envHex) {
         if (!/^[0-9a-fA-F]{64}$/.test(envHex)) {
           return yield* new SecretEnvelopeError({
@@ -193,7 +195,9 @@ export const makeMasterKeyResolver = Effect.fn("SecretEnvelopeCipher.makeMasterK
             ),
           );
 
-          if (existing !== null) {
+          const decode = Effect.fn("SecretEnvelopeCipher.decodeExistingKey")(function* (
+            existing: Uint8Array,
+          ) {
             if (hasWrappedPrefix(existing)) {
               if (!bridge || !bridgeAvailable) {
                 return yield* new SecretEnvelopeError({
@@ -221,7 +225,8 @@ export const makeMasterKeyResolver = Effect.fn("SecretEnvelopeCipher.makeMasterK
             }
             cachedKey = existing;
             return existing;
-          }
+          });
+          if (existing !== null) return yield* decode(existing);
 
           const generated = Uint8Array.from(NodeCrypto.randomBytes(MASTER_KEY_BYTES));
           let toPersist: Uint8Array = generated;
@@ -235,28 +240,25 @@ export const makeMasterKeyResolver = Effect.fn("SecretEnvelopeCipher.makeMasterK
             toPersist = prefixed;
           }
 
-          const tempPath = `${keyFilePath}.${NodeCrypto.randomUUID()}.tmp`;
-          yield* Effect.gen(function* () {
-            yield* fileSystem.writeFile(tempPath, toPersist);
-            yield* fileSystem.chmod(tempPath, 0o600);
-            yield* fileSystem.rename(tempPath, keyFilePath);
-            yield* fileSystem.chmod(keyFilePath, 0o600);
-          }).pipe(
-            Effect.catch((cause) =>
-              fileSystem.remove(tempPath).pipe(
-                Effect.ignore,
-                Effect.andThen(
-                  Effect.fail(
-                    new SecretEnvelopeError({
-                      operation: "master-key",
-                      detail: "Failed to persist secret master key.",
-                      cause,
-                    }),
-                  ),
-                ),
-              ),
+          const winner = yield* publishMasterKey(
+            fileSystem,
+            keyringDir,
+            keyFilePath,
+            toPersist,
+          ).pipe(
+            Effect.flatMap((installed) =>
+              installed ? Effect.succeed(null) : fileSystem.readFile(keyFilePath),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new SecretEnvelopeError({
+                  operation: "master-key",
+                  detail: "Failed to initialize secret master key.",
+                  cause,
+                }),
             ),
           );
+          if (winner !== null) return yield* decode(winner);
           cachedKey = generated;
           return generated;
         }),

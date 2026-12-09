@@ -7,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -16,6 +17,7 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
   hashAccountIdentifier,
   isEncryptedSecretEnvelope,
+  makeMasterKeyResolver,
   maskEmailAddress,
   openSecretEnvelope,
   redactSecretsFromText,
@@ -138,6 +140,53 @@ describe("SecretEnvelopeCipher and AEAD ServerSecretStore", () => {
     },
   );
 
+  it.effect("uses the private startup key without generating or replacing a file key", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const bytes = Uint8Array.from({ length: 32 }, () => 3);
+      const resolver = yield* makeMasterKeyResolver().pipe(
+        Effect.provideService(ServerConfig.ServerConfig, {
+          ...config,
+          secretMasterKeyHex: Redacted.make(Buffer.from(bytes).toString("hex")),
+        }),
+      );
+      assert.deepEqual(yield* resolver.getMasterKey, bytes);
+      assert.isFalse(
+        yield* Effect.promise(() =>
+          NodeFSP.access(path.join(config.baseDir, "keyring", "master.key")).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+  it.effect("a racing key publisher is never overwritten or replaced in memory", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const keyPath = path.join(config.baseDir, "keyring", "master.key");
+      const winner = Uint8Array.from({ length: 32 }, () => 7);
+      const resolver = yield* makeMasterKeyResolver({
+        bridge: {
+          isAvailable: Effect.succeed(true),
+          wrapMasterKey: (key) =>
+            Effect.promise(async () => {
+              // Another process wins after this resolver's initial miss.
+              await NodeFSP.writeFile(keyPath, winner, { flag: "wx", mode: 0o600 });
+              return key;
+            }),
+          unwrapMasterKey: (key) => Effect.succeed(key),
+        },
+      });
+      assert.deepEqual(Array.from(yield* resolver.getMasterKey), Array.from(winner));
+      assert.deepEqual(
+        Array.from(yield* Effect.promise(() => NodeFSP.readFile(keyPath))),
+        Array.from(winner),
+      );
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
   it("rejects opening an envelope with the wrong master key", () => {
     const keyA = Uint8Array.from(NodeCrypto.randomBytes(32));
     const keyB = Uint8Array.from(NodeCrypto.randomBytes(32));

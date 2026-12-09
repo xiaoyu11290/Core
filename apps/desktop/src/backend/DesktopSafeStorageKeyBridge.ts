@@ -1,4 +1,4 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { publishMasterKey } from "@t3tools/shared/secretMasterKey";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -109,7 +109,7 @@ export function makeDesktopSafeStorageKeyBridge(
 
 /**
  * Resolves or creates the 32-byte AEAD master key at `<baseDir>/keyring/master.key`
- * wrapped via Electron `safeStorage`, preserving explicit env overrides and legacy raw keys.
+ * wrapped via Electron `safeStorage`, preserving legacy raw keys. An explicit startup override bypasses this bridge.
  */
 export const resolveDesktopSecretMasterKeyHex = Effect.fn(
   "desktop.safeStorageKeyBridge.resolveMasterKeyHex",
@@ -121,12 +121,6 @@ export const resolveDesktopSecretMasterKeyHex = Effect.fn(
   never,
   FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
 > {
-  const hostEnv = yield* HostProcess.Environment;
-  const envHex = hostEnv.CORE_SECRET_MASTER_KEY_HEX?.trim();
-  if (envHex && MASTER_KEY_HEX_PATTERN.test(envHex)) {
-    return Option.some(envHex.toLowerCase());
-  }
-
   const available = yield* input.bridge.isAvailable;
   if (!available) {
     return Option.none();
@@ -138,6 +132,22 @@ export const resolveDesktopSecretMasterKeyHex = Effect.fn(
   const keyringDir = path.join(input.baseDir, "keyring");
   const keyFilePath = path.join(keyringDir, "master.key");
 
+  const decode = Effect.fn("desktop.safeStorageKeyBridge.decode")(function* (existing: Uint8Array) {
+    if (hasWrappedPrefix(existing)) {
+      const unwrapped = yield* input.bridge.unwrapMasterKey(
+        existing.subarray(SAFE_STORAGE_WRAPPED_PREFIX.byteLength),
+      );
+      return Option.some(Hex.encode(unwrapped));
+    }
+    if (existing.byteLength === MASTER_KEY_BYTES) {
+      return Option.some(Hex.encode(existing));
+    }
+    yield* Effect.logWarning(
+      "Ignoring unexpected master.key byte length in desktop safeStorage bridge.",
+      { byteLength: existing.byteLength },
+    );
+    return Option.none<string>();
+  });
   return yield* Effect.gen(function* () {
     const existing = yield* fileSystem.readFile(keyFilePath).pipe(
       Effect.map((bytes) => Uint8Array.from(bytes)),
@@ -147,22 +157,7 @@ export const resolveDesktopSecretMasterKeyHex = Effect.fn(
       ),
     );
 
-    if (existing !== null) {
-      if (hasWrappedPrefix(existing)) {
-        const unwrapped = yield* input.bridge.unwrapMasterKey(
-          existing.subarray(SAFE_STORAGE_WRAPPED_PREFIX.byteLength),
-        );
-        return Option.some(Hex.encode(unwrapped));
-      }
-      if (existing.byteLength === MASTER_KEY_BYTES) {
-        return Option.some(Hex.encode(existing));
-      }
-      yield* Effect.logWarning(
-        "Ignoring unexpected master.key byte length in desktop safeStorage bridge.",
-        { byteLength: existing.byteLength },
-      );
-      return Option.none<string>();
-    }
+    if (existing !== null) return yield* decode(existing);
 
     const generated = Uint8Array.from(yield* random.randomBytes(MASTER_KEY_BYTES));
     const wrapped = yield* input.bridge.wrapMasterKey(generated);
@@ -173,15 +168,8 @@ export const resolveDesktopSecretMasterKeyHex = Effect.fn(
     yield* fileSystem.makeDirectory(keyringDir, { recursive: true });
     yield* fileSystem.chmod(keyringDir, 0o700).pipe(Effect.ignore);
 
-    const uuid = yield* random.uuidV4();
-    const tempPath = `${keyFilePath}.${uuid}.tmp`;
-    yield* Effect.gen(function* () {
-      yield* fileSystem.writeFile(tempPath, persisted);
-      yield* fileSystem.chmod(tempPath, 0o600).pipe(Effect.ignore);
-      yield* fileSystem.rename(tempPath, keyFilePath);
-      yield* fileSystem.chmod(keyFilePath, 0o600).pipe(Effect.ignore);
-    }).pipe(Effect.tapError(() => fileSystem.remove(tempPath).pipe(Effect.ignore)));
-
+    const installed = yield* publishMasterKey(fileSystem, keyringDir, keyFilePath, persisted);
+    if (!installed) return yield* decode(yield* fileSystem.readFile(keyFilePath));
     return Option.some(Hex.encode(generated));
   }).pipe(
     Effect.catch((cause) =>

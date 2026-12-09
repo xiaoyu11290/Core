@@ -122,19 +122,40 @@ describe("DesktopSafeStorageKeyBridge", () => {
     ),
   );
 
-  it.effect("respects an explicit CORE_SECRET_MASTER_KEY_HEX environment override", () =>
+  it.effect("adopts a second initializer's winning key without replacing it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "core-safe-storage-env-" });
-      const bridge = makeDesktopSafeStorageKeyBridge(mockSafeStorage({ available: false }));
-      const explicitHex = "ab".repeat(32);
-
-      const resolved = yield* resolveDesktopSecretMasterKeyHex({ baseDir, bridge }).pipe(
-        Effect.provideService(HostProcess.Environment, {
-          CORE_SECRET_MASTER_KEY_HEX: explicitHex.toUpperCase(),
-        }),
-      );
-      assert.deepEqual(resolved, Option.some(explicitHex));
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "core-safe-storage-race-" });
+      const dir = path.join(baseDir, "keyring");
+      const keyPath = path.join(dir, "master.key");
+      const winner = Uint8Array.from({ length: 32 }, () => 2);
+      const original = makeDesktopSafeStorageKeyBridge(mockSafeStorage());
+      const first = yield* resolveDesktopSecretMasterKeyHex({
+        baseDir,
+        bridge: {
+          ...original,
+          wrapMasterKey: (key) =>
+            Effect.gen(function* () {
+              // A second process publishes its complete key after our initial miss.
+              yield* fs.makeDirectory(dir, { recursive: true }).pipe(Effect.orDie);
+              yield* fs.writeFile(keyPath, winner, { flag: "wx", mode: 0o600 }).pipe(Effect.orDie);
+              return yield* original.wrapMasterKey(key);
+            }),
+        },
+      });
+      assert.deepEqual(first, Option.some(Buffer.from(winner).toString("hex")));
+      assert.deepEqual(Array.from(yield* fs.readFile(keyPath)), Array.from(winner));
+      assert.deepEqual(yield* fs.readDirectory(dir), ["master.key"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(HostProcess.Environment, {}),
+        ),
+      ),
+    ),
   );
 });
