@@ -2641,6 +2641,12 @@ export const layerWsRpc = (
         [WS_METHODS.providerAuthLogout]: (input) => providerAuth.logout(input),
         [WS_METHODS.providerAuthSubscribe]: (input) =>
           providerAuth.subscribe(input, currentSessionId),
+        [WS_METHODS.providerAccountsSubscribe]: () =>
+          Stream.scan(
+            providerAccounts.changes,
+            () => 0,
+            (revision) => revision + 1,
+          ),
         [WS_METHODS.providerAccountsList]: (input) => providerAccounts.listAccounts(input),
         [WS_METHODS.providerAccountsAdd]: (input) => providerAccounts.addAccount(input),
         [WS_METHODS.providerAccountsValidate]: (input) => providerAccounts.validateAccount(input),

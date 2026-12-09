@@ -8,6 +8,9 @@ import {
   type ProviderAccount,
   type ProviderAccountAuthMethod,
   type ProviderAccountExecutionBinding,
+  type ProviderAccountFailoverEvent,
+  type ProviderAccountFailoverReason,
+  type RunId,
   type ProviderAccountQuotaSnapshot,
   type ProviderAccountRoute,
   type ProviderAccountsAddInput,
@@ -33,6 +36,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -40,6 +44,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient } from "effect/http";
 
@@ -63,10 +69,11 @@ import {
 } from "./ProviderAccountAdapters.ts";
 import {
   computeCooldownUntilMs,
-  evaluateFailoverCandidate,
+  orderedBackups,
+  quotaCooldown,
+  quotaIsFresh,
+  unavailableReason,
   resolveFailoverPolicy,
-  type FailoverDecision,
-  type FailoverTriggerReason,
 } from "./ProviderAccountFailover.ts";
 import { removeManagedAccountSlot, writeManagedSlotFile } from "./ManagedAccountSlot.ts";
 import { removeAccountSecret, writeAccountSecret } from "./ProviderAccountSecretVault.ts";
@@ -114,21 +121,42 @@ export interface ProviderAccountServiceShape {
   readonly bindThreadExecution: (input: {
     readonly threadId: ThreadId;
     readonly instanceId: ProviderInstanceId;
+    readonly persist?: boolean;
   }) => Effect.Effect<Option.Option<ProviderAccountExecutionBinding>, ProviderAccountError>;
+
+  readonly saveThreadExecutionBinding: (
+    threadId: ThreadId,
+    binding: ProviderAccountExecutionBinding,
+  ) => Effect.Effect<void, ProviderAccountError>;
 
   readonly getThreadExecutionBinding: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<ProviderAccountExecutionBinding>, ProviderAccountError>;
 
-  /** Phase 2 failover hook: records cooldown/reauth state and evaluates next backup account. */
-  readonly recordAccountFailureAndPlanFailover: (input: {
-    readonly instanceId: ProviderInstanceId;
-    readonly accountId: ProviderAccountId;
-    readonly trigger: FailoverTriggerReason;
+  readonly failureRetryAt: (
+    binding: ProviderAccountExecutionBinding,
+    retryAtMs?: number,
+  ) => Effect.Effect<number | undefined, ProviderAccountError>;
+  readonly settleContinuation: (
+    threadId: ThreadId,
+    idempotencyKey: string,
+  ) => Effect.Effect<void, ProviderAccountError>;
+  readonly getRunFailover: (
+    instanceId: ProviderInstanceId,
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<ProviderAccountFailoverEvent | undefined, ProviderAccountError>;
+  readonly changes: Stream.Stream<void>;
+  readonly failover: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly rootRunId: RunId;
+    readonly binding: ProviderAccountExecutionBinding;
+    readonly reason: ProviderAccountFailoverReason;
     readonly retryAtMs?: number | null;
-    readonly failoversAlreadyPerformed?: number;
-    readonly organizationAllowsFailover?: boolean;
-  }) => Effect.Effect<FailoverDecision, ProviderAccountError>;
+    readonly hasNativeHistory: boolean;
+    readonly safeToResume: boolean;
+  }) => Effect.Effect<ProviderAccountFailoverEvent | undefined, ProviderAccountError>;
 }
 
 export class ProviderAccountService extends Context.Service<
@@ -177,10 +205,37 @@ const make = Effect.gen(function* () {
   );
   const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const probeHooksOpt = yield* Effect.serviceOption(ProviderAccountProbeHooks);
-  const probeHooks = Option.getOrElse(probeHooksOpt, () => ({}));
+  const probeHooks: ProviderAccountProbeHooks["Service"] = Option.getOrElse(
+    probeHooksOpt,
+    () => ({}),
+  );
 
   // Serializes all account mutations and switches to prevent concurrent route/version races.
   const mutationLock = yield* Semaphore.make(1);
+  const changes = yield* PubSub.sliding<void>(1);
+  const manual = new Map<ProviderInstanceId, { epoch: number; pending: number }>();
+  let automaticProbe:
+    | { instanceId: ProviderInstanceId; cancel: Deferred.Deferred<void> }
+    | undefined;
+  const withPerson = <A, E>(instanceId: ProviderInstanceId, effect: Effect.Effect<A, E>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const priority = manual.get(instanceId) ?? { epoch: 0, pending: 0 };
+        manual.set(instanceId, priority);
+        priority.epoch++;
+        priority.pending++;
+        if (automaticProbe?.instanceId === instanceId) {
+          yield* Deferred.succeed(automaticProbe.cancel, undefined);
+        }
+        return yield* restore(mutationLock.withPermit(effect)).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              priority.pending--;
+            }),
+          ),
+        );
+      }),
+    );
 
   const getEnvironmentId = Effect.gen(function* () {
     if (Option.isSome(envIdentity)) {
@@ -349,10 +404,9 @@ const make = Effect.gen(function* () {
     const includeQuotas = input.includeQuotas !== false;
     const instances: Array<ProviderAccountsInstanceSummary> = [];
     for (const entry of entries) {
-      const { accounts, route } = yield* ensureInstanceSeeded({
-        environmentId,
-        ...entry,
-      });
+      const { accounts, route } = yield* mutationLock.withPermit(
+        ensureInstanceSeeded({ environmentId, ...entry }),
+      );
       const pausedSet = new Set(route.pausedAccountIds);
       const orderIndex = new Map(route.orderAccountIds.map((id, idx) => [id, idx] as const));
       const orderedAccounts = [...accounts].toSorted((a, b) => {
@@ -385,6 +439,7 @@ const make = Effect.gen(function* () {
         ),
         route,
         accounts: withQuota,
+        recentFailovers: yield* store.recentFailovers(route.scopeKey),
       });
     }
 
@@ -392,7 +447,8 @@ const make = Effect.gen(function* () {
   });
 
   const addAccount: ProviderAccountServiceShape["addAccount"] = (input) =>
-    mutationLock.withPermit(
+    withPerson(
+      input.instanceId,
       Effect.gen(function* () {
         const environmentId = yield* getEnvironmentId;
         const resolved = yield* resolveInstanceEntry(input.instanceId);
@@ -540,10 +596,11 @@ const make = Effect.gen(function* () {
       valid: outcome.valid,
       ...(outcome.reason ? { reason: outcome.reason } : {}),
     };
-  });
+  }, mutationLock.withPermit);
 
   const updateAccount: ProviderAccountServiceShape["updateAccount"] = (input) =>
-    mutationLock.withPermit(
+    withPerson(
+      input.instanceId,
       Effect.gen(function* () {
         const environmentId = yield* getEnvironmentId;
         const resolved = yield* resolveInstanceEntry(input.instanceId);
@@ -673,7 +730,13 @@ const make = Effect.gen(function* () {
             ...(input.clearCooldown || rotatingCredentials ? { cooldownUntilMs: null } : {}),
             updatedAt: now,
           };
-          yield* store.upsertAccount(target);
+          yield* store.transaction(
+            input.clearCooldown
+              ? store
+                  .deleteAllQuotasForAccount(target.id)
+                  .pipe(Effect.andThen(store.upsertAccount(target)))
+              : store.upsertAccount(target),
+          );
           updatedAccount = target;
         }
 
@@ -700,7 +763,8 @@ const make = Effect.gen(function* () {
     );
 
   const removeAccount: ProviderAccountServiceShape["removeAccount"] = (input) =>
-    mutationLock.withPermit(
+    withPerson(
+      input.instanceId,
       Effect.gen(function* () {
         const environmentId = yield* getEnvironmentId;
         const resolved = yield* resolveInstanceEntry(input.instanceId);
@@ -771,7 +835,8 @@ const make = Effect.gen(function* () {
     );
 
   const switchAccount: ProviderAccountServiceShape["switchAccount"] = (input) =>
-    mutationLock.withPermit(
+    withPerson(
+      input.instanceId,
       Effect.gen(function* () {
         const environmentId = yield* getEnvironmentId;
         const resolved = yield* resolveInstanceEntry(input.instanceId);
@@ -920,9 +985,7 @@ const make = Effect.gen(function* () {
             : {}),
           ...(result.quota.state === "rate-limited" && result.quota.retryAtMs != null
             ? { cooldownUntilMs: result.quota.retryAtMs }
-            : result.quota.state === "ok"
-              ? { cooldownUntilMs: null }
-              : {}),
+            : {}),
           updatedAt: now,
         });
       }
@@ -932,7 +995,7 @@ const make = Effect.gen(function* () {
       instanceId: resolved.instanceId,
       quotas,
     };
-  });
+  }, mutationLock.withPermit);
 
   const resolveActiveInjection: ProviderAccountServiceShape["resolveActiveInjection"] = Effect.fn(
     "ProviderAccountService.resolveActiveInjection",
@@ -964,7 +1027,12 @@ const make = Effect.gen(function* () {
     const instanceConfig = map[input.instanceId];
     if (!instanceConfig) return Option.none();
     const providerKind = classifyProviderAccountKind(instanceConfig.driver, instanceConfig.config);
-    if (providerKind === null) return Option.none();
+    if (
+      providerKind === null ||
+      !capabilitiesForProvider(providerKind, instanceConfig.driver, instanceConfig.config)
+        .canSwitchActive
+    )
+      return Option.none();
 
     const { accounts, route } = yield* ensureInstanceSeeded({
       environmentId,
@@ -985,85 +1053,329 @@ const make = Effect.gen(function* () {
       providerInstanceId: input.instanceId,
       driverKind: instanceConfig.driver,
       boundAt: DateTime.formatIso(yield* DateTime.now),
+      routeVersion: route.version,
+      managed: !activeAccount.isDefaultMigrated,
     };
-    yield* store.upsertThreadBinding(input.threadId, binding);
+    if (input.persist !== false) yield* store.upsertThreadBinding(input.threadId, binding);
     return Option.some(binding);
-  });
+  }, mutationLock.withPermit);
 
   const getThreadExecutionBinding: ProviderAccountServiceShape["getThreadExecutionBinding"] = (
     threadId,
   ) => store.getThreadBinding(threadId);
 
-  const recordAccountFailureAndPlanFailover: ProviderAccountServiceShape["recordAccountFailureAndPlanFailover"] =
-    (input) =>
-      mutationLock.withPermit(
+  const failureRetryAt: ProviderAccountServiceShape["failureRetryAt"] = Effect.fn(
+    "ProviderAccountService.failureRetryAt",
+  )(function* (binding, retryAtMs) {
+    const route = yield* store.getRoute(yield* getEnvironmentId, binding.providerInstanceId);
+    if (Option.isNone(route)) return;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const quota = Option.getOrUndefined(
+      yield* store.getQuotaForRevision(binding.accountId, binding.credentialRevision),
+    );
+    const known =
+      quota?.state === "rate-limited"
+        ? (quota.retryAtMs ?? (quota.resetAt ? Date.parse(quota.resetAt) : undefined))
+        : undefined;
+    return computeCooldownUntilMs({
+      nowMs,
+      retryAtMs: retryAtMs !== undefined && retryAtMs > nowMs ? retryAtMs : known,
+      policy: resolveFailoverPolicy(route.value),
+    });
+  });
+
+  const failover: ProviderAccountServiceShape["failover"] = (input) =>
+    Effect.suspend(() => {
+      const instanceId = input.binding.providerInstanceId;
+      const priority = manual.get(instanceId);
+      const epoch = priority?.epoch ?? 0;
+      const personHasPriority = () => {
+        const current = manual.get(instanceId);
+        return (current?.epoch ?? 0) !== epoch || (current?.pending ?? 0) > 0;
+      };
+      return mutationLock.withPermit(
         Effect.gen(function* () {
           const environmentId = yield* getEnvironmentId;
-          const resolved = yield* resolveInstanceEntry(input.instanceId);
+          const config = (yield* getConfigMap())[instanceId];
+          if (!config) return;
+          const providerKind = classifyProviderAccountKind(config.driver, config.config);
+          if (
+            providerKind === null ||
+            !capabilitiesForProvider(providerKind, config.driver, config.config).canSwitchActive
+          )
+            return;
           const { accounts, route } = yield* ensureInstanceSeeded({
             environmentId,
-            instanceId: resolved.instanceId,
-            config: resolved.config,
-            driverKind: resolved.driverKind,
-            providerKind: resolved.providerKind,
+            instanceId,
+            driverKind: config.driver,
+            config,
+            providerKind,
           });
+          const failed = accounts.find((account) => account.id === input.binding.accountId);
+          if (!failed || failed.credentialRevision !== input.binding.credentialRevision) return;
+          const idempotencyKey = NodeCrypto.createHash("sha256")
+            .update(`${input.threadId}\0${input.runId}\0${failed.id}\0${failed.credentialRevision}`)
+            .digest("hex");
+          const attempts = yield* store.turnFailovers(
+            route.scopeKey,
+            input.threadId,
+            input.rootRunId,
+          );
+          if (attempts.some((event) => event.idempotencyKey === idempotencyKey)) return;
           const nowMs = yield* Clock.currentTimeMillis;
-          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          const createdAt = DateTime.formatIso(yield* DateTime.now);
           const policy = resolveFailoverPolicy(route);
-
-          const updatedAccounts: Array<ProviderAccount> = [];
-          for (const account of accounts) {
-            if (account.id !== input.accountId) {
-              updatedAccounts.push(account);
-              continue;
-            }
-            const nextAccount: ProviderAccount =
-              input.trigger === "stale-token"
-                ? { ...account, status: "needs-reauth", updatedAt: nowIso }
-                : input.trigger === "rate-limited" || input.trigger === "quota-exhausted"
-                  ? {
-                      ...account,
-                      cooldownUntilMs: computeCooldownUntilMs({
-                        nowMs,
-                        retryAtMs: input.retryAtMs ?? null,
-                        policy,
-                      }),
-                      updatedAt: nowIso,
-                    }
-                  : account;
-            if (nextAccount !== account) {
-              yield* store.upsertAccount(nextAccount);
-            }
-            updatedAccounts.push(nextAccount);
-          }
-
-          const quotasByAccountId = new Map<ProviderAccountId, ProviderAccountQuotaSnapshot>();
-          for (const account of updatedAccounts) {
-            const quotaOpt = yield* store.getQuotaForRevision(
-              account.id,
-              account.credentialRevision,
+          const stale = input.reason === "stale-token";
+          const priorQuota = Option.getOrUndefined(
+            yield* store.getQuotaForRevision(failed.id, failed.credentialRevision),
+          );
+          const resetAtMs =
+            priorQuota?.state === "rate-limited"
+              ? (priorQuota.retryAtMs ??
+                (priorQuota.resetAt ? Date.parse(priorQuota.resetAt) : null))
+              : null;
+          const cooldownUntilMs = stale
+            ? null
+            : Math.max(
+                failed.cooldownUntilMs ?? 0,
+                computeCooldownUntilMs({ nowMs, retryAtMs: input.retryAtMs ?? resetAtMs, policy }),
+              );
+          const routeMoved = () =>
+            personHasPriority() ||
+            route.activeAccountId !== failed.id ||
+            input.binding.routeVersion !== route.version;
+          const verify = Effect.fn("ProviderAccountService.verifyBackup")(function* (
+            account: ProviderAccount,
+            refreshToken = false,
+          ) {
+            const cancel = yield* Deferred.make<void>();
+            if (personHasPriority()) return Option.none();
+            automaticProbe = { instanceId, cancel };
+            return yield* provideAdapterServices(
+              probeProviderAccountQuota({ account, instanceConfig: config, refreshToken }),
+            ).pipe(
+              Effect.option,
+              Effect.timeoutOrElse({
+                duration: "15 seconds",
+                orElse: () => Effect.succeedNone,
+              }),
+              Effect.raceFirst(Deferred.await(cancel).pipe(Effect.as(Option.none()))),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  automaticProbe = undefined;
+                }),
+              ),
             );
-            if (Option.isSome(quotaOpt)) {
-              quotasByAccountId.set(account.id, quotaOpt.value);
-            }
-          }
-
-          return evaluateFailoverCandidate({
-            route,
-            accounts: updatedAccounts,
-            quotasByAccountId,
-            currentAccountId: input.accountId,
-            trigger: input.trigger,
-            nowMs,
-            ...(input.failoversAlreadyPerformed !== undefined
-              ? { failoversAlreadyPerformed: input.failoversAlreadyPerformed }
-              : {}),
-            ...(input.organizationAllowsFailover !== undefined
-              ? { organizationAllowsFailover: input.organizationAllowsFailover }
-              : {}),
           });
+          const recentRefresh =
+            priorQuota?.source === "credential-refresh" && quotaIsFresh(priorQuota, nowMs)
+              ? priorQuota
+              : undefined;
+          const usedBeforeRefresh =
+            recentRefresh !== undefined &&
+            Date.parse(input.binding.boundAt) <= Date.parse(recentRefresh.checkedAt);
+          const refresh =
+            stale &&
+            !routeMoved() &&
+            recentRefresh === undefined &&
+            (priorQuota?.state !== "stale-token" || !quotaIsFresh(priorQuota, nowMs)) &&
+            failed.profilePath &&
+            ((failed.providerKind === "codex" && probeHooks.probeCodex !== undefined) ||
+              failed.providerKind === "antigravity") &&
+            failed.authMethod !== "api-key"
+              ? yield* verify(failed, true)
+              : undefined;
+          const refreshed =
+            stale &&
+            (usedBeforeRefresh || (refresh?._tag === "Some" && refresh.value.refreshed === true));
+          const refreshUncertain =
+            refresh !== undefined &&
+            !refreshed &&
+            (Option.isNone(refresh) || refresh.value.quota.state !== "stale-token");
+
+          let target: ProviderAccount | undefined;
+          let blockedBy: ProviderAccountFailoverEvent["blockedBy"] = null;
+          let nextRetryAtMs = cooldownUntilMs;
+          const noteRetry = (value: number) => {
+            if (value > nowMs) nextRetryAtMs = Math.min(nextRetryAtMs ?? value, value);
+          };
+          const backups = orderedBackups(route, accounts, failed.id);
+          const used = new Set(
+            attempts.flatMap((event) =>
+              event.toAccountId === null ? [] : [event.fromAccountId, event.toAccountId],
+            ),
+          );
+          if (routeMoved()) {
+            blockedBy = "manualPriority";
+          } else if (refreshUncertain) {
+            blockedBy = "couldNotCheck";
+          } else if (refreshed) {
+            blockedBy = null;
+          } else if (!(stale ? policy.autoSwitchOnStaleToken : policy.autoSwitchOnExhausted)) {
+            blockedBy = "policyDisabled";
+          } else if (
+            attempts.filter((event) => event.toAccountId !== null).length >=
+            policy.maxAutoSwitchesPerTurn
+          ) {
+            blockedBy = "turnLimit";
+          } else {
+            const skipped: Array<NonNullable<ProviderAccountFailoverEvent["blockedBy"]>> = [];
+            for (const account of backups) {
+              if (account.status === "error") {
+                skipped.push("couldNotCheck");
+                continue;
+              }
+              if (used.has(account.id)) {
+                skipped.push("turnLimit");
+                continue;
+              }
+              if (route.pausedAccountIds.includes(account.id) || account.status === "paused") {
+                skipped.push("allPaused");
+                continue;
+              }
+              const cached = Option.getOrUndefined(
+                yield* store.getQuotaForRevision(account.id, account.credentialRevision),
+              );
+              if (account.status === "needs-reauth" || cached?.state === "stale-token") {
+                skipped.push("notSignedIn");
+                continue;
+              }
+              const until = Math.max(
+                account.cooldownUntilMs ?? 0,
+                quotaCooldown(cached, nowMs) ?? 0,
+              );
+              if (until > nowMs) {
+                noteRetry(until);
+                skipped.push("allCoolingDown");
+                continue;
+              }
+              if (
+                (input.hasNativeHistory &&
+                  (providerKind !== "claude" ||
+                    !failed.profilePath ||
+                    !account.profilePath ||
+                    failed.authMethod === "profile-dir" ||
+                    account.authMethod === "profile-dir")) ||
+                (policy.respectOrganizationPolicy &&
+                  failed.accountIdentity?.orgId !== undefined &&
+                  failed.accountIdentity.orgId !== account.accountIdentity?.orgId)
+              ) {
+                skipped.push("historyCannotMove");
+                continue;
+              }
+              if (!cached || cached.state !== "ok" || !quotaIsFresh(cached, nowMs)) {
+                const probe = yield* verify(account);
+                if (routeMoved()) break;
+                if (Option.isNone(probe)) {
+                  skipped.push("couldNotCheck");
+                  continue;
+                }
+                const { quota } = probe.value;
+                yield* store.upsertQuota(quota);
+                if (quota.state === "rate-limited") {
+                  const retry = quotaCooldown(quota, nowMs);
+                  if (retry !== null) noteRetry(retry);
+                  skipped.push("allCoolingDown");
+                  continue;
+                }
+                if (quota.state === "stale-token") {
+                  yield* store.upsertAccount({
+                    ...account,
+                    status: "needs-reauth",
+                    updatedAt: createdAt,
+                  });
+                  skipped.push("notSignedIn");
+                  continue;
+                }
+                if (quota.state !== "ok") {
+                  skipped.push("couldNotCheck");
+                  continue;
+                }
+              }
+              target = account;
+              break;
+            }
+            if (!target) blockedBy = unavailableReason(skipped);
+          }
+          const event = yield* store
+            .transaction(
+              Effect.gen(function* () {
+                if (!refreshUncertain)
+                  yield* store.upsertAccount({
+                    ...failed,
+                    ...(stale && failed.status !== "paused"
+                      ? { status: refreshed ? ("active" as const) : ("needs-reauth" as const) }
+                      : {}),
+                    ...(stale ? {} : { cooldownUntilMs }),
+                    updatedAt: createdAt,
+                  });
+                if (refresh?._tag === "Some" && refreshed) {
+                  yield* store.upsertQuota({
+                    ...refresh.value.quota,
+                    source: "credential-refresh",
+                  });
+                } else if (stale && !refreshed && !refreshUncertain) {
+                  yield* store.upsertQuota({
+                    accountId: failed.id,
+                    credentialRevision: failed.credentialRevision,
+                    state: "stale-token",
+                    windows: [],
+                    checkedAt: createdAt,
+                    source: "execution",
+                  });
+                }
+                if (routeMoved()) {
+                  target = undefined;
+                  blockedBy = "manualPriority";
+                }
+                if (target)
+                  yield* store.upsertRoute({
+                    ...route,
+                    activeAccountId: target.id,
+                    version: route.version + 1,
+                    updatedAt: createdAt,
+                  });
+                const event: ProviderAccountFailoverEvent = {
+                  idempotencyKey,
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  rootRunId: input.rootRunId,
+                  fromAccountId: failed.id,
+                  fromLabel: failed.label,
+                  toAccountId: target?.id ?? null,
+                  toLabel: target?.label ?? null,
+                  ...(target ? { targetRouteVersion: route.version + 1 } : {}),
+                  reason: input.reason,
+                  blockedBy,
+                  cooldownUntilMs,
+                  nextRetryAtMs: target ? null : nextRetryAtMs,
+                  resumedMode: target
+                    ? input.safeToResume
+                      ? "automatic"
+                      : "checkpoint"
+                    : refreshed && blockedBy === null
+                      ? "refreshed"
+                      : "waiting",
+                  requiresConfirmation: !input.safeToResume || blockedBy === "historyCannotMove",
+                  createdAt,
+                };
+                yield* store.appendFailover(route.scopeKey, event);
+                return event;
+              }),
+            )
+            .pipe(
+              Effect.tap((committed) =>
+                target || committed.resumedMode === "refreshed"
+                  ? rebuildAndRefreshInstance(instanceId)
+                  : Effect.void,
+              ),
+              Effect.tap(() => PubSub.publish(changes, undefined)),
+              Effect.uninterruptible,
+            );
+          return event;
         }),
       );
+    });
 
   return ProviderAccountService.of({
     listAccounts,
@@ -1076,7 +1388,17 @@ const make = Effect.gen(function* () {
     resolveActiveInjection,
     bindThreadExecution,
     getThreadExecutionBinding,
-    recordAccountFailureAndPlanFailover,
+    saveThreadExecutionBinding: store.upsertThreadBinding,
+    failureRetryAt,
+    settleContinuation: store.settleContinuation,
+    getRunFailover: Effect.fn("ProviderAccountService.getRunFailover")(
+      function* (instanceId, threadId, runId) {
+        const scope = ProviderAccountStore.routeScopeKey(yield* getEnvironmentId, instanceId);
+        return yield* store.runFailover(scope, threadId, runId);
+      },
+    ),
+    changes: Stream.fromPubSub(changes),
+    failover,
   });
 });
 

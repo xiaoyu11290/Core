@@ -312,9 +312,10 @@ export function deriveResumableRunId(
 ): RunId | null {
   const run = latestExecutedRun(projection.runs);
   if (run?.status === "interrupted") return run.id;
+  const errorClass = runtime?.lastErrorClass;
   return run?.status === "failed" &&
-    runtime?.lastErrorClass === "usage_limit" &&
-    latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit"
+    (errorClass === "usage_limit" || errorClass === "credential_expired") &&
+    latestRootProviderFailure(run, projection.turnItems)?.class === errorClass
     ? run.id
     : null;
 }

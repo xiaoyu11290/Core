@@ -8603,6 +8603,38 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
       );
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = NULL WHERE thread_id = ${threadId}`;
+      yield* sql`
+        INSERT INTO provider_account_failover_events
+          (scope_key, idempotency_key, thread_id, root_run_id, run_id, payload_json)
+        VALUES ('fixture:codex', 'checkpoint-only', ${threadId}, ${original.id}, ${original.id},
+          '{"requiresConfirmation":true}')
+      `;
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
+          (candidate) => candidate.id === threadId,
+        ),
+      );
+      yield* sql`DELETE FROM provider_account_failover_events WHERE idempotency_key = 'checkpoint-only'`;
+      yield* sql`
+        INSERT INTO provider_account_routes
+          (scope_key, environment_id, provider_instance_id, driver_kind, active_account_id, version, updated_at)
+        VALUES ('fixture:codex', 'fixture', ${providerInstanceId}, ${driver}, 'backup', 2, ${DateTime.formatIso(now)})
+      `;
+      yield* sql`
+        INSERT INTO provider_account_failover_events
+          (scope_key, idempotency_key, thread_id, root_run_id, run_id, payload_json, resume_pending)
+        VALUES ('fixture:codex', 'resume-pending', ${threadId}, ${original.id}, ${original.id},
+          '{"toAccountId":"backup","targetRouteVersion":2}', 1)
+      `;
+      assert.deepEqual(
+        (yield* store.getPendingAccountContinuations(now)).map(({ run, idempotencyKey }) => [
+          run.id,
+          idempotencyKey,
+        ]),
+        [[original.id, "resume-pending"]],
+      );
+      yield* sql`UPDATE provider_account_routes SET version = 3 WHERE scope_key = 'fixture:codex'`;
+      assert.isEmpty(yield* store.getPendingAccountContinuations(now));
       const recoveryOptions = { now, autoResume: false, snooze: false };
       assert.isUndefined(
         (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(

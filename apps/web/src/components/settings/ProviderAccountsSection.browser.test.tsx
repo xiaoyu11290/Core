@@ -1,4 +1,5 @@
 import {
+  DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY,
   EnvironmentId,
   ProviderAccountId,
   ProviderDriverKind,
@@ -196,7 +197,17 @@ function resetAccountMocks() {
 describe("ProviderAccountsSection", () => {
   it("renders accounts, switches active & paused accounts, reorders, and pauses", async () => {
     resetAccountMocks();
-    const summary = makeCodexSummary();
+    const fixture = makeCodexSummary();
+    const summary = {
+      ...fixture,
+      route: {
+        ...fixture.route,
+        failoverPolicy: {
+          ...DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY,
+          autoSwitchOnExhausted: true,
+        },
+      },
+    };
     await using screen = await render(
       wrapI18n(
         "zh-CN",
@@ -219,6 +230,17 @@ describe("ProviderAccountsSection", () => {
     await expect.element(screen.getByText("当前生效")).toBeVisible();
     await expect.element(screen.getByText("限流")).toBeVisible();
     await expect.element(screen.getByText("冷却中 18m")).toBeVisible();
+    await userEvent.click(screen.getByRole("switch", { name: "额度耗尽自动接替" }));
+    expect(mocks.updateAccount).toHaveBeenCalledWith({
+      instanceId: "codex",
+      failoverPolicy: expect.objectContaining({ autoSwitchOnExhausted: false }),
+    });
+    await userEvent.click(screen.getByRole("button", { name: "清除冷却" }));
+    expect(mocks.updateAccount).toHaveBeenCalledWith({
+      instanceId: "codex",
+      accountId: "codex-work",
+      clearCooldown: true,
+    });
 
     // Switch to healthy backup directly
     const backupRow = screen.getByTestId("provider-account-row-codex-backup");

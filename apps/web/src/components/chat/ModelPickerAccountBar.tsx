@@ -3,6 +3,8 @@ import type {
   ProviderAccountsInstanceSummary,
   ProviderAccountWithQuota,
   ProviderInstanceId,
+  ProviderAccountFailoverEvent,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   AlertTriangleIcon,
@@ -21,6 +23,7 @@ import {
   classifyAccountHealth,
   extractAccountCommandError,
   formatAccountHealthLabel,
+  formatAccountFailover,
   formatAccountQuotaSummary,
   formatMaskedIdentity,
   isAccountRateLimitedOrExhausted,
@@ -52,6 +55,73 @@ function accountOptionBadgeVariant(
     case "unknown":
       return "outline";
   }
+}
+
+function AccountFailoverNotice({
+  event,
+  onResume,
+}: {
+  readonly event: ProviderAccountFailoverEvent;
+  readonly onResume?: (() => void) | undefined;
+}) {
+  const { locale } = useI18n();
+  const needsCheckpoint =
+    event.requiresConfirmation ||
+    event.resumedMode === "checkpoint" ||
+    event.resumedMode === "refreshed" ||
+    event.blockedBy === "historyCannotMove";
+  return (
+    <div
+      role="status"
+      data-testid="provider-account-failover-notice"
+      className={cn(
+        "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+        event.toAccountId
+          ? "border-border bg-accent/50"
+          : "border-warning/30 bg-warning/10 text-warning-foreground",
+      )}
+    >
+      {event.toAccountId ? (
+        <ArrowRightLeftIcon className="size-3.5 shrink-0" />
+      ) : (
+        <AlertTriangleIcon className="size-3.5 shrink-0" />
+      )}
+      <span className="min-w-0 flex-1">{formatAccountFailover(event, locale)}</span>
+      {needsCheckpoint && onResume ? (
+        <Button type="button" size="xs" variant="outline" onClick={onResume}>
+          {locale === "zh-CN" ? "从断点继续" : "Resume from checkpoint"}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function ComposerAccountFailoverNotice({
+  environmentId,
+  instanceId,
+  threadId,
+  onResume,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly threadId: ThreadId;
+  readonly onResume?: (() => void) | undefined;
+}) {
+  const query = useEnvironmentProviderAccounts(environmentId, { instanceId, includeQuotas: true });
+  const event = query.data?.instances[0]?.recentFailovers?.find(
+    (item) => item.threadId === threadId,
+  );
+  const activeAccountId = query.data?.instances[0]?.route.activeAccountId;
+  return event ? (
+    <AccountFailoverNotice
+      event={event}
+      onResume={
+        event.blockedBy === "historyCannotMove" && activeAccountId === event.fromAccountId
+          ? undefined
+          : onResume
+      }
+    />
+  ) : null;
 }
 
 export function ModelPickerAccountBar({
@@ -158,6 +228,11 @@ export function ModelPickerAccountBar({
         activeAlert ? "bg-warning/10" : "bg-background/60",
       )}
     >
+      {summary.recentFailovers?.[0] ? (
+        <div className="pb-1.5">
+          <AccountFailoverNotice event={summary.recentFailovers[0]} />
+        </div>
+      ) : null}
       <div className="flex min-w-0 items-center gap-1.5">
         <button
           type="button"

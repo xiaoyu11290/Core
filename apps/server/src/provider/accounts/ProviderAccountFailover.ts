@@ -1,52 +1,68 @@
 import {
   DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY,
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  type OrchestrationV2ProviderFailure,
   type ProviderAccount,
+  type ProviderAccountFailoverEvent,
   type ProviderAccountFailoverPolicy,
+  type ProviderAccountFailoverReason,
   type ProviderAccountId,
   type ProviderAccountQuotaSnapshot,
   type ProviderAccountRoute,
 } from "@t3tools/contracts";
 
-export type FailoverTriggerReason =
-  | "rate-limited"
-  | "quota-exhausted"
-  | "stale-token"
-  | "transient-error"
-  | "unknown-quota";
+const QUOTA_CACHE_MS = 30 * 60_000;
 
-export interface FailoverCandidateInput {
-  readonly route: ProviderAccountRoute;
-  readonly accounts: ReadonlyArray<ProviderAccount>;
-  readonly quotasByAccountId: ReadonlyMap<ProviderAccountId, ProviderAccountQuotaSnapshot>;
-  readonly currentAccountId: ProviderAccountId | null;
-  readonly trigger: FailoverTriggerReason;
-  readonly nowMs: number;
-  readonly failoversAlreadyPerformed?: number;
-  readonly organizationAllowsFailover?: boolean;
+export function classifyAccountFailure(
+  failure: OrchestrationV2ProviderFailure,
+): ProviderAccountFailoverReason | undefined {
+  if (["transport_error", "validation_error"].includes(failure.class)) return undefined;
+  const code = failure.code?.toLowerCase();
+  if (
+    failure.class === "credential_expired" ||
+    code === "401" ||
+    code === "http_401" ||
+    code === "api_error_401" ||
+    code === "stale-token" ||
+    code === "invalid_token" ||
+    code === "authentication_error"
+  )
+    return "stale-token";
+  if (
+    code === "insufficient_balance" ||
+    code === "billing_hard_limit_reached" ||
+    code === "api_error_402"
+  )
+    return "insufficient-balance";
+  if (
+    code === "429" ||
+    code === "http_429" ||
+    code === "api_error_429" ||
+    code === "ratelimitexceeded" ||
+    code === "rate_limit_error" ||
+    code === "rate_limit_exceeded"
+  )
+    return "rate-limited";
+  if (failure.class === "usage_limit") return "quota-exhausted";
+  return undefined;
 }
 
-export type FailoverDecision =
-  | {
-      readonly action: "switch";
-      readonly targetAccountId: ProviderAccountId;
-      readonly idempotencyKey: string;
-      readonly reason: string;
-    }
-  | {
-      readonly action: "wait" | "reauth-required" | "stay-manual" | "no-candidate";
-      readonly nextRetryAtMs: number | null;
-      readonly reason: string;
-    };
-
-export function resolveFailoverPolicy(
-  route: Pick<ProviderAccountRoute, "failoverPolicy">,
-): ProviderAccountFailoverPolicy {
-  return route.failoverPolicy ?? DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY;
+export function resolveFailoverPolicy(route: Pick<ProviderAccountRoute, "failoverPolicy">) {
+  const policy = route.failoverPolicy ?? DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY;
+  return {
+    ...policy,
+    autoSwitchOnExhausted: policy.autoSwitchOnExhausted ?? policy.mode === "auto",
+    autoSwitchOnStaleToken: policy.autoSwitchOnStaleToken ?? false,
+    maxAutoSwitchesPerTurn: policy.maxAutoSwitchesPerTurn ?? policy.maxFailoversPerTurn,
+  };
 }
 
 export function computeCooldownUntilMs(input: {
   readonly nowMs: number;
-  readonly retryAtMs?: number | null;
+  readonly retryAtMs?: number | null | undefined;
   readonly policy: ProviderAccountFailoverPolicy;
 }): number {
   if (
@@ -56,133 +72,61 @@ export function computeCooldownUntilMs(input: {
   ) {
     return Math.round(input.retryAtMs);
   }
-  return Math.round(input.nowMs + Math.max(0, input.policy.cooldownMs));
+  return Math.round(input.nowMs + input.policy.cooldownMs);
 }
 
-function isAccountEligibleForFailover(input: {
-  readonly account: ProviderAccount;
-  readonly quota: ProviderAccountQuotaSnapshot | undefined;
-  readonly pausedSet: ReadonlySet<ProviderAccountId>;
-  readonly nowMs: number;
-  readonly policy: ProviderAccountFailoverPolicy;
-}): boolean {
-  const { account, quota, pausedSet, nowMs, policy } = input;
-  if (pausedSet.has(account.id)) return false;
-  if (
-    account.status === "paused" ||
-    account.status === "needs-reauth" ||
-    account.status === "error"
-  ) {
-    return false;
-  }
-  if (
-    typeof account.cooldownUntilMs === "number" &&
-    Number.isFinite(account.cooldownUntilMs) &&
-    account.cooldownUntilMs > nowMs
-  ) {
-    return false;
-  }
-  if (quota && quota.credentialRevision === account.credentialRevision) {
-    if (quota.state === "stale-token") return false;
-    if (quota.state === "rate-limited") {
-      if (quota.retryAtMs == null || quota.retryAtMs > nowMs) return false;
-    }
-    if (quota.state === "unknown" && policy.treatUnknownQuotaAsExhausted) {
-      return false;
-    }
-  }
-  return true;
+export function orderedBackups(
+  route: ProviderAccountRoute,
+  accounts: ReadonlyArray<ProviderAccount>,
+  failedId: ProviderAccountId,
+) {
+  const byId = new Map(accounts.map((account) => [account.id, account]));
+  const ids = [...new Set([...route.orderAccountIds, ...byId.keys()])];
+  const start = ids.indexOf(failedId);
+  return [...ids.slice(start + 1), ...ids.slice(0, Math.max(0, start))].flatMap(
+    (id) => byId.get(id) ?? [],
+  );
 }
 
-/** Selects the next eligible backup account while preserving manual-mode and non-exhaustion guards. */
-export function evaluateFailoverCandidate(input: FailoverCandidateInput): FailoverDecision {
-  const policy = resolveFailoverPolicy(input.route);
+export function quotaIsFresh(quota: ProviderAccountQuotaSnapshot, nowMs: number) {
+  const age = nowMs - Date.parse(quota.checkedAt);
+  return age >= 0 && age < QUOTA_CACHE_MS;
+}
 
-  if (policy.mode === "manual") {
-    return {
-      action: "stay-manual",
-      nextRetryAtMs: null,
-      reason: "Failover policy is set to manual.",
-    };
-  }
+export function quotaCooldown(quota: ProviderAccountQuotaSnapshot | undefined, nowMs: number) {
+  if (!quota || quota.state !== "rate-limited") return null;
+  const resetMs = quota.retryAtMs ?? (quota.resetAt == null ? null : Date.parse(quota.resetAt));
+  if (resetMs !== null && Number.isFinite(resetMs)) return resetMs > nowMs ? resetMs : null;
+  return quotaIsFresh(quota, nowMs) ? Date.parse(quota.checkedAt) + QUOTA_CACHE_MS : null;
+}
 
-  if (policy.respectOrganizationPolicy && input.organizationAllowsFailover === false) {
-    return {
-      action: "stay-manual",
-      nextRetryAtMs: null,
-      reason: "Organization policy disallows automatic cross-account failover.",
-    };
-  }
+export function unavailableReason(
+  reasons: ReadonlyArray<NonNullable<ProviderAccountFailoverEvent["blockedBy"]>>,
+): NonNullable<ProviderAccountFailoverEvent["blockedBy"]> {
+  if (reasons.length === 0) return "noOtherAccount";
+  return (
+    (
+      ["couldNotCheck", "historyCannotMove", "allCoolingDown", "notSignedIn", "allPaused"] as const
+    ).find((reason) => reasons.includes(reason)) ?? "noOtherAccount"
+  );
+}
 
-  if (
-    input.trigger === "transient-error" ||
-    (input.trigger === "unknown-quota" && !policy.treatUnknownQuotaAsExhausted)
-  ) {
-    return {
-      action: "wait",
-      nextRetryAtMs: input.nowMs + Math.min(policy.cooldownMs, 30_000),
-      reason: `Trigger '${input.trigger}' is non-exhausting; keeping active account.`,
-    };
-  }
-
-  const performed = input.failoversAlreadyPerformed ?? 0;
-  if (performed >= policy.maxFailoversPerTurn) {
-    return {
-      action: "no-candidate",
-      nextRetryAtMs: input.nowMs + policy.cooldownMs,
-      reason: `Reached max failovers per turn (${policy.maxFailoversPerTurn}).`,
-    };
-  }
-
-  const byId = new Map(input.accounts.map((account) => [account.id, account] as const));
-  const pausedSet = new Set(input.route.pausedAccountIds);
-  const orderedIds: Array<ProviderAccountId> = [
-    ...input.route.orderAccountIds,
-    ...input.accounts
-      .map((account) => account.id)
-      .filter((id) => !input.route.orderAccountIds.includes(id)),
-  ];
-
-  let earliestRetryAtMs: number | null = null;
-  for (const candidateId of orderedIds) {
-    if (candidateId === input.currentAccountId) continue;
-    const candidate = byId.get(candidateId);
-    if (!candidate) continue;
-    const quota = input.quotasByAccountId.get(candidateId);
-    if (
-      isAccountEligibleForFailover({
-        account: candidate,
-        quota,
-        pausedSet,
-        nowMs: input.nowMs,
-        policy,
-      })
-    ) {
-      return {
-        action: "switch",
-        targetAccountId: candidateId,
-        idempotencyKey: `failover:${input.route.providerInstanceId}:${input.currentAccountId ?? "none"}:${candidateId}:v${input.route.version}`,
-        reason: `Automatic failover triggered by '${input.trigger}' to backup account '${candidate.label}'.`,
-      };
-    }
-    const cooldown = candidate.cooldownUntilMs ?? quota?.retryAtMs ?? null;
-    if (cooldown !== null && cooldown > input.nowMs) {
-      earliestRetryAtMs =
-        earliestRetryAtMs === null ? cooldown : Math.min(earliestRetryAtMs, cooldown);
-    }
-  }
-
-  if (input.trigger === "stale-token") {
-    return {
-      action: "reauth-required",
-      nextRetryAtMs: earliestRetryAtMs,
-      reason: "Active account requires re-authentication and no backup account is eligible.",
-    };
-  }
-
+export function accountContinuationCommand(
+  run: Pick<OrchestrationV2Run, "id" | "threadId" | "modelSelection">,
+  idempotencyKey: string,
+): Extract<OrchestrationV2Command, { type: "message.dispatch" }> {
+  const identity = `account-failover:${idempotencyKey}`;
   return {
-    action: "no-candidate",
-    nextRetryAtMs: earliestRetryAtMs,
-    reason: "No eligible backup account is currently available; deferring to recovery wait.",
+    type: "message.dispatch",
+    commandId: CommandId.make(identity),
+    messageId: MessageId.make(identity),
+    threadId: run.threadId,
+    manualContinuationOfRunId: run.id,
+    modelSelection: run.modelSelection,
+    text: "",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
   };
 }

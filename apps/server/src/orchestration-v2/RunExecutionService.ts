@@ -653,6 +653,13 @@ export interface RunExecutionServiceV2StartRootRunInput {
   >;
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
+  readonly prepareAccountFailure?: (
+    failure: OrchestrationV2ProviderFailure,
+  ) => Effect.Effect<OrchestrationV2ProviderFailure>;
+  readonly onAccountFailure?: (
+    failure: OrchestrationV2ProviderFailure,
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<void>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -1322,7 +1329,10 @@ export const layer: Layer.Layer<
             ((input.hasYieldedToChild !== undefined && (yield* input.hasYieldedToChild())) ||
               (yield* workspaceHandedOff));
           if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            yield* writeTerminal(terminal);
+            const committed = yield* writeTerminal(terminal);
+            if (committed && terminal.status === "failed" && !terminal.childTurnsContinue) {
+              yield* input.onAccountFailure?.(terminal.failure, providerThread) ?? Effect.void;
+            }
           }
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
@@ -1869,6 +1879,19 @@ export const layer: Layer.Layer<
           accepted: boolean;
         }) {
           if (!accepted) return;
+          if (input.prepareAccountFailure !== undefined) {
+            if (event.type === "turn.terminal" && event.status === "failed") {
+              event = { ...event, failure: yield* input.prepareAccountFailure(event.failure) };
+            } else if (event.type === "turn_item.updated" && event.turnItem.type === "error") {
+              event = {
+                ...event,
+                turnItem: {
+                  ...event.turnItem,
+                  failure: yield* input.prepareAccountFailure(event.turnItem.failure),
+                },
+              };
+            }
+          }
           if (
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
@@ -2303,26 +2326,37 @@ export const layer: Layer.Layer<
                   Effect.flatMap((latestItemOrdinal) =>
                     Ref.get(openRunOwnedSubagents).pipe(
                       Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
-                          run: input.run,
-                          rootNode: input.rootNode,
-                          checkpointScope: input.checkpointScope,
-                          providerThread,
-                          attempt: input.attempt,
-                          writeIfRunCurrent: {
-                            activeAttemptId: input.attempt.id,
-                            expectedStatus: "running",
-                          },
-                          openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
-                          failureItemPersisted: false,
-                          refreshAfterTurn,
+                        Effect.gen(function* () {
+                          const failure = makeProviderFailure({
+                            cause: Cause.squash(cause),
+                            class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                          });
+                          const normalizedFailure = yield* (
+                            input.prepareAccountFailure?.(failure) ?? Effect.succeed(failure)
+                          );
+                          const committed = yield* writeFinalRunEvents({
+                            run: input.run,
+                            rootNode: input.rootNode,
+                            checkpointScope: input.checkpointScope,
+                            providerThread,
+                            attempt: input.attempt,
+                            writeIfRunCurrent: {
+                              activeAttemptId: input.attempt.id,
+                              expectedStatus: "running",
+                            },
+                            openRunOwnedSubagents: openSubagents,
+                            terminal: makeFailedTerminalEvent(
+                              normalizedFailure,
+                              latestItemOrdinal + 1,
+                            ),
+                            failureItemPersisted: false,
+                            refreshAfterTurn,
+                          });
+                          if (committed)
+                            yield* (
+                              input.onAccountFailure?.(normalizedFailure, providerThread) ??
+                                Effect.void
+                            );
                         }),
                       ),
                     ),

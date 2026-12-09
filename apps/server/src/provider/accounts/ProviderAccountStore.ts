@@ -4,6 +4,7 @@ import {
   ProviderAccountError,
   ProviderAccountExecutionBinding,
   ProviderAccountFailoverPolicy,
+  ProviderAccountFailoverEvent,
   ProviderAccountId,
   ProviderAccountIdentity,
   ProviderAccountQuotaSnapshot,
@@ -25,6 +26,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+const eventJson = Schema.fromJsonString(ProviderAccountFailoverEvent);
+const decodeEvent = Schema.decodeUnknownSync(eventJson);
+const encodeEvent = Schema.encodeSync(eventJson);
 
 const decodeIdentity = Schema.decodeUnknownOption(Schema.fromJsonString(ProviderAccountIdentity));
 const encodeIdentity = Schema.encodeSync(Schema.fromJsonString(ProviderAccountIdentity));
@@ -105,6 +110,7 @@ interface ThreadBindingRow {
   readonly account_id: string;
   readonly credential_revision: number;
   readonly bound_at: string;
+  readonly route_version: number | null;
 }
 
 export function routeScopeKey(
@@ -184,6 +190,7 @@ function rowToThreadBinding(row: ThreadBindingRow): ProviderAccountExecutionBind
     providerInstanceId: ProviderInstanceId.make(row.provider_instance_id),
     driverKind: ProviderDriverKind.make(row.driver_kind),
     boundAt: row.bound_at,
+    ...(row.route_version === null ? {} : { routeVersion: row.route_version }),
   };
 }
 
@@ -192,6 +199,31 @@ function persistenceFailure(detail: string): ProviderAccountError {
 }
 
 export interface ProviderAccountStoreShape {
+  readonly transaction: <A>(
+    effect: Effect.Effect<A, ProviderAccountError>,
+  ) => Effect.Effect<A, ProviderAccountError>;
+  readonly appendFailover: (
+    scopeKey: string,
+    event: ProviderAccountFailoverEvent,
+  ) => Effect.Effect<void, ProviderAccountError>;
+  readonly recentFailovers: (
+    scopeKey: string,
+  ) => Effect.Effect<ReadonlyArray<ProviderAccountFailoverEvent>, ProviderAccountError>;
+  readonly settleContinuation: (
+    threadId: ThreadId,
+    idempotencyKey: string,
+  ) => Effect.Effect<void, ProviderAccountError>;
+  readonly runFailover: (
+    scopeKey: string,
+    threadId: ThreadId,
+    runId: string,
+  ) => Effect.Effect<ProviderAccountFailoverEvent | undefined, ProviderAccountError>;
+  readonly turnFailovers: (
+    scopeKey: string,
+    threadId: ThreadId,
+    rootRunId: string,
+  ) => Effect.Effect<ReadonlyArray<ProviderAccountFailoverEvent>, ProviderAccountError>;
+
   readonly listAccountsByInstance: (
     environmentId: EnvironmentId,
     providerInstanceId: ProviderInstanceId,
@@ -478,21 +510,23 @@ const make = Effect.gen(function* () {
   ) =>
     sql`
       INSERT INTO provider_account_thread_bindings (
-        thread_id, provider_instance_id, driver_kind, account_id, credential_revision, bound_at
+        thread_id, provider_instance_id, driver_kind, account_id, credential_revision, bound_at, route_version
       ) VALUES (
         ${threadId},
         ${binding.providerInstanceId},
         ${binding.driverKind},
         ${binding.accountId},
         ${binding.credentialRevision},
-        ${binding.boundAt}
+        ${binding.boundAt},
+        ${binding.routeVersion ?? null}
       )
       ON CONFLICT(thread_id) DO UPDATE SET
         provider_instance_id = excluded.provider_instance_id,
         driver_kind = excluded.driver_kind,
         account_id = excluded.account_id,
         credential_revision = excluded.credential_revision,
-        bound_at = excluded.bound_at
+        bound_at = excluded.bound_at,
+        route_version = excluded.route_version
     `.pipe(
       Effect.asVoid,
       Effect.mapError(() =>
@@ -503,7 +537,7 @@ const make = Effect.gen(function* () {
   const getThreadBinding: ProviderAccountStoreShape["getThreadBinding"] = (threadId) =>
     sql<ThreadBindingRow>`
       SELECT
-        thread_id, provider_instance_id, driver_kind, account_id, credential_revision, bound_at
+        thread_id, provider_instance_id, driver_kind, account_id, credential_revision, bound_at, route_version
       FROM provider_account_thread_bindings
       WHERE thread_id = ${threadId}
       LIMIT 1
@@ -515,6 +549,67 @@ const make = Effect.gen(function* () {
     );
 
   return ProviderAccountStore.of({
+    transaction: Effect.fn("ProviderAccountStore.transaction")(
+      <A>(effect: Effect.Effect<A, ProviderAccountError>) =>
+        sql.withTransaction(effect).pipe(
+          Effect.catchTags({
+            SqlError: () => Effect.fail(persistenceFailure("Account transaction failed.")),
+          }),
+        ),
+    ),
+    appendFailover: Effect.fn("ProviderAccountStore.appendFailover")(
+      (scopeKey: string, event: ProviderAccountFailoverEvent) =>
+        sql`
+      INSERT INTO provider_account_failover_events
+        (scope_key, idempotency_key, thread_id, root_run_id, run_id, payload_json, resume_pending)
+      VALUES
+        (${scopeKey}, ${event.idempotencyKey}, ${event.threadId}, ${event.rootRunId}, ${event.runId}, ${encodeEvent(event)}, ${event.resumedMode === "automatic" ? 1 : 0})
+    `.pipe(
+          Effect.asVoid,
+          Effect.mapError(() => persistenceFailure("Failed to save account failover.")),
+        ),
+    ),
+    recentFailovers: Effect.fn("ProviderAccountStore.recentFailovers")((scopeKey: string) =>
+      sql<{ payload_json: string }>`
+      SELECT payload_json FROM provider_account_failover_events
+      WHERE scope_key = ${scopeKey} ORDER BY rowid DESC LIMIT 20
+    `.pipe(
+        Effect.map((rows) => rows.map((row) => decodeEvent(row.payload_json))),
+        Effect.mapError(() => persistenceFailure("Failed to read recent account failovers.")),
+      ),
+    ),
+    settleContinuation: Effect.fn("ProviderAccountStore.settleContinuation")(
+      (threadId: ThreadId, idempotencyKey: string) =>
+        sql`
+        UPDATE provider_account_failover_events SET resume_pending = 0
+        WHERE thread_id = ${threadId} AND idempotency_key = ${idempotencyKey}
+      `.pipe(
+          Effect.asVoid,
+          Effect.mapError(() => persistenceFailure("Failed to settle account continuation.")),
+        ),
+    ),
+    runFailover: Effect.fn("ProviderAccountStore.runFailover")(
+      (scopeKey: string, threadId: ThreadId, runId: string) =>
+        sql<{ payload_json: string }>`
+        SELECT payload_json FROM provider_account_failover_events
+        WHERE thread_id = ${threadId} AND run_id = ${runId} AND scope_key = ${scopeKey}
+        ORDER BY rowid DESC LIMIT 1
+      `.pipe(
+          Effect.map((rows) => (rows[0] ? decodeEvent(rows[0].payload_json) : undefined)),
+          Effect.mapError(() => persistenceFailure("Failed to read run account failover.")),
+        ),
+    ),
+    turnFailovers: Effect.fn("ProviderAccountStore.turnFailovers")(
+      (scopeKey: string, threadId: ThreadId, rootRunId: string) =>
+        sql<{ payload_json: string }>`
+      SELECT payload_json FROM provider_account_failover_events
+      WHERE scope_key = ${scopeKey} AND thread_id = ${threadId} AND root_run_id = ${rootRunId}
+      ORDER BY rowid
+    `.pipe(
+          Effect.map((rows) => rows.map((row) => decodeEvent(row.payload_json))),
+          Effect.mapError(() => persistenceFailure("Failed to read turn account failovers.")),
+        ),
+    ),
     listAccountsByInstance,
     getAccountById,
     upsertAccount,

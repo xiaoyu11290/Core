@@ -6,6 +6,7 @@ import {
   type ProviderAccountBalanceAmount,
   type ProviderAccountCapabilities,
   type ProviderAccountId,
+  type ProviderAccountFailoverEvent,
   type ProviderAccountProviderKind,
   type ProviderAccountsAddInput,
   type ProviderAccountsInstanceSummary,
@@ -109,7 +110,13 @@ export function formatMaskedIdentity(account: ProviderAccount): string | null {
 }
 
 export function activeCooldownUntilMs(entry: ProviderAccountWithQuota, now: number): number | null {
-  const candidates = [entry.account.cooldownUntilMs, entry.quota?.retryAtMs].filter(
+  const quota = entry.quota;
+  const quotaUntil =
+    quota?.state !== "rate-limited"
+      ? undefined
+      : (quota.retryAtMs ??
+        (quota.resetAt ? Date.parse(quota.resetAt) : Date.parse(quota.checkedAt) + 30 * 60_000));
+  const candidates = [entry.account.cooldownUntilMs, quotaUntil].filter(
     (value): value is number => typeof value === "number" && Number.isFinite(value) && value > now,
   );
   if (candidates.length === 0) return null;
@@ -130,9 +137,8 @@ export function classifyAccountHealth(
     return "needs-reauth";
   }
   if (
-    entry.quota?.state === "rate-limited" ||
     activeCooldownUntilMs(entry, now) !== null ||
-    isAccountExhausted(entry)
+    (entry.quota?.state === "ok" && isAccountExhausted(entry))
   ) {
     return "rate-limited";
   }
@@ -174,6 +180,57 @@ export function selectHealthyBackupAccount(
     }
   }
   return null;
+}
+
+export function autoSwitchOnExhausted(summary: ProviderAccountsInstanceSummary): boolean {
+  const policy = summary.route.failoverPolicy;
+  return policy?.autoSwitchOnExhausted ?? policy?.mode === "auto";
+}
+
+export function formatAccountFailover(event: ProviderAccountFailoverEvent, locale: string): string {
+  const zh = locale === "zh-CN";
+  const reasons = {
+    "rate-limited": zh ? "限流" : "rate limit",
+    "quota-exhausted": zh ? "额度耗尽" : "quota exhausted",
+    "insufficient-balance": zh ? "余额不足" : "insufficient balance",
+    "stale-token": zh ? "凭据过期" : "sign-in expired",
+  };
+  const blocks = {
+    noOtherAccount: zh ? "没有备用账号" : "No backup account",
+    allCoolingDown: zh ? "可用账号仍在冷却" : "Accounts are cooling down",
+    allPaused: zh ? "备用账号均已暂停" : "All backup accounts are paused",
+    notSignedIn: zh ? "备用账号需要登录" : "Backup accounts need sign-in",
+    couldNotCheck: zh ? "无法确认备用账号可用" : "Could not verify backup accounts",
+    historyCannotMove: zh
+      ? "当前会话无法跨账号续接，请手动切换后从摘要续跑"
+      : "This conversation cannot resume natively on a backup. Switch accounts and resume with a summary.",
+    policyDisabled: zh ? "自动接替已关闭" : "Automatic failover is off",
+    manualPriority: zh ? "已保留手动选择" : "Manual account selection was kept",
+    turnLimit: zh ? "已达本轮自动切换上限" : "This turn reached the automatic switch limit",
+  };
+  if (event.toLabel !== null) {
+    const switched = zh
+      ? `已从 ${event.fromLabel} 自动切至 ${event.toLabel}（原因：${reasons[event.reason]}）`
+      : `Automatically switched from ${event.fromLabel} to ${event.toLabel} (${reasons[event.reason]}).`;
+    return event.resumedMode === "checkpoint"
+      ? `${switched} ${zh ? "请确认后从断点继续。" : "Review the previous turn before resuming."}`
+      : switched;
+  }
+  if (event.resumedMode === "refreshed")
+    return zh ? `${event.fromLabel} 的凭据已刷新` : `Refreshed credentials for ${event.fromLabel}.`;
+  const blocked = event.blockedBy === null ? reasons[event.reason] : blocks[event.blockedBy];
+  const retry =
+    event.nextRetryAtMs === null
+      ? null
+      : new Date(event.nextRetryAtMs).toLocaleString(locale, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+  return retry === null
+    ? blocked
+    : `${blocked} · ${zh ? "最快恢复" : "Earliest recovery"} ${retry}`;
 }
 
 export function formatAccountCooldown(

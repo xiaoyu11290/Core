@@ -3,6 +3,9 @@ import {
   ProviderAccountId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
+  ThreadId,
+  DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY,
   type ProviderAccountsInstanceSummary,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -17,6 +20,7 @@ import { UsageProviderAccountsLimits } from "./UsageProviderAccountsLimits";
 
 const mocks = vi.hoisted(() => ({
   switchAccount: vi.fn(),
+  updateAccount: vi.fn(),
   refreshQuota: vi.fn(),
 }));
 
@@ -28,7 +32,7 @@ vi.mock("../../state/providerAccounts", async (importOriginal) => {
       canManageProviders: true,
       addAccount: vi.fn(),
       validateAccount: vi.fn(),
-      updateAccount: vi.fn(),
+      updateAccount: mocks.updateAccount,
       removeAccount: vi.fn(),
       switchAccount: mocks.switchAccount,
       refreshQuota: mocks.refreshQuota,
@@ -198,6 +202,7 @@ const deepSeekSummary: ProviderAccountsInstanceSummary = {
 describe("UsageProviderAccountsLimits", () => {
   it("displays per-account quotas, DeepSeek balance, and switches rate-limited active account to backup", async () => {
     vi.clearAllMocks();
+    mocks.updateAccount.mockResolvedValue(AsyncResult.success({}));
     mocks.switchAccount.mockResolvedValue(AsyncResult.success({}));
     mocks.refreshQuota.mockResolvedValue(AsyncResult.success({ quotas: [] }));
     await using screen = await render(
@@ -214,7 +219,37 @@ describe("UsageProviderAccountsLimits", () => {
           hiddenDrivers={new Set()}
           now={NOW}
           injectedSummaries={[
-            { environmentId: ENV_ID, summary: claudeSummary },
+            {
+              environmentId: ENV_ID,
+              summary: {
+                ...claudeSummary,
+                route: {
+                  ...claudeSummary.route,
+                  failoverPolicy: {
+                    ...DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY,
+                    autoSwitchOnExhausted: true,
+                  },
+                },
+                recentFailovers: [
+                  {
+                    idempotencyKey: "fixture-event",
+                    threadId: ThreadId.make("fixture-thread"),
+                    runId: RunId.make("fixture-run"),
+                    rootRunId: RunId.make("fixture-run"),
+                    fromAccountId: ProviderAccountId.make("claude-a"),
+                    fromLabel: "Claude Max #1",
+                    toAccountId: ProviderAccountId.make("claude-b"),
+                    toLabel: "Claude Max #2",
+                    reason: "rate-limited",
+                    blockedBy: null,
+                    resumedMode: "automatic",
+                    cooldownUntilMs: NOW + 22 * 60_000,
+                    nextRetryAtMs: null,
+                    createdAt: "2026-12-09T12:00:00.000Z",
+                  },
+                ],
+              },
+            },
             { environmentId: ENV_ID, summary: deepSeekSummary },
           ]}
         />
@@ -225,6 +260,17 @@ describe("UsageProviderAccountsLimits", () => {
     await expect.element(screen.getByText("Claude Max #2")).toBeVisible();
     await expect.element(screen.getByText("DeepSeek API Primary")).toBeVisible();
     await expect.element(screen.getByText(/24\.80/)).toBeVisible();
+    await expect.element(screen.getByText("自动接替已开启")).toBeVisible();
+    await expect.element(screen.getByText("最近接替记录")).toBeVisible();
+    await expect
+      .element(screen.getByText(/已从 Claude Max #1 自动切至 Claude Max #2/))
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "清除冷却" }));
+    expect(mocks.updateAccount).toHaveBeenCalledWith({
+      instanceId: "claudeAgent",
+      accountId: "claude-a",
+      clearCooldown: true,
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "切换到备用账号 (Claude Max #2)" }));
     expect(mocks.switchAccount).toHaveBeenCalledWith({

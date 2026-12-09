@@ -66,8 +66,10 @@ export interface AccountValidationOutcome {
 /** Injectable probe hooks for CLI/SDK-driven probes (Codex app-server, Claude SDK, DeepSeek Harness). */
 export interface ProviderAccountProbeHooksShape {
   readonly probeCodex?: (input: {
+    readonly refreshToken?: boolean | undefined;
     readonly account: ProviderAccount;
     readonly env: NodeJS.ProcessEnv;
+    readonly instanceConfig?: ProviderInstanceConfig | undefined;
   }) => Effect.Effect<
     {
       readonly email?: string;
@@ -77,6 +79,7 @@ export interface ProviderAccountProbeHooksShape {
       readonly rateLimited?: boolean;
       readonly retryAtMs?: number;
       readonly unauthorized?: boolean;
+      readonly verified?: boolean;
       readonly errorMessage?: string;
     },
     never
@@ -84,6 +87,7 @@ export interface ProviderAccountProbeHooksShape {
   readonly probeClaude?: (input: {
     readonly account: ProviderAccount;
     readonly env: NodeJS.ProcessEnv;
+    readonly instanceConfig?: ProviderInstanceConfig | undefined;
   }) => Effect.Effect<
     {
       readonly email?: string;
@@ -100,6 +104,7 @@ export interface ProviderAccountProbeHooksShape {
   readonly probeDeepSeekHarness?: (input: {
     readonly account: ProviderAccount;
     readonly env: NodeJS.ProcessEnv;
+    readonly instanceConfig?: ProviderInstanceConfig | undefined;
   }) => Effect.Effect<
     {
       readonly balances?: ReadonlyArray<ProviderAccountBalanceAmount>;
@@ -825,7 +830,7 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
     switch (account.providerKind) {
       case "codex": {
         if (hooks.probeCodex) {
-          const res = yield* hooks.probeCodex({ account, env });
+          const res = yield* hooks.probeCodex({ account, env, instanceConfig });
           if (res.unauthorized) {
             return {
               valid: false,
@@ -893,7 +898,7 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
           }
         }
         if (hooks.probeClaude) {
-          const res = yield* hooks.probeClaude({ account, env });
+          const res = yield* hooks.probeClaude({ account, env, instanceConfig });
           if (res.unauthorized) {
             return {
               valid: false,
@@ -1119,11 +1124,13 @@ export const probeProviderAccountQuota = Effect.fn(
   readonly account: ProviderAccount;
   readonly instanceConfig?: ProviderInstanceConfig;
   readonly baseEnv?: NodeJS.ProcessEnv;
+  readonly refreshToken?: boolean;
 }): Effect.fn.Return<
   {
     readonly quota: ProviderAccountQuotaSnapshot;
     readonly identityUpdate?: ProviderAccountIdentity;
     readonly statusHint?: ProviderAccountStatus;
+    readonly refreshed?: boolean;
   },
   ProviderAccountError,
   | FileSystem.FileSystem
@@ -1168,7 +1175,12 @@ export const probeProviderAccountQuota = Effect.fn(
   switch (account.providerKind) {
     case "codex": {
       if (hooks.probeCodex) {
-        const res = yield* hooks.probeCodex({ account, env });
+        const res = yield* hooks.probeCodex({
+          account,
+          env,
+          instanceConfig,
+          refreshToken: input.refreshToken,
+        });
         const identityUpdate: ProviderAccountIdentity | undefined =
           res.email || res.planType || res.accountId
             ? {
@@ -1218,7 +1230,9 @@ export const probeProviderAccountQuota = Effect.fn(
             source: "codex-app-server",
           }),
           ...(identityUpdate ? { identityUpdate } : {}),
-          statusHint: "active",
+          ...(res.verified
+            ? { statusHint: "active" as const, refreshed: input.refreshToken === true }
+            : {}),
         };
       }
       return {
@@ -1232,7 +1246,7 @@ export const probeProviderAccountQuota = Effect.fn(
 
     case "claude": {
       if (hooks.probeClaude) {
-        const res = yield* hooks.probeClaude({ account, env });
+        const res = yield* hooks.probeClaude({ account, env, instanceConfig });
         const identityUpdate: ProviderAccountIdentity | undefined =
           res.email || res.orgId || res.plan
             ? {
@@ -1356,6 +1370,11 @@ export const probeProviderAccountQuota = Effect.fn(
           }),
         };
       }
+      if (input.refreshToken)
+        return {
+          quota: makeSnapshot({ state: "unknown", source: "antigravity-cloudcode" }),
+          refreshed: true,
+        };
       const accessToken = access.value.access_token;
 
       let identityUpdate: ProviderAccountIdentity | undefined;

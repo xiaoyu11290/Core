@@ -53,6 +53,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.providerAuthRemoveMethod]: "provider",
   [WS_METHODS.providerAuthLogout]: "provider",
   [WS_METHODS.providerAuthSubscribe]: "provider",
+  [WS_METHODS.providerAccountsSubscribe]: "provider",
   [WS_METHODS.providerAccountsList]: "provider",
   [WS_METHODS.providerAccountsAdd]: "provider",
   [WS_METHODS.providerAccountsValidate]: "provider",
