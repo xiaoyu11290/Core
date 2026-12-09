@@ -54,6 +54,7 @@ import { withTurnStartReservation, withWorkspaceLease } from "../workspace/works
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderAccountService from "../provider/accounts/ProviderAccountService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
 import * as EventSink from "./EventSink.ts";
@@ -211,6 +212,9 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const providerAccountsOpt = yield* Effect.serviceOption(
+      ProviderAccountService.ProviderAccountService,
+    );
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const managedMcp = Option.getOrUndefined(yield* Effect.serviceOption(McpProviderSessions));
@@ -2230,6 +2234,14 @@ export const layer: Layer.Layer<
             persist: persistHandoff,
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
+          if (Option.isSome(providerAccountsOpt)) {
+            yield* providerAccountsOpt.value
+              .bindThreadExecution({
+                threadId: projection.thread.id,
+                instanceId: runningProviderThread.providerInstanceId,
+              })
+              .pipe(Effect.ignoreCause);
+          }
           const start = compact ? indexedSession.compactThread! : indexedSession.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
