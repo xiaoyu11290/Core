@@ -3775,11 +3775,6 @@ export default function ChatView(props: ChatViewProps) {
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               projectRole={projectRole}
-              onOpenTasks={
-                isMainConversation && activeThreadRef
-                  ? () => useRightPanelStore.getState().openProjectView(activeThreadRef, "tasks")
-                  : undefined
-              }
               avatar={avatars?.current}
               onProjectHome={
                 projectWorkspaceAvailable && !isMainConversation

@@ -17,7 +17,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { ChevronDownIcon, ListChecksIcon, PanelsLeftRightIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon, PanelsLeftRightIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -38,7 +38,6 @@ import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { ProjectRoleBadge, type ProjectRole } from "../sidebar/ProjectRoleBadge";
 import {
   WorkspaceBreadcrumb,
@@ -53,7 +52,6 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 
 interface ChatHeaderProps {
-  onOpenTasks?: (() => void) | undefined;
   projectRole?: ProjectRole | "other";
   avatar?: ModelVendorAvatar | undefined;
   workerStatus?: React.ReactNode;
@@ -84,7 +82,6 @@ function resolveRenameCommit(input: {
 }
 
 export const ChatHeader = memo(function ChatHeader({
-  onOpenTasks,
   projectRole,
   avatar,
   workerStatus,
@@ -314,7 +311,7 @@ export const ChatHeader = memo(function ChatHeader({
                     />
                   }
                 >
-                  <ProjectFavicon project={activeProject} className="size-3.5" />
+                  <FolderIcon aria-hidden className="size-3.5 shrink-0" />
                   <MiddleTruncate
                     data-slot="workspace-breadcrumb-text"
                     value={
@@ -457,17 +454,6 @@ export const ChatHeader = memo(function ChatHeader({
             </Tooltip>
           )}
           {workerStatus}
-          {onOpenTasks && (
-            <Button
-              variant="ghost-muted"
-              size="xs"
-              aria-label={residualT("projectTasks.title")}
-              onClick={onOpenTasks}
-            >
-              <ListChecksIcon aria-hidden />
-              {residualT("projectTasks.title")}
-            </Button>
-          )}
           {onReturnToProjectSplit && (
             <Tooltip>
               <TooltipTrigger
