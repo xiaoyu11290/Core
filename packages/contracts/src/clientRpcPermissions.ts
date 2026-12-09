@@ -23,6 +23,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsProbeMcp]: AuthTerminalOperateScope,
   [WS_METHODS.projectsAssignSkill]: AuthFilesystemWriteScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.providerAccountsList]: AuthOrchestrationReadScope,
   [WS_METHODS.providerAccountsAdd]: AuthProvidersManageScope,
   [WS_METHODS.providerAccountsValidate]: AuthProvidersManageScope,

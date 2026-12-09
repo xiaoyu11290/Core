@@ -1,3 +1,4 @@
+import { DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   ProviderAccountId,
@@ -25,12 +26,15 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { cn } from "../../lib/utils";
 import {
   type AccountHealthBadgeState,
   activeCooldownUntilMs,
   classifyAccountHealth,
+  autoSwitchOnExhausted,
+  formatAccountFailover,
   extractAccountCommandError,
   formatAccountBalanceList,
   formatAccountCooldown,
@@ -54,6 +58,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -102,6 +107,7 @@ function ProviderAccountRow({
   onSwitch,
   onValidate,
   onRefreshQuota,
+  onClearCooldown,
   onTogglePause,
   onMove,
   onRename,
@@ -118,6 +124,7 @@ function ProviderAccountRow({
   readonly busyKey: string | null;
   readonly onSwitch: (entry: ProviderAccountWithQuota) => void;
   readonly onValidate: (accountId: ProviderAccountId) => void;
+  readonly onClearCooldown: (accountId: ProviderAccountId) => void;
   readonly onRefreshQuota: (accountId: ProviderAccountId) => void;
   readonly onTogglePause: (entry: ProviderAccountWithQuota) => void;
   readonly onMove: (accountId: ProviderAccountId, direction: -1 | 1) => void;
@@ -163,7 +170,7 @@ function ProviderAccountRow({
     >
       {/* Top row: identity + badges + primary actions */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-40 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
             {editing ? (
               <div className="flex w-full max-w-xs items-center gap-1.5">
@@ -243,6 +250,17 @@ function ProviderAccountRow({
                 <ClockIcon className="size-3" />
                 {cooldownText}
               </span>
+            ) : null}
+            {cooldownText && !readOnly ? (
+              <Button
+                type="button"
+                size="micro"
+                variant="outline"
+                disabled={busyKey !== null}
+                onClick={() => onClearCooldown(entry.account.id)}
+              >
+                {zh ? "清除冷却" : "Clear cooldown"}
+              </Button>
             ) : null}
             {checkedAt ? (
               <span className="tabular-nums">
@@ -529,8 +547,8 @@ export function ProviderAccountsSection({
   const summary =
     initialSummary ?? query.data?.instances.find((item) => item.instanceId === instanceId) ?? null;
 
-  const [mountNow] = useState(() => Date.now());
-  const now = nowOverride ?? mountNow;
+  const nowTick = useNowMinute();
+  const now = nowOverride ?? Date.parse(`${nowTick}:00.000Z`);
   const orderedAccounts = summary ? orderProviderAccounts(summary) : [];
   const effectiveReadOnly = readOnly || !actions.canManageProviders;
   const isExternalOpaque = summary?.capabilities.isolationMode === "external-opaque";
@@ -540,6 +558,22 @@ export function ProviderAccountsSection({
     summary !== null &&
     summary.capabilities.canProbeQuota &&
     orderedAccounts.length > 0;
+
+  const latestFailover =
+    summary?.recentFailovers?.find((event) => event.toAccountId !== null) ??
+    summary?.recentFailovers?.[0];
+  const updateFailoverSettings = async (update: Parameters<typeof actions.updateAccount>[0]) => {
+    setBusyKey("failover");
+    const result = await actions.updateAccount(update);
+    setBusyKey(null);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: zh ? "接替设置保存失败" : "Could not save failover settings",
+        description: extractAccountCommandError(result.cause, zh ? "请重试。" : "Try again."),
+      });
+    }
+  };
 
   const runSwitch = async (entry: ProviderAccountWithQuota, unpauseIfPaused: boolean) => {
     setBusyKey(`switch:${entry.account.id}`);
@@ -802,6 +836,33 @@ export function ProviderAccountsSection({
           </div>
         ) : null}
 
+        {summary?.capabilities.canSwitchActive ? (
+          <div className="space-y-2 px-3 py-3 sm:px-4">
+            <label className="flex items-center justify-between gap-3 text-xs font-medium">
+              {zh ? "额度耗尽自动接替" : "Auto-switch when quota is exhausted"}
+              <Switch
+                size="sm"
+                checked={autoSwitchOnExhausted(summary)}
+                disabled={effectiveReadOnly || busyKey !== null}
+                onCheckedChange={(checked) =>
+                  void updateFailoverSettings({
+                    instanceId,
+                    failoverPolicy: {
+                      ...(summary.route.failoverPolicy ?? DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY),
+                      mode: checked ? "auto" : "manual",
+                      autoSwitchOnExhausted: checked,
+                    },
+                  })
+                }
+              />
+            </label>
+            {latestFailover ? (
+              <p className="text-xs text-muted-foreground">
+                {formatAccountFailover(latestFailover, locale)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {query.isPending && summary === null ? (
           <div className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground sm:px-4">
             <Spinner />
@@ -832,6 +893,13 @@ export function ProviderAccountsSection({
               onRefreshQuota={(accountId) => void handleRefreshQuota(accountId)}
               onTogglePause={(item) => void handleTogglePause(item)}
               onMove={(accountId, direction) => void handleMove(accountId, direction)}
+              onClearCooldown={(accountId) =>
+                void updateFailoverSettings({
+                  instanceId,
+                  accountId,
+                  clearCooldown: true,
+                })
+              }
               onRename={handleRename}
               onRequestRemove={setPendingRemove}
             />

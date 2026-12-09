@@ -493,6 +493,7 @@ export const WS_METHODS = {
   providerAuthRemoveMethod: "provider.auth.removeMethod",
   providerAuthLogout: "provider.auth.logout",
   providerAuthSubscribe: "provider.auth.subscribe",
+  providerAccountsSubscribe: "provider.accounts.subscribe",
   providerAccountsList: "provider.accounts.list",
   providerAccountsAdd: "provider.accounts.add",
   providerAccountsValidate: "provider.accounts.validate",
@@ -825,6 +826,13 @@ const ProviderAccountsRpcError = Schema.Union([
   ProviderAccountError,
   EnvironmentAuthorizationError,
 ]);
+
+const WsProviderAccountsSubscribeRpc = Rpc.make(WS_METHODS.providerAccountsSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.Int,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
 
 const WsProviderAccountsListRpc = Rpc.make(WS_METHODS.providerAccountsList, {
   payload: ProviderAccountsListInput,
@@ -2291,6 +2299,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderAuthRemoveMethodRpc,
   WsProviderAuthLogoutRpc,
   WsProviderAuthSubscribeRpc,
+  WsProviderAccountsSubscribeRpc,
   WsProviderAccountsListRpc,
   WsProviderAccountsAddRpc,
   WsProviderAccountsValidateRpc,

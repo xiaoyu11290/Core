@@ -80,6 +80,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthLogout]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthSubscribe]: AuthProvidersManageScope,
+  [WS_METHODS.providerAccountsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.providerAccountsList]: AuthOrchestrationReadScope,
   [WS_METHODS.providerAccountsAdd]: AuthProvidersManageScope,
   [WS_METHODS.providerAccountsValidate]: AuthProvidersManageScope,

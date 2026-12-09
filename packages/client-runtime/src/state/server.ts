@@ -1447,6 +1447,16 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:provider:accounts-revision:${environmentId}`),
     ),
   );
+  const accountChanges = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-data:provider:account-changes",
+    subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.providerAccountsSubscribe>) =>
+      subscribe(WS_METHODS.providerAccountsSubscribe, input),
+    idleTtlMs: 0,
+  });
+  const accountListRefresh = Atom.family((environmentId: EnvironmentId) => {
+    const changes = accountChanges({ environmentId, input: {} });
+    return Atom.make((get) => [get(changes), get(providerAccountsRevisionAtom(environmentId))]);
+  });
   const bumpProviderAccountsRevision = (
     environmentId: EnvironmentId,
     registry: AtomRegistry.AtomRegistry,
@@ -1571,7 +1581,7 @@ export function createServerEnvironmentAtoms<R, E>(
     providerAccountsList: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:provider:accounts-list",
       staleTimeMs: 10_000,
-      refreshTrigger: ({ environmentId }) => providerAccountsRevisionAtom(environmentId),
+      refreshTrigger: ({ environmentId }) => accountListRefresh(environmentId),
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.providerAccountsList>) =>
         requestGuarded(WS_METHODS.providerAccountsList, input),
     }),

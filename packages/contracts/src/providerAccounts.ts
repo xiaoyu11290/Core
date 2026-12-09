@@ -4,6 +4,8 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  RunId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -98,6 +100,9 @@ export type ProviderAccountFailoverMode = typeof ProviderAccountFailoverMode.Typ
 
 export const ProviderAccountFailoverPolicy = Schema.Struct({
   mode: ProviderAccountFailoverMode,
+  autoSwitchOnExhausted: Schema.optional(Schema.Boolean),
+  autoSwitchOnStaleToken: Schema.optional(Schema.Boolean),
+  maxAutoSwitchesPerTurn: Schema.optional(NonNegativeInt),
   cooldownMs: NonNegativeInt,
   maxFailoversPerTurn: NonNegativeInt,
   respectOrganizationPolicy: Schema.Boolean,
@@ -107,6 +112,9 @@ export type ProviderAccountFailoverPolicy = typeof ProviderAccountFailoverPolicy
 
 export const DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY: ProviderAccountFailoverPolicy = {
   mode: "manual",
+  autoSwitchOnExhausted: false,
+  autoSwitchOnStaleToken: false,
+  maxAutoSwitchesPerTurn: 2,
   cooldownMs: 5 * 60 * 1000,
   maxFailoversPerTurn: 2,
   respectOrganizationPolicy: true,
@@ -182,8 +190,50 @@ export const ProviderAccountExecutionBinding = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
   boundAt: IsoDateTime,
+  routeVersion: Schema.optional(PositiveInt),
+  managed: Schema.optional(Schema.Boolean),
 });
 export type ProviderAccountExecutionBinding = typeof ProviderAccountExecutionBinding.Type;
+
+export const ProviderAccountFailoverReason = Schema.Literals([
+  "rate-limited",
+  "quota-exhausted",
+  "insufficient-balance",
+  "stale-token",
+]);
+export type ProviderAccountFailoverReason = typeof ProviderAccountFailoverReason.Type;
+
+const ProviderAccountFailoverBlock = Schema.Literals([
+  "noOtherAccount",
+  "allCoolingDown",
+  "allPaused",
+  "notSignedIn",
+  "couldNotCheck",
+  "historyCannotMove",
+  "policyDisabled",
+  "manualPriority",
+  "turnLimit",
+]);
+
+export const ProviderAccountFailoverEvent = Schema.Struct({
+  idempotencyKey: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  runId: RunId,
+  rootRunId: RunId,
+  fromAccountId: ProviderAccountId,
+  fromLabel: TrimmedNonEmptyString,
+  toAccountId: Schema.NullOr(ProviderAccountId),
+  toLabel: Schema.NullOr(TrimmedNonEmptyString),
+  targetRouteVersion: Schema.optional(PositiveInt),
+  reason: ProviderAccountFailoverReason,
+  blockedBy: Schema.NullOr(ProviderAccountFailoverBlock),
+  cooldownUntilMs: Schema.NullOr(NonNegativeInt),
+  nextRetryAtMs: Schema.NullOr(NonNegativeInt),
+  resumedMode: Schema.Literals(["automatic", "checkpoint", "waiting", "refreshed"]),
+  requiresConfirmation: Schema.optional(Schema.Boolean),
+  createdAt: IsoDateTime,
+});
+export type ProviderAccountFailoverEvent = typeof ProviderAccountFailoverEvent.Type;
 
 export const ProviderAccountErrorCode = Schema.Literals([
   "instance-not-found",
@@ -232,6 +282,7 @@ export const ProviderAccountsInstanceSummary = Schema.Struct({
   capabilities: ProviderAccountCapabilities,
   route: ProviderAccountRoute,
   accounts: Schema.Array(ProviderAccountWithQuota),
+  recentFailovers: Schema.optional(Schema.Array(ProviderAccountFailoverEvent)),
 });
 export type ProviderAccountsInstanceSummary = typeof ProviderAccountsInstanceSummary.Type;
 

@@ -3,6 +3,9 @@ import {
   ProviderAccountId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type ProviderAccountFailoverEvent,
   type ProviderAccountsInstanceSummary,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -161,4 +164,76 @@ describe("ModelPickerAccountBar", () => {
       accountId: "agy-backup",
     });
   });
+});
+
+it("shows the switch and explains when every backup is cooling down", async () => {
+  const event: ProviderAccountFailoverEvent = {
+    idempotencyKey: "fixture-event",
+    threadId: ThreadId.make("fixture-thread"),
+    runId: RunId.make("fixture-run"),
+    rootRunId: RunId.make("fixture-run"),
+    fromAccountId: ProviderAccountId.make("agy-work"),
+    fromLabel: "Antigravity Work",
+    toAccountId: ProviderAccountId.make("agy-backup"),
+    toLabel: "Antigravity Studio",
+    reason: "rate-limited",
+    blockedBy: null,
+    cooldownUntilMs: NOW + 15 * 60_000,
+    nextRetryAtMs: null,
+    resumedMode: "automatic",
+    createdAt: "2026-12-09T12:00:00.000Z",
+  };
+  await using screen = await render(
+    <WebI18nContext
+      value={{
+        locale: "zh-CN",
+        appLocale: "zh-CN",
+        setAppLocale: () => undefined,
+        t: (key, values) => translateWebMessage("zh-CN", key, values),
+      }}
+    >
+      <div className="w-full max-w-lg space-y-4 p-4">
+        <ModelPickerAccountBar
+          environmentId={ENV_ID}
+          instanceId={summary.instanceId}
+          initialSummary={{
+            ...summary,
+            recentFailovers: [event],
+            accounts: summary.accounts.map((item) => ({
+              ...item,
+              isActive: item.account.id === event.toAccountId,
+            })),
+          }}
+          nowOverride={NOW}
+        />
+        <ModelPickerAccountBar
+          environmentId={ENV_ID}
+          instanceId={summary.instanceId}
+          initialSummary={{
+            ...summary,
+            accounts: summary.accounts.map((item) => ({
+              ...item,
+              account: { ...item.account, cooldownUntilMs: NOW + 12 * 60_000 },
+            })),
+            recentFailovers: [
+              {
+                ...event,
+                idempotencyKey: "waiting-event",
+                toAccountId: null,
+                toLabel: null,
+                blockedBy: "allCoolingDown",
+                nextRetryAtMs: NOW + 12 * 60_000,
+                resumedMode: "waiting",
+              },
+            ],
+          }}
+          nowOverride={NOW}
+        />
+      </div>
+    </WebI18nContext>,
+  );
+  await expect
+    .element(screen.getByText(/已从 Antigravity Work 自动切至 Antigravity Studio/))
+    .toBeVisible();
+  await expect.element(screen.getByText(/可用账号仍在冷却 · 最快恢复/)).toBeVisible();
 });

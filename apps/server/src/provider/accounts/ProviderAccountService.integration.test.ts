@@ -8,6 +8,7 @@ import {
   ProviderAccountId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
@@ -15,6 +16,8 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -37,6 +40,7 @@ import {
   ProviderAccountRuntimeResolver,
 } from "./ProviderAccountRuntimeResolver.ts";
 import { ProviderAccountProbeHooks } from "./ProviderAccountAdapters.ts";
+import { classifyAccountFailure } from "./ProviderAccountFailover.ts";
 import * as ProviderAccountService from "./ProviderAccountService.ts";
 import * as ProviderAccountStore from "./ProviderAccountStore.ts";
 
@@ -128,6 +132,44 @@ function makeIntegrationLayer(options?: {
 
   return serviceLayer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 }
+
+const codex = ProviderInstanceId.make("codex");
+const threadId = ThreadId.make("account-failover-test");
+const rootRunId = RunId.make("first-run");
+const fakeLimits = {
+  primary: { usedPercent: 20, windowDurationMins: 300, resetsAt: null },
+  secondary: null,
+};
+
+const setupFailover = Effect.fn("setupFailover")(function* (ids: readonly string[], max = 1) {
+  yield* runMigrations();
+  const service = yield* ProviderAccountService.ProviderAccountService;
+  for (const id of ids) {
+    yield* service.addAccount({
+      instanceId: codex,
+      accountId: ProviderAccountId.make(id),
+      label: id,
+      authMethod: "token-snapshot",
+      tokenSnapshotJson: '{"tokens":{"access_token":"fixture-token"}}',
+      activate: id === "primary",
+    });
+  }
+  yield* service.updateAccount({
+    instanceId: codex,
+    orderAccountIds: ids.map((id) => ProviderAccountId.make(id)),
+    failoverPolicy: {
+      mode: "auto",
+      autoSwitchOnExhausted: true,
+      autoSwitchOnStaleToken: true,
+      maxAutoSwitchesPerTurn: max,
+      cooldownMs: 5 * 60_000,
+      maxFailoversPerTurn: max,
+      respectOrganizationPolicy: true,
+      treatUnknownQuotaAsExhausted: false,
+    },
+  });
+  return service;
+});
 
 describe("ProviderAccountService integration", () => {
   it.effect(
@@ -325,114 +367,291 @@ describe("ProviderAccountService integration", () => {
   );
 
   it.effect(
-    "supports Phase 2 failover hooks: manual vs auto, cooldowns, transient errors, and idempotency keys",
+    "switches in ring order, skips paused, cooling and expired sign-ins, and persists a single decision",
     () =>
       Effect.gen(function* () {
-        yield* runMigrations();
-        const service = yield* ProviderAccountService.ProviderAccountService;
-        const instanceId = ProviderInstanceId.make("codex");
-
-        yield* service.addAccount({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-primary"),
-          label: "Primary",
-          authMethod: "device-code",
-          tokenSnapshotJson: '{"tokens":{"access_token":"mock-primary"}}',
-          activate: true,
-        });
-        yield* service.addAccount({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-backup-1"),
-          label: "Backup 1",
-          authMethod: "device-code",
-          tokenSnapshotJson: '{"tokens":{"access_token":"mock-backup-1"}}',
-        });
-        yield* service.addAccount({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-backup-2"),
-          label: "Backup 2",
-          authMethod: "device-code",
-          tokenSnapshotJson: '{"tokens":{"access_token":"mock-backup-2"}}',
-        });
-
+        const service = yield* setupFailover([
+          "before",
+          "primary",
+          "paused",
+          "cooling",
+          "expired",
+          "after",
+        ]);
         yield* service.updateAccount({
-          instanceId,
-          orderAccountIds: [
-            ProviderAccountId.make("codex-primary"),
-            ProviderAccountId.make("codex-backup-1"),
-            ProviderAccountId.make("codex-backup-2"),
-          ],
-        });
-
-        // Default policy is manual -> never auto-switches.
-        const nowMs = yield* Clock.currentTimeMillis;
-        const manualDecision = yield* service.recordAccountFailureAndPlanFailover({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-primary"),
-          trigger: "rate-limited",
-          retryAtMs: nowMs + 60_000,
-        });
-        assert.strictEqual(manualDecision.action, "stay-manual");
-
-        // Enable auto failover and pause backup-1 -> should skip backup-1 and choose backup-2!
-        yield* service.updateAccount({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-backup-1"),
+          instanceId: codex,
+          accountId: ProviderAccountId.make("paused"),
           paused: true,
-          failoverPolicy: {
-            mode: "auto",
-            cooldownMs: 300_000,
-            maxFailoversPerTurn: 2,
-            respectOrganizationPolicy: true,
-            treatUnknownQuotaAsExhausted: false,
-          },
         });
-
-        // Transient network error or unknown quota must NOT trigger failover!
-        const transientDecision = yield* service.recordAccountFailureAndPlanFailover({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-primary"),
-          trigger: "transient-error",
+        yield* service.refreshQuota({
+          instanceId: codex,
+          accountId: ProviderAccountId.make("cooling"),
         });
-        assert.strictEqual(transientDecision.action, "wait");
-
-        const unknownDecision = yield* service.recordAccountFailureAndPlanFailover({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-primary"),
-          trigger: "unknown-quota",
+        yield* service.refreshQuota({
+          instanceId: codex,
+          accountId: ProviderAccountId.make("expired"),
         });
-        assert.strictEqual(unknownDecision.action, "wait");
-
-        // Rate-limit triggers switch to backup-2 with deterministic idempotencyKey.
-        const switchDecision = yield* service.recordAccountFailureAndPlanFailover({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-primary"),
-          trigger: "rate-limited",
-          retryAtMs: nowMs + 120_000,
+        const binding = Option.getOrThrow(
+          yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+        );
+        const retryAtMs = (yield* Clock.currentTimeMillis) + 60_000;
+        const input = {
+          threadId,
+          runId: rootRunId,
+          rootRunId,
+          binding,
+          reason: "rate-limited" as const,
+          retryAtMs,
+          safeToResume: true,
+          hasNativeHistory: false,
+        };
+        const result = yield* service.failover(input);
+        assert.strictEqual(result?.toAccountId, "after");
+        assert.strictEqual(result?.cooldownUntilMs, retryAtMs);
+        assert.strictEqual(result?.resumedMode, "automatic");
+        assert.isUndefined(yield* service.failover(input));
+        const activeBinding = Option.getOrThrow(
+          yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+        );
+        const secondRun = yield* service.failover({
+          ...input,
+          binding: activeBinding,
+          runId: RunId.make("retry-run"),
         });
-        assert.strictEqual(switchDecision.action, "switch");
-        if (switchDecision.action === "switch") {
-          assert.strictEqual(switchDecision.targetAccountId, "codex-backup-2");
-          assert.include(
-            switchDecision.idempotencyKey,
-            "failover:codex:codex-primary:codex-backup-2",
-          );
-        }
-
-        // Organization policy override blocks auto failover cleanly.
-        const orgBlocked = yield* service.recordAccountFailureAndPlanFailover({
-          instanceId,
-          accountId: ProviderAccountId.make("codex-primary"),
-          trigger: "rate-limited",
-          organizationAllowsFailover: false,
+        assert.strictEqual(secondRun?.blockedBy, "turnLimit");
+        const summary = (yield* service.listAccounts({ instanceId: codex })).instances[0];
+        assert.strictEqual(summary?.route.activeAccountId, "after");
+        assert.lengthOf(summary?.recentFailovers ?? [], 2);
+        yield* service.updateAccount({
+          instanceId: codex,
+          accountId: binding.accountId,
+          clearCooldown: true,
         });
-        assert.strictEqual(orgBlocked.action, "stay-manual");
-      }).pipe(Effect.provide(makeIntegrationLayer())),
+        const cleared = (yield* service.listAccounts({
+          instanceId: codex,
+        })).instances[0]?.accounts.find((item) => item.account.id === binding.accountId);
+        assert.isNull(cleared?.account.cooldownUntilMs);
+        assert.isNull(cleared?.quota);
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            hooks: {
+              probeCodex: ({ account }) =>
+                Effect.succeed(
+                  account.id === "expired"
+                    ? { unauthorized: true }
+                    : account.id === "cooling"
+                      ? { rateLimited: true }
+                      : { rateLimits: fakeLimits },
+                ),
+            },
+          }),
+        ),
+      ),
   );
 
-  it("registers all 7 provider.accounts.* RPC schemas and authorization scopes cleanly", () => {
+  it.effect(
+    "leaves a pending manual mutation ahead of an automatic switch waiting for verification",
+    () =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          const service = yield* setupFailover(["primary", "backup", "manual"]);
+          const binding = Option.getOrThrow(
+            yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+          );
+          const automatic = yield* service
+            .failover({
+              threadId,
+              binding,
+              runId: rootRunId,
+              rootRunId,
+              reason: "quota-exhausted",
+              safeToResume: true,
+              hasNativeHistory: false,
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(entered);
+          const person = yield* service
+            .switchAccount({
+              instanceId: codex,
+              accountId: ProviderAccountId.make("manual"),
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          assert.strictEqual((yield* Fiber.join(automatic))?.blockedBy, "manualPriority");
+          assert.strictEqual((yield* Fiber.join(person)).route.activeAccountId, "manual");
+        }).pipe(
+          Effect.provide(
+            makeIntegrationLayer({
+              hooks: {
+                probeCodex: () =>
+                  Deferred.succeed(entered, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.as({ rateLimits: fakeLimits }),
+                  ),
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "records explicit waiting reasons and uses checkpoint mode when replay has side effects",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* setupFailover(["primary", "backup"], 2);
+        const backup = ProviderAccountId.make("backup");
+        yield* service.removeAccount({
+          instanceId: codex,
+          accountId: ProviderAccountId.make("default-codex"),
+        });
+        yield* service.updateAccount({ instanceId: codex, accountId: backup, paused: true });
+        const bound = service.bindThreadExecution({ instanceId: codex, threadId });
+        const failure = {
+          threadId,
+          runId: rootRunId,
+          rootRunId,
+          binding: Option.getOrThrow(yield* bound),
+          reason: "quota-exhausted" as const,
+          hasNativeHistory: false,
+          safeToResume: false,
+        };
+        assert.strictEqual((yield* service.failover(failure))?.blockedBy, "allPaused");
+        yield* service.updateAccount({ instanceId: codex, accountId: backup, paused: false });
+        const second = {
+          ...failure,
+          binding: Option.getOrThrow(yield* bound),
+          runId: RunId.make("second-run"),
+        };
+        assert.strictEqual(
+          (yield* service.failover({ ...second, hasNativeHistory: true }))?.blockedBy,
+          "historyCannotMove",
+        );
+        const switched = yield* service.failover({ ...second, runId: RunId.make("third-run") });
+        assert.strictEqual(switched?.resumedMode, "checkpoint");
+        assert.strictEqual(switched?.toAccountId, backup);
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            hooks: {
+              probeCodex: () => Effect.succeed({ rateLimits: fakeLimits }),
+            },
+          }),
+        ),
+      ),
+  );
+
+  it.effect("makes a single refresh attempt for concurrent 401 reports", () =>
+    Effect.gen(function* () {
+      const refreshCount = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const service = yield* setupFailover(["primary", "backup"]);
+        const binding = Option.getOrThrow(
+          yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+        );
+        const input = {
+          threadId,
+          binding,
+          runId: rootRunId,
+          rootRunId,
+          reason: "stale-token" as const,
+          safeToResume: true,
+          hasNativeHistory: false,
+        };
+        const events = yield* Effect.all([service.failover(input), service.failover(input)], {
+          concurrency: 2,
+        });
+        assert.strictEqual(yield* Ref.get(refreshCount), 1);
+        assert.strictEqual(events.filter((event) => event?.toAccountId === "backup").length, 1);
+        const summary = (yield* service.listAccounts({ instanceId: codex })).instances[0];
+        const failed = summary?.accounts.find((item) => item.account.id === binding.accountId);
+        assert.strictEqual(failed?.quota?.state, "stale-token");
+        assert.isNull(failed?.account.cooldownUntilMs);
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            hooks: {
+              probeCodex: ({ refreshToken }) =>
+                refreshToken
+                  ? Ref.update(refreshCount, (count) => count + 1).pipe(
+                      Effect.as({ unauthorized: true }),
+                    )
+                  : Effect.succeed({ rateLimits: fakeLimits }),
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("reuses a successful account refresh across failures from older sessions", () =>
+    Effect.gen(function* () {
+      const refreshCount = yield* Ref.make(0);
+      yield* Effect.gen(function* () {
+        const service = yield* setupFailover(["primary", "backup"]);
+        const binding = Option.getOrThrow(
+          yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+        );
+        const input = {
+          threadId,
+          binding,
+          runId: rootRunId,
+          rootRunId,
+          reason: "stale-token" as const,
+          safeToResume: true,
+          hasNativeHistory: false,
+        };
+        const first = yield* service.failover(input);
+        const second = yield* service.failover({
+          ...input,
+          threadId: ThreadId.make("other-thread"),
+          runId: RunId.make("other-run"),
+        });
+        assert.strictEqual(first?.resumedMode, "refreshed");
+        assert.strictEqual(second?.resumedMode, "refreshed");
+        assert.strictEqual(yield* Ref.get(refreshCount), 1);
+        const active = (yield* service.listAccounts({ instanceId: codex })).instances[0];
+        assert.strictEqual(active?.route.activeAccountId, "primary");
+        assert.strictEqual(
+          active?.accounts.find((item) => item.isActive)?.quota?.source,
+          "credential-refresh",
+        );
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            hooks: {
+              probeCodex: ({ refreshToken }) =>
+                refreshToken
+                  ? Ref.update(refreshCount, (count) => count + 1).pipe(
+                      Effect.as({ verified: true, rateLimits: fakeLimits }),
+                    )
+                  : Effect.succeed({ rateLimits: fakeLimits }),
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it("classifies structured quota failures and ignores unknown quota and transport messages", () => {
+    const base = { message: "429", retryable: null, code: null } as const;
+    assert.strictEqual(
+      classifyAccountFailure({ ...base, class: "provider_error", code: "api_error_429" }),
+      "rate-limited",
+    );
+    assert.strictEqual(
+      classifyAccountFailure({ ...base, class: "provider_error", code: "api_error_401" }),
+      "stale-token",
+    );
+    assert.isUndefined(classifyAccountFailure({ ...base, class: "unknown" }));
+    assert.isUndefined(classifyAccountFailure({ ...base, class: "transport_error", code: "429" }));
+  });
+
+  it("registers provider.accounts.* RPC schemas and authorization scopes cleanly", () => {
     const methods = [
       WS_METHODS.providerAccountsList,
+      WS_METHODS.providerAccountsSubscribe,
       WS_METHODS.providerAccountsAdd,
       WS_METHODS.providerAccountsValidate,
       WS_METHODS.providerAccountsUpdate,

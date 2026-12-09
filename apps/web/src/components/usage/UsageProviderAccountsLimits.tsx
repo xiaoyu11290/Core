@@ -23,6 +23,8 @@ import {
   type AccountHealthBadgeState,
   activeCooldownUntilMs,
   classifyAccountHealth,
+  autoSwitchOnExhausted,
+  formatAccountFailover,
   extractAccountCommandError,
   formatAccountBalanceList,
   formatAccountCooldown,
@@ -144,6 +146,22 @@ function InstanceAccountsLimitCard({
     });
   };
 
+  const clearCooldown = async (accountId: ProviderAccountId) => {
+    setBusyKey(`cooldown:${accountId}`);
+    const result = await actions.updateAccount({
+      instanceId: summary.instanceId,
+      accountId,
+      clearCooldown: true,
+    });
+    setBusyKey(null);
+    if (result._tag === "Failure")
+      toastManager.add({
+        type: "error",
+        title: zh ? "清除冷却失败" : "Could not clear cooldown",
+        description: extractAccountCommandError(result.cause, zh ? "请重试。" : "Try again."),
+      });
+  };
+
   const handleSwitch = async (target: ProviderAccountWithQuota) => {
     if (!summary.capabilities.canSwitchActive || !actions.canManageProviders) return;
     setBusyKey(`switch:${target.account.id}`);
@@ -194,6 +212,11 @@ function InstanceAccountsLimitCard({
           <Badge variant="outline" size="sm">
             {zh ? `${ordered.length} 个账号` : `${ordered.length} accounts`}
           </Badge>
+          {summary.capabilities.canSwitchActive && autoSwitchOnExhausted(summary) ? (
+            <Badge variant="success" size="sm">
+              {zh ? "自动接替已开启" : "Automatic failover on"}
+            </Badge>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -272,13 +295,24 @@ function InstanceAccountsLimitCard({
                     ) : null}
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <div className="flex max-w-full flex-wrap items-center gap-1.5">
                     {checkedAt ? (
                       <span className="text-2xs text-muted-foreground tabular-nums">
                         {zh ? `更新于 ${checkedAt}` : `Updated ${checkedAt}`}
                       </span>
                     ) : null}
 
+                    {cooldownText && actions.canManageProviders ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={busyKey !== null}
+                        onClick={() => void clearCooldown(entry.account.id)}
+                      >
+                        {zh ? "清除冷却" : "Clear cooldown"}
+                      </Button>
+                    ) : null}
                     {needsFailoverAction &&
                     summary.capabilities.canProbeQuota &&
                     actions.canManageProviders ? (
@@ -377,6 +411,18 @@ function InstanceAccountsLimitCard({
           })}
         </div>
       )}
+      {summary.recentFailovers?.length ? (
+        <div className="space-y-1 border-t border-border/60 px-4 py-3 text-xs">
+          <h4 className="font-medium">{zh ? "最近接替记录" : "Recent account failovers"}</h4>
+          <ul className="space-y-1 text-muted-foreground">
+            {summary.recentFailovers.slice(0, 3).map((event) => (
+              <li key={event.idempotencyKey}>
+                {formatCheckedAt(event.createdAt, locale)} · {formatAccountFailover(event, locale)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
   );
 }
