@@ -82,6 +82,8 @@ import {
   seedRowsDraft,
 } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
+import { ProviderAccountsSection } from "./ProviderAccountsSection";
+import { classifyMultiAccountProviderKind } from "../../state/providerAccounts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { formatProviderAccountUsage } from "../usage/providerAccountUsage";
 import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
@@ -884,6 +886,8 @@ export function ProviderInstanceCard({
   const driverKind: ProviderDriverKind | null = isProviderDriverKind(instance.driver)
     ? instance.driver
     : null;
+  const multiAccountProviderKind =
+    driverKind !== null ? classifyMultiAccountProviderKind(driverKind, instance.config) : null;
   const storedCustomModels =
     instance.config !== null && typeof instance.config === "object"
       ? (instance.config as Record<string, unknown>).customModels
@@ -1412,6 +1416,18 @@ export function ProviderInstanceCard({
             </div>
           ) : null}
         </SettingsSection>
+      ) : null}
+
+      {environmentId !== undefined && driverKind !== null && multiAccountProviderKind !== null ? (
+        <ProviderAccountsSection
+          environmentId={environmentId}
+          instanceId={instanceId}
+          driverKind={driverKind}
+          providerKind={multiAccountProviderKind}
+          instanceDisplayName={displayName}
+          accentColor={accentColor}
+          readOnly={readOnly}
+        />
       ) : null}
 
       {accountUsage || harness ? (
