@@ -442,6 +442,8 @@ it.each(["assignment history", "linked chats"] as const)(
       return;
     }
     for (const task of tasks) {
+      if (task.state === "completed")
+        await page.elementLocator(taskList.element().querySelectorAll("summary")[1]!).click();
       await taskList.getByRole("button", { name: new RegExp(task.title) }).click();
       const activity = screen.getByRole("region", { name: "Task activity" });
       await expect
@@ -848,6 +850,10 @@ it("removes a non-executing task from the board or detail with just a dispositio
     .element(activeRow.getByRole("button", { name: "Remove from task board", exact: true }))
     .not.toBeInTheDocument();
 
+  const sections = taskList.element().querySelectorAll<HTMLDetailsElement>("details");
+  expect([...sections].map((group) => group.open)).toEqual([true, false]);
+  await page.elementLocator(sections[1]!.querySelector("summary")!).click();
+  expect([...sections].map((group) => group.open)).toEqual([false, true]);
   const doneRow = page.elementLocator(
     taskList.element().querySelector('[data-project-task="task-done-row"]')!,
   );
@@ -1566,6 +1572,8 @@ it("opens task activity with user comments and requests in causal order", async 
     .element(screen.getByRole("button", { name: "Project review" }))
     .not.toBeInTheDocument();
   for (const task of tasks) {
+    if (task.state === "completed")
+      await page.elementLocator(taskList.element().querySelectorAll("summary")[1]!).click();
     await taskList.getByRole("button", { name: new RegExp(task.title) }).click();
     const activity = screen.getByRole("region", { name: "Task activity" });
     if (task === tasks[0]) {

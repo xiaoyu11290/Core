@@ -1,6 +1,7 @@
 import "~/index.css";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
+import type { ProjectReadFileInput } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,11 +41,11 @@ it("keeps both conversations and their active file mounted across focus, restore
     coreProjectTasks: true,
     projectRoots: { [PROJECT_ID]: main.id },
   });
-  using _read = answerRpc("projects.readFile", ({ relativePath }) =>
+  using _read = answerRpc("projects.readFile", ({ relativePath }: ProjectReadFileInput) =>
     Effect.succeed({
       relativePath,
-      contents: "A working file",
-      byteLength: 14,
+      contents: relativePath,
+      byteLength: relativePath.length,
       truncated: false,
     }),
   );
@@ -72,6 +73,9 @@ it("keeps both conversations and their active file mounted across focus, restore
       '[data-workspace-area="composer"] [contenteditable="true"]',
     );
   const fileHost = () =>
+    document.querySelector<HTMLElement>(
+      "[data-workspace-discussion-group] > [data-right-panel-surface-content]",
+    ) ??
     document.querySelector<HTMLElement>(
       '[data-chat-workspace="embedded"] > [data-right-panel-surface-content]',
     );
@@ -109,6 +113,18 @@ it("keeps both conversations and their active file mounted across focus, restore
   await show([true, true, false]);
   await choose("Main chat + file");
   await show([true, false, true]);
+  const togglePanel = () =>
+    page
+      .elementLocator(
+        workspace.querySelector<HTMLElement>(
+          ":scope > [data-workspace-titlebar-controls] [data-right-panel-toggle]",
+        )!,
+      )
+      .click({ timeout: 4000 });
+  await togglePanel();
+  await show([true, false, false]);
+  await togglePanel();
+  await show([true, false, true]);
   panel.openFile(childRef, "another-note.txt");
   await show([true, false, true]);
   await choose("Side chat + file");
@@ -141,14 +157,29 @@ it("keeps both conversations and their active file mounted across focus, restore
   expect(fileHost()).toBe(host);
   expect(mainEditor.textContent).toContain("main draft");
   expect(childEditor.textContent).toContain("side draft");
-  // A main-owned file has no phantom discussion pane or discussion selector.
+  // Opening a document from the main chat preserves the open discussion and its draft.
   panel.openFile(mainRef, "main-notes.txt");
+  await show([true, true, true]);
+  expect(editor("embedded")).toBe(childEditor);
+  expect(childEditor.textContent).toContain("side draft");
+  workspace.style.setProperty("max-width", "1050px");
+  await show([true, false, true]);
+  await choose("Side chat + file");
+  await show([false, true, true]);
+  panel.openFile(childRef, "child-notes.txt");
+  await show([false, true, true]);
+  await vi.waitFor(() => expect(fileHost()?.textContent).toContain("child-notes.txt"));
+  workspace.style.removeProperty("max-width");
+  await choose("Automatic split");
+  await show([true, true, true]);
+  panel.openFile(mainRef, "main-notes.txt");
+  await vi.waitFor(() => expect(fileHost()?.textContent).toContain("main-notes.txt"));
+  panel.closeSurface(mainRef, `side-chat:${child.id}`);
   await vi.waitFor(() => expect(column("embedded")).toBeNull());
-  await layout.click({ timeout: 4000 });
+  await layout.click();
   expect(page.getByRole("menuitemradio", { name: "Focus side chat" }).query()).toBeNull();
   await userEvent.keyboard("{Escape}");
   workspace.style.setProperty("max-width", "600px");
-  await show([false, false, false]); // independent main file host, not a discussion
   await choose("Focus main chat");
   await show([true, false, false]);
   expect(editor("main")).toBe(mainEditor);

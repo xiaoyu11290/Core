@@ -1125,12 +1125,18 @@ export default function ChatView(props: ChatViewProps) {
   const activeRightPanelSurface = getActiveRightPanelSurface(rightPanelState);
   const activeRightPanelKind = activeRightPanelSurface?.kind ?? null;
   const diffOpen = activeRightPanelKind === "diff";
+  const pairedDiscussion = rightPanelState.pairedDiscussionId && !embedded && rightPanelState.isOpen
+    ? rightPanelState.surfaces.find((tab) => tab.kind === "side-chat" && tab.id === rightPanelState.pairedDiscussionId)
+    : undefined;
+  const companion = pairedDiscussion?.kind === "side-chat" ? pairedDiscussion : undefined;
   const fileLayout = useFileWorkspaceLayout(
     activeThreadRef,
     activeRightPanelSurface,
+    companion,
     embedded,
     fileWidth,
     rightPanelState.maximized === true,
+    workspaceLayoutElement,
   );
   // A file is its own focusable workspace, not a second modal inside the discussion sheet.
   const shouldUsePlanSidebarSheet =
@@ -1138,7 +1144,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelShown =
     !fileLayout ||
     (embedded || !fileLayout.child
-      ? fileLayout.panes.file
+      ? fileLayout.panes.file && (!embedded || fileLayout.owner === "discussion")
       : fileLayout.panes.file || fileLayout.panes.discussion);
   const activePreviewState = useThreadPreviewState(activeThreadRef);
   const activePreviewServerEpoch = activePreviewState.serverEpoch;
@@ -1194,9 +1200,9 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelMaximized =
     canMaximizeRightPanel &&
     (fileLayout
-      ? !(embedded ? fileLayout.panes.discussion : fileLayout.panes.main)
+      ? !(embedded ? fileLayout.owner === "main" || fileLayout.panes.discussion : fileLayout.panes.main)
       : embedded || rightPanelState.maximized === true);
-  const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
+  const inlineRightPanelOwnsTitleBar = rightPanelOpen && panelShown && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
 
@@ -3513,6 +3519,7 @@ export default function ChatView(props: ChatViewProps) {
     <RightPanelSurfaceContent
       key={scopedThreadKey(activeThreadRef)}
       surface={renderedRightPanelSurface}
+      companion={companion && fileLayout ? { discussion: companion, panes: fileLayout.panes } : undefined}
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
       threadRef={activeThreadRef}
       environmentId={activeThread.environmentId}
@@ -3658,14 +3665,14 @@ export default function ChatView(props: ChatViewProps) {
           }
           onActivate={(surface) => {
             if (fileLayout && !fileLayout.panes.file && (surface.kind === "file" || surface.kind === "preview")) {
-              fileLayout.setFocus(fileLayout.panes.main && fileLayout.panes.discussion ? "auto" : fileLayout.panes.main ? "main-file" : "discussion-file");
+              fileLayout.revealFile();
             }
             activateRightPanelSurfaceStable(surface);
           }}
           onClose={closeRightPanelSurfaceStable}
           onBack={() =>
             fileLayout
-              ? fileLayout.setFocus(fileLayout.panes.main ? "main-discussion" : "discussion")
+              ? fileLayout.backToDiscussion()
               : useRightPanelStore.getState().close(activeThreadRef)
           }
           onFiles={activeProject && canReadProject ? addFilesSurfaceStable : undefined}
@@ -4526,6 +4533,7 @@ export default function ChatView(props: ChatViewProps) {
           inert={!panelShown}
         >
           <ChatRightPanel
+            hasCompanionDiscussion={Boolean(companion)}
             groupMinWidth={
               fileLayout?.child &&
               fileLayout.panes.main &&

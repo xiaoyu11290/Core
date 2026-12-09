@@ -44,6 +44,8 @@ import { ProjectTaskActivityView } from "./ProjectTaskActivity";
 
 type Disposition = NonNullable<ProjectCoordinator["taskDispositions"]>[string];
 type Reply = ((record: ResponseContextRecord) => boolean) | undefined;
+const boardGroups = ["attention", "active", "open", "snoozed", "closed"] as const;
+type BoardGroup = (typeof boardGroups)[number];
 const stateIcon = {
   active: [CircleDotIcon, "text-warning"],
   attention: [CircleAlertIcon, "text-destructive"],
@@ -312,6 +314,10 @@ export default function ProjectTaskBoard({
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const boardScopeKey = `${environmentId}:${projectId}:${root.threadId}`;
+  const [sectionChoice, setSectionChoice] = useState<{
+    scope: string;
+    group: BoardGroup | null;
+  } | null>(null);
   const returnFocus = useRef<{ scope: string; taskId: string | null } | null>(null);
   const restoreBoardFocus = (node: HTMLElement | null) => {
     if (!node || !returnFocus.current) return;
@@ -411,6 +417,16 @@ export default function ProjectTaskBoard({
       />
     );
   }
+  const sections = boardGroups.flatMap((group) => {
+    const rows =
+      group === "closed" ? board.closed : board.open.filter((task) => task.state === group);
+    return rows.length || (group === "closed" && offset) ? [{ group, rows }] : [];
+  });
+  const selectedGroup = sectionChoice?.scope === boardScopeKey ? sectionChoice.group : undefined;
+  const expandedGroup =
+    selectedGroup === null || sections.some(({ group }) => group === selectedGroup)
+      ? selectedGroup
+      : sections[0]?.group;
   return (
     <section
       ref={restoreBoardFocus}
@@ -421,14 +437,20 @@ export default function ProjectTaskBoard({
       {!board.open.length && !board.closedTotal ? (
         <p className="p-2 text-sm text-muted-foreground">{t("projectTasks.noTasks")}</p>
       ) : (
-        (["attention", "active", "open", "snoozed", "closed"] as const).map((group) => {
-          const rows =
-            group === "closed" ? board.closed : board.open.filter((task) => task.state === group);
-          if (!rows.length && !(group === "closed" && offset)) return null;
+        sections.map(({ group, rows }) => {
           const count = group === "closed" ? board.closedTotal : rows.length;
           return (
-            <details key={group} open className="group/section mb-2">
-              <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <details key={group} open={expandedGroup === group} className="group/section mb-2">
+              <summary
+                onClick={(event) => {
+                  event.preventDefault();
+                  setSectionChoice({
+                    scope: boardScopeKey,
+                    group: expandedGroup === group ? null : group,
+                  });
+                }}
+                className="flex cursor-pointer list-none items-center gap-1.5 rounded px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
+              >
                 <ChevronDownIcon
                   aria-hidden
                   className="size-3 -rotate-90 group-open/section:rotate-0"
@@ -443,7 +465,10 @@ export default function ProjectTaskBoard({
                     task={task}
                     writable={writable}
                     change={change}
-                    onActivity={() => setSelected({ id: task.id, offset: 0 })}
+                    onActivity={() => {
+                      setSectionChoice({ scope: boardScopeKey, group });
+                      setSelected({ id: task.id, offset: 0 });
+                    }}
                   />
                 ))}
               </ul>

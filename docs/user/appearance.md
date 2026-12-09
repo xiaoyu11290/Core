@@ -23,7 +23,7 @@ of the selected theme.
 
 ## Workspace panels
 
-When a side chat opens a file or preview, use **Panel layout** to focus one pane or select two panes side by side. Choose **Automatic split** to restore the adaptive layout. Narrow windows show one pane; widening the window restores your selection without losing drafts.
+With a discussion open, a file or preview can sit beside either conversation. When you open it from the main chat, comments go back to the main chat. Use the side chat to open a document for that discussion. In either case, use **Panel layout** to focus one pane or select two panes side by side. Choose **Automatic split** to restore the adaptive layout. Narrow windows show one pane; widening the window restores your selection without losing drafts.
 
 ## Composer context
 

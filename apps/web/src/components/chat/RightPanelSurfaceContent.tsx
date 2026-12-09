@@ -21,6 +21,7 @@ import { fileBasename, isHostPath, workspaceRelativeFilePath } from "@t3tools/sh
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Activity, lazy, Suspense, useState } from "react";
 import SideChatPane from "./SideChatPane";
+import { DiscussionFilePane } from "./DiscussionFilePane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
@@ -70,6 +71,12 @@ interface RightPanelFileProps {
 }
 
 interface RightPanelSurfaceContentProps {
+  readonly companion?:
+    | {
+        discussion: Extract<RightPanelSurface, { kind: "side-chat" }>;
+        panes: { discussion: boolean; file: boolean };
+      }
+    | undefined;
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -107,6 +114,8 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const [visited, setVisited] = useState<ReadonlyArray<Exclude<ProjectWorkspaceView, "views">>>([]);
   if (pinned && !visited.includes(pinned)) setVisited([...visited, pinned]);
 
+  const discussion = surface?.kind === "side-chat" ? surface : props.companion?.discussion;
+  const discussionVisible = props.companion?.panes.discussion ?? true;
   return (
     <>
       {visited.map((view) => (
@@ -119,7 +128,35 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
       {surface?.kind === "project" && surface.view === "views" && (
         <ProjectPanel {...props} view="views" />
       )}
-      {surface && surface.kind !== "project" && <ToolPanel {...props} surface={surface} />}
+      {discussion ? (
+        <div className="flex min-h-0 min-w-0 flex-1" data-workspace-discussion-group>
+          <div
+            className={discussionVisible ? "min-h-0 min-w-0 flex-1" : "hidden"}
+            hidden={!discussionVisible}
+            inert={!discussionVisible}
+          >
+            <ToolPanel {...props} surface={discussion} />
+          </div>
+          {props.companion &&
+            surface &&
+            (surface.kind === "file" || surface.kind === "preview") && (
+              <DiscussionFilePane
+                visible={props.companion.panes.file}
+                split={discussionVisible && props.companion.panes.file}
+                container={null}
+                storageKey={`t3code:discussion-file-width:${scopedThreadKey(props.threadRef)}`}
+              >
+                <ToolPanel
+                  {...props}
+                  surface={surface}
+                  visible={props.visible && props.companion.panes.file}
+                />
+              </DiscussionFilePane>
+            )}
+        </div>
+      ) : surface && surface.kind !== "project" ? (
+        <ToolPanel {...props} surface={surface} />
+      ) : null}
     </>
   );
 }

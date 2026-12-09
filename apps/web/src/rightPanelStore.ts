@@ -110,10 +110,15 @@ export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
 
 const isPullRequestsPanelKey = (threadKey: string) => threadKey.endsWith(":pull-requests-panel");
 
+export function isWorkspaceDocument(surface: RightPanelSurface | null | undefined) {
+  return surface?.kind === "file" || surface?.kind === "preview";
+}
+
 export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
+  pairedDiscussionId?: string;
   projectTabsInitialized?: true;
   taskActivity?: { id: string; offset: number } | null;
   dismissedDeviceSurfaceIds?: string[];
@@ -377,7 +382,24 @@ const updateThreadStateMap = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Record<string, ThreadRightPanelState> => {
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const next = updater(current);
+  let next = updater(current);
+  if (next === current) return byThreadKey;
+  if (current.activeSurfaceId !== next.activeSurfaceId || current.surfaces !== next.surfaces) {
+    const previous = getActiveRightPanelSurface(current);
+    const candidate =
+      next.pairedDiscussionId ?? (previous?.kind === "side-chat" ? previous.id : undefined);
+    const pair =
+      candidate &&
+      isWorkspaceDocument(getActiveRightPanelSurface(next)) &&
+      next.surfaces.some((tab) => tab.id === candidate && tab.kind === "side-chat")
+        ? candidate
+        : undefined;
+    if (pair !== next.pairedDiscussionId) {
+      next = { ...next };
+      if (pair) next.pairedDiscussionId = pair;
+      else delete next.pairedDiscussionId;
+    }
+  }
   if (
     !next.isOpen &&
     next.activeSurfaceId === null &&
@@ -390,7 +412,6 @@ const updateThreadStateMap = (
     const { [threadKey]: _removed, ...rest } = byThreadKey;
     return rest;
   }
-  if (next === current) return byThreadKey;
   return { ...byThreadKey, [threadKey]: next };
 };
 
@@ -479,7 +500,7 @@ const userAction = (
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView = false,
-): Partial<RightPanelStoreState> => ({
+) => ({
   ...updateThread(state, threadKey, (current) => {
     const next = updater(current);
     if (next === current) return current;
@@ -516,6 +537,35 @@ const activated = (current: ThreadRightPanelState, surfaceId: string): ThreadRig
   current.surfaces.some((surface) => surface.id === surfaceId)
     ? { ...current, isOpen: true, activeSurfaceId: surfaceId }
     : current;
+
+// A child tool replaces the host document in the shared pane, including opens before React mounts.
+const selectTool = (
+  state: RightPanelStoreState,
+  threadKey: string,
+  updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
+) => {
+  const next = userAction(state, threadKey, updater);
+  const panels = next.byThreadKey;
+  const selected = panels[threadKey];
+  if (panels === state.byThreadKey || !selected?.isOpen || !selected.activeSurfaceId) return next;
+  for (const [hostKey, host] of Object.entries(panels)) {
+    if (!host.isOpen || !host.pairedDiscussionId) continue;
+    const ref = parseScopedThreadKey(hostKey);
+    const discussion = host.surfaces.find((tab) => tab.id === host.pairedDiscussionId);
+    if (!ref || discussion?.kind !== "side-chat") continue;
+    if (
+      scopedThreadKey(
+        scopeThreadRef(discussion.environmentId ?? ref.environmentId, discussion.threadId),
+      ) !== threadKey
+    )
+      continue;
+    Object.assign(
+      next,
+      updateThread({ ...state, ...next }, hostKey, (current) => activated(current, discussion.id)),
+    );
+  }
+  return next;
+};
 
 const closeAction = (
   state: RightPanelStoreState,
@@ -664,6 +714,13 @@ export function migratePersistedRightPanelState(
                 isOpen,
                 surfaces,
                 activeSurfaceId,
+                ...(isWorkspaceDocument(surfaces.find((tab) => tab.id === activeSurfaceId)) &&
+                surfaces.some(
+                  (tab) =>
+                    tab.kind === "side-chat" && tab.id === validThreadState?.pairedDiscussionId,
+                )
+                  ? { pairedDiscussionId: validThreadState!.pairedDiscussionId! }
+                  : {}),
                 ...(projectViews.size > 0 || validThreadState?.projectTabsInitialized === true
                   ? { projectTabsInitialized: true as const }
                   : {}),
@@ -774,7 +831,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       },
       open: (ref, kind) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          selectTool(state, scopedThreadKey(ref), (current) => {
             if (kind === "preview") {
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
@@ -797,7 +854,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       },
       openProjectView: (ref, view, activity) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => ({
+          selectTool(state, scopedThreadKey(ref), (current) => ({
             ...upsertSurface(
               current.projectTabsInitialized ? current : pinnedProjectTabs(current),
               projectWorkspaceSurface(view),
@@ -807,7 +864,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
-          (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
+          (automatic ? automaticUpdate : selectTool)(state, scopedThreadKey(ref), (current) => {
             const id =
               `device:${encodeURIComponent(target.hostId)}:${encodeURIComponent(target.deviceId)}` as const;
             if (automatic && current.dismissedDeviceSurfaceIds?.includes(id)) return current;
@@ -849,6 +906,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   : current;
               const next = upsertSurface(base, surface);
               if (projectRootId) delete next.maximized;
+              if (
+                isWorkspaceDocument(getActiveRightPanelSurface(current)) &&
+                current.pairedDiscussionId !== surface.id
+              ) {
+                next.activeSurfaceId = current.activeSurfaceId;
+                next.pairedDiscussionId = surface.id;
+              }
               if (!projectRootId || next.surfaces !== base.surfaces) return next;
               return {
                 ...next,
@@ -926,7 +990,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openBrowser: (ref, tabId) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          selectTool(state, scopedThreadKey(ref), (current) => {
             const surface = browserSurface(tabId);
             const withoutPlaceholder = tabId
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
@@ -936,7 +1000,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openPullRequest: (ref, target) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          selectTool(state, scopedThreadKey(ref), (current) => {
             const surface = pullRequestSurface(target);
             const next = upsertSurface(current, surface);
             const { url, revealUrl } = target;
@@ -985,7 +1049,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         }),
       openFile: (ref, requestedPath, line) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          selectTool(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
               return upsertSurface(current, filesSurface(current));
             }
@@ -1020,7 +1084,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          selectTool(state, scopedThreadKey(ref), (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (index < 0) return current;
             const trail = folderTrail === relativePath ? {} : { folderTrail };
@@ -1046,7 +1110,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openAttachment: (ref, attachment) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          selectTool(state, scopedThreadKey(ref), (current) => {
             const withoutStandaloneExplorer = current.surfaces.filter(
               (surface) => surface.kind !== "files",
             );
@@ -1058,7 +1122,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       openTerminal: (ref, terminalId) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
+          selectTool(state, scopedThreadKey(ref), (current) =>
             upsertSurface(current, terminalSurface(terminalId)),
           ),
         ),
@@ -1137,7 +1201,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       activateSurface: (ref, surfaceId) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          selectTool(state, scopedThreadKey(ref), (current) => {
             const next = activated(current, surfaceId);
             if (
               surfaceId === DEFAULT_PROJECT_SURFACE_ID &&

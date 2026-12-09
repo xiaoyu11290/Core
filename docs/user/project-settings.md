@@ -296,4 +296,4 @@ local work, resolve it yourself before automatic pulls can resume.
 
 ## Managing tasks in a project conversation
 
-Open **Project tasks** to see the work dispatched from the main conversation. Select a task to follow its assignments, questions and answers, progress and delivery. Ask the main conversation to continue a named task to keep its history together. Independent deliverables have separate cards. Several workers can contribute to the same card when their work is part of one deliverable.
+Open **Project tasks** to see the work dispatched from the main conversation. Open a status group to see its tasks. Older conversations stay in the conversation list unless they have an explicit project task assignment. Select a task to follow its assignments, questions and answers, progress and delivery. Ask the main conversation to continue a named task to keep its history together. Independent deliverables have separate cards. Several workers can contribute to the same card when their work is part of one deliverable.
