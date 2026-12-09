@@ -84,13 +84,14 @@ function readBackendSignalExits() {
       backendSignalExits(NodeFS.readFileSync(NodePath.join(directory, name), "utf8")),
     );
 }
+const reviewProjects = (page) =>
+  page.getByRole("button", { name: /^(Review projects|查看可导入的项目)$/ });
 async function waitForWelcome(page) {
   await page
     .getByRole("heading", { name: /^(Connect your local agents|连接本机 Agent)$/ })
     .waitFor({ state: "visible", timeout: 60_000 });
-  await page
-    .getByRole("button", { name: /^(Next|下一步)$/ })
-    .waitFor({ state: "visible", timeout: 60_000 });
+  // An operable local connection exposes the real import action on the first step.
+  await reviewProjects(page).waitFor({ state: "visible", timeout: 60_000 });
 }
 const windowsHistory =
   values.platform === "Windows" && process.env.CORE_TEST_WINDOWS_HISTORY === "1";
@@ -372,14 +373,20 @@ try {
           instance.config?.setupMode === "existing",
       ),
     );
-    await page.getByRole("button", { name: /^(Next|下一步)$/ }).click();
-    await page
-      .getByRole("heading", { name: /^(Choose models and add notes|选择模型并填写备注)$/ })
-      .waitFor();
+    // Model selection is optional and only exists when the local provider reports models.
+    const models = page.getByRole("button", { name: /^(Models and notes|模型与备注)$/ });
+    report.windowsModelOptionsAvailable = await models.isVisible();
+    if (report.windowsModelOptionsAvailable) {
+      await models.click();
+      await page
+        .getByRole("heading", { name: /^(Choose models and add notes|选择模型并填写备注)$/ })
+        .waitFor();
+    }
     report.windowsAgentSetup = "Saved a manual Codex instance using the provider wizard";
+    await reviewProjects(page).click({ timeout: 90000 });
     await page
-      .getByRole("button", { name: /^(Review projects|查看可导入的项目)$/ })
-      .click({ timeout: 90000 });
+      .getByRole("heading", { name: /^(Import existing projects|导入已有项目)$/ })
+      .waitFor();
     await page
       .getByRole("button", {
         name: /^(Import 1 project and its conversations|导入 1 个项目及其会话)$/,
@@ -411,12 +418,22 @@ try {
       NodeAssert.equal(lineage.parentThreadId, roots[0].thread_id);
       NodeAssert.equal(lineage.rootThreadId, roots[0].thread_id);
       NodeAssert.equal(lineage.relationshipToParent, "subagent");
-      const route = new URL(page.url());
-      route.hash = route.hash.replace(/[^/]+$/, encodeURIComponent(child.thread_id));
-      await page.goto(route.href);
-      const conversation = page.getByRole("region", { name: "Conversation" }).filter({
-        has: page.getByRole("button", { name: "Open parent thread" }),
+      // Onboarding lands on the imported project's main chat, not an arbitrary active thread.
+      const routeParts = (url) => url.hash.slice(1).split(/[?#]/, 1)[0].split("/").slice(1);
+      await page.waitForURL((url) => {
+        const parts = routeParts(url);
+        return parts.length === 2 && decodeURIComponent(parts[1]) === roots[0].thread_id;
       });
+      const route = new URL(page.url());
+      const [environment] = routeParts(route);
+      route.hash = `/${environment}/${encodeURIComponent(child.thread_id)}`;
+      await page.goto(route.href);
+      const threadKey = `${decodeURIComponent(environment)}:${child.thread_id}`;
+      const conversation = page.locator(`[data-chat-column-thread-key=${JSON.stringify(threadKey)}]`);
+      await conversation
+        .getByRole("button", { name: /^(?:Open parent thread(?::|$)|打开父任务：)/ })
+        .first()
+        .waitFor();
       await conversation.getByText("Windows history acceptance", { exact: true }).waitFor();
       await conversation.getByText("Imported answer", { exact: true }).waitFor();
       report.windowsProjectHistory = {
