@@ -142,20 +142,19 @@ const card = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, r: Row) {
 // These are snapshot invalidations, not an event log. One signal is enough; subscribe
 // before reading SQLite so a concurrent completion is never lost. The last caller
 // releasing its scope removes the key, including on disconnect.
-const keyedInvalidations = <K>() =>
-  Effect.gen(function* () {
-    const topics = yield* RcMap.make({ lookup: (_key: K) => PubSub.sliding<void>(1) });
-    return {
-      subscribe: (key: K) => RcMap.get(topics, key).pipe(Effect.flatMap(PubSub.subscribe)),
-      publish: (key: K) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const topic = yield* RcMap.getOption(topics, key);
-            if (Option.isSome(topic)) yield* PubSub.publish(topic.value, undefined);
-          }),
-        ),
-    };
-  });
+const keyedInvalidations = Effect.fnUntraced(function* <K>() {
+  const topics = yield* RcMap.make({ lookup: (_key: K) => PubSub.sliding<void>(1) });
+  return {
+    subscribe: (key: K) => RcMap.get(topics, key).pipe(Effect.flatMap(PubSub.subscribe)),
+    publish: (key: K) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const topic = yield* RcMap.getOption(topics, key);
+          if (Option.isSome(topic)) yield* PubSub.publish(topic.value, undefined);
+        }),
+      ),
+  };
+});
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient,
     settings = yield* ServerSettingsService,
