@@ -1,10 +1,14 @@
 import { useContext } from "react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { ProjectWorkerTargets } from "./coreProjectTimeline";
+import {
+  CoreProjectTimeline,
+  ProjectReportTargets,
+  ProjectWorkerTargets,
+} from "./coreProjectTimeline";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   formatHostedThreadLink,
   guessThreadLinkRef,
@@ -24,11 +28,14 @@ import { ThreadContextChip } from "../ThreadContextChip";
 /** `label` is the link's written text; an autolink has none. */
 export function MarkdownThreadLink(props: {
   readonly environmentId: EnvironmentId;
+  readonly host?: ScopedThreadRef | undefined;
   readonly link: ThreadLink;
   readonly label: string | null;
 }) {
   const { locale } = useI18n();
   const workers = useContext(ProjectWorkerTargets);
+  const reportTargets = useContext(ProjectReportTargets);
+  const projectConversation = useContext(CoreProjectTimeline) === "brief";
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
   const written = useThreadShell(writtenRef);
@@ -63,26 +70,36 @@ export function MarkdownThreadLink(props: {
     : null;
   const remote = useThreadShell(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
-  if (missing && resolved === null) {
+  const ref = resolved?.ref ?? writtenRef;
+  const key = scopedThreadKey(ref);
+  const worker = workers.get(key);
+  const report = reportTargets?.get(key);
+  if (missing && resolved === null && !worker && !report) {
     const unknown = translateChatSource(
       locale,
       unknownThreadLinkLabel(props.link, props.environmentId),
     );
     return <UnresolvedChip label={props.label ?? unknown} tooltip={unknown} />;
   }
-  const ref = resolved?.ref ?? writtenRef;
   const title =
-    resolved?.metadata.title.trim() || props.label || translateChatSource(locale, "Thread");
-  const worker = workers.get(scopedThreadKey(ref));
-  if (worker) {
+    resolved?.metadata.title.trim() ||
+    report?.title ||
+    props.label ||
+    translateChatSource(locale, "Thread");
+  if (worker || report) {
+    const host =
+      props.host ?? (worker && { environmentId: props.environmentId, threadId: worker.threadId });
     return (
       <ProjectWorkerLink
-        host={{ environmentId: props.environmentId, threadId: worker.threadId }}
+        {...(host ? { host } : {})}
         target={ref}
         title={title}
-        status={worker.status}
-        driver={worker.driver}
-        providerInstanceId={worker.providerInstanceId}
+        status={report?.status ?? worker?.status ?? "idle"}
+        appearance={projectConversation ? "plain" : "chip"}
+        size={projectConversation || report ? "compact" : undefined}
+        driver={report?.driver ?? worker?.driver}
+        providerInstanceId={report?.providerInstanceId ?? worker?.providerInstanceId}
+        model={report?.model}
         shell={written ?? remote}
         copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
       />

@@ -1553,6 +1553,50 @@ const seedRestartCancelledChild = (input: {
     return { taskId, childThreadId, childRunId };
   });
 
+const reuseProjectWorker = (parentId: ThreadId, childId: ThreadId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* orchestrator.recoverDelegatedTasks;
+    const { thread } = yield* orchestrator.getThreadProjection(childId);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`worker-role:${childId}`),
+          type: "thread.metadata-updated",
+          threadId: childId,
+          occurredAt: yield* DateTime.now,
+          payload: {
+            ...thread,
+            lineage: { ...thread.lineage, coreTaskRole: "worker", projectTaskThreadId: childId },
+          },
+        },
+      ],
+    });
+    const projectTaskThreadId = ThreadId.make(`report:${childId}`);
+    const messageId = MessageId.make(`report:${childId}`);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`assign-report:${childId}`),
+      threadId: childId,
+      senderThreadId: parentId,
+      projectTaskThreadId,
+      projectTaskTitle: "Research report",
+      stageTitle: "Source review",
+      createdBy: "agent",
+      creationSource: "mcp",
+      messageId,
+      text: "Write the research report",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    const { runs } = yield* orchestrator.getThreadProjection(childId);
+    const run = runs.find((r) => r.userMessageId === messageId)!;
+    assert.isDefined(run.delegatedTaskId);
+    assert.equal(run.projectTaskThreadId, projectTaskThreadId);
+    return run;
+  });
+
 // Parent spawned two always-wake tasks: the incoming one's completion wake is queued behind a busy
 // run while the sibling's child run is still going.
 const queueCompletionWakeBesideRunningSibling = (key: string) =>
@@ -3683,6 +3727,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             creationSource: outcome === "failed" ? "web" : "mcp",
             commandId: CommandId.make(`command:followup-send-${outcome}`),
             threadId: child.childThreadId,
+            ...(outcome === "restarted"
+              ? { projectTaskThreadId: ThreadId.make("paper-after-restart") }
+              : {}),
             // `t3 thread send` and unscoped MCP sessions carry no sender thread.
             ...(outcome === "completed" || outcome === "failed"
               ? {}
@@ -3760,6 +3807,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               child.childThreadId,
             )).runs.find((row) => row.userMessageId === continuationMessageId)!;
             assert.equal(continuation.delegatedTaskId, run.delegatedTaskId);
+            assert.equal(continuation.projectTaskThreadId, "paper-after-restart");
             run = continuation;
           }
           if (outcome === "stopped") {
@@ -3971,140 +4019,168 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
-    it.effect("tracks a child's usage-limit auto-resume as a follow-up", () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const now = yield* DateTime.now;
-        const parentThreadId = ThreadId.make("thread:limit-resume-parent");
-        const projectId = ProjectId.make("project:limit-resume");
-        const parentRunId = RunId.make("run:limit-resume-parent");
-        const rootNodeId = NodeId.make("node:limit-resume-parent");
-        yield* seedParentWithTerminalTask({
-          threadId: parentThreadId,
-          projectId,
-          runId: parentRunId,
-          rootNodeId,
-          taskId: NodeId.make("node:limit-resume-seed"),
-          deliveryState: "acknowledged",
-          now,
-        });
-        const child = yield* seedRestartCancelledChild({
-          parentThreadId,
-          projectId,
-          parentRunId,
-          rootNodeId,
-          name: "limit-resume-child",
-          completionWake: "always",
-          continuationPending: false,
-          runStatus: "completed",
-          now,
-        });
-        const childRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs[0]!;
-        yield* eventSink.write({
-          commandId: reconcileCommandId("limit-resume-child-limited"),
-          events: [
-            {
-              id: EventId.make("event:limit-resume-child-failed"),
-              type: "run.updated",
-              threadId: child.childThreadId,
-              runId: childRun.id,
-              occurredAt: now,
-              payload: { ...childRun, status: "failed", completedAt: now },
-            },
-            {
-              id: EventId.make("event:limit-resume-child-error"),
-              type: "turn-item.updated",
-              threadId: child.childThreadId,
-              occurredAt: now,
-              payload: {
-                id: TurnItemId.make("turn-item:limit-resume-child-error"),
-                type: "error",
+    it.effect.each(["manual", "scheduled"] as const)(
+      "tracks %s quota recovery on the original card of a reused project worker",
+      (recovery) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const parentThreadId = ThreadId.make(`thread:limit-resume-parent-${recovery}`);
+          const projectId = ProjectId.make(`project:limit-resume-${recovery}`);
+          const parentRunId = RunId.make(`run:limit-resume-parent-${recovery}`);
+          const rootNodeId = NodeId.make(`node:limit-resume-parent-${recovery}`);
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make(`node:limit-resume-seed-${recovery}`),
+            deliveryState: "acknowledged",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: `limit-resume-child-${recovery}`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "completed",
+            now,
+          });
+          const childRun = yield* reuseProjectWorker(parentThreadId, child.childThreadId);
+          yield* eventSink.write({
+            commandId: reconcileCommandId(`limit-resume-child-limited-${recovery}`),
+            events: [
+              {
+                id: EventId.make(`event:limit-resume-child-failed-${recovery}`),
+                type: "run.updated",
                 threadId: child.childThreadId,
                 runId: childRun.id,
-                nodeId: childRun.rootNodeId,
-                providerThreadId: null,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 1,
-                status: "failed",
-                title: "Usage limit reached",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                failure: {
-                  class: "usage_limit",
-                  message: "Plan limit reached.",
-                  code: "usageLimitExceeded",
-                  retryable: null,
-                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                occurredAt: now,
+                payload: { ...childRun, status: "failed", completedAt: now },
+              },
+              {
+                id: EventId.make(`event:limit-resume-child-error-${recovery}`),
+                type: "turn-item.updated",
+                threadId: child.childThreadId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`turn-item:limit-resume-child-error-${recovery}`),
+                  type: "error",
+                  threadId: child.childThreadId,
+                  runId: childRun.id,
+                  nodeId: childRun.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Plan limit reached.",
+                    code: "usageLimitExceeded",
+                    retryable: null,
+                    resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                  },
                 },
               },
-            },
-          ],
-        });
-        yield* orchestrator.recoverDelegatedTasks;
-        const childShell = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
-          snapshot.threads.find((thread) => thread.id === child.childThreadId),
-        );
-        const limitedChild = (yield* childShell)!;
-        assert.isNull(limitRecoveryCommand(limitedChild, true, DateTime.toEpochMillis(now)));
-        const rejected = yield* Effect.flip(
-          orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make("parent-attempts-quota-continuation"),
-            createdBy: "agent",
-            creationSource: "mcp",
-            senderThreadId: parentThreadId,
-            threadId: limitedChild.id,
-            messageId: MessageId.make("agent-quota-continuation"),
-            text: "Continue with another model",
-            attachments: [],
-            dispatchMode: { type: "start_immediately" },
-          }),
-        );
-        assert.include(String(rejected.cause), "user to choose");
-        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-        assert.equal(
-          parent.subagents.find((task) => task.id === child.taskId)?.completionDelivery?.state,
-          "disposed",
-        );
-        assert.isFalse(
-          parent.messages.some((message) =>
-            message.delegatedCompletion?.taskIds.includes(child.taskId),
-          ),
-        );
-        yield* orchestrator.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make("user-chooses-to-wait"),
-          threadId: limitedChild.id,
-          limitRecovery: {
-            runId: childRun.id,
-            resetAt: limitedChild.usageLimitResetAt!,
-            autoResume: true,
-          },
-        });
-        yield* TestClock.adjust("1 minute");
-        const resume = limitRecoveryCommand(
-          (yield* childShell)!,
-          true,
-          DateTime.toEpochMillis(yield* DateTime.now),
-        );
-        assert(resume?.type === "message.dispatch");
-        yield* orchestrator.dispatch(resume);
+            ],
+          });
+          yield* orchestrator.recoverDelegatedTasks;
+          const childShell = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
+            snapshot.threads.find((thread) => thread.id === child.childThreadId),
+          );
+          const limitedChild = (yield* childShell)!;
+          assert.isNull(limitRecoveryCommand(limitedChild, true, DateTime.toEpochMillis(now)));
+          const rejected = yield* Effect.flip(
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`parent-attempts-quota-continuation-${recovery}`),
+              createdBy: "agent",
+              creationSource: "mcp",
+              senderThreadId: parentThreadId,
+              threadId: limitedChild.id,
+              messageId: MessageId.make(`agent-quota-continuation-${recovery}`),
+              text: "Continue with another model",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            }),
+          );
+          assert.include(String(rejected.cause), "user to choose");
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.equal(
+            parent.subagents.find((task) => task.id === childRun.delegatedTaskId)
+              ?.completionDelivery?.state,
+            "disposed",
+          );
+          assert.isFalse(
+            parent.messages.some((message) =>
+              message.delegatedCompletion?.taskIds.includes(childRun.delegatedTaskId!),
+            ),
+          );
+          const resume =
+            recovery === "manual"
+              ? {
+                  type: "message.dispatch" as const,
+                  commandId: CommandId.make("user-resumes-limited-child"),
+                  messageId: MessageId.make("user-resumes-limited-child"),
+                  threadId: child.childThreadId,
+                  manualContinuationOfRunId: childRun.id,
+                  createdBy: "user" as const,
+                  creationSource: "web" as const,
+                  text: "Continue",
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" as const },
+                }
+              : yield* Effect.gen(function* () {
+                  yield* orchestrator.dispatch({
+                    type: "thread.metadata.update",
+                    commandId: CommandId.make(`user-chooses-to-wait-${recovery}`),
+                    threadId: limitedChild.id,
+                    limitRecovery: {
+                      runId: childRun.id,
+                      resetAt: limitedChild.usageLimitResetAt!,
+                      autoResume: true,
+                    },
+                  });
+                  yield* TestClock.adjust("1 minute");
+                  return limitRecoveryCommand(
+                    (yield* childShell)!,
+                    true,
+                    DateTime.toEpochMillis(yield* DateTime.now),
+                  );
+                });
+          assert(resume?.type === "message.dispatch");
+          yield* orchestrator.dispatch(resume);
 
-        const resumed = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
-          (run) => run.userMessageId === resume.messageId,
-        );
-        assert.isDefined(resumed?.delegatedTaskId);
-        assert.deepEqual(resumed?.modelSelection, childRun.modelSelection);
-        const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-          (task) => task.id === resumed?.delegatedTaskId,
-        );
-        assert.equal(followup?.childThreadId, child.childThreadId);
-        assert.isNull(followup?.result);
-      }),
+          const resumed = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+            (run) => run.userMessageId === resume.messageId,
+          );
+          assert.isDefined(resumed?.delegatedTaskId);
+          assert.deepEqual(resumed?.modelSelection, childRun.modelSelection);
+          const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (task) => task.id === resumed?.delegatedTaskId,
+          );
+          assert.equal(followup?.childThreadId, child.childThreadId);
+          assert.isNull(followup?.result);
+          assert.equal(followup?.projectTaskThreadId, childRun.projectTaskThreadId);
+          assert.equal(resumed?.projectTaskThreadId, childRun.projectTaskThreadId);
+          assert.equal(followup?.projectTaskTitle, "Research report");
+          yield* orchestrator.dispatch(resume);
+          const retried = yield* orchestrator.getThreadProjection(child.childThreadId);
+          assert.lengthOf(
+            retried.runs.filter((run) => run.userMessageId === resume.messageId),
+            1,
+          );
+        }),
     );
 
     it.effect("serializes a recovered child answer with its parent and tracks the follow-up", () =>
@@ -4142,6 +4218,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             (task) => task.id === child.taskId,
           )?.result,
         );
+        const questionRun = yield* reuseProjectWorker(parentThreadId, child.childThreadId);
         const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.find(
           (run) => run.id === parentRunId,
         )!;
@@ -4157,6 +4234,19 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             },
           ],
         });
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("question-run-ended"),
+              type: "run.updated",
+              threadId: child.childThreadId,
+              runId: questionRun.id,
+              occurredAt: now,
+              payload: { ...questionRun, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
         const requestId = RuntimeRequestId.make("request:question-answer");
         const nodeId = NodeId.make("node:question-answer-request");
         yield* eventSink.write({
@@ -4190,7 +4280,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                 id: TurnItemId.make("turn-item:question-answer"),
                 type: "user_input_request",
                 threadId: child.childThreadId,
-                runId: child.childRunId,
+                runId: questionRun.id,
                 nodeId,
                 providerThreadId: null,
                 providerTurnId: null,
@@ -4262,6 +4352,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         assert.equal(followup?.childThreadId, child.childThreadId);
         assert.isNull(followup?.result);
+        assert.equal(followup?.projectTaskThreadId, questionRun.projectTaskThreadId);
         assert.isTrue(
           (yield* orchestrator.getThreadShell(parentThreadId))?.pendingBackgroundTasks?.some(
             (task) => task.kind === "subagent" && task.childThreadId === child.childThreadId,
@@ -5550,3 +5641,130 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       }),
   );
 });
+
+it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
+  "project task attribution",
+  (it) => {
+    it.effect("attributes free text to the named task on a reused project child", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make("thread:project-free-text");
+        const projectId = ProjectId.make("project:project-free-text");
+        const parentRunId = RunId.make("run:project-free-text");
+        const rootNodeId = NodeId.make("node:project-free-text");
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make("node:project-free-text-root-assignment"),
+          deliveryState: "pending",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: "project-free-text-child",
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        const report = yield* reuseProjectWorker(parentThreadId, child.childThreadId);
+        const send = (key: string, text: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`command:project-free-text:${key}`),
+            threadId: child.childThreadId,
+            messageId: MessageId.make(`message:project-free-text:${key}`),
+            createdBy: "user",
+            creationSource: "web",
+            text,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+        const before = yield* orchestrator.getThreadProjection(child.childThreadId);
+        const ambiguous = yield* Effect.exit(send("ambiguous", "Can you check that again?"));
+        assert.isTrue(Exit.isFailure(ambiguous));
+        assert.deepEqual(yield* orchestrator.getThreadProjection(child.childThreadId), before);
+        yield* send("report", "Does the Research report include the source material?");
+        const { runs } = yield* orchestrator.getThreadProjection(child.childThreadId);
+        const run = runs.find((row) => row.userMessageId === "message:project-free-text:report")!;
+        assert.equal(run.projectTaskThreadId, report.projectTaskThreadId);
+        const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+        const comment = subagents.find((task) => task.id === run.delegatedTaskId)!;
+        assert.equal(Reflect.get(comment, "followupToAssignmentId"), report.delegatedTaskId);
+        assert.equal(comment.stageTitle, "Source review");
+        assert.isUndefined(comment.quote);
+        yield* send("report", "Does the Research report include the source material?");
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents,
+          subagents,
+        );
+        const assign = (key: string, text: string, stageTitle?: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`command:project-free-text:${key}`),
+            threadId: child.childThreadId,
+            senderThreadId: parentThreadId,
+            projectTaskThreadId: report.projectTaskThreadId,
+            messageId: MessageId.make(`message:project-free-text:${key}`),
+            createdBy: "agent",
+            creationSource: "mcp",
+            text,
+            ...(stageTitle ? { stageTitle } : {}),
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+          });
+        yield* assign("edit", "Correct the edition number");
+        yield* assign("next", "Lay out the verified sources", "Layout");
+        yield* assign("revisit", "Use SI units", "Source review");
+        const rounds = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        const edit = rounds.find((round) => round.prompt === "Correct the edition number");
+        const next = rounds.find((round) => round.prompt === "Lay out the verified sources");
+        const revisit = rounds.find((round) => round.prompt === "Use SI units");
+        assert.equal(edit?.stageTitle, "Source review");
+        assert.equal(next?.stageTitle, "Layout");
+        assert.equal(revisit?.stageTitle, "Source review");
+        assert.include([edit?.id, report.delegatedTaskId], revisit?.followupToAssignmentId);
+
+        // A worker can serve two tasks with the same stage name. The stage alone
+        // is ambiguous, but naming its task and stage must be sufficient.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:project-free-text:guide"),
+          threadId: child.childThreadId,
+          senderThreadId: parentThreadId,
+          projectTaskThreadId: ThreadId.make("guide:project-free-text"),
+          projectTaskTitle: "Operator guide",
+          stageTitle: "Source review",
+          messageId: MessageId.make("message:project-free-text:guide"),
+          createdBy: "agent",
+          creationSource: "mcp",
+          text: "Verify the guide sources",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const sharedStageOnly = yield* Effect.exit(send("shared-stage", "Recheck Source review"));
+        assert.isTrue(Exit.isFailure(sharedStageOnly));
+        const namedBothTasks = yield* Effect.exit(
+          send("both-tasks", "Recheck Research report and Operator guide: Source review"),
+        );
+        assert.isTrue(Exit.isFailure(namedBothTasks));
+        const conflictingStage = yield* Effect.exit(
+          send("different-task-stage", "Recheck Operator guide: Layout"),
+        );
+        assert.isTrue(Exit.isFailure(conflictingStage));
+        yield* send("named-both", "Recheck the Research report, specifically its Source review");
+        const named = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (round) => round.prompt === "Recheck the Research report, specifically its Source review",
+        );
+        assert.equal(named?.projectTaskThreadId, report.projectTaskThreadId);
+        assert.equal(named?.stageTitle, "Source review");
+      }),
+    );
+  },
+);

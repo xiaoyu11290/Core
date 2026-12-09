@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type RunId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -32,6 +33,33 @@ export class DelegatedTaskQuestionReactor extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+  const questionTaskId = Effect.fn("DelegatedTaskQuestionReactor.questionTaskId")(function* (
+    childId: ThreadId,
+    request: OrchestrationV2RuntimeRequest,
+    eventRunId?: RunId,
+  ) {
+    let runId = eventRunId;
+    if (!runId) {
+      const context = yield* projections.getRuntimeResponseContext(childId, request.id);
+      runId = context.node?.runId ?? context.item?.runId ?? undefined;
+    }
+    const { thread, runs } = yield* projections.getThreadRecords(
+      childId,
+      ["runs"],
+      runId ? { runIds: [runId] } : {},
+    );
+    const run = runId
+      ? runs.find((candidate) => candidate.id === runId)
+      : (runs.find((candidate) => candidate.rootNodeId === request.nodeId) ??
+        (runs.length === 1 ? runs[0] : undefined));
+    return (
+      run?.delegatedTaskId ??
+      (run?.ordinal === 1 && thread.forkedFrom?.type === "node"
+        ? thread.forkedFrom.nodeId
+        : undefined)
+    );
+  });
 
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
@@ -122,6 +150,7 @@ const make = Effect.gen(function* () {
             ) {
               continue;
             }
+            if ((yield* questionTaskId(task.childThreadId, request)) !== task.id) continue;
             yield* wakeParent(task, request).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("catching up a delegated task question failed", {
@@ -157,6 +186,7 @@ const make = Effect.gen(function* () {
               (run) =>
                 run.delegatedTaskId === task.id ||
                 (run.delegatedTaskId === undefined &&
+                  run.ordinal === 1 &&
                   child.thread.forkedFrom?.type === "node" &&
                   child.thread.forkedFrom.nodeId === task.id),
             )
@@ -208,13 +238,7 @@ const make = Effect.gen(function* () {
         return;
       }
       const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
-      const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
-      const run =
-        runs.find((run) => run.id === event.runId) ??
-        runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-      const taskId =
-        run?.delegatedTaskId ??
-        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+      const taskId = yield* questionTaskId(child.id, request, event.runId);
       const task = parent.subagents.find(
         (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
       );

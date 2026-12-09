@@ -46,6 +46,8 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
+import { CoreProposalRevisionConflict } from "./CoreTaskRouting.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1835,6 +1837,20 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       taskIds: [followup.delegatedTaskId],
       childThreadId: task.childThreadId!,
     });
+    const { runId: _runId, ...lateQuestion } = requestEvent(
+      "event:late-original-question",
+      "core-question:late-original",
+    );
+    yield* eventSink.write({ events: [lateQuestion] });
+    yield* reactor.handle(lateQuestion);
+    const lateWake = (yield* projections.getThreadRecords(parentThreadId, [
+      "messages",
+    ])).messages.find((message) => message.text.includes(`requestId ${lateQuestion.payload.id}.`));
+    assert.deepEqual(lateWake?.notification?.source, {
+      kind: "delegated_task",
+      taskIds: [task.id],
+      childThreadId: task.childThreadId!,
+    });
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
@@ -3168,3 +3184,207 @@ it.effect(
       assert.equal(yield* captureReads, quietParent);
     }).pipe(Effect.provide(layerTest)),
 );
+
+const confirmedCoreTestLayer = (name: string, projectId: ProjectId, root: ThreadId) =>
+  Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        projectCoordinators: { [projectId]: { enabled: true, rootThreadId: root } },
+      },
+    ),
+  );
+
+it.effect("rechecks the corrected manager revision at the final confirmed dispatch gate", () => {
+  const projectId = ProjectId.make("project:review-work");
+  const root = ThreadId.make("thread:review-root");
+  const initial = MessageId.make("assignment:png");
+  return Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* engine.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("review-create-root"),
+      threadId: root,
+      projectId,
+      title: "Review",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      initialMessage: { messageId: initial, text: "Prepare the design", attachments: [] },
+    });
+    const rootRun = (yield* store.getThreadRecords(root, ["runs"])).runs[0]!;
+    yield* engine.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("review-assign-design"),
+      parentThreadId: root,
+      parentRunId: rootRun.id,
+      parentNodeId: rootRun.rootNodeId!,
+      task: "Use PNG",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const manager = (yield* store.getThreadRecords(root, ["subagents"])).subagents[0]!
+      .childThreadId!;
+    // Restore the persisted lineage of a manager from a three-level project. New projects use direct workers.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,
+      '$.lineage.rootThreadId',${root},'$.lineage.parentThreadId',${root},
+      '$.lineage.relationshipToParent','subagent','$.lineage.coreTaskRole','manager') WHERE thread_id=${manager}`;
+    const run = (yield* store.getThreadRecords(manager, ["runs"])).runs[0]!;
+    const corrected = MessageId.make("instruction:svg");
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("review-send-correction"),
+      threadId: manager,
+      messageId: corrected,
+      text: "Use SVG, not PNG",
+      attachments: [],
+      dispatchMode: { type: "restart_active", targetRunId: run.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const staged = (yield* store.getThreadRecords(manager, ["runs"])).runs.find(
+      (r) => r.userMessageId === corrected,
+    );
+    assert.equal(staged?.status, "queued");
+    assert.isDefined(run.projectTaskThreadId);
+    assert.equal(staged?.projectTaskThreadId, run.projectTaskThreadId);
+    const id = CommandId.make("review-obsolete-confirmation");
+    const sequence = yield* engine.getThreadEventSequence(manager);
+    const outcome = yield* engine
+      .dispatch({
+        type: "delegated_task.request",
+        commandId: id,
+        parentThreadId: manager,
+        parentRunId: run.id,
+        parentNodeId: run.rootNodeId!,
+        task: "Export PNG",
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        coreRouting: { revision: run.userMessageId, independent: false },
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(Effect.provideService(ConfirmedProjectDispatch, id), Effect.result);
+    assert.ok(Result.isFailure(outcome));
+    assert.instanceOf(outcome.failure, Orchestrator.OrchestratorDispatchError);
+    assert.instanceOf(outcome.failure.cause, CoreProposalRevisionConflict);
+    assert.include(outcome.failure.cause.message, "正在排队");
+    assert.equal(yield* engine.getThreadEventSequence(manager), sequence);
+    const after = yield* store.getThreadRecords(manager, ["messages", "subagents"]);
+    assert.deepEqual(after.subagents, []);
+    assert.deepEqual(
+      after.messages.filter((m) => m.id === corrected).map((m) => m.text),
+      ["Use SVG, not PNG"],
+    );
+  }).pipe(Effect.provide(confirmedCoreTestLayer("manager-revision", projectId, root)));
+});
+
+it.effect("honors only a confirmed specialist handoff for the current root instruction", () => {
+  const projectId = ProjectId.make("project:editorial-handoff");
+  const root = ThreadId.make("thread:editorial-main");
+  const initial = MessageId.make("initial-review");
+  const current = MessageId.make("separate-brief");
+  return Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* engine.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-editorial-main"),
+      threadId: root,
+      projectId,
+      title: "Separate deliverables",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      initialMessage: { messageId: initial, text: "Review the source material", attachments: [] },
+    });
+    const run = (yield* store.getThreadRecords(root, ["runs"])).runs[0]!;
+    const base = {
+      type: "delegated_task.request",
+      parentThreadId: root,
+      parentRunId: run.id,
+      parentNodeId: run.rootNodeId!,
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    } as const;
+    yield* engine.dispatch({
+      ...base,
+      commandId: CommandId.make("assign-source-review"),
+      task: "Review the sources",
+      title: "Source review",
+    });
+    const [original] = (yield* store.getThreadRecords(root, ["subagents"])).subagents;
+    assert.isDefined(original);
+    // A second direct message in this active run is a steer. Use the same timestamp to
+    // exercise the persisted tie break rather than depend on the wall clock.
+    yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      SELECT ${current},thread_id,run_id,'user',0,created_at,updated_at,'{"createdBy":"user","text":"Make a separate editorial brief"}'
+      FROM orchestration_v2_projection_messages WHERE message_id=${initial}`;
+    const route = yield* store.getCoreTaskRouting(root, run.id);
+    assert.equal(route?.revision, current);
+    assert.isTrue(route?.steering);
+
+    // The gate sets this marker only after validating the editor and separate deliverable.
+    const confirmed = (key: string, revision: MessageId, specialist: boolean) => {
+      const commandId = CommandId.make(key);
+      return engine
+        .dispatch({
+          ...base,
+          commandId,
+          title: "Editorial brief",
+          task: "Create a separate brief in brief.md",
+          coreRouting: {
+            revision,
+            independent: true,
+            ...(specialist ? { specialistHandoff: true as const } : {}),
+          },
+        })
+        .pipe(Effect.provideService(ConfirmedProjectDispatch, commandId), Effect.result);
+    };
+    const unmarked = yield* confirmed("ordinary-duplicate", current, false);
+    const stale = yield* confirmed("superseded-brief", initial, true);
+    assert.ok(Result.isFailure(unmarked));
+    assert.ok(Result.isFailure(stale));
+    assert.instanceOf(unmarked.failure, Orchestrator.OrchestratorDispatchError);
+    assert.include(String(unmarked.failure.cause), "当前工作的引导");
+    assert.instanceOf(stale.failure, Orchestrator.OrchestratorDispatchError);
+    assert.include(String(stale.failure.cause), "收到更新的要求");
+    assert.deepEqual((yield* store.getThreadRecords(root, ["subagents"])).subagents, [original]);
+
+    const assigned = yield* confirmed("authorized-separate-brief", current, true);
+    assert.ok(Result.isSuccess(assigned));
+    const after = (yield* store.getThreadRecords(root, ["subagents"])).subagents;
+    assert.lengthOf(after, 2);
+    assert.deepEqual(
+      after.find((a) => a.id === original.id),
+      original,
+    );
+    assert.equal(after.find((a) => a.id !== original.id)?.title, "Editorial brief");
+    const retry = yield* confirmed("authorized-separate-brief", current, true);
+    assert.ok(Result.isSuccess(retry));
+    assert.deepEqual((yield* store.getThreadRecords(root, ["subagents"])).subagents, after);
+  }).pipe(Effect.provide(confirmedCoreTestLayer("root-specialist-handoff", projectId, root)));
+});

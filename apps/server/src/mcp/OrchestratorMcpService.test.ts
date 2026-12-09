@@ -1,3 +1,4 @@
+import { resolveProjectCardReference } from "../orchestration-v2/projectCoordinator.ts";
 import * as PubSub from "effect/PubSub";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,6 +21,7 @@ import {
   type ScheduledTaskUpsertInput,
   ScheduledTaskId,
   ProjectId,
+  ProjectChildState,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -32,6 +34,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -87,6 +90,24 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
+
+it("maps an old worker ID only to an unambiguous owned card and always prefers exact current card IDs", () => {
+  const w = ThreadId.make("worker"),
+    a = ThreadId.make("card-A"),
+    b = ThreadId.make("card-B");
+  const one = { origin: "app_owned" as const, childThreadId: w, projectTaskThreadId: a };
+  const two = { ...one, projectTaskThreadId: b };
+  assert.deepEqual(resolveProjectCardReference([one, one], w), { matched: one, ambiguous: false });
+  assert.deepEqual(resolveProjectCardReference([one, two], w), {
+    matched: undefined,
+    ambiguous: true,
+  });
+  assert.deepEqual(resolveProjectCardReference([one, two], b), { matched: two, ambiguous: false });
+  assert.deepEqual(resolveProjectCardReference([{ ...one, origin: "provider_native" }], w), {
+    matched: undefined,
+    ambiguous: false,
+  });
+});
 
 describe("OrchestratorMcpService", () => {
   it.effect("retries terminal acknowledgement with a fresh command id", () =>
@@ -5212,12 +5233,31 @@ describe("OrchestratorMcpService thread stop", () => {
     "parallel",
     "components",
     "busy-router",
+    "quoted-active-owner-reopen",
     "plan-queue",
   ] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
     (scenario) =>
       Effect.gen(function* () {
         const fastResult = scenario === true;
+        const checkQuotedRestart = scenario === "quoted-active-owner-reopen";
+        const usesBusyRouter = checkQuotedRestart || scenario === "busy-router";
+        const correction =
+          "A-only correction: revise the original evidence figure; leave paper B untouched.";
+        const delivered = "A-only verified delivery: corrected evidence figure in evidence-A.md.";
+        const paperResult = "B-only verified delivery: unchanged final paper in paper-B.md.";
+        let persisted:
+          | {
+              worker: ThreadId;
+              a: ThreadId;
+              b: ThreadId;
+              sourceAssignment: NodeId;
+              revisedRun: RunId;
+              revisedAssignment: NodeId;
+              bRun: RunId;
+            }
+          | undefined;
+
         const cwd = yield* checkpointWorkspace("core-delegate");
         const starts = new Map<ThreadId, boolean>();
         const finish = new Map<ThreadId, FinishFixtureTurn>();
@@ -5235,7 +5275,12 @@ describe("OrchestratorMcpService thread stop", () => {
             observed,
           ),
         );
-        const database = SqlitePersistence.layerMemory;
+        const dbPath = checkQuotedRestart
+          ? (yield* checkpointWorkspace("core-quoted-sqlite")) + "/routing.sqlite"
+          : undefined;
+        const database = dbPath
+          ? SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer))
+          : SqlitePersistence.layerMemory;
         const projectId = ProjectId.make("project:core-e2e");
         const developerModel = scenario === "components" ? "gpt-6.2-sol" : "editor";
         const projectCoordinators = {
@@ -5476,7 +5521,7 @@ describe("OrchestratorMcpService thread stop", () => {
             clientRequestId: "core-task",
             mode: fastResult ? ("wait" as const) : ("async" as const),
           };
-          if (scenario === "parallel" || scenario === "components" || scenario === "busy-router") {
+          if (scenario === "parallel" || scenario === "components" || usesBusyRouter) {
             const firstOutput = scenario === "components" ? "visual-assets.svg" : "gather-evidence";
             const secondOutput = scenario === "components" ? "interactions.js" : "draft-outline";
             const assign = (id: string, more: boolean, projectTaskThreadId?: ThreadId) =>
@@ -5485,6 +5530,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   ...args,
                   task: id,
                   title: id,
+                  stageTitle: more ? "Gather evidence" : "Draft deliverables",
                   target: {
                     ...args.target,
                     model: more ? modelSelection.model : developerModel,
@@ -5499,6 +5545,9 @@ describe("OrchestratorMcpService thread stop", () => {
                     : {}),
                   clientRequestId: id,
                   ...(projectTaskThreadId ? { projectTaskThreadId } : {}),
+                  ...(!projectTaskThreadId && {
+                    newProjectTaskTitle: more ? "Release evidence" : "Release outline",
+                  }),
                   continueDispatch: more,
                   independentWork: {
                     deliverable: id,
@@ -5526,6 +5575,35 @@ describe("OrchestratorMcpService thread stop", () => {
               (yield* engine.getThreadProjection(firstAck.childThreadId!)).runs[0]?.status,
               "running",
             );
+            if (scenario === "components") {
+              const childId = firstAck.childThreadId!;
+              const before = (yield* engine.getThreadProjection(childId)).thread;
+              for (const legacy of [
+                "plan",
+                "execute",
+                "goal",
+                "pause_goal",
+                "resume_goal",
+                "clear_goal",
+              ] as const) {
+                const state = yield* Schema.decodeEffect(ProjectChildState)(legacy);
+                const refusal = yield* Effect.flip(
+                  mcp.setProjectChildState(
+                    { ...scope, coreProjectMain: true },
+                    {
+                      threadId: childId,
+                      state,
+                      ...(state === "goal" ? { objective: "legacy test goal" } : {}),
+                    },
+                  ),
+                );
+                assert.equal(refusal.code, "invalid_request");
+                assert.include(refusal.message, "项目主对话");
+              }
+              const after = (yield* engine.getThreadProjection(childId)).thread;
+              assert.equal(after.interactionMode, before.interactionMode);
+              assert.deepEqual(after.managedGoal, before.managedGoal);
+            }
             const retry = yield* assign(firstOutput, true);
             assert.equal((yield* Fiber.join(retry)).taskId, firstAck.taskId);
             const second = yield* assign(
@@ -5554,6 +5632,14 @@ describe("OrchestratorMcpService thread stop", () => {
             };
             const board = yield* gate.taskBoard(boardInput);
             assert.lengthOf(board.open, scenario === "components" ? 1 : 2);
+            assert.equal(
+              board.open.find((task) => task.id === firstCard)?.title,
+              "Release evidence",
+            );
+            assert.equal(
+              team.subagents.find((task) => task.id === lastAck.taskId)?.projectTaskTitle,
+              scenario === "components" ? "Release evidence" : "Release outline",
+            );
             const ownAssignments =
               scenario === "components" ? [firstAck.taskId, lastAck.taskId] : [firstAck.taskId];
             assert.sameMembers(
@@ -5561,6 +5647,10 @@ describe("OrchestratorMcpService thread stop", () => {
               ownAssignments,
             );
             assert.isNull(board.activity!.manager);
+            assert.equal(
+              board.activity?.members.find((member) => member.id === firstAck.taskId)?.stageTitle,
+              "Gather evidence",
+            );
             assert.sameMembers(
               board.activity!.workers!.map((m) => m.id),
               ownAssignments,
@@ -5577,12 +5667,8 @@ describe("OrchestratorMcpService thread stop", () => {
             for (const task of team.subagents) {
               const child = yield* engine.getThreadProjection(task.childThreadId!);
               if (scenario === "components") {
-                assert.equal(
-                  child.thread.interactionMode,
-                  task.childThreadId === firstAck.childThreadId ? "plan" : "default",
-                );
-                if (task.childThreadId === lastAck.childThreadId)
-                  assert.equal(child.thread.managedGoal?.objective, "Ship interactions.js");
+                assert.equal(child.thread.interactionMode, "default");
+                assert.isNull(child.thread.managedGoal ?? null);
                 assert.deepEqual(child.thread.modelSelection.options, [
                   {
                     id: "effort",
@@ -5610,7 +5696,7 @@ describe("OrchestratorMcpService thread stop", () => {
                 Stream.runDrain,
                 Effect.forkScoped,
               );
-            if (scenario === "busy-router") {
+            if (usesBusyRouter) {
               const discussing = yield* started(true);
               yield* engine.dispatch({
                 type: "message.dispatch",
@@ -5674,6 +5760,29 @@ describe("OrchestratorMcpService thread stop", () => {
                 [firstAck.childThreadId!, lastAck.childThreadId!],
               );
 
+              const branchId = ThreadId.make("core:worker-discussion-branch");
+              yield* engine.dispatch({
+                type: "thread.fork",
+                commandId: CommandId.make("core:worker-discussion-fork"),
+                sourceThreadId: firstAck.childThreadId!,
+                targetThreadId: branchId,
+                sourcePoint: { type: "latest_stable" },
+                createdBy: "user",
+                creationSource: "web",
+              });
+              assert.equal(
+                (yield* engine.getThreadProjection(branchId)).thread.interactionMode,
+                "default",
+              );
+              const restricted = yield* Effect.flip(
+                engine.dispatch({
+                  type: "thread.interaction-mode.set",
+                  commandId: CommandId.make("core:branch-plan"),
+                  threadId: branchId,
+                  interactionMode: "plan",
+                }),
+              );
+              assert.include(String(restricted.cause), "主对话");
               const continuing = yield* started(false);
               const quotedHistory = yield* engine.getThreadProjection(firstAck.childThreadId!);
               const quotedItem = quotedHistory.turnItems.findLast(
@@ -5685,17 +5794,18 @@ describe("OrchestratorMcpService thread stop", () => {
               const refused = yield* Effect.flip(
                 engine.dispatch({
                   type: "message.dispatch",
-                  commandId: CommandId.make("core:unquoted"),
+                  commandId: CommandId.make("core:unassigned-task"),
                   threadId: firstAck.childThreadId!,
-                  messageId: MessageId.make("core:unquoted"),
-                  text: "Unquoted",
+                  messageId: MessageId.make("core:unassigned-task"),
+                  projectTaskThreadId: lastAck.childThreadId!,
+                  text: "Try to attach to another worker's task",
                   attachments: [],
                   dispatchMode: { type: "start_immediately" },
                   createdBy: "user",
                   creationSource: "web",
                 }),
               );
-              assert.include(String(refused.cause), "请先引用");
+              assert.include(String(refused.cause), "找不到这条消息所属的派单");
               yield* engine.dispatch({
                 type: "message.dispatch",
                 commandId: CommandId.make("core:worker-follow-up"),
@@ -5735,14 +5845,14 @@ describe("OrchestratorMcpService thread stop", () => {
               const followUp = observed.starts.findLast(
                 (turn) => turn.threadId === firstAck.childThreadId,
               );
-              assert.include(followUp!.text, "gather-evidence");
-              assert.notInclude(followUp!.text, "draft-outline");
+              assert.include(followUp!.text, "Release evidence");
+              assert.notInclude(followUp!.text, "Release outline");
               const resumed = yield* gate.taskBoard(boardInput);
               const cards = [...resumed.open, ...resumed.closed];
               assert.lengthOf(cards, 2);
               const original = cards.find((card) => card.id === firstCard)!;
               assert.equal(original.state, "active");
-              assert.notEqual(original.revision, firstAck.taskId);
+              assert.equal(original.revision, firstAck.taskId);
               assert.sameMembers(
                 original.workers!.map((member) => member.threadId),
                 [firstAck.childThreadId],
@@ -5765,6 +5875,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   threadId: firstAck.childThreadId!,
                   message: "Research for paper",
                   newProjectTaskTitle: "Write paper",
+                  stageTitle: "Research sources",
                   continueDispatch: true,
                   clientRequestId: "cross-task-paper",
                 },
@@ -5778,6 +5889,52 @@ describe("OrchestratorMcpService thread stop", () => {
                 activityTaskId: `task:${reusedRun.projectTaskThreadId}`,
               });
               assert.equal(paper.activity?.title, "Write paper");
+              assert.equal(
+                paper.activity?.members.find((member) => member.id === reused.taskId)?.stageTitle,
+                "Research sources",
+              );
+              const activeComment = (yield* engine.getThreadProjection(
+                firstAck.childThreadId!,
+              )).runs.find((run) => run.status === "running")!;
+              assert.equal(reusedRun.status, "queued");
+              const disposable = yield* mcp.sendToThread(
+                { ...scope, coreProjectMain: true },
+                {
+                  threadId: firstAck.childThreadId!,
+                  message: "A separate queued edit",
+                  newProjectTaskTitle: "Index the notes",
+                  continueDispatch: true,
+                  clientRequestId: "queued-index",
+                },
+              );
+              yield* mcp.cancelTask(
+                { ...scope, coreProjectMain: true },
+                {
+                  taskId: disposable.taskId!,
+                  clientRequestId: "cancel-queued-index",
+                },
+              );
+              yield* worker.drain();
+              const afterCancel = yield* engine.getThreadProjection(firstAck.childThreadId!);
+              assert.equal(
+                afterCancel.runs.find((r) => r.id === activeComment.id)?.status,
+                "running",
+              );
+              assert.equal(afterCancel.runs.find((r) => r.id === reused.runId)?.status, "queued");
+              assert.equal(
+                afterCancel.runs.find((r) => r.id === disposable.runId)?.status,
+                "cancelled",
+              );
+              assert.isFalse(
+                afterCancel.turnItems.some(
+                  (item) =>
+                    item.runId === activeComment.id && item.type === "run_interrupt_request",
+                ),
+              );
+              assert.isNull(
+                paper.activity?.workers?.find((w) => w.threadId === firstAck.childThreadId)
+                  ?.activeRunId,
+              );
               assert.deepEqual(paper.activity?.comments, []);
               assert.isFalse(
                 paper.activity!.entries.some((entry) => entry.text.includes("Recheck outline.md")),
@@ -5789,6 +5946,130 @@ describe("OrchestratorMcpService thread stop", () => {
               yield* worker.drain();
               yield* Fiber.join(paperStarted);
               const paperHistory = yield* engine.getThreadProjection(firstAck.childThreadId!);
+              if (checkQuotedRestart) {
+                const owner = firstAck.childThreadId!;
+                const a = firstAck.childThreadId!,
+                  b = reusedRun.projectTaskThreadId!;
+                assert.notEqual(a, b);
+                assert.equal(
+                  paperHistory.runs.find((r) => r.id === reused.runId)?.status,
+                  "running",
+                );
+                assert.equal(
+                  paperHistory.runs.find((r) => r.id === reused.runId)?.projectTaskThreadId,
+                  b,
+                );
+                const source = paperHistory.runs.find((r) => r.id === quotedItem.runId);
+                assert.equal(source?.projectTaskThreadId, a);
+                const correctionId = MessageId.make("core:quoted-A-while-B-active");
+                yield* engine.dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make("core:quoted-A-while-B-active"),
+                  threadId: owner,
+                  messageId: correctionId,
+                  text: correction,
+                  attachments: [],
+                  dispatchMode: { type: "queue_after_active" },
+                  createdBy: "user",
+                  creationSource: "web",
+                  context: {
+                    version: 1,
+                    records: [
+                      {
+                        version: 1,
+                        kind: "response",
+                        contextId: ComposerContextId.make("quote-A-during-B"),
+                        label: "Original A",
+                        itemId: quotedItem.id,
+                        citation: {
+                          version: 1,
+                          environmentId: EnvironmentId.make("test"),
+                          threadId: owner,
+                          messageId: quotedItem.messageId,
+                          text: quotedItem.text,
+                          start: 0,
+                          end: quotedItem.text.length,
+                          prefix: "",
+                          suffix: "",
+                        },
+                      },
+                    ],
+                  },
+                });
+                const pending = yield* engine.getThreadProjection(owner);
+                const queued = pending.runs.find((r) => r.userMessageId === correctionId);
+                if (!queued?.delegatedTaskId)
+                  throw new Error("Quoted correction missing its bound run/assignment");
+                assert.equal(queued.status, "queued");
+                assert.equal(queued.projectTaskThreadId, a);
+                assert.equal(pending.runs.find((r) => r.id === reused.runId)?.status, "running");
+                const waitCorrected = yield* engine.streamDomainEvents.pipe(
+                  Stream.filter(
+                    (e) =>
+                      e.type === "provider-turn.updated" &&
+                      e.threadId === owner &&
+                      e.payload.status === "running",
+                  ),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped,
+                );
+                const bFinished = yield* finishing(owner);
+                yield* finish.get(owner)!("completed", paperResult);
+                yield* Fiber.join(bFinished);
+                yield* worker.drain();
+                yield* Fiber.join(waitCorrected);
+                assert.equal(
+                  (yield* engine.getThreadProjection(owner)).runs.find((r) => r.id === queued.id)
+                    ?.status,
+                  "running",
+                );
+                const aFinished = yield* finishing(owner);
+                const aDelivered = yield* engine.streamDomainEvents.pipe(
+                  Stream.filter(
+                    (e) =>
+                      e.type === "subagent.updated" &&
+                      e.threadId === threadId &&
+                      e.payload.id === queued.delegatedTaskId &&
+                      e.payload.status === "completed" &&
+                      e.payload.result === delivered,
+                  ),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped,
+                );
+                yield* finish.get(owner)!("completed", delivered);
+                yield* Fiber.join(aFinished);
+                yield* worker.drain();
+                yield* Fiber.join(aDelivered);
+                persisted = {
+                  worker: owner,
+                  a,
+                  b,
+                  sourceAssignment: firstAck.taskId,
+                  revisedRun: queued.id,
+                  revisedAssignment: queued.delegatedTaskId,
+                  bRun: reused.runId,
+                };
+                return;
+              }
+              const reviewedAssignment = (yield* engine.getThreadProjection(
+                threadId,
+              )).subagents.find((task) => task.id === firstAck.taskId);
+              if (!reviewedAssignment?.result) throw new Error("Missing completed report");
+              const reviewScope = { ...scope, coreProjectMain: true };
+              const entryId = projectReportId(reviewedAssignment.id);
+              const verdict = {
+                entryId,
+                revision: reportRevision({
+                  id: entryId,
+                  source: firstAck.childThreadId!,
+                  text: reviewedAssignment.result,
+                }),
+                outcome: "accepted" as const,
+                note: "The outline belongs to the first task.",
+              };
+              yield* mcp.reviewProjectReport(reviewScope, verdict);
               const paperInput = paperHistory.turnItems.find(
                 (item) => item.type === "user_message" && item.runId === reused.runId,
               );
@@ -5840,16 +6121,77 @@ describe("OrchestratorMcpService thread stop", () => {
                 pptWithComment.activity?.comments?.map((comment) => comment.text),
                 ["Recheck outline.md"],
               );
-              const continued = yield* mcp.sendToThread(
+              const continuationArgs = {
+                threadId: firstAck.childThreadId!,
+                message: "Continue the paper",
+                continueDispatch: true,
+                clientRequestId: "paper-continuation",
+              };
+              const ambiguous = yield* Effect.flip(
+                mcp.sendToThread({ ...scope, coreProjectMain: true }, continuationArgs),
+              );
+              assert.equal(ambiguous.code, "invalid_request");
+              assert.notInclude(ambiguous.message, "Index the notes");
+              const joinedExistingTask = yield* mcp.sendToThread(
                 { ...scope, coreProjectMain: true },
                 {
                   threadId: firstAck.childThreadId!,
-                  message: "Continue the paper",
+                  projectTaskThreadId: lastAck.childThreadId!,
+                  stageTitle: "Cross-task review",
+                  message: "Review the sibling outline",
                   continueDispatch: true,
-                  clientRequestId: "paper-continuation",
+                  clientRequestId: "join-existing-sibling-task",
+                },
+              );
+              assert.equal(joinedExistingTask.projectTaskThreadId, lastAck.childThreadId);
+              const siblingWithReusedWorker = yield* gate.taskBoard({
+                ...boardInput,
+                activityTaskId: `task:${lastAck.childThreadId}`,
+              });
+              const siblingCard = [
+                ...siblingWithReusedWorker.open,
+                ...siblingWithReusedWorker.closed,
+              ].find((card) => card.id === `task:${lastAck.childThreadId}`)!;
+              assert.sameMembers(
+                siblingCard.workers!.map((member) => member.threadId),
+                [lastAck.childThreadId, firstAck.childThreadId],
+              );
+              assert.equal(
+                siblingWithReusedWorker.activity?.members.find(
+                  (member) => member.id === joinedExistingTask.taskId,
+                )?.stageTitle,
+                "Cross-task review",
+              );
+              assert.isFalse(
+                siblingWithReusedWorker.activity!.entries.some(
+                  (entry) =>
+                    entry.text.includes("Recheck outline.md") ||
+                    entry.text.includes("Research for paper"),
+                ),
+              );
+              const continued = yield* mcp.sendToThread(
+                { ...scope, coreProjectMain: true },
+                {
+                  ...continuationArgs,
+                  projectTaskThreadId: reusedRun.projectTaskThreadId!,
                 },
               );
               assert.equal(continued.projectTaskThreadId, reusedRun.projectTaskThreadId);
+              const returned = yield* mcp.sendToThread(
+                { ...scope, coreProjectMain: true },
+                {
+                  threadId: firstAck.childThreadId!,
+                  projectTaskThreadId: firstAck.childThreadId!,
+                  message: "Return to gathering evidence",
+                  continueDispatch: true,
+                  clientRequestId: "return-to-gathering",
+                },
+              );
+              assert.equal(returned.projectTaskThreadId, firstAck.childThreadId);
+              const staleReport = yield* Effect.flip(mcp.reviewProjectReport(reviewScope, verdict));
+              assert.equal(staleReport.code, "invalid_request");
+              const selectedAgain = yield* gate.taskBoard(boardInput);
+              assert.equal(selectedAgain.activity?.title, original.title);
               return;
             }
             // Complete in reverse order. The manager handles the first report while its sibling still runs.
@@ -5879,27 +6221,41 @@ describe("OrchestratorMcpService thread stop", () => {
               yield* worker.drain();
               yield* Fiber.join(wake);
               if (scenario === "components" && ack.taskId === lastAck.taskId) {
-                const rootScope = { ...scope, coreProjectMain: true };
                 const id = ack.childThreadId!;
-                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "plan" });
-                yield* mcp.setProjectChildState(rootScope, {
-                  threadId: id,
-                  state: "goal",
-                  objective: "Review the integration",
-                });
-                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "pause_goal" });
-                assert.equal(
-                  (yield* engine.getThreadProjection(id)).thread.managedGoal?.status,
-                  "paused",
+                for (const mode of ["plan", "goal"]) {
+                  const denied = yield* Effect.flip(
+                    engine.dispatch({
+                      type: "message.dispatch",
+                      threadId: id,
+                      commandId: CommandId.make(`child:slash:${mode}`),
+                      messageId: MessageId.make(`child:slash:${mode}`),
+                      text: `/${mode} Review`,
+                      attachments: [],
+                      dispatchMode: { type: "start_immediately" },
+                      createdBy: "user",
+                      creationSource: "web",
+                    }),
+                  );
+                  assert.match(String("cause" in denied ? denied.cause : denied), /主对话/u);
+                }
+                const plan = yield* Effect.flip(
+                  engine.dispatch({
+                    type: "thread.interaction-mode.set",
+                    commandId: CommandId.make("child:try-plan"),
+                    threadId: id,
+                    interactionMode: "plan",
+                  }),
                 );
-                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "resume_goal" });
-                assert.equal(
-                  (yield* engine.getThreadProjection(id)).thread.managedGoal?.status,
-                  "active",
+                assert.match(String("cause" in plan ? plan.cause : plan), /主对话/u);
+                const goal = yield* Effect.flip(
+                  engine.dispatch({
+                    type: "thread.metadata.update",
+                    commandId: CommandId.make("child:try-goal"),
+                    threadId: id,
+                    managedGoal: { managed: true, objective: "Review", status: "active" },
+                  }),
                 );
-                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "clear_goal" });
-                assert.isNull((yield* engine.getThreadProjection(id)).thread.managedGoal);
-                yield* mcp.setProjectChildState(rootScope, { threadId: id, state: "execute" });
+                assert.match(String("cause" in goal ? goal.cause : goal), /主对话/u);
                 assert.equal(
                   (yield* engine.getThreadProjection(id)).thread.interactionMode,
                   "default",
@@ -6139,7 +6495,65 @@ describe("OrchestratorMcpService thread stop", () => {
             ).length,
             1,
           );
-        }).pipe(Effect.provide(services));
+        }).pipe(Effect.provide(services), Effect.scoped);
+        if (checkQuotedRestart) {
+          const expected = persisted;
+          if (!expected || !dbPath) throw new Error("Missing committed correction fixture");
+          // Rebuild the real service graph after its first scope (including both SQLite
+          // workers) closed; no in-memory projection or board reference is reused.
+          yield* Effect.gen(function* () {
+            const reopened = yield* Orchestrator.OrchestratorV2,
+              board = yield* Core.CoreProjects;
+            const child = yield* reopened.getThreadProjection(expected.worker);
+            const taskRun = child.runs.find((r) => r.id === expected.revisedRun);
+            assert.equal(taskRun?.projectTaskThreadId, expected.a);
+            assert.equal(taskRun?.delegatedTaskId, expected.revisedAssignment);
+            assert.equal(
+              child.runs.find((r) => r.id === expected.bRun)?.projectTaskThreadId,
+              expected.b,
+            );
+            const root = yield* reopened.getThreadProjection(threadId);
+            const revised = root.subagents.filter((t) => t.id === expected.revisedAssignment);
+            assert.lengthOf(revised, 1);
+            assert.equal(revised[0]?.projectTaskThreadId, expected.a);
+            assert.equal(revised[0]?.followupToAssignmentId, expected.sourceAssignment);
+            assert.equal(revised[0]?.quote?.delegatedTaskId, expected.sourceAssignment);
+            assert.equal(revised[0]?.result, delivered);
+            assert.equal(revised[0]?.status, "completed");
+            assert.isFalse(
+              root.subagents.some(
+                (t) =>
+                  t.projectTaskThreadId === expected.b &&
+                  (t.prompt === correction || t.result === delivered),
+              ),
+            );
+            const activity = (id: ThreadId) =>
+              board.taskBoard({
+                projectId,
+                rootThreadId: threadId,
+                closedOffset: 0,
+                activityTaskId: "task:" + id,
+              });
+            const a = (yield* activity(expected.a)).activity,
+              b = (yield* activity(expected.b)).activity;
+            assert.isDefined(a);
+            assert.isDefined(b);
+            const comments = a?.comments?.filter((c) => c.text === correction) ?? [];
+            assert.lengthOf(comments, 1);
+            assert.equal(comments[0]?.quotedMemberId, expected.sourceAssignment);
+            assert.equal(comments[0]?.memberId, expected.revisedAssignment);
+            assert.equal(comments[0]?.result, delivered);
+            assert.isFalse(
+              b?.comments?.some((c) => c.text === correction || c.result === delivered) ?? false,
+            );
+            assert.isFalse(b?.members.some((m) => m.id === expected.revisedAssignment) ?? false);
+            assert.isTrue(
+              root.subagents.some(
+                (t) => t.projectTaskThreadId === expected.b && t.result === paperResult,
+              ),
+            );
+          }).pipe(Effect.provide(services), Effect.scoped);
+        }
       }),
   );
 

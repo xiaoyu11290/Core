@@ -11,14 +11,17 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
+  ArrowDownToLineIcon,
   ArrowLeftIcon,
+  FileCheck2Icon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   PauseIcon,
+  Trash2Icon,
   UserRoundIcon,
 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState, type ComponentProps, type Ref } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useEnvironment } from "../../state/environments";
 import { useProject, useQuietThreadShell } from "../../state/entities";
@@ -32,14 +35,30 @@ import { dispatchSummary } from "../chat/coreProjectTimeline";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
+import {
+  activityParticipants,
+  managerActivityAuthorRef,
+  taskWorkerThreads,
+} from "./projectTaskActivityParticipants";
 import { DispatchBranches } from "./DispatchBranches";
-import { activityParticipants, taskWorkerThreads } from "./projectTaskActivityParticipants";
+import "./projectTaskActivity.css";
 
 type Member = CoreTaskActivity["members"][number];
 type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
 type Comment = NonNullable<CoreTaskActivity["comments"]>[number];
+type RoundSection = {
+  dispatch: Dispatch;
+  entries: CoreTaskActivityEntry[];
+  entry?: never;
+  comment?: never;
+};
+type SingleSection =
+  | { entry: CoreTaskActivityEntry; dispatch?: never; comment?: never }
+  | { comment: Comment; dispatch?: never; entry?: never };
+type ActivitySection = SingleSection | RoundSection;
 
 function activitySections(activity: CoreTaskActivity) {
+  const members = new Map(activity.members.map((member) => [member.id, member]));
   const dispatches = new Map(activity.dispatches?.map((dispatch) => [dispatch.memberId, dispatch]));
   for (const entry of activity.entries) {
     if (
@@ -52,7 +71,8 @@ function activitySections(activity: CoreTaskActivity) {
     }
   }
   for (const entry of activity.entries) {
-    if (!entry.memberId || dispatches.has(entry.memberId)) continue;
+    if (!entry.memberId || entry.id.startsWith("comment/") || dispatches.has(entry.memberId))
+      continue;
     const member = activity.members.find((candidate) => candidate.id === entry.memberId);
     if (member) {
       dispatches.set(member.id, {
@@ -62,11 +82,7 @@ function activitySections(activity: CoreTaskActivity) {
       });
     }
   }
-  const sections: Array<
-    | { entry: CoreTaskActivityEntry; dispatch?: never; comment?: never }
-    | { dispatch: Dispatch; entries: CoreTaskActivityEntry[]; comment?: never; entry?: never }
-    | { comment: Comment; dispatch?: never; entry?: never }
-  > = [];
+  const sections: ActivitySection[] = [];
   const groups = new Map<Member["id"], CoreTaskActivityEntry[]>();
   for (const entry of activity.entries) {
     if (entry.kind === "request") {
@@ -98,7 +114,7 @@ function activitySections(activity: CoreTaskActivity) {
         : undefined;
     const dispatch = entry.memberId
       ? dispatches.get(entry.memberId)
-      : entry.kind === "summary"
+      : entry.kind === "summary" && !entry.userFacing
         ? ((receipt?.memberId &&
           activity.entries.some(
             (request) => request.kind === "request" && request.memberId === receipt.memberId,
@@ -121,7 +137,12 @@ function activitySections(activity: CoreTaskActivity) {
   const start = (section: (typeof sections)[number]) =>
     section.dispatch?.at ?? section.comment?.at ?? section.entry?.at ?? "\uffff";
   for (const comment of activity.comments ?? []) {
-    if (comment.memberId === comment.quotedMemberId && !groups.has(comment.memberId)) continue;
+    const onPage = activity.entries.some(
+      (e) =>
+        e.memberId === comment.memberId ||
+        (e.at === comment.at && e.memberId === comment.quotedMemberId),
+    );
+    if (!onPage) continue;
     sections.push({ comment });
     if (comment.memberId === comment.quotedMemberId) continue;
     const dispatch = dispatches.get(comment.quotedMemberId);
@@ -130,10 +151,70 @@ function activitySections(activity: CoreTaskActivity) {
       sections.push({ dispatch, entries: [] });
     }
   }
-  return sections.sort(
-    (left, right) =>
-      start(left).localeCompare(start(right)) || Number(!!left.dispatch) - Number(!!right.dispatch),
+  sections.sort(
+    (a, b) =>
+      start(a).localeCompare(start(b)) || Number(Boolean(a.dispatch)) - Number(Boolean(b.dispatch)),
   );
+  const latestDeliveryId = activity.entries.findLast(
+    (e) => e.kind === "delivery" && subagentCardDetail(e.text),
+  )?.id;
+  type StageSection = RoundSection & { rounds: RoundSection[] };
+  const stages = new Map<string, StageSection>();
+  const timeline: Array<StageSection | SingleSection> = [];
+  for (const section of sections) {
+    if (!section.dispatch) {
+      timeline.push(section);
+      continue;
+    }
+    const member = members.get(section.dispatch.memberId);
+    const key = member?.stageTitle
+      ? "title/" + member.stageTitle
+      : "round/" + (member?.stageAssignmentId ?? section.dispatch.memberId);
+    const stage = stages.get(key);
+    if (stage) stage.rounds.push(section);
+    else {
+      const first = { ...section, rounds: [section] };
+      stages.set(key, first);
+      timeline.push(first);
+    }
+  }
+  const representative = new Map(
+    [...stages.values()].flatMap((stage) =>
+      stage.rounds.map((round) => [round.dispatch.memberId, stage.dispatch.memberId] as const),
+    ),
+  );
+  for (const stage of stages.values()) {
+    const files = new Map<Member["id"], Set<string>>();
+    for (const round of stage.rounds) {
+      for (const source of round.dispatch.sources ?? []) {
+        const id = representative.get(source.memberId) ?? source.memberId;
+        if (id === stage.dispatch.memberId) continue;
+        const paths = files.get(id) ?? new Set<string>();
+        for (const path of source.files) paths.add(path);
+        files.set(id, paths);
+      }
+    }
+    stage.dispatch = {
+      ...stage.dispatch,
+      sources: Array.from(files, ([memberId, paths]) => ({ memberId, files: [...paths] })),
+    };
+  }
+  return { sections: timeline, latestDeliveryId };
+}
+
+const assignmentPromptTitle = /^(?:act as the\b|\[\[)/iu;
+
+function memberTitle(member: Member, fallback: string, shellTitle?: string) {
+  return (
+    [shellTitle, member.threadTitle, member.title]
+      .find((title) => title?.trim() && !assignmentPromptTitle.test(title.trim()))
+      ?.trim() ?? fallback
+  );
+}
+
+function dispatchBody(text: string, name: string) {
+  const label = name.replace(/[\\`*_{}[\]<>]/gu, "\\$&");
+  return text.replace(/\[\[worker\]\]/giu, () => label);
 }
 
 function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
@@ -152,14 +233,14 @@ function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef })
   );
   const interrupt = useOrchestrationCommand(threadEnvironment.interruptTurn);
   const [pauseRequestedFor, setPauseRequestedFor] = useState<RunId | null>(null);
-  const name = member.title || t("projectTasks.worker");
+  const name = memberTitle(member, t("projectTasks.worker"), shell?.title);
   const label = t("chatResidual.pauseTask", { name });
   const pause = async () => {
     if (!target || !runId || !canOperate || runId === pauseRequestedFor) return;
     setPauseRequestedFor(runId);
     const result = await interrupt({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, runId },
+      input: { threadId: target.threadId, runId, holdQueue: true },
     });
     if (result._tag === "Failure") {
       setPauseRequestedFor((id) => (id === runId ? null : id));
@@ -171,12 +252,17 @@ function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef })
       <ProjectWorkerLink
         target={target}
         host={host}
-        title={name}
+        title={
+          target && member.status === "failed"
+            ? t("projectActivity.failedWorkerLink", { name })
+            : name
+        }
         status={member.status}
         shell={runId === shell?.source.activeRunId ? shell : null}
         driver={member.driver}
         providerInstanceId={member.instanceId}
         model={member.model ?? undefined}
+        managerAvatar={member.role === "manager" ? (target ?? undefined) : undefined}
       />
       {isOrchestrationV2WorkActive(member.status) && (
         <Button
@@ -215,6 +301,10 @@ function Participant({
 }) {
   const { t } = useI18n();
   const env = useEnvironment(member?.environmentId ?? null);
+  const target =
+    member?.threadId && (!member.environmentId || env)
+      ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
+      : null;
   if (member)
     return (
       <>
@@ -223,19 +313,16 @@ function Participant({
         )}
         <ProjectWorkerLink
           host={host}
-          target={
-            member.threadId && (!member.environmentId || env)
-              ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
-              : null
-          }
-          title={
-            member.title || t(role && role !== "unknown" ? roleLabels[role] : "projectTasks.worker")
-          }
+          target={target}
+          title={memberTitle(
+            member,
+            t(role && role !== "unknown" ? roleLabels[role] : "projectTasks.worker"),
+          )}
           driver={member.driver}
           providerInstanceId={member.instanceId}
           model={member.model ?? undefined}
+          managerAvatar={managerActivityAuthorRef(entry, member, target)}
           status={member.status}
-          {...(entry && { activityAuthor: { entry, member } })}
           showStatus={false}
         />
       </>
@@ -247,6 +334,69 @@ function Participant({
       {role === "boss" && <CoreMark aria-hidden className="size-3.5" />}
       {t(roleLabels[role])}
     </span>
+  );
+}
+
+/** Truncate markdown text without cutting through a link, inline code span, or bold marker. */
+function truncateMarkdownPreview(text: string, limit = 420): string {
+  if (text.length <= limit) return text;
+  let cut = limit;
+  // Avoid cutting inside `[label](destination)` links (which otherwise exposes raw paths).
+  const linkPattern = /!?\[[^\]\n]*\]\([^)\n]*\)/gu;
+  for (const match of text.matchAll(linkPattern)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (start < cut && cut < end) {
+      cut = start;
+      break;
+    }
+  }
+  // Avoid cutting inside inline code or unclosed `**` spans.
+  const slice = text.slice(0, cut);
+  const backticks = (slice.match(/`/gu) ?? []).length;
+  if (backticks % 2 === 1) {
+    const lastTick = slice.lastIndexOf("`");
+    if (lastTick > 0) cut = lastTick;
+  }
+  const bolds = (text.slice(0, cut).match(/\*\*/gu) ?? []).length;
+  if (bolds % 2 === 1) {
+    const lastBold = text.slice(0, cut).lastIndexOf("**");
+    if (lastBold > 0) cut = lastBold;
+  }
+  // If an unmatched `[` remains near the cut (e.g. truncated link start), back up before it.
+  const afterTrim = text.slice(0, cut);
+  const openBracket = afterTrim.lastIndexOf("[");
+  if (openBracket > 0 && afterTrim.indexOf("]", openBracket) === -1) {
+    cut = openBracket;
+  }
+  const trimmed = text.slice(0, Math.max(1, cut)).trimEnd();
+  return trimmed + "…";
+}
+
+/** Receipts do not store a historical cwd; use only the producer's currently known checkout. */
+function ChildDeliveryBody({
+  text,
+  target,
+  host,
+}: {
+  text: string;
+  target: ScopedThreadRef | undefined;
+  host: ScopedThreadRef;
+}) {
+  // Other environments keep their existing unbased relative-link handling.
+  const local = target?.environmentId === host.environmentId ? target : null;
+  const shell = useQuietThreadShell(local);
+  const project = useProject(
+    local && shell && !shell.deletedAt
+      ? scopeProjectRef(local.environmentId, shell.projectId)
+      : null,
+  );
+  return (
+    <ActivityBody
+      text={text}
+      thread={target}
+      cwd={shell && project ? (shell.worktreePath ?? project.workspaceRoot) : undefined}
+    />
   );
 }
 
@@ -267,7 +417,7 @@ function ActivityBody({
   return (
     <div className="mt-1.5 min-w-0 text-sm leading-relaxed break-words">
       <ChatMarkdown
-        text={long && !expanded ? text.slice(0, 420).trimEnd() + "…" : text}
+        text={long && !expanded ? truncateMarkdownPreview(text, 420) : text}
         cwd={cwd}
         threadRef={thread}
         environmentId={thread?.environmentId}
@@ -288,74 +438,142 @@ function ActivityBody({
   );
 }
 
+function ActivityTimelineRow({
+  kind,
+  children,
+  ...props
+}: Omit<ComponentProps<"li">, "className"> & { kind?: CoreTaskActivityEntry["kind"] }) {
+  const markerBorder =
+    kind === "summary" || kind === "delivery"
+      ? "border-success"
+      : kind === "failed"
+        ? "border-destructive"
+        : "border-muted-foreground/65";
+  return (
+    <li {...props} className="relative ms-2 min-w-0 border-s border-border pb-2 ps-4">
+      <span
+        aria-hidden
+        data-task-timeline-marker
+        className={`pointer-events-none absolute -start-1 top-4 size-[7px] rounded-full border bg-background ${markerBorder}`}
+      />
+      {children}
+    </li>
+  );
+}
+
 function ActivityCard({
   entry,
   members,
   host,
   cwd,
-  time,
+  formatTime,
+  legacyReceipt,
+  deliveryTarget,
 }: {
   entry: CoreTaskActivityEntry;
   members: ReadonlyMap<Member["id"], Member>;
   host: ScopedThreadRef;
   cwd: string | undefined;
-  time: string;
+  formatTime: (at: string | null) => string;
+  legacyReceipt?: CoreTaskActivityEntry;
+  deliveryTarget?: Ref<HTMLElement>;
 }) {
-  const { t } = useI18n();
-  const { kind } = entry;
+  const { t, locale } = useI18n();
   const [briefOpen, setBriefOpen] = useState(false);
+  const { kind } = entry;
+  const assignment = entry.memberId ? members.get(entry.memberId) : undefined;
   const handoff = kind === "dispatch" || kind === "received";
-  const { actorId, actorRole, recipientId, recipientRole } = activityParticipants(entry);
+  const delivery = kind === "delivery";
+  const revised = delivery && entry.sourceId && entry.sourceId !== entry.memberId;
+  const participants = activityParticipants(entry);
+  const receipt = legacyReceipt && activityParticipants(legacyReceipt);
+  const actorId = participants.actorId;
+  const actorRole = participants.actorRole ?? (delivery ? (assignment?.role ?? "worker") : null);
+  const recipientId =
+    participants.recipientId ?? (delivery ? (receipt?.actorId ?? entry.parentMemberId) : null);
+  const stageSummary =
+    kind === "managerUpdate" &&
+    actorRole === "boss" &&
+    !entry.userFacing &&
+    !entry.id.startsWith("sent/");
+  const recipientRole = stageSummary
+    ? null
+    : (participants.recipientRole ??
+      (delivery ? (receipt?.actorRole ?? (entry.parentMemberId ? "manager" : "boss")) : null));
   const actor = actorId ? members.get(actorId) : undefined;
   const recipient = recipientId ? members.get(recipientId) : undefined;
-  const bodyMember =
-    actorRole === "boss" && kind === "managerUpdate"
+  const childDelivery = delivery && actorRole !== "boss" && actorRole !== "user";
+  const bodyMember = childDelivery
+    ? actorId
+      ? actor
+      : assignment
+    : actorRole === "boss" && !handoff
       ? undefined
-      : ((entry.memberId ? members.get(entry.memberId) : undefined) ?? actor ?? recipient);
+      : (assignment ?? actor ?? recipient);
   const env = useEnvironment(bodyMember?.environmentId ?? null);
   const target =
     bodyMember?.threadId && (!bodyMember.environmentId || env)
       ? scopeThreadRef(bodyMember.environmentId ?? host.environmentId, bodyMember.threadId)
       : undefined;
-  const outcome =
-    kind === "failed" || kind === "interrupted" || kind === "cancelled" || kind === "delivery";
-  const text = outcome && !subagentCardDetail(entry.text) ? "" : entry.text;
-  const showBody = !!text && (kind !== "dispatch" || briefOpen);
+  const outcome = kind === "failed" || kind === "interrupted" || kind === "cancelled" || delivery;
+  const worker = recipient ?? assignment;
+  const text =
+    kind === "dispatch"
+      ? dispatchBody(
+          entry.text,
+          worker
+            ? memberTitle(worker, t("projectTasks.worker"))
+            : t("projectActivity.executionAgent"),
+        )
+      : outcome && !subagentCardDetail(entry.text)
+        ? ""
+        : entry.text;
+  const receivedAt = entry.receivedAt ?? legacyReceipt?.at;
+  const laterReceipt = receivedAt && receivedAt !== entry.at ? receivedAt : null;
+  const chinese = locale === "zh-CN";
   return (
-    <li
-      data-task-event={kind}
-      data-task-event-id={entry.id}
-      className="relative mb-2 ml-2 border-l border-border pl-4"
-    >
-      <span
-        aria-hidden
-        className={`absolute top-3 -left-1 size-[7px] rounded-full border bg-background ${kind === "summary" || kind === "delivery" ? "border-success" : kind === "failed" ? "border-destructive" : "border-muted-foreground/65"}`}
-      />
+    <ActivityTimelineRow kind={kind} data-task-event={kind} data-task-event-id={entry.id}>
       <article
-        className={
-          showBody
-            ? "min-w-0 rounded-lg border border-border/65 bg-card px-3 py-2.5"
-            : "min-w-0 px-1 py-1.5"
+        ref={deliveryTarget}
+        tabIndex={delivery && text ? -1 : undefined}
+        aria-label={
+          delivery && text
+            ? t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")
+            : undefined
         }
+        data-task-journal-entry={text ? "" : undefined}
+        className={text ? "min-w-0" : "min-w-0 px-1 py-1.5"}
       >
         <header className="flex items-start justify-between gap-2 text-xs leading-5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-            <Participant member={actor} role={actorRole} host={host} entry={entry} />
+            {delivery && text && (
+              <FileCheck2Icon aria-hidden className="size-3.5 shrink-0 text-success" />
+            )}
+            <Participant member={actor} role={actorRole} entry={entry} host={host} />
             <span
               className={
                 kind === "summary" ? "font-semibold text-foreground" : "text-muted-foreground"
               }
             >
-              {t(`projectActivity.${kind}`)}
+              {delivery
+                ? t(revised ? "projectActivity.updatedDeliveryTo" : "projectActivity.deliveryTo")
+                : stageSummary
+                  ? t("projectActivity.stageSummary")
+                  : t(`projectActivity.${kind}`)}
             </span>
             {(recipient || (recipientRole && recipientRole !== "unknown")) && (
               <>
-                {!handoff && (
+                {!handoff && !delivery && (
                   <span aria-hidden className="text-muted-foreground">
                     →
                   </span>
                 )}
                 <Participant member={recipient} role={recipientRole} host={host} />
+                {delivery && chinese && (
+                  <span className="text-muted-foreground">
+                    {t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")}
+                  </span>
+                )}
               </>
             )}
             {recipient?.model && kind === "dispatch" && (
@@ -363,40 +581,76 @@ function ActivityCard({
                 {recipient.model}
               </span>
             )}
-            {kind === "dispatch" && text && (
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-expanded={briefOpen}
-                aria-label={t("projectActivity.brief")}
-                title={t("projectActivity.brief")}
-                onClick={() => setBriefOpen(!briefOpen)}
-              >
-                {briefOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
-              </Button>
+          </div>
+          {kind === "dispatch" && text && (
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-expanded={briefOpen}
+              aria-label={t("projectActivity.brief")}
+              onClick={() => setBriefOpen(!briefOpen)}
+            >
+              {briefOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            </Button>
+          )}
+          <div className="shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
+            <time
+              dateTime={entry.at ?? undefined}
+              data-task-event-id={!laterReceipt ? legacyReceipt?.id : undefined}
+            >
+              {formatTime(entry.at)}
+            </time>
+            {laterReceipt && (
+              <div>
+                {t("projectActivity.receiptTime")}{" "}
+                <time dateTime={laterReceipt} data-task-event-id={legacyReceipt?.id}>
+                  {formatTime(laterReceipt)}
+                </time>
+              </div>
             )}
           </div>
-          <time
-            dateTime={entry.at ?? undefined}
-            className="shrink-0 text-2xs text-muted-foreground tabular-nums"
-          >
-            {time}
-          </time>
         </header>
-        {showBody && (
-          <ActivityBody
-            text={text}
-            collapsible={kind !== "request"}
-            cwd={
-              bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId
-                ? undefined
-                : cwd
-            }
-            thread={bodyMember ? target : host}
-          />
-        )}
+        {text &&
+          (kind !== "dispatch" || briefOpen) &&
+          (childDelivery ? (
+            <ChildDeliveryBody text={text} target={target} host={host} />
+          ) : (
+            <ActivityBody
+              text={text}
+              collapsible={kind !== "request"}
+              cwd={
+                bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId
+                  ? undefined
+                  : cwd
+              }
+              thread={bodyMember ? target : host}
+            />
+          ))}
       </article>
-    </li>
+    </ActivityTimelineRow>
+  );
+}
+
+function ExecutionChatLink({ member, host }: { member: Member; host: ScopedThreadRef }) {
+  const { t } = useI18n();
+  const env = useEnvironment(member.environmentId);
+  if (!member.threadId || (member.environmentId && !env)) return null;
+  const target = scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId);
+  return (
+    <ActivityTimelineRow>
+      <ProjectWorkerLink
+        host={host}
+        target={target}
+        title={memberTitle(member, t("projectTasks.worker"))}
+        status={member.status}
+        driver={member.driver}
+        providerInstanceId={member.instanceId}
+        model={member.model ?? undefined}
+        managerAvatar={member.role === "manager" ? target : undefined}
+        appearance="plain"
+        size="compact"
+      />
+    </ActivityTimelineRow>
   );
 }
 
@@ -407,6 +661,7 @@ export function ProjectTaskActivityView({
   offset,
   onPage,
   onBack,
+  onDelete,
   onContinue,
 }: {
   activity: CoreTaskActivity | null;
@@ -416,8 +671,11 @@ export function ProjectTaskActivityView({
   onPage: (offset: number) => void;
   onBack: () => void;
   onContinue?: (() => void) | undefined;
+  onDelete?: () => Promise<unknown>;
 }) {
   const { t, locale } = useI18n();
+  const [deleting, setDeleting] = useState(false);
+  const deliveryTarget = useRef<HTMLElement>(null);
   const project = useProject(scopeProjectRef(host.environmentId, projectId));
   const day = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" });
   const clock = new Intl.DateTimeFormat(locale, {
@@ -427,271 +685,366 @@ export function ProjectTaskActivityView({
     hourCycle: "h23",
   });
   const byId = new Map(activity?.members.map((m) => [m.id, m]));
-  const sections = activity ? activitySections(activity) : [];
-  const rounds = sections.flatMap((section) => section.dispatch ?? []);
-  const renderEntry = (entry: CoreTaskActivityEntry, date: string | null) => (
+  const { sections, latestDeliveryId } = activity
+    ? activitySections(activity)
+    : { sections: [], latestDeliveryId: undefined };
+  const revealDelivery = () => {
+    const target = deliveryTarget.current;
+    if (!target) return;
+    const stage = target.closest<HTMLDetailsElement>("details[data-round]");
+    if (stage) stage.open = true;
+    target.focus();
+  };
+  const rounds = sections.flatMap((section) => (section.dispatch ? [section.dispatch] : []));
+  const sourceNames = (dispatch: Dispatch | undefined) => [
+    ...new Set(
+      dispatch?.sources?.flatMap(({ memberId }) => {
+        const source = byId.get(memberId);
+        return source ? [source.stageTitle || memberTitle(source, t("projectTasks.worker"))] : [];
+      }),
+    ),
+  ];
+  const formatTime = (at: string | null) =>
+    at ? clock.format(new Date(at)) : t("projectActivity.unknownTime");
+  const sectionTime = (section: ActivitySection) =>
+    section.dispatch?.at ?? section.comment?.at ?? section.entry?.at ?? null;
+  const renderEntry = (entry: CoreTaskActivityEntry, legacyReceipt?: CoreTaskActivityEntry) => (
     <ActivityCard
       key={entry.id}
       entry={entry}
       members={byId}
       host={host}
       cwd={project?.workspaceRoot}
-      time={
-        entry.at
-          ? [
-              date && day.format(new Date(entry.at)) !== date
-                ? day.format(new Date(entry.at))
-                : null,
-              clock.format(new Date(entry.at)),
-            ]
-              .filter(Boolean)
-              .join(" ")
-          : t("projectActivity.unknownTime")
-      }
+      formatTime={formatTime}
+      {...(entry.id === latestDeliveryId ? { deliveryTarget } : {})}
+      {...(legacyReceipt ? { legacyReceipt } : {})}
     />
   );
+  const renderRoundEntries = (entries: CoreTaskActivityEntry[], assignee: Member | undefined) => {
+    const dispatch = entries.find((entry) => entry.kind === "dispatch");
+    const delivery = entries.find((entry) => entry.kind === "delivery");
+    const receipt = delivery?.sourceId
+      ? entries.find((entry) => entry.kind === "received")
+      : undefined;
+    const link = assignee && (
+      <ExecutionChatLink key="execution-chat" member={assignee} host={host} />
+    );
+    const anchor = dispatch ?? entries[0];
+    return entries.flatMap((entry) => {
+      const card =
+        entry === receipt ? null : renderEntry(entry, entry === delivery ? receipt : undefined);
+      if (entry !== anchor || !link) return [card];
+      return dispatch ? [card, link] : [link, card];
+    });
+  };
   const workers = taskWorkerThreads(activity?.members ?? [], host.environmentId);
   return (
     <section
       aria-label={t("projectActivity.title")}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2"
+      data-task-journal
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <Button size="xs" variant="ghost-muted" onClick={onBack}>
-        <ArrowLeftIcon />
-        {t("projectActivity.back")}
-      </Button>
-      {activity ? (
-        <>
-          <header className="my-3">
-            <h3 className="text-sm font-semibold leading-relaxed break-words">
-              {activity.number !== null && (
-                <span className="mr-1.5 font-normal text-muted-foreground">#{activity.number}</span>
+      <div
+        data-task-journal-scroll
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <Button size="xs" variant="ghost-muted" onClick={onBack}>
+            <ArrowLeftIcon />
+            {t("projectActivity.back")}
+          </Button>
+          {onDelete && (
+            <Button
+              size="icon-xs"
+              variant="ghost-destructive"
+              disabled={deleting}
+              aria-label={t("projectTasks.delete")}
+              title={t("projectTasks.delete")}
+              onClick={() => {
+                if (deleting) return;
+                setDeleting(true);
+                void onDelete().finally(() => setDeleting(false));
+              }}
+            >
+              <Trash2Icon />
+            </Button>
+          )}
+        </div>
+        {activity ? (
+          <>
+            <header className="mb-4 mt-3 border-b border-border/65 pb-3">
+              {(activity.number !== null ||
+                (activity.rootThreadId && activity.rootThreadId !== host.threadId)) && (
+                <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  {activity.number !== null && (
+                    <span className="font-medium tabular-nums">#{activity.number}</span>
+                  )}
+                  {activity.rootThreadId && activity.rootThreadId !== host.threadId && (
+                    <ProjectWorkerLink
+                      target={scopeThreadRef(host.environmentId, activity.rootThreadId)}
+                      host={host}
+                      title={locale === "zh-CN" ? "原对话" : "Original chat"}
+                      status="completed"
+                      showStatus={false}
+                      appearance="plain"
+                      size="compact"
+                    />
+                  )}
+                </div>
               )}
-              {activity.title || t("projectTasks.untitled")}
-            </h3>
-            {activity.rootThreadId && (
-              <ProjectWorkerLink
-                target={scopeThreadRef(host.environmentId, activity.rootThreadId)}
-                host={host}
-                title={locale === "zh-CN" ? "原对话" : "Original chat"}
-                status="completed"
-                showStatus={false}
-              />
-            )}
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              {workers.size > 0 ? (
-                <>
-                  <span>{t("projectActivity.workerThreads")}</span>
-                  <ul
-                    aria-label={t("projectActivity.workerThreads")}
-                    className="flex min-w-0 flex-wrap gap-1"
-                  >
-                    {Array.from(workers, ([key, member]) => (
-                      <TaskWorker key={key} member={member} host={host} />
-                    ))}
-                  </ul>
-                </>
-              ) : (
-                <span>{t("projectActivity.noWorkerThreads")}</span>
+              <h3 className="text-base font-semibold leading-snug break-words">
+                {activity.title || t("projectTasks.untitled")}
+              </h3>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                {workers.size > 0 ? (
+                  <>
+                    <span>{t("projectActivity.workerThreads")}</span>
+                    <ul
+                      aria-label={t("projectActivity.workerThreads")}
+                      className="flex min-w-0 flex-wrap gap-1"
+                    >
+                      {Array.from(workers, ([key, member]) => (
+                        <TaskWorker key={key} member={member} host={host} />
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <span>{t("projectActivity.noWorkerThreads")}</span>
+                )}
+              </div>
+            </header>
+            <div className="mb-1 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <h4 className="text-xs font-semibold text-foreground">
+                {t("projectActivity.title")}
+              </h4>
+              {latestDeliveryId && (
+                <Button size="xs" variant="ghost-muted" onClick={revealDelivery}>
+                  <ArrowDownToLineIcon />
+                  {t("projectActivity.jumpToDelivery")}
+                </Button>
               )}
             </div>
-          </header>
-          <DispatchBranches rounds={rounds}>
-            <ol aria-label={t("projectActivity.title")}>
-              {sections.map((section, index) => {
-                const at = section.dispatch?.at ?? section.comment?.at ?? section.entry?.at;
-                const previous = sections[index - 1];
-                const prev = previous?.dispatch?.at ?? previous?.comment?.at ?? previous?.entry?.at;
-                const date = at ? day.format(new Date(at)) : null;
-                const newDay = date && (!prev || date !== day.format(new Date(prev)));
-                const assignee = section.dispatch ? byId.get(section.dispatch.memberId) : undefined;
-                const sources = section.dispatch?.sources
-                  ?.map((source) => byId.get(source.memberId)?.title)
-                  .filter(Boolean);
-                const handoff = sources?.length
-                  ? t("projectActivity.branchFrom", {
-                      names: sources.join(locale.startsWith("zh") ? "、" : ", "),
-                    })
-                  : undefined;
-                const key = section.dispatch
-                  ? `round/${section.dispatch.memberId}`
-                  : section.comment
-                    ? `comment/${section.comment.memberId}`
-                    : section.entry.id;
-                return (
-                  <Fragment key={key}>
-                    {newDay && (
-                      <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
-                        {date}
-                      </li>
-                    )}
-                    {section.dispatch ? (
-                      <li className="my-2">
-                        <details
-                          data-round={section.dispatch.memberId}
-                          className="group/round rounded-lg border border-border/65"
-                        >
-                          <summary
-                            aria-description={handoff}
-                            className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+            <DispatchBranches rounds={rounds}>
+              <ol
+                aria-label={t("projectActivity.title")}
+                className="[&>[data-task-event]>article]:ms-2"
+              >
+                {sections.map((section, index) => {
+                  const dispatch = section.dispatch;
+                  const entry = section.dispatch ? null : section.entry;
+                  const at = sectionTime(section);
+                  const previous = sections[index - 1];
+                  const previousAt = previous && sectionTime(previous);
+                  const date = at ? day.format(new Date(at)) : null;
+                  const newDay = date && (!previousAt || date !== day.format(new Date(previousAt)));
+                  const assignee = dispatch && byId.get(dispatch.memberId);
+                  const assignees = section.dispatch
+                    ? section.rounds.flatMap((round) => {
+                        const member = byId.get(round.dispatch.memberId);
+                        return member ? [member] : [];
+                      })
+                    : [];
+                  const stageStatus =
+                    assignees.find((member) => isOrchestrationV2WorkActive(member.status))
+                      ?.status ?? assignees.at(-1)?.status;
+                  const linkedThreads = new Set<string>();
+                  const name = assignee ? memberTitle(assignee, t("projectTasks.worker")) : "";
+                  const assignmentTitle = assignee?.title.trim();
+                  const distinctTitle =
+                    !!assignmentTitle &&
+                    assignmentTitle !== name &&
+                    !assignmentPromptTitle.test(assignmentTitle) &&
+                    activity.members.filter((member) => member.title.trim() === assignmentTitle)
+                      .length === 1;
+                  const sources = sourceNames(dispatch);
+                  return (
+                    <Fragment
+                      key={
+                        dispatch
+                          ? `round/${dispatch.memberId}`
+                          : section.comment
+                            ? `comment/${section.comment.memberId}`
+                            : section.entry?.id
+                      }
+                    >
+                      {newDay && (
+                        <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
+                          {date}
+                        </li>
+                      )}
+                      {section.dispatch ? (
+                        <ActivityTimelineRow>
+                          <details
+                            data-round={section.dispatch.memberId}
+                            className="group/round min-w-0 rounded-lg border border-border/65 bg-card"
                           >
-                            <ChevronRightIcon
-                              aria-hidden
-                              className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open/round:rotate-90"
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-xs text-muted-foreground group-open/round:hidden">
-                                {locale === "zh-CN" ? "展开细节" : "Show details"}
-                              </span>
-                              <span className="hidden text-xs text-muted-foreground group-open/round:block">
-                                {locale === "zh-CN" ? "收起细节" : "Hide details"}
-                              </span>
-                              <span className="line-clamp-2 text-sm font-semibold break-words">
-                                {!section.entries.some((entry) => entry.kind === "dispatch") &&
-                                activity.comments?.some(
-                                  (comment) =>
-                                    comment.memberId === section.dispatch.memberId &&
-                                    comment.quotedMemberId === comment.memberId,
-                                )
-                                  ? dispatchSummary(
-                                      assignee?.title || t("projectActivity.brief"),
-                                      "",
-                                    )
-                                  : dispatchSummary(
+                            <summary className="flex min-w-0 cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                              <ChevronRightIcon
+                                aria-hidden
+                                data-task-journal-chevron
+                                className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open/round:rotate-90"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="line-clamp-2 text-sm font-semibold break-words">
+                                  {assignee?.stageTitle ||
+                                    dispatchSummary(
                                       section.dispatch.text,
-                                      assignee?.title || t("projectActivity.brief"),
-                                      !!assignee?.title &&
-                                        activity.members.filter(
-                                          (member) => member.title === assignee.title,
-                                        ).length === 1,
+                                      (distinctTitle ? assignmentTitle : name) ||
+                                        t("projectActivity.brief"),
+                                      distinctTitle,
                                     )}
-                              </span>
-                              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                                {section.dispatch.at && (
-                                  <time dateTime={section.dispatch.at} className="tabular-nums">
-                                    {clock.format(new Date(section.dispatch.at))}
-                                  </time>
-                                )}
-                                {assignee && (
-                                  <span
-                                    className={
-                                      assignee.status === "failed" ? "text-destructive" : undefined
-                                    }
-                                  >
-                                    {t(`projectTasks.${assignee.status}`)}
-                                  </span>
-                                )}
-                              </span>
-                            </span>
-                          </summary>
-                          <ol className="px-2 pb-1">
-                            {section.entries
-                              .filter((entry) => entry.kind !== "request")
-                              .map((entry) => renderEntry(entry, date))}
-                          </ol>
-                        </details>
-                      </li>
-                    ) : section.comment ? (
-                      <li>
-                        <article
-                          key={section.comment.memberId}
-                          data-user-comment={section.comment.memberId}
-                          className="mt-2 ml-2 min-w-0 border-l border-border py-1 pl-4"
-                        >
-                          <header className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            <UserRoundIcon className="size-3.5 shrink-0" />
-                            <span>{t("projectActivity.userComment")}</span>
-                            <span className="min-w-0 flex-1 truncate">
-                              <Participant
-                                member={byId.get(section.comment.memberId)}
-                                role={undefined}
-                                host={host}
-                              />
-                            </span>
-                            <WorkerStatusRing
-                              state={section.comment.status}
-                              label={t(`projectTasks.${section.comment.status}`)}
-                            />
-                          </header>
-                          <ActivityBody
-                            text={section.comment.text}
-                            collapsible={false}
-                            cwd={project?.workspaceRoot}
-                            thread={host}
-                          />
-                          <div className="mt-2 space-y-2">
-                            {section.comment.snippet && (
-                              <div className="text-muted-foreground">
-                                <span className="text-xs text-muted-foreground">
-                                  {t("projectActivity.quotedText")}
                                 </span>
-                                <ActivityBody
-                                  text={section.comment.snippet}
-                                  cwd={project?.workspaceRoot}
-                                  thread={host}
-                                />
-                              </div>
-                            )}
-                            {section.comment.result && (
-                              <ActivityBody
-                                text={section.comment.result}
-                                cwd={project?.workspaceRoot}
-                                thread={host}
-                              />
-                            )}
-                            <p className="text-xs text-muted-foreground">
-                              {t(
-                                section.comment.notified
-                                  ? "projectActivity.commentNotified"
-                                  : "projectActivity.commentNotNotified",
+                                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                                  {stageStatus && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <WorkerStatusRing
+                                        state={stageStatus}
+                                        label={t(`projectTasks.${stageStatus}`)}
+                                      />
+                                      <span aria-hidden>{t(`projectTasks.${stageStatus}`)}</span>
+                                    </span>
+                                  )}
+                                  {at && <time dateTime={at}>{formatTime(at)}</time>}
+                                </span>
+                              </span>
+                            </summary>
+                            <ol className="min-w-0 px-2.5 pb-1">
+                              {sources.length > 0 && (
+                                <li className="mb-1 text-2xs text-muted-foreground">
+                                  {t("projectActivity.branchFrom", {
+                                    names: sources.join(locale === "zh-CN" ? "、" : ", "),
+                                  })}
+                                </li>
                               )}
-                            </p>
-                          </div>
-                        </article>
-                      </li>
-                    ) : (
-                      renderEntry(section.entry, date)
-                    )}
-                  </Fragment>
-                );
-              })}
-            </ol>
-          </DispatchBranches>
-          {!activity.entries.length && (
-            <p className="p-2 text-xs text-muted-foreground">{t("projectActivity.noHistory")}</p>
-          )}
-          {(offset > 0 || offset + activity.entries.length < activity.total) && (
-            <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
-              {activity.entries.length > 0 &&
-                t("projectActivity.range", {
-                  first: offset + 1,
-                  last: offset + activity.entries.length,
-                  total: activity.total,
+                              {section.rounds.map((round) => {
+                                const member = byId.get(round.dispatch.memberId);
+                                const key =
+                                  member?.threadId &&
+                                  JSON.stringify([member.environmentId, member.threadId]);
+                                const showLink = key && !linkedThreads.has(key);
+                                if (key) linkedThreads.add(key);
+                                return (
+                                  <Fragment key={round.dispatch.memberId}>
+                                    {renderRoundEntries(
+                                      round.entries,
+                                      showLink ? member : undefined,
+                                    )}
+                                  </Fragment>
+                                );
+                              })}
+                            </ol>
+                          </details>
+                        </ActivityTimelineRow>
+                      ) : section.comment ? (
+                        <ActivityTimelineRow>
+                          <article
+                            key={section.comment.memberId}
+                            data-user-comment={section.comment.memberId}
+                            className="mt-2 ml-2 min-w-0 border-l border-border py-1 pl-4"
+                          >
+                            <header className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <UserRoundIcon className="size-3.5 shrink-0" />
+                              <span>{t("projectActivity.userComment")}</span>
+                              <span className="min-w-0 flex-1 truncate">
+                                <Participant
+                                  member={byId.get(section.comment.memberId)}
+                                  role={undefined}
+                                  host={host}
+                                />
+                              </span>
+                              <WorkerStatusRing
+                                state={section.comment.status}
+                                label={t(`projectTasks.${section.comment.status}`)}
+                              />
+                            </header>
+                            <ActivityBody
+                              text={section.comment.text}
+                              collapsible={false}
+                              cwd={undefined}
+                              thread={host}
+                            />
+                            <div className="mt-2 space-y-2">
+                              {section.comment.snippet && (
+                                <div className="text-muted-foreground">
+                                  <span className="text-xs text-muted-foreground">
+                                    {t("projectActivity.quotedText")}
+                                  </span>
+                                  <ActivityBody
+                                    text={section.comment.snippet}
+                                    cwd={undefined}
+                                    thread={host}
+                                  />
+                                </div>
+                              )}
+                              {section.comment.result && (
+                                <ChildDeliveryBody
+                                  text={section.comment.result}
+                                  host={host}
+                                  target={(() => {
+                                    const producer = byId.get(section.comment.memberId);
+                                    return producer?.threadId
+                                      ? scopeThreadRef(
+                                          producer.environmentId ?? host.environmentId,
+                                          producer.threadId,
+                                        )
+                                      : undefined;
+                                  })()}
+                                />
+                              )}
+                              <p className="text-xs text-muted-foreground">
+                                {t(
+                                  section.comment.notified
+                                    ? "projectActivity.commentNotified"
+                                    : "projectActivity.commentNotNotified",
+                                )}
+                              </p>
+                            </div>
+                          </article>
+                        </ActivityTimelineRow>
+                      ) : entry ? (
+                        renderEntry(entry)
+                      ) : null}
+                    </Fragment>
+                  );
                 })}
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={t("projectActivity.earlier")}
-                disabled={!offset}
-                onClick={() => onPage(Math.max(0, offset - 24))}
-              >
-                <ChevronLeftIcon />
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={t("projectActivity.later")}
-                disabled={offset + activity.entries.length >= activity.total}
-                onClick={() => onPage(offset + 24)}
-              >
-                <ChevronRightIcon />
-              </Button>
-            </div>
-          )}
-        </>
-      ) : (
-        <p className="p-2 text-sm text-muted-foreground">{t("projectActivity.noTask")}</p>
-      )}
+              </ol>
+            </DispatchBranches>
+            {!sections.length && (
+              <p className="p-2 text-xs text-muted-foreground">{t("projectActivity.noHistory")}</p>
+            )}
+            {(offset > 0 || offset + activity.entries.length < activity.total) && (
+              <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
+                {activity.entries.length > 0 &&
+                  t("projectActivity.range", {
+                    first: offset + 1,
+                    last: offset + activity.entries.length,
+                    total: activity.total,
+                  })}
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("projectActivity.earlier")}
+                  disabled={!offset}
+                  onClick={() => onPage(Math.max(0, offset - 24))}
+                >
+                  <ChevronLeftIcon />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("projectActivity.later")}
+                  disabled={offset + activity.entries.length >= activity.total}
+                  onClick={() => onPage(offset + 24)}
+                >
+                  <ChevronRightIcon />
+                </Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="p-2 text-sm text-muted-foreground">{t("projectActivity.noTask")}</p>
+        )}
+      </div>
       {onContinue && (
         <Button size="xs" variant="ghost-muted" onClick={onContinue}>
           {t("projectTasks.continue")}

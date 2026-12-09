@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import type { AsyncResult, Atom } from "effect/reactivity";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
+import type { MainChatAvatars } from "@t3tools/client-runtime/model-vendor-avatars";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { useEffect, useRef, createContext, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
@@ -44,6 +45,7 @@ export interface TurnItemSource {
 }
 
 export interface TimelineRowSharedState {
+  mainChatAvatars: MainChatAvatars | null;
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;
@@ -69,6 +71,7 @@ export interface TimelineRowSharedState {
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
   onRunShellCommand: ((command: string) => void) | undefined;
   findActive: boolean;
+  findEntryId?: string | undefined;
   onImageExpand: (preview: ExpandedImagePreview) => void;
   displayThreadKey?: string;
   onOpenToolDiff: ((target: ToolCallDiffTarget) => void) | undefined;

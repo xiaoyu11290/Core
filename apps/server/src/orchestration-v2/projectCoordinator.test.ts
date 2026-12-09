@@ -1,3 +1,4 @@
+import { requestsInlineVisual } from "@t3tools/shared/chatChart";
 import {
   projectMemoryEntries,
   readProjectMemory,
@@ -24,6 +25,9 @@ import {
   prepareProjectIndex,
   projectDispatchIssue,
   editorialWorker,
+  WORKER_DIRECTORY_BYTES,
+  workerNoteDirectory,
+  workerReportInScope,
   projectTurnText,
   requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
@@ -62,6 +66,53 @@ const gpt = {
 };
 
 describe("native project coordination", () => {
+  it("bounds the actual UTF-8 routing directory without cropping a preference or losing an explicit Chinese request", () => {
+    const entries = Array.from(
+      { length: 32 },
+      (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(240 - `方向${i}：`.length)] as const,
+    );
+    const notes = { 模型池: Object.fromEntries(entries) };
+    const request = "指定专家31完成人工复核；不得删除数据。";
+    const prior = entries
+      .map(([model, note]) => JSON.stringify(["模型池", model, note]))
+      .join("\n");
+    const directory = workerNoteDirectory(notes, {}, request, true);
+    expect(Buffer.byteLength(prior)).toBeGreaterThan(23_000);
+    expect(Buffer.byteLength(directory)).toBeLessThanOrEqual(WORKER_DIRECTORY_BYTES);
+    expect(directory.split("\n")[0]).toBe(JSON.stringify(["模型池", ...entries[31]!]));
+    expect(directory).toContain("orchestrator_capabilities");
+    const offline = workerNoteDirectory(notes, {}, request, false);
+    expect(offline).toContain(entries[31]![1]);
+    expect(offline).not.toContain("orchestrator_capabilities");
+    expect(
+      projectTurnText(
+        config,
+        rootThread,
+        request,
+        [],
+        "mixed",
+        false,
+        true,
+        undefined,
+        undefined,
+        notes,
+      ),
+    ).toContain(request);
+  });
+  it("admits legacy reports only for the same assignment and owner; known other cards never match", () => {
+    const run = {
+      projectTaskThreadId: ThreadId.make("card-A"),
+      delegatedTaskId: NodeId.make("assignment"),
+    };
+    const old = { id: run.delegatedTaskId, childThreadId: child };
+    expect(workerReportInScope(old, child, run)).toBe(true);
+    expect(workerReportInScope({ ...old, id: NodeId.make("unrelated") }, child, run)).toBe(false);
+    expect(
+      workerReportInScope({ ...old, projectTaskThreadId: ThreadId.make("card-B") }, child, run),
+    ).toBe(false);
+    expect(workerReportInScope({ ...old, childThreadId: root }, child, run)).toBe(false);
+    expect(workerReportInScope(old, child, {})).toBe(false);
+  });
   it("recognizes the writing assignment on existing slides using only the user's effective notes", () => {
     const shared = {
       a: { layout: "Slide layout and rendering", writer: "学术润色、初稿逻辑重组" },
@@ -99,6 +150,24 @@ describe("native project coordination", () => {
     );
     expect(main).toContain("Polish speaker notes");
     expect(main).toContain("Build slides");
+    const returned = projectTurnText(
+      { ...config, ...notes },
+      rootThread,
+      "worker result",
+      [],
+      "mixed",
+      false,
+      false,
+      undefined,
+      undefined,
+      shared,
+      true,
+    );
+    expect(returned).toContain("t3_project_review");
+    expect(returned).toContain("worker result");
+    expect(returned).not.toContain("Polish speaker notes");
+    expect(returned).not.toContain("independentWork.reason");
+    expect(main).not.toContain("[[core:acknowledged]]");
     expect(main).not.toContain("Superseded preference");
     expect(projectTurnText({ ...config, ...notes }, childThread, "继续")).not.toContain(
       "Polish speaker notes",
@@ -162,6 +231,13 @@ describe("native project coordination", () => {
     expect(
       requestsProjectPlanExecution({ ...message, createdBy: "agent", creationSource: "mcp" }),
     ).toBe(false);
+  });
+  it.each([
+    ["字太多了不适合展示讲解，可以配图，html也行", true],
+    ["用三页讲解已验收的方案", true],
+    ["把网页里的 HTML 标签补全", false],
+  ] as const)("selects inline guidance for a presentation request: %s", (request, expected) => {
+    expect(requestsInlineVisual(request)).toBe(expected);
   });
   it("delegates new plans even when the project's evidence is already available", () => {
     const request = "基于现有核验结果，制定接下来的计划";
@@ -371,6 +447,19 @@ describe("native project coordination", () => {
     expect(brief).toContain("t3_project_memory");
     expect(brief).not.toMatch(/PRIVATE|明细|historical-long-id/);
     expect(brief.length).toBeLessThan(1400);
+    for (const thread of [rootThread, childThread]) {
+      const paused = projectTurnText(
+        { ...config, memoryAutoRecall: false },
+        thread,
+        "查找数据 汇总.md",
+        reports,
+        "mixed",
+        false,
+        true,
+        { text: "项目记忆索引 probe" },
+      );
+      expect(paused).not.toContain("项目记忆索引 probe");
+    }
     const directory = projectMemoryEntries(config, reports);
     const oldest = directory.at(-1)!;
     const reviewed = projectMemoryEntries(
@@ -389,6 +478,7 @@ describe("native project coordination", () => {
     );
     const firstPage = searchProjectMemoryPage(reviewed, "", "all", 0);
     expect(firstPage.total).toBe(17);
+    expect(searchProjectMemoryPage(reviewed, "", "reports", 0).total).toBe(16);
     expect(firstPage.nextOffset).toBe(12);
     const lastPage = searchProjectMemoryPage(reviewed, "", "all", 24);
     expect(lastPage.entries).toHaveLength(5);
@@ -418,6 +508,19 @@ describe("native project coordination", () => {
     const selected = readProjectMemory(directory, { entryId: directory.at(-1)!.id })!;
     expect(selected.text).toContain("来源对话 sibling-0");
     expect(selected.text).toContain("reports/数据 汇总.md");
+    const named = projectMemoryEntries(
+      config,
+      reports.slice(0, 1).map((report) => ({
+        ...report,
+        projectTaskTitle: "历年试题索引",
+        projectTaskThreadId: ThreadId.make("past-exams"),
+      })),
+    );
+    expect(readProjectMemory(named, { query: "历年试题索引" })?.text).toContain("历年试题索引");
+    const report = named.find((entry) => entry.projectTaskThreadId === "past-exams")!;
+    expect(readProjectMemory(named, { entryId: report.id })?.text).toContain(
+      "projectTaskThreadId past-exams",
+    );
     expect(selected.nextOffset).toBe(3200);
     expect(
       readProjectMemory(directory, { entryId: directory.at(-1)!.id, offset: 3200 })!.text,
@@ -577,6 +680,20 @@ it("always reports the original handoff and distinguishes an active child conver
   expect(childReportParticipation([message], [run], run, true)).toBe("direct");
   expect(childReportParticipation(three, [run], run, false)).toBe("direct");
   expect(childReportParticipation(three, [run], run, true)).toBe("active_exchange");
+  const earlier = {
+    ...run,
+    id: RunId.make("earlier"),
+    projectTaskThreadId: ThreadId.make("slides"),
+  };
+  const current = { ...run, ordinal: 2, projectTaskThreadId: ThreadId.make("paper") };
+  expect(
+    childReportParticipation(
+      [...three.map((entry) => ({ ...entry, runId: earlier.id })), message],
+      [earlier, current],
+      current,
+      true,
+    ),
+  ).toBe("direct");
   expect(
     childReportParticipation(
       [...three, { ...message, createdAt: DateTime.add(now, { minutes: 15 }) }],

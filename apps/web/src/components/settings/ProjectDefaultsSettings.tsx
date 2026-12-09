@@ -350,7 +350,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     >
       {category === "project" ? (
         <>
-          {modelRow}
           {fallbackRow}
           {workspaceRow}
         </>

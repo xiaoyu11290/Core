@@ -2,6 +2,10 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
+import type { AgentDataTransferInput, AgentDataTransferResult } from "@t3tools/contracts";
+import { AgentResourceError } from "@t3tools/contracts";
+import { transferNativeData } from "./nativeAgentData.ts";
+import { ServerConfig } from "../config.ts";
 import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
@@ -13,6 +17,7 @@ import type {
   ProjectReadFileResult,
   ProjectSkillAssignmentInput,
   ProjectWriteFileInput,
+  ProjectWriteOfficeFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts";
 import { PROJECT_SKILL_DIRECTORIES, ProjectSkillAssignmentError } from "@t3tools/contracts";
@@ -32,6 +37,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { replaceOfficeTextPackage } from "./officeTextPackage.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toWslDrivePath } from "./wslDrivePath.ts";
 import { probeWorkspaceMcp } from "./workspaceMcpProbe.ts";
@@ -146,6 +152,9 @@ export class WorkspaceFileSystem extends Context.Service<
     readonly assignSkill: (
       input: ProjectSkillAssignmentInput,
     ) => Effect.Effect<void, ProjectSkillAssignmentError>;
+    readonly transferAgentData: (
+      input: AgentDataTransferInput,
+    ) => Effect.Effect<AgentDataTransferResult, AgentResourceError>;
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
@@ -156,6 +165,9 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    readonly writeOfficeFile: (
+      input: ProjectWriteOfficeFileInput,
+    ) => Effect.Effect<ProjectWriteFileResult, WorkspaceFileSystemError | WorkspaceResourceWriteError | WorkspacePaths.WorkspacePathOutsideRootError | KnownWorkspaces.UnknownWorkspaceError>;
     readonly modifyFolder: (
       input: ProjectModifyFolderInput,
     ) => Effect.Effect<
@@ -776,6 +788,29 @@ export const make = Effect.gen(function* () {
     return { relativePath };
   });
 
+  const writeOfficeFile: WorkspaceFileSystem["Service"]["writeOfficeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeOfficeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    return yield* edits.withPermit(Effect.gen(function* () {
+      const target = yield* resolveWriteTarget(input);
+      if (
+        target.realTargetPath !== target.namedTargetPath ||
+        (yield* isUserConfiguration(target.realWorkspaceRoot,target.realTargetPath)) ||
+        (yield* isServerInternalPath(target.realTargetPath))
+      ) return yield* new WorkspaceResourceWriteError({reason:"external-path"});
+      const failure = yield* Effect.tryPromise({
+        try: () => replaceOfficeTextPackage(target.realTargetPath,input.contentsBase64,input.expectedSha256),
+        catch: cause => new WorkspaceFileSystemOperationError({
+          workspaceRoot:input.cwd, relativePath:input.relativePath, resolvedPath:target.realTargetPath,
+          operationPath:target.realTargetPath, operation:"write-file", cause,
+        }),
+      });
+      if (failure) return yield* new WorkspaceResourceWriteError({reason:failure});
+      return {relativePath:target.relativePath};
+    }));
+  });
+
   const modifyFolder: WorkspaceFileSystem["Service"]["modifyFolder"] = Effect.fn(
     "WorkspaceFileSystem.modifyFolder",
   )(function* (input) {
@@ -965,6 +1000,18 @@ export const make = Effect.gen(function* () {
     if (changed) yield* workspaceEntries.refresh(cwd);
   });
 
+  const dataTransferLock = yield* Semaphore.make(1);
+  const { stateDir } = yield* ServerConfig;
+  const transferAgentData = Effect.fn("WorkspaceFileSystem.transferAgentData")(function* (
+    input: AgentDataTransferInput,
+  ) {
+    const home = yield* HostProcess.HomeDirectory;
+    const env = yield* HostProcess.Environment;
+    return yield* Effect.tryPromise({
+      try: () => transferNativeData(home, stateDir, env, input),
+      catch: () => new AgentResourceError({ reason: "unavailable" }),
+    }).pipe(dataTransferLock.withPermits(1));
+  });
   return WorkspaceFileSystem.of({
     getMetadata,
     readFile,
@@ -972,6 +1019,8 @@ export const make = Effect.gen(function* () {
     modifyFolder,
     probeMcp,
     assignSkill,
+    transferAgentData,
+    writeOfficeFile,
   });
 });
 

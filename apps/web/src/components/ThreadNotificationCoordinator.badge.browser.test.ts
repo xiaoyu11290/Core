@@ -117,6 +117,7 @@ const thread = {
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
   session: null as { status: string } | null,
+  lastErrorClass: null as "usage_limit" | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
 };
 let focused = false;
@@ -147,6 +148,7 @@ function toV2ThreadShell(input: typeof thread) {
     creationSource: "web",
     latestRunId: latestTurn.turnId,
     activeRunId: null,
+    lastErrorClass: input.lastErrorClass,
     status:
       latestTurn.state === "completed"
         ? "completed"
@@ -453,3 +455,36 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
 });
+
+it.each([true, false])(
+  "clears only the recovered thread's quota notification (foreground: %s)",
+  async (foreground) => {
+    await using app = setup();
+    state.inApp = true;
+    focused = foreground;
+    state.toast.mockReturnValueOnce("one-limit").mockReturnValueOnce("two-limit");
+    app.start();
+    const limited = shell({ session: { status: "error" }, lastErrorClass: "usage_limit" });
+    state.shells.set("one", limited);
+    state.shells.set("two", limited);
+    if (foreground) {
+      expect(state.toast.mock.calls.map(([toast]) => toast.title)).toEqual([
+        "Usage limit reached",
+        "Usage limit reached",
+      ]);
+    } else {
+      expect(TestNotification.sent.map((notice) => notice.title)).toEqual([
+        "Usage limit reached",
+        "Usage limit reached",
+      ]);
+    }
+    state.shells.set("one", shell());
+    if (foreground) {
+      expect(state.closeToast.mock.calls).toEqual([["one-limit"]]);
+    } else {
+      expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+      expect(TestNotification.sent[1]!.close).not.toHaveBeenCalled();
+      expect(state.badge).toHaveBeenLastCalledWith(1);
+    }
+  },
+);

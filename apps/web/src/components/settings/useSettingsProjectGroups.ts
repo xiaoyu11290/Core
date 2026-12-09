@@ -20,5 +20,7 @@ export function useSettingsProjectGroups() {
     settings: { sidebarProjectGroupingMode, sidebarProjectGroupingOverrides },
     primaryEnvironmentId,
     resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
-  }).sort((a, b) => a.displayName.localeCompare(b.displayName));
+  })
+    .filter((group) => !group.isScratch)
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }

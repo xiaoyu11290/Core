@@ -37,6 +37,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   type ProviderSessionId,
+  projectExcludedModels,
   resolveProjectProviderInstanceEnabled,
   RunId,
   type ScheduledTaskId,
@@ -155,6 +156,7 @@ export interface ThreadManagementSendInput {
   readonly continueDispatch?: boolean;
   readonly projectTaskThreadId?: ThreadId;
   readonly projectTaskTitle?: string;
+  readonly stageTitle?: string;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -342,11 +344,13 @@ export class ThreadManagementWorktreeRestoreError extends Schema.TaggedError<Thr
 export class ThreadManagementProviderInstanceDisabledError extends Schema.TaggedError<ThreadManagementProviderInstanceDisabledError>()(
   "ThreadManagementProviderInstanceDisabledError",
   {
+    model: Schema.optionalKey(Schema.String),
     projectId: ProjectId,
     instanceId: ProviderInstanceId,
   },
 ) {
   override get message(): string {
+    if (this.model) return `Model "${this.model}" is disabled for project ${this.projectId}.`;
     return `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
   }
 }
@@ -465,6 +469,7 @@ export interface ThreadManagementServiceShape {
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
   readonly assertProviderInstanceEnabled: (input: {
+    readonly model?: string;
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
     readonly instanceId: ProviderInstanceId;
@@ -628,12 +633,25 @@ const make = Effect.gen(function* () {
             : serverSettings.getSettings.pipe(
                 Effect.orDie,
                 Effect.flatMap((current) =>
-                  resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId)
-                    ? Effect.void
-                    : new ThreadManagementProviderInstanceDisabledError({
+                  input.model &&
+                  projectExcludedModels(current, input.projectId, input.instanceId).includes(
+                    input.model,
+                  )
+                    ? new ThreadManagementProviderInstanceDisabledError({
                         projectId: input.projectId,
                         instanceId: input.instanceId,
-                      }),
+                        model: input.model,
+                      })
+                    : resolveProjectProviderInstanceEnabled(
+                          current,
+                          input.projectId,
+                          input.instanceId,
+                        )
+                      ? Effect.void
+                      : new ThreadManagementProviderInstanceDisabledError({
+                          projectId: input.projectId,
+                          instanceId: input.instanceId,
+                        }),
                 ),
               ),
         ),
@@ -767,6 +785,7 @@ const make = Effect.gen(function* () {
                   projectId: projection.thread.projectId,
                   commandId: command.commandId,
                   instanceId: projection.thread.modelSelection.instanceId,
+                  model: projection.thread.modelSelection.model,
                 }),
               ),
             );
@@ -777,6 +796,7 @@ const make = Effect.gen(function* () {
               projectId: projection.thread.projectId,
               commandId: command.commandId,
               instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+              model: (command.modelSelection ?? projection.thread.modelSelection).model,
             }),
           ),
         );
@@ -787,6 +807,7 @@ const make = Effect.gen(function* () {
               projectId: parent.thread.projectId,
               commandId: command.commandId,
               instanceId: command.modelSelection.instanceId,
+              model: command.modelSelection.model,
             }),
           ),
         );
@@ -803,6 +824,7 @@ const make = Effect.gen(function* () {
                     projectId: projection.thread.projectId,
                     commandId: command.commandId,
                     instanceId: run.providerInstanceId,
+                    model: run.modelSelection.model,
                   });
             }),
           );
@@ -935,6 +957,7 @@ const make = Effect.gen(function* () {
       ...(input.continueDispatch ? { continueDispatch: true } : {}),
       ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
       ...(input.projectTaskTitle ? { projectTaskTitle: input.projectTaskTitle } : {}),
+      ...(input.stageTitle ? { stageTitle: input.stageTitle } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       text: input.text,
       attachments: input.attachments,

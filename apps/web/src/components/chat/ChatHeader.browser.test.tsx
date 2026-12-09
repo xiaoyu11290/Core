@@ -26,12 +26,13 @@ import { ChatHeader } from "./ChatHeader";
 import { WebI18nContext } from "~/i18n/WebI18nContext";
 import { translateWebMessage } from "~/i18n/messages";
 
-function header(title: string) {
+function header(title: string, projectRole?: "main") {
   return (
     <>
       <ChatHeader
         activeThreadEnvironmentId={EnvironmentId.make("environment")}
         activeThreadId={ThreadId.make("thread")}
+        {...(projectRole ? { projectRole } : {})}
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
@@ -81,6 +82,18 @@ it("opens the thread menu on a desktop title click without waiting", async () =>
   await using screen = await render(header("New thread"));
   await screen.getByRole("button", { name: "Thread actions for New thread" }).click();
   expect(openMenu).toHaveBeenCalledOnce();
+});
+
+it("keeps the project main title static for pointer and context clicks", async () => {
+  openMenu.mockClear();
+  await using screen = await render(header("Main thread", "main"));
+  const title = screen.getByRole("heading", { level: 2 });
+  await title.click();
+  await title.click({ button: "right" });
+  expect(openMenu).not.toHaveBeenCalled();
+  await expect
+    .element(screen.getByRole("button", { name: /Thread actions/ }))
+    .not.toBeInTheDocument();
 });
 
 it("opens the draft project menu in the current language and retains the settings action", async () => {

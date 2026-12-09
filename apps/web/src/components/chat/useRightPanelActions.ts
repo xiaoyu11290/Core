@@ -1,3 +1,4 @@
+import { isInSideChatPane } from "../../lib/sideChatPane";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { previewPreconditionMessage } from "~/browser/previewPreconditionMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -57,6 +58,10 @@ interface RightPanelActionsInput {
   readonly previewPanelOpen: boolean;
   readonly rightPanelOpen: boolean;
   readonly canMaximizeRightPanel: boolean;
+  readonly fileLayout: {
+    togglePanel: (fromDiscussion: boolean) => void;
+    toggleMaximized: () => void;
+  } | null;
   readonly rightPanelMaximized: boolean;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
@@ -226,6 +231,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
   const toggleRightPanel = () => {
+    if (input.fileLayout) return input.fileLayout.togglePanel(embedded);
     if (!activeThreadRef) return;
     if (rightPanelOpen) {
       closePreviewPanel();
@@ -260,6 +266,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
+    if (input.fileLayout) return input.fileLayout.toggleMaximized();
     if (!canMaximizeRightPanel || !activeThreadRef) return;
     if (!rightPanelMaximized) requestWorkspaceFocus({ area: "panel" });
     useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);
@@ -328,12 +335,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>
-      embedded
-        ? undefined
-        : subscribePreviewAction((action) => {
-            if (action === "toggle-panel") togglePreviewPanelStable();
-            if (action === "open-panel") openBrowserPanel();
-          }),
+      subscribePreviewAction((action) => {
+        if (isInSideChatPane(document.activeElement) !== embedded) return;
+        if (action === "toggle-panel") togglePreviewPanelStable();
+        if (action === "open-panel") openBrowserPanel();
+      }),
     [embedded, togglePreviewPanelStable, openBrowserPanel],
   );
 

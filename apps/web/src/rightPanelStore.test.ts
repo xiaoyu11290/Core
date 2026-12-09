@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { useClosedViewStore } from "./closedViewStore";
 import { reopenClosedView } from "./reopenClosedView";
 import {
-  hostRightPanel,
   migratePersistedRightPanelState,
   pullRequestSurface,
   pullRequestSurfaceId,
@@ -63,13 +62,8 @@ describe("rightPanelStore", () => {
     ]);
     store.openSideChat(refB, refB.threadId, refA.threadId);
     expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
-    const unhost = hostRightPanel(scopeThreadRef(refA.environmentId, peer), refB);
-    try {
-      store.openSideChat(scopeThreadRef(refA.environmentId, peer), refB.threadId, refA.threadId);
-      expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
-    } finally {
-      unhost();
-    }
+    store.openSideChat(scopeThreadRef(refA.environmentId, peer), refB.threadId, refA.threadId);
+    expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
     store.followProjectConversation(refB, scopeThreadRef(refB.environmentId, peer), refA.threadId);
     expect(at(scopeThreadRef(refB.environmentId, peer)).activeSurfaceId).toBe("project:tasks");
     expect(at(refA).surfaces.some((tab) => tab.id === "file:local-only.md")).toBe(true);
@@ -117,7 +111,7 @@ describe("rightPanelStore", () => {
 
   it("initializes project tabs with project:tasks pinned first and active by default", () => {
     const store = useRightPanelStore.getState();
-    store.initializeProjectTabs(refA);
+    store.initializeProjectTabs(refA, true);
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(panel).toMatchObject({
       isOpen: true,
@@ -291,21 +285,13 @@ describe("rightPanelStore", () => {
     },
   );
 
-  it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
+  it("keeps the parent on its discussion tab when the child opens a tool", () => {
     const store = useRightPanelStore.getState();
-    const unhost = hostRightPanel(refB, refA);
+    store.openSideChat(refA, refB.threadId);
     store.openFile(refB, "src/app.ts");
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "file:src/app.ts",
-    );
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
-    ).toEqual([]);
-    unhost();
-    store.openFile(refB, "src/app.ts");
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
-      "file:src/app.ts",
-    );
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectActiveRightPanelSurface(byThreadKey, refA)?.id).toBe(`side-chat:${refB.threadId}`);
+    expect(selectActiveRightPanelSurface(byThreadKey, refB)?.id).toBe("file:src/app.ts");
   });
 
   it("records single and bulk tab closes, newest first", () => {

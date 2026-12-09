@@ -252,7 +252,7 @@ export const make = Effect.gen(function* () {
           title: payload.title,
           hasCustomTitle: false,
           workspaceRoot: payload.workspaceRoot,
-          additionalFolders: [],
+          additionalFolders: payload.additionalFolders ?? [],
           defaultModelSelection: payload.defaultModelSelection,
           defaultThreadEnvMode: payload.defaultThreadEnvMode ?? null,
           autoPull: false,

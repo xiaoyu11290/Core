@@ -2,6 +2,8 @@ import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
+import { RegionOverlay } from "./visualReview/RegionOverlay";
+import { VisualReviewToolbar } from "./visualReview/VisualReviewProvider";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { observeResize } from "~/lib/observeResize";
 import { AttachmentImage } from "../media/AttachmentImage";
@@ -50,6 +52,7 @@ export default function PreviewImageContent(props: {
             : translateWebSource(previewLocale, "Loading image…")}
         </span>
         <div className="flex items-center gap-1">
+          {natural.width ? <VisualReviewToolbar /> : null}
           <FileSurfaceAction
             label={translateWebSource(previewLocale, "Zoom out")}
             disabled={!natural.width || scale <= 0.05}
@@ -89,35 +92,38 @@ export default function PreviewImageContent(props: {
             height: natural.height ? natural.height * scale + 32 : undefined,
           }}
         >
-          <button
-            type="button"
-            aria-label={t("audit4.zoom", { name: props.name })}
-            className="shrink-0 cursor-zoom-in"
-            onClick={() => setExpanded(true)}
-          >
-            <AttachmentImage
-              name={props.name}
-              mimeType={props.mimeType}
-              src={props.src}
-              alt={props.name}
-              className="block max-w-none"
-              style={
-                natural.width
-                  ? { width: natural.width * scale, height: natural.height * scale }
-                  : { maxWidth: "100%" }
-              }
-              onLoad={(event) =>
-                setNatural({
-                  width: event.currentTarget.naturalWidth,
-                  height: event.currentTarget.naturalHeight,
-                })
-              }
-              onError={() => {
-                setFailed(true);
-                props.onError?.();
-              }}
-            />
-          </button>
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              aria-label={t("audit4.zoom", { name: props.name })}
+              className="shrink-0 cursor-zoom-in"
+              onClick={() => setExpanded(true)}
+            >
+              <AttachmentImage
+                name={props.name}
+                mimeType={props.mimeType}
+                src={props.src}
+                alt={props.name}
+                className="block max-w-none"
+                style={
+                  natural.width
+                    ? { width: natural.width * scale, height: natural.height * scale }
+                    : { maxWidth: "100%" }
+                }
+                onLoad={(event) =>
+                  setNatural({
+                    width: event.currentTarget.naturalWidth,
+                    height: event.currentTarget.naturalHeight,
+                  })
+                }
+                onError={() => {
+                  setFailed(true);
+                  props.onError?.();
+                }}
+              />
+            </button>
+            {natural.width ? <RegionOverlay pageIndex={0} /> : null}
+          </div>
         </div>
       </div>
       {expanded ? (

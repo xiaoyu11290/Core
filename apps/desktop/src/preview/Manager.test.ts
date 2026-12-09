@@ -225,14 +225,28 @@ const layerEnvironment = Layer.succeed(
   } as DesktopEnvironment.DesktopEnvironment["Service"]),
 );
 
+// The spy represents bytes published under their final path, not private staging writes.
+const stagedPreviewBytes = new Map<string, Uint8Array>();
+let stagingSequence = 0;
 const layerFileSystem = FileSystem.layerNoop({
   makeDirectory: (path) =>
     Effect.sync(() => {
       mkdir(path);
     }),
+  makeTempDirectory: () => Effect.sync(() => `/tmp/preview-test-stage-${++stagingSequence}`),
   writeFile: (path, data) =>
     Effect.sync(() => {
-      writeFile(path, data);
+      stagedPreviewBytes.set(path, data);
+    }),
+  link: (from, to) =>
+    Effect.sync(() => {
+      const bytes = stagedPreviewBytes.get(from);
+      if (!bytes) throw new Error("artifact published before staging");
+      writeFile(to, bytes);
+    }),
+  remove: (dir) =>
+    Effect.sync(() => {
+      stagedPreviewBytes.delete(`${dir}/artifact`);
     }),
 });
 

@@ -1,3 +1,7 @@
+import * as Schema from "effect/Schema";
+import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
+import { retainLocalSendFiles } from "../../lib/saveUnconfirmedAttachments";
+import { usesCoreChildMode, isCoreProjectModeCommand } from "@t3tools/contracts";
 import { collectCodexPluginMentions } from "@t3tools/shared/codexPluginMentions";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
@@ -165,6 +169,8 @@ function draftHasNonPromptContent(target: ComposerThreadTarget) {
 }
 
 type PendingThreadRequests = ReturnType<typeof usePendingThreadRequests>;
+const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
 type LocalDispatchState = ReturnType<typeof useLocalDispatchState>;
 type DraftEnvironmentRouting = ReturnType<typeof useDraftEnvironmentRouting>;
 type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
@@ -176,6 +182,7 @@ interface ComposerSendInput {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly draftId: DraftId | null;
   readonly draftThread: DraftSessionState | null;
+  readonly mainConversationId?: ThreadId | null | undefined;
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly activeThreadKey: string | null;
   readonly activeThreadBranch: string | null;
@@ -374,6 +381,19 @@ export function useComposerSend(input: ComposerSendInput) {
     setThreadError,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  // A failed attempt may finish after a route switch. Only its mounted route can
+  // own a recovery action; release local File objects even if a toast never animates out.
+  const recoveryOwner = useRef<{ routeThreadKey: string; notices: Set<() => void> } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release attempt-local recovery notices when the conversation changes
+  useLayoutEffect(() => {
+    const owner = { routeThreadKey, notices: new Set<() => void>() };
+    recoveryOwner.current = owner;
+    return () => {
+      recoveryOwner.current = null;
+      for (const close of owner.notices) close();
+      owner.notices.clear();
+    };
+  }, [routeThreadKey]);
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
@@ -395,10 +415,23 @@ export function useComposerSend(input: ComposerSendInput) {
     },
   ) => {
     e?.preventDefault();
+    const originOwner = recoveryOwner.current;
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     const promptAtSend = promptRef.current;
+    const executionChild =
+      !!activeThread && usesCoreChildMode(activeThread.lineage, input.mainConversationId);
+    if (
+      executionChild &&
+      !directAnnotation &&
+      isCoreProjectModeCommand(promptAtSend) &&
+      !activePendingUserInput
+    ) {
+      toastManager.add({ type: "warning", title: t("coreMenu.mainModesOnly") });
+      return;
+    }
     const goalMode =
+      !executionChild &&
       !directAnnotation &&
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.goalMode === true;
     if (
@@ -831,8 +864,9 @@ export function useComposerSend(input: ComposerSendInput) {
     const draftInteractionMode = useComposerDraftStore
       .getState()
       .getComposerDraft(composerDraftTarget)?.interactionMode;
-    const interactionMode =
-      draftInteractionMode ?? activeThread.interactionMode ?? DEFAULT_INTERACTION_MODE;
+    const interactionMode = executionChild
+      ? DEFAULT_INTERACTION_MODE
+      : (draftInteractionMode ?? activeThread.interactionMode ?? DEFAULT_INTERACTION_MODE);
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend(
       {
@@ -1545,42 +1579,80 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // A restored draft clones its images, so the sent copies are no longer used.
       optimisticBlobPreviews.release(optimisticMessage);
+      const newerDraft = composerDraftHasUserContent(
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      );
+      const cause = squashAtomCommandFailure(failure);
+      const uncertain =
+        isAtomCommandInterrupted(failure) ||
+        isRpcClientError(cause) ||
+        isEnvironmentRpcUnavailable(cause);
       if (
-        composerDraftHasUserContent(
-          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-        )
+        (newerDraft || uncertain) &&
+        originOwner?.routeThreadKey === routeThreadKey &&
+        recoveryOwner.current === originOwner &&
+        currentRouteThreadKeyRef.current === routeThreadKey
       ) {
-        // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
-        const failedText = sendSnapshot.draftText;
-        const hasText = failedText.trim().length > 0;
-        // An image-only message has nothing to copy, but its failure still needs a notice.
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: isAtomCommandInterrupted(failure)
-              ? "Message may not have been sent"
-              : "Message not sent",
-            description: hasText
-              ? "Your new draft was kept. Copy the failed message to send it again."
-              : "Your new draft was kept.",
-            // The toast holds the only trace of the failed message, so it stays until dismissed.
+        const tr = readWebI18n().t;
+        const failedText = newerDraft ? sendSnapshot.draftText : "";
+        const localFiles = retainLocalSendFiles(
+          newerDraft ? [...sendSnapshot.images, ...sendSnapshot.files] : [],
+        );
+        const release = () => {
+          localFiles.release();
+          originOwner.notices.delete(close);
+        };
+        const close = () => {
+          release();
+          toastManager.close(noticeId);
+        };
+        const noticeId = toastManager.add({
+          ...stackedThreadToast({
+            type: uncertain ? "warning" : "error",
+            title: tr(
+              uncertain ? "composer.sendReceipt.uncertain" : "composer.sendReceipt.rejected",
+            ),
+            description: tr(
+              uncertain
+                ? newerDraft
+                  ? "composer.sendReceipt.checkNewer"
+                  : "composer.sendReceipt.checkRestored"
+                : "composer.sendReceipt.kept",
+            ),
             timeout: 0,
-            data: { hideCopyButton: true },
-            ...(hasText
+            data: {
+              threadRef: scopeThreadRef(environmentId, threadIdForSend),
+              hideCopyButton: true,
+              additionalActions: localFiles.entries.map(({ id, name }) => ({
+                id: String(id),
+                props: {
+                  children: tr("composer.sendReceipt.saveFile", { name }),
+                  onClick: () => {
+                    if (recoveryOwner.current === originOwner) localFiles.save(id);
+                  },
+                },
+              })),
+            },
+            ...(failedText.trim()
               ? {
                   actionProps: {
-                    children: "Copy message",
+                    children: tr("composer.sendReceipt.copy"),
                     onClick: () => {
-                      void writeTextToClipboard(failedText, "failed message").catch(
-                        () => undefined,
-                      );
+                      if (recoveryOwner.current === originOwner)
+                        void writeTextToClipboard(failedText, "failed message").catch(
+                          () => undefined,
+                        );
                     },
                   },
                 }
               : {}),
           }),
-        );
-      } else {
+          onClose: release,
+          onRemove: release,
+        });
+        originOwner.notices.add(close);
+      }
+      if (!newerDraft) {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
@@ -1597,7 +1669,7 @@ export function useComposerSend(input: ComposerSendInput) {
           });
         }
       }
-      if (!isAtomCommandInterrupted(failure)) {
+      if (!uncertain) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,

@@ -1,20 +1,16 @@
 import { useI18n } from "~/i18n/WebI18nContext";
-import { translateWebSource } from "~/i18n/messages";
-import {
-  type AddProjectRemoteSource,
-  type NewProjectPublishTarget,
-} from "@t3tools/client-runtime/operations/projects";
+import { type AddProjectRemoteSource } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
-import { FolderGit2Icon, LinkIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+
+import { LinkIcon } from "lucide-react";
+import { type ReactNode } from "react";
 
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { CommandPaletteTitleIcon } from "./CommandPaletteResults";
 import { Button } from "./ui/button";
 import { Kbd, KbdGroup } from "./ui/kbd";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 export function remoteProjectSourceIcon(
@@ -26,15 +22,6 @@ export function remoteProjectSourceIcon(
   return <Icon className={className} />;
 }
 
-export function sourceControlHostIcon(
-  definition: NewProjectPublishTarget["definition"],
-  className: string,
-): ReactNode {
-  const Icon = sourceControlIcon(definition);
-  return <Icon className={className} />;
-}
-
-/** The input's trailing submit button for the add-project, clone, and new-project flows. */
 export function CommandPaletteSubmitButton(props: {
   readonly id: string;
   readonly label: ReactNode;
@@ -77,90 +64,6 @@ export function CommandPaletteSubmitButton(props: {
  * picker keeps its clicks to itself. The row also cancels pointerdown to keep focus in the
  * input, which drops the mousedown Select opens on, so the picker opens on click instead.
  */
-export function NewProjectPublishHostPicker(props: {
-  readonly disabled: boolean;
-  readonly targets: ReadonlyArray<NewProjectPublishTarget>;
-  readonly value: SourceControlProviderKind;
-  readonly onValueChange: (kind: SourceControlProviderKind) => void;
-}) {
-  const { locale: uiLocale } = useI18n();
-
-  const [open, setOpen] = useState(false);
-  return (
-    <span
-      className="flex"
-      onClick={(event) => {
-        event.stopPropagation();
-        // React bubbles the popup's clicks here through its portal; only the
-        // trigger opens the picker.
-        if (!event.currentTarget.contains(event.target as Node)) return;
-        if (!props.disabled) setOpen(true);
-      }}
-    >
-      <Select
-        disabled={props.disabled}
-        open={open}
-        onOpenChange={setOpen}
-        value={props.value}
-        onValueChange={(kind) => {
-          if (kind !== null) props.onValueChange(kind);
-        }}
-      >
-        <SelectTrigger
-          size="xs"
-          variant="ghost"
-          aria-label={translateWebSource(uiLocale, "Host for the new repository")}
-        >
-          <SelectValue>
-            {(kind: SourceControlProviderKind) => sourceControlClients.get(kind).label}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectPopup align="end" alignItemWithTrigger={false}>
-          {props.targets.map((target) => (
-            <SelectItem key={target.definition.kind} hideIndicator value={target.definition.kind}>
-              <span className="inline-flex items-center gap-1.5">
-                {sourceControlHostIcon(target.definition, "size-3.5")}
-                {target.definition.label}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-    </span>
-  );
-}
-
-export function NewProjectSummary(props: {
-  readonly name: string;
-  readonly pathPreview: string;
-  readonly projectsRoot: string | null;
-  readonly environmentLabel: string | null;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="p-2 pb-0">
-      <div className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1.5">
-        <CommandPaletteTitleIcon>
-          <FolderGit2Icon className={ITEM_ICON_CLASS} />
-        </CommandPaletteTitleIcon>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-foreground text-sm">
-            {props.name.length > 0 ? props.name : t("sidebar.newProject")}
-          </span>
-          <span className="truncate text-muted-foreground/85 text-xs">
-            {props.name.length > 0
-              ? t("newProject.createsAt", { path: props.pathPreview })
-              : t("newProject.goesIn", { path: props.projectsRoot ?? "" })}
-            {props.environmentLabel === null
-              ? null
-              : t("newProject.onEnvironment", { environment: props.environmentLabel })}
-          </span>
-        </span>
-      </div>
-    </div>
-  );
-}
-
 export function RemoteRepositorySummary(props: {
   readonly source: AddProjectRemoteSource;
   readonly title: string;

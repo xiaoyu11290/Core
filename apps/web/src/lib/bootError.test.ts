@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   type BootErrorEnvironment,
+  buildBootSupport,
   buildErrorReport,
+  copyText,
   bootMessage,
   resolveBootLocale,
   readBootBrowserPreference,
@@ -70,6 +72,62 @@ const environment: BootErrorEnvironment = {
   userAgent: "Test",
   time: "2026-10-26T00:00:00.000Z",
 };
+
+describe("startup support summary", () => {
+  it("shares a fixed category and known metadata, not local error details or arbitrary browser strings", () => {
+    const fixture = {
+      ...environment,
+      userAgent: "private fixture browser detail",
+      time: "private fixture time",
+      channel: "private fixture channel",
+    };
+    const local = buildErrorReport(new Error("private fixture path /Users/example/work"), fixture);
+    expect(local).toContain("/Users/example/work");
+    const { summary, issueUrl } = buildBootSupport(fixture);
+    expect(summary).toBe(`Core ${fixture.version} | web, macOS | client-bootstrap`);
+    const issue = new URL(issueUrl);
+    expect(issue.origin + issue.pathname).toBe("https://github.com/xiaoyu11290/Core/issues/new");
+    expect(Object.fromEntries(issue.searchParams)).toEqual({
+      template: "bug_report.yml",
+      title: "Core failed to start",
+      version: fixture.version,
+      environment: "web, macOS",
+    });
+    const unknown = buildBootSupport({
+      ...fixture,
+      version: "private fixture",
+      platform: "/Users/example/secret",
+    });
+    expect(unknown.summary).toBe("Core (unknown version) | web | client-bootstrap");
+    expect([...new URL(unknown.issueUrl).searchParams]).not.toContainEqual([
+      "version",
+      "private fixture",
+    ]);
+    expect(unknown.issueUrl).not.toContain("secret");
+  });
+
+  it("selects only the summary region when clipboard access is blocked", () => {
+    const target = { textContent: buildBootSupport(environment).summary } as HTMLElement;
+    const selectNodeContents = vi.fn();
+    const onBlocked = vi.fn();
+    try {
+      vi.stubGlobal("window", {
+        isSecureContext: false,
+        getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+      });
+      vi.stubGlobal("document", {
+        createRange: () => ({ selectNodeContents }),
+        execCommand: () => false,
+      });
+      vi.stubGlobal("navigator", { platform: "MacIntel" });
+      copyText(target, vi.fn(), onBlocked);
+      expect(selectNodeContents.mock.calls).toEqual([[target]]);
+      expect(onBlocked).toHaveBeenCalledWith("Press ⌘C to copy");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("buildErrorReport", () => {
   it("drops hosts and tokens from URLs in the error", () => {

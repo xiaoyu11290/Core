@@ -103,6 +103,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
   coreProjectThreadSearch: Schema.optionalKey(Schema.Boolean),
   coreProjectMemory: Schema.optionalKey(Schema.Boolean),
+  coreProjectMemoryControls: Schema.optionalKey(Schema.Boolean),
   coreProjectTasks: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
@@ -125,6 +126,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectAgentMcpProbe: Schema.optionalKey(Schema.Boolean),
   projectAgentSkillAssignments: Schema.optionalKey(Schema.Boolean),
   projectAgentResourceSafeWrites: Schema.optionalKey(Schema.Boolean),
+  projectModelExclusions: Schema.optionalKey(Schema.Boolean),
+  agentDataImport: Schema.optionalKey(Schema.Boolean),
+  projectCreateFolders: Schema.optionalKey(Schema.Boolean),
   threadSnooze: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),

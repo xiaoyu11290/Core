@@ -1,5 +1,8 @@
 import type { ResolvedAppLocale } from "@t3tools/shared/appLocale";
-import { promptInactivityPresentation } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  contextHandoffFailurePresentation,
+  promptInactivityPresentation,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -318,6 +321,13 @@ export function providerErrorPresentation(
     display?.(template, values) ??
     template.replace(/\{(\d+)\}/g, (source, index: string) => values[Number(index)] ?? source);
   if (item.retry === undefined) {
+    const handoff = contextHandoffFailurePresentation(
+      item.failure.class,
+      item.failure.code,
+      item.failure.message,
+      locale,
+    );
+    if (handoff) return handoff;
     const inactivity = promptInactivityPresentation(item.failure, locale);
     if (inactivity) return inactivity;
     return {

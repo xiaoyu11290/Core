@@ -80,6 +80,10 @@ interface EnvironmentCommandAtomOptions<Input, A, E, R> extends Omit<
   ) => Effect.Effect<A, E, R>;
 }
 
+type QueryPersistenceOption<Input, A> =
+  | QueryPersistence<A>
+  | ((input: Input) => QueryPersistence<A> | undefined);
+
 interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   EnvironmentAtomOptions<Input, A, E, R>,
   "execute"
@@ -93,7 +97,7 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
     emit: (value: A) => Effect.Effect<void>,
     previous: Option.Option<A>,
   ) => Effect.Effect<A, E, R>;
-  readonly persistence?: QueryPersistence<A>;
+  readonly persistence?: QueryPersistenceOption<Input, A>;
   readonly staleTimeMs?: number;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
@@ -722,6 +726,10 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   const family = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
     const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+    const persistence =
+      typeof options.persistence === "function"
+        ? options.persistence(target.input)
+        : options.persistence;
     const queryAtom = runtime
       .atom<
         A,
@@ -818,8 +826,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                 Effect.map(share),
                 Effect.tap((value) => onAnswer(target, value, get.registry)),
               );
-        if (!options.persistence) return answer();
-        const persistence = options.persistence;
+        if (!persistence) return answer();
         const cacheKey = queryPersistenceKey(options.label, target.input);
         const previous = Option.flatMap(
           get.self<AsyncResult.AsyncResult<A, unknown>>(),
@@ -958,7 +965,10 @@ export function createEnvironmentRpcQueryAtomFamily<
       EnvironmentRpcFailure<TTag> | EnvironmentRpcUnavailableError,
       EnvironmentSupervisor.EnvironmentSupervisor | EnvironmentRegistry.EnvironmentRegistry
     >;
-    readonly persistence?: QueryPersistence<EnvironmentRpcSuccess<TTag>>;
+    readonly persistence?: QueryPersistenceOption<
+      EnvironmentRpcInput<TTag>,
+      EnvironmentRpcSuccess<TTag>
+    >;
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
     readonly refreshIntervalMs?: number;

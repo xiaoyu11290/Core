@@ -505,13 +505,13 @@ function ProjectDictionaryRow() {
       serverScoped
       settingKeys={["speechProjectCustomWords"]}
       {...searchableSetting("speech-project-dictionary")}
-      title={isProjectScope ? t("Project dictionary") : t("Shared dictionary")}
+      title={isProjectScope ? t("Shared in this project") : t("Shared in this environment")}
       description={
         isProjectScope
-          ? t("Used by everyone who dictates in {project}.", {
+          ? t("Everyone dictating in {project} uses these spellings.", {
               project: scope.scope.label,
             })
-          : t("Used by everyone who dictates on this environment.")
+          : t("Everyone dictating on this environment uses these spellings.")
       }
     >
       <div className="mt-3 pb-2">
@@ -1698,11 +1698,13 @@ export function VoiceSettingsPanel() {
         {prepared && <AdvancedSpeechSettings prepared={prepared} catalog={catalog} />}
       </SettingsSection>
 
-      <SettingsSection id="voice-dictionary" title={t("Dictionary")}>
+      <SettingsSection id="voice-dictionary" title={t("Dictation vocabulary")}>
         <SettingsRow
           {...searchableSetting("speech-dictionary")}
-          title={t("Your dictionary")}
-          description={t("Names and terms to spell your way, saved on this device.")}
+          title={t("On this device")}
+          description={t(
+            "Add names and technical terms as you want them transcribed. Add a common misspelling as an alias.",
+          )}
         >
           <div className="mt-3 pb-2">
             <DictionaryEditor
@@ -1715,15 +1717,18 @@ export function VoiceSettingsPanel() {
         <ProjectDictionaryRow />
       </SettingsSection>
 
-      <SettingsSection id={searchableSetting("speech-post-processing").id} title={t("Cleanup")}>
+      <SettingsSection
+        id={searchableSetting("speech-post-processing").id}
+        title={t("After transcription")}
+      >
         <SettingsRow
-          title={t("Clean up transcripts")}
+          title={t("Polish dictated text")}
           description={t(
-            "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
+            "Use a model to fix punctuation and lists. The model receives the transcript and nearby draft text only.",
           )}
           control={
             <Switch
-              aria-label={t("Clean up transcripts")}
+              aria-label={t("Polish dictated text")}
               checked={cleanupEnabled}
               onCheckedChange={chooseTranscriptCleanup}
             />

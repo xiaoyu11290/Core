@@ -88,7 +88,7 @@ export function buildProviderInstanceOverridePatch(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
   projectIds: readonly ProjectId[],
   instanceId: ProviderInstanceId,
-  value: boolean | undefined,
+  value: boolean | undefined | readonly string[],
 ): Record<ProjectId, ProjectSettingsOverrides | null> {
   const patch: Record<ProjectId, ProjectSettingsOverrides | null> = {};
   for (const projectId of projectIds) {
@@ -96,7 +96,9 @@ export function buildProviderInstanceOverridePatch(
     const instances = { ...current?.providerInstances };
     const instance = { ...instances[instanceId] };
     if (value === undefined) delete instance.enabled;
-    else instance.enabled = value;
+    else if (typeof value === "boolean") instance.enabled = value;
+    else if (value.length) instance.excludedModels = value;
+    else delete instance.excludedModels;
     if (Object.keys(instance).length > 0) instances[instanceId] = instance;
     else delete instances[instanceId];
 

@@ -2,7 +2,7 @@ import { translateWebSource } from "../../i18n/messages";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
-import { useLocation } from "@tanstack/react-router";
+import { useLocation, useSearch } from "@tanstack/react-router";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
@@ -51,6 +51,8 @@ import {
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
+  "/settings/attention",
+  "/settings/companions",
   "/settings/appearance",
   "/settings/chat",
   "/settings/diffs",
@@ -70,30 +72,39 @@ interface SettingsScopeMenuProps {
 }
 
 export function SettingsScopeSentence() {
-  const { locale: translationLocale } = useI18n();
   const scope = useOptionalSettingsScope();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const { view } = useSearch({ strict: false });
+  const machineOnly =
+    (pathname === "/settings/memory" && view === "documents") ||
+    (pathname === "/settings/core" && view === "defaults") ||
+    [
+      "/settings/import",
+      "/settings/models",
+      "/settings/profile",
+      "/settings/workspace-index",
+      "/settings/providers",
+    ].includes(pathname);
   const { environments } = useEnvironments();
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {
-    value: scope.search,
+    value: machineOnly
+      ? scope.environment
+        ? { machine: scope.environment.environmentId }
+        : {}
+      : scope.search,
     singleEnvironment: scope.singleEnvironment,
     groups: scope.groups,
     environments,
     onChange: scope.selectScope,
   };
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
-      <span className="flex min-w-0 items-center gap-1.5">
-        <span className="shrink-0">{translateWebSource(translationLocale, "Project")}</span>
-        <ProjectScopeMenu {...props} />
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5">
-        <span className="shrink-0">{translateWebSource(translationLocale, "Environment")}</span>
-        <EnvironmentScopeMenu {...props} />
-      </span>
-      <CheckoutScopeMenu {...props} />
-    </p>
+    <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted-foreground">
+      {!machineOnly && <ProjectScopeMenu {...props} />}
+      {!machineOnly && <span aria-hidden className="mx-0.5 h-3.5 border-s border-border" />}
+      <EnvironmentScopeMenu {...props} />
+      {!machineOnly && <CheckoutScopeMenu {...props} />}
+    </div>
   );
 }
 
@@ -127,6 +138,7 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
 
 function ScopeMenu({
   ariaLabel,
+  prominent,
   icon,
   label,
   value,
@@ -136,6 +148,7 @@ function ScopeMenu({
   onChange,
 }: {
   ariaLabel: string;
+  prominent?: boolean;
   icon: ReactNode;
   label: string;
   value: string;
@@ -150,8 +163,8 @@ function ScopeMenu({
   const trigger = (
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
-      render={<Button variant="outline" size="sm" />}
-      className="min-w-0 max-w-72"
+      render={<Button variant={prominent ? "secondary" : "ghost-muted"} size="sm" />}
+      className="min-w-0 max-w-56"
     >
       {icon}
       <span className="min-w-0 truncate">{label}</span>
@@ -323,7 +336,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
   const selected = checkouts.find((member) => member.physicalProjectKey === value.checkout);
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      <span className="shrink-0">in</span>
+      <span aria-hidden>/</span>
       <ScopeMenu
         ariaLabel="Checkout scope"
         icon={<FolderIcon aria-hidden className="size-3.5 shrink-0" />}
@@ -366,8 +379,15 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   }));
   return (
     <ScopeMenu
+      prominent
       ariaLabel={tx("Project scope")}
-      icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
+      icon={
+        selected ? (
+          <ProjectFavicon project={selected} className="size-3.5 shrink-0" />
+        ) : (
+          <FolderIcon aria-hidden className="size-3.5" />
+        )
+      }
       label={
         selected?.displayName ?? (value.project ? tx("Unavailable project") : tx("All projects"))
       }

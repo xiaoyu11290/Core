@@ -164,6 +164,45 @@ describe("project task status", () => {
     expect(activity(main, { ...child, hasPendingApprovals: true, archivedAt: later })).toBeNull();
     expect(activity(main, { ...child, latestRun: null })).toBeNull();
   });
+  it("surfaces blocked work in the project header just as it does on the task card", () => {
+    const main = withRun("completed");
+    const child = {
+      ...main,
+      id: ThreadId.make("worker"),
+      lineage: {
+        rootThreadId: main.id,
+        parentThreadId: main.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const needsSignIn = {
+      source: {
+        ...main.source,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("refresh"),
+          kind: "auth_refresh" as const,
+          createdAt: DateTime.makeUnsafe(earlier),
+        },
+      },
+    };
+    for (const request of [needsSignIn, { pendingGuestMessageCount: 1 }]) {
+      expect(projectActivityLabel(main.id, [{ ...main, ...request }])).toBe("audit6.needsInput");
+      expect(projectActivityLabel(main.id, [withRun("running"), { ...child, ...request }])).toBe(
+        "audit6.needsInput",
+      );
+      expect(
+        projectActivityLabel(main.id, [main, { ...child, ...request, archivedAt: later }]),
+      ).toBeNull();
+    }
+    const plan = { interactionMode: "plan" as const, hasActionableProposedPlan: true };
+    expect(projectActivityLabel(main.id, [{ ...main, ...plan }])).toBe("sidebar.status.approval");
+    expect(projectActivityLabel(main.id, [main, { ...child, ...plan }])).toBe(
+      "sidebar.status.approval",
+    );
+    expect(projectActivityLabel(main.id, [{ ...withRun("running"), ...plan }])).toBe(
+      "sidebar.status.working",
+    );
+  });
   it("keeps archived tasks closed even if their last run was active", () => {
     expect(projectTaskState({ ...withRun("running"), archivedAt: later })).toMatchObject({
       group: "archived",

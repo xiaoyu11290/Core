@@ -53,7 +53,7 @@ const state = vi.hoisted(() => ({
         input: DeleteProjectInput;
       }) => Promise<AsyncResult.Success<void>>
     >(),
-  confirm: vi.fn<() => Promise<boolean>>(),
+  confirm: vi.fn<(message: string, options?: { variant: string }) => Promise<boolean>>(),
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
@@ -165,12 +165,12 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { assetEnvironment } from "../../state/assets";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
+import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -212,6 +212,7 @@ function deferred<T>() {
 
 function setup() {
   vi.clearAllMocks();
+  state.locale = "en";
   state.sessions.clear();
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
@@ -341,6 +342,7 @@ async function mountSettings(search: SettingsScopeSearch) {
         search={route.useSearch()}
         onChange={(next) => void router.navigate({ to: "/settings/projects", search: () => next })}
       >
+        <SettingsScopeSentence />
         <ProjectsSettings />
       </SettingsScopeProvider>
     ),
@@ -408,6 +410,7 @@ describe("project organization", () => {
   it("archives the checkout on every machine while one machine is picked", async () => {
     setup();
     await using _screen = await mountPanel({ machine: primaryId });
+    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     await userEvent.click(page.getByRole("button", { name: "Archive" }));
     await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
     expect(
@@ -451,6 +454,7 @@ describe("project settings permissions", () => {
     await using screen = await mountPanel();
 
     expect(nameInput(screen).disabled).toBe(true);
+    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     expect(removeAll(screen).disabled).toBe(true);
     expect(screen.container.textContent).toContain(
       "Shared settings require permission to change every checkout in this group.",
@@ -495,23 +499,71 @@ describe("project settings permissions", () => {
     expect(removeCheckout(screen, "/work/primary").disabled).toBe(false);
   });
 
-  it("removes a writable checkout while removal of the mixed group stays denied", async () => {
-    setup();
-    await grant(remoteId, AsyncResult.success(session([])));
-    await using screen = await mountPanel();
-    const initialHref = screen.router.state.location.href;
-    expect(removeAll(screen).disabled).toBe(true);
-
-    await userEvent.click(removeCheckout(screen, "/work/primary"));
-    await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
-    expect(state.delete).toHaveBeenCalledWith({
-      environmentId: primaryId,
-      input: { projectId: state.projects[0]!.id, force: true },
-    });
-    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
-    expect(state.clearDraft).toHaveBeenCalledOnce();
-    expect(screen.router.state.location.href).toBe(initialHref);
-  });
+  it.each(["en", "zh-CN"] as const)(
+    "warns before removing only the writable checkout (%s)",
+    async (locale) => {
+      setup();
+      await grant(remoteId, AsyncResult.success(session([])));
+      await using screen = await mountPanel();
+      await screen.rerenderLocale(locale);
+      const initialHref = screen.router.state.location.href;
+      const en = locale === "en";
+      await userEvent.click(
+        page.getByRole("button", { name: en ? "Project management" : "项目管理", exact: true }),
+      );
+      await expect
+        .element(
+          page.getByRole("button", {
+            name: en ? "Remove all entries" : "移除全部条目",
+            exact: true,
+          }),
+        )
+        .toBeDisabled();
+      const button = page.getByRole("button", {
+        name: translateWebMessage(locale, "settingsControls.removeCheckout", {
+          path: "/work/primary",
+        }),
+        exact: true,
+      });
+      state.confirm.mockResolvedValueOnce(false);
+      await button.click();
+      expect(state.confirm).toHaveBeenCalledOnce();
+      const [message, options] = state.confirm.mock.calls[0]!;
+      expect(options).toEqual({ variant: "destructive" });
+      for (const detail of [
+        "/work/primary",
+        en ? "including child and archived threads" : "包括子对话和已归档对话",
+        en
+          ? "Queued, running, or waiting work will be cancelled"
+          : "排队、运行或等待处理的工作将被取消",
+        en ? "copies of chat attachments" : "聊天附件副本",
+        en ? "does not directly delete the project folder" : "不会直接删除项目文件夹",
+        en
+          ? "Your cleanup settings may remove Core-managed Git worktrees"
+          : "清理设置可能会移除 Core 管理的 Git 工作树",
+        en ? "save any files you need outside those worktrees" : "将需要的文件另存到工作树外",
+        en
+          ? "Core does not ask your provider to delete its history"
+          : "Core 不会向提供方请求删除其历史记录",
+        en ? "This action cannot be undone" : "此操作无法撤销",
+      ])
+        expect(message).toContain(detail);
+      expect(message).not.toContain("/work/remote");
+      expect(state.delete).not.toHaveBeenCalled();
+      expect(state.releaseUploads).not.toHaveBeenCalled();
+      expect(state.clearDraft).not.toHaveBeenCalled();
+      state.confirm.mockResolvedValueOnce(true);
+      await button.click();
+      await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
+      expect(state.delete).toHaveBeenCalledWith({
+        environmentId: primaryId,
+        input: { projectId: state.projects[0]!.id, force: true },
+      });
+      await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+      expect(state.clearDraft).toHaveBeenCalledOnce();
+      expect(screen.router.state.location.href).toBe(initialHref);
+    },
+  );
 
   it("moves a draft on the removed checkout to a remaining checkout of the group", async () => {
     setup();
@@ -549,6 +601,7 @@ describe("project settings permissions", () => {
     const confirmed = deferred<boolean>();
     state.confirm.mockReturnValueOnce(confirmed.promise);
     await using screen = await mountPanel();
+    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     await userEvent.click(removeAll(screen));
     expect(state.confirm).toHaveBeenCalledOnce();
 
@@ -604,95 +657,6 @@ describe("project settings permissions", () => {
       expect(state.update).toHaveBeenCalledTimes(2);
     },
   );
-});
-
-describe("project identity reset", () => {
-  const scratchIcon = { kind: "lucide", name: "message-square-dashed", color: "gray" } as const;
-  const resetButton = (screen: Screen, label: string) =>
-    screen.container.querySelector<HTMLButtonElement>(`[aria-label="Reset ${label} to default"]`);
-  const asScratch = (project: Project): Project => ({
-    ...project,
-    isScratch: true,
-    title: "Notes",
-    workspaceRoot: "/t3/scratch",
-    projectIcon: { kind: "emoji", emoji: "📝" },
-  });
-
-  it("restores a renamed scratch project's built-in name and icon", async () => {
-    setup();
-    state.projects = [{ ...asScratch(state.projects[0]!), faviconPath: null, projectIcon: null }];
-    await using screen = await mountPanel();
-
-    await userEvent.click(resetButton(screen, "project name")!);
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenCalledWith({
-        environmentId: primaryId,
-        input: { projectId: state.projects[0]!.id, title: "No project" },
-      }),
-    );
-    await userEvent.click(resetButton(screen, "project icon")!);
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenLastCalledWith({
-        environmentId: primaryId,
-        input: { projectId: state.projects[0]!.id, faviconPath: null, projectIcon: scratchIcon },
-      }),
-    );
-  });
-
-  it("resets each member of a mixed group to its own default icon", async () => {
-    setup();
-    const [primary, remote] = state.projects;
-    state.projects = [asScratch(primary!), { ...remote!, faviconPath: "logo.png" }];
-    await using screen = await mountPanel();
-
-    expect(resetButton(screen, "project name")).toBeNull();
-    await userEvent.click(resetButton(screen, "project icon")!);
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-    expect(state.update.mock.calls.map(([request]) => request)).toEqual([
-      {
-        environmentId: primaryId,
-        input: { projectId: primary!.id, faviconPath: null, projectIcon: scratchIcon },
-      },
-      {
-        environmentId: remoteId,
-        input: { projectId: remote!.id, faviconPath: null, projectIcon: null },
-      },
-    ]);
-  });
-
-  it("refreshes a saved checkout's icon when a later checkout update fails", async () => {
-    setup();
-    state.projects = state.projects.map((project) => ({ ...project, faviconPath: "logo.png" }));
-    let iconExists = false;
-    const iconUrl = Atom.make(() =>
-      AsyncResult.success({
-        expiresAt: 4_000_000_000_000,
-        relativeUrl: iconExists ? "/restored-icon.svg" : "/project-favicon-missing",
-      }),
-    );
-    using _mount = { [Symbol.dispose]: appAtomRegistry.mount(iconUrl) };
-    const createUrl = assetEnvironment.createUrl;
-    using _createUrl = vi
-      .spyOn(assetEnvironment, "createUrl")
-      .mockImplementation((target) =>
-        target.environmentId === primaryId ? iconUrl : createUrl(target),
-      );
-    state.update
-      .mockResolvedValueOnce(AsyncResult.success(undefined))
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Save failed"))));
-    await using screen = await mountPanel();
-    expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/project-favicon-missing");
-
-    iconExists = true;
-    await userEvent.click(resetButton(screen, "project icon")!);
-
-    await vi.waitFor(() =>
-      expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/restored-icon.svg"),
-    );
-    expect(state.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Failed to update project icon on remote" }),
-    );
-  });
 });
 
 it("opens the fallback search target across all environments from a checkout", async () => {
@@ -868,6 +832,7 @@ describe("project settings scope", () => {
       .element(page.getByRole("button", { name: "Environment scope: All environments" }))
       .toBeVisible();
     await expect.element(page.getByText(message, { exact: true })).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     await expect
       .element(page.getByRole("button", { name: "Remove project", exact: true }))
       .toBeEnabled();
@@ -878,6 +843,7 @@ it("returns to the project overview after removal, clearing the selection but ke
   setup();
   state.projects = [state.projects[1]!];
   await using screen = await mountPanel({ machine: remoteId, checkout: "remote:/work/remote" });
+  await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
   const removeProject = [...screen.container.querySelectorAll("button")].find(
     (button) => button.textContent === "Remove project",
   )!;
@@ -910,7 +876,9 @@ describe("project name composition", () => {
     await userEvent.type(input, "語");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-    expect(state.projects.map((project) => project.title)).toEqual(["日本語", "日本語"]);
+    await vi.waitFor(() =>
+      expect(state.projects.map((project) => project.title)).toEqual(["日本語", "日本語"]),
+    );
     await expect.element(nameInput(screen)).toHaveValue("日本語");
 
     await userEvent.fill(nameInput(screen), "日本語の名前");

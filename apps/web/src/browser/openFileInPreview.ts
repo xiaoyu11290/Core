@@ -25,11 +25,7 @@ import {
   setActivePreviewTab,
   updatePreviewServerSnapshot,
 } from "~/previewStateStore";
-import {
-  rightPanelHostRef,
-  selectSelectedRightPanelSurface,
-  useRightPanelStore,
-} from "~/rightPanelStore";
+import { selectSelectedRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 
 import { resolveBrowserDefaults } from "./browserDefaults";
 
@@ -64,8 +60,7 @@ export async function openUrlInPreview<E>(input: {
   readonly profileId?: PreviewOpenInput["profileId"];
   readonly background?: boolean;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
-  // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
-  const threadRef = rightPanelHostRef(input.threadRef);
+  const { threadRef } = input;
   const defaults = await resolveBrowserDefaults().catch((cause: unknown) =>
     markPreviewPrecondition(new BrowserSettingsReadError({ cause }), "settings-read"),
   );
@@ -138,7 +133,6 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       ),
     );
   }
-  const hostRef = rightPanelHostRef(input.threadRef);
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({
@@ -166,7 +160,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   return openUrlInPreview({
-    threadRef: hostRef,
+    threadRef: input.threadRef,
     url: assetUrl,
     openPreview: input.openPreview,
   });

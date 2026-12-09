@@ -1,5 +1,4 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { ManagerAvatar, ManagerAvatarPicker } from "../chat/ManagerAvatar";
 import {
   coreTaskRole,
   type ThreadId,
@@ -8,18 +7,19 @@ import {
 } from "@t3tools/contracts";
 import { ArchiveIcon, EllipsisIcon, MoonIcon, SunIcon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
-import type { Ref } from "react";
+import { useId, type Ref } from "react";
 
 import { projectModelName } from "../../deepSeekHarness";
 import { translateWebSource } from "../../i18n/messages";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { cn } from "../../lib/utils";
+import { ManagerAvatar, ManagerAvatarPicker } from "../chat/ManagerAvatar";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import type { ProjectDiscussion } from "./projectTaskState";
+import { projectTaskTones, type ProjectDiscussion } from "./projectTaskState";
 import type { SidebarProviderEntry } from "./SidebarThreadRow";
 import { openWorkerOnClick, WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { setThreadContextDragData } from "../chat/threadContextDrag";
@@ -53,6 +53,7 @@ export function ProjectDiscussionRow({
   onArchive?: (() => void) | undefined;
 }) {
   const { locale, t } = useI18n();
+  const archiveHintId = useId();
   const copy = (source: string) => translateWebSource(locale, source);
   const selection = thread.modelSelection;
   const instanceId = selection?.instanceId ?? thread.providerInstanceId;
@@ -78,7 +79,7 @@ export function ProjectDiscussionRow({
   const current = inCenter ? copy("Current conversation") : undefined;
   const details = [current, status, modelLabel, fork, context].filter(Boolean).join(" · ");
   const manager =
-    coreTaskRole(rootId, thread) === "manager"
+    coreTaskRole(rootId ?? thread.lineage.rootThreadId, thread) === "manager"
       ? { environmentId: thread.environmentId, threadId: thread.id }
       : null;
   const providerIcon = (
@@ -103,9 +104,11 @@ export function ProjectDiscussionRow({
       onDragStart={(event) => setThreadContextDragData(event.dataTransfer, thread)}
       data-task-group={state.group}
       className={cn(
-        "group/discussion relative flex min-w-0 items-center gap-1 rounded-md px-2.5 text-xs hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover",
+        "group/discussion hover-feedback relative flex min-w-0 items-center gap-1 rounded-md px-2.5 text-xs",
         compact ? "min-h-7" : "min-h-8",
-        (selected || inCenter) && "bg-sidebar-row-active",
+        selected || inCenter
+          ? "bg-sidebar-row-active"
+          : "hover:bg-sidebar-row-hover has-[:focus-visible]:bg-sidebar-row-hover",
       )}
     >
       <Tooltip>
@@ -148,7 +151,25 @@ export function ProjectDiscussionRow({
             )}
           </span>
           <span className="truncate text-foreground">{thread.title}</span>
-          {!compact && <WorkerStatusRing state={state.ring} label={status} />}
+          {!compact &&
+            (["working", "approval", "user", "failed"].includes(state.group) ? (
+              <span
+                data-discussion-phase
+                key={status}
+                className={cn(
+                  "ms-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium",
+                  projectTaskTones[state.group].text,
+                )}
+              >
+                <span
+                  aria-hidden
+                  className={cn("size-1.5 rounded-full", projectTaskTones[state.group].dot)}
+                />
+                {status}
+              </span>
+            ) : (
+              <WorkerStatusRing state={state.ring} label={status} />
+            ))}
         </TooltipTrigger>
         <TooltipPopup role="tooltip" align="start" side="bottom">
           <div className="font-medium">{thread.title}</div>
@@ -160,7 +181,7 @@ export function ProjectDiscussionRow({
           {context && <div>{context}</div>}
         </TooltipPopup>
       </Tooltip>
-      {manager && <ManagerAvatarPicker manager={manager} name={thread.title} />}
+      {manager && !compact && <ManagerAvatarPicker manager={manager} name={thread.title} />}
       {jumpLabel && (
         <Kbd aria-hidden data-jump-hint>
           {jumpLabel}
@@ -210,9 +231,22 @@ export function ProjectDiscussionRow({
                 </MenuItem>
               )}
               {onArchive && (
-                <MenuItem onClick={onArchive}>
+                <MenuItem
+                  onClick={onArchive}
+                  aria-label={copy("Archive discussion")}
+                  aria-describedby={archiveHintId}
+                  className="items-start"
+                >
                   <ArchiveIcon />
-                  {copy("Archive discussion")}
+                  <span className="min-w-0 max-w-64">
+                    <span className="block">{copy("Archive discussion")}</span>
+                    <span
+                      id={archiveHintId}
+                      className="block text-xs leading-snug text-muted-foreground"
+                    >
+                      {t("project.discussionArchiveHint")}
+                    </span>
+                  </span>
                 </MenuItem>
               )}
             </MenuPopup>

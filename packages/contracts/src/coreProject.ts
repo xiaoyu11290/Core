@@ -38,6 +38,35 @@ export interface CoreConversationRef {
   readonly archivedAt?: string | OrchestrationV2AppThread["archivedAt"] | undefined;
 }
 
+/** Older project workers can predate the explicit role in their lineage. */
+export function isCoreExecutionChild(
+  lineage: OrchestrationV2AppThreadLineage,
+  projectRootId?: ThreadId | null,
+) {
+  return (
+    lineage.relationshipToParent === "subagent" &&
+    !lineage.sideChat &&
+    (lineage.coreTaskRole === "worker" ||
+      lineage.coreTaskRole === "manager" ||
+      (projectRootId != null && lineage.parentThreadId === projectRootId))
+  );
+}
+
+export function usesCoreChildMode(
+  lineage: OrchestrationV2AppThreadLineage,
+  projectRootId?: ThreadId | null,
+) {
+  return (
+    isCoreExecutionChild(lineage, projectRootId) ||
+    (lineage.relationshipToParent === "fork" &&
+      projectRootId != null &&
+      (lineage.parentThreadId === projectRootId || lineage.rootThreadId === projectRootId))
+  );
+}
+
+export const isCoreProjectModeCommand = (text: string) =>
+  /^\/(?:plan|goal)(?:\s|$)/iu.test(text.trimStart());
+
 /** Task roles are assigned by the server when it creates a delegated conversation. */
 export function coreTaskRole(
   rootId: ThreadId | null | undefined,
@@ -128,6 +157,7 @@ export const CoreTaskBoardInput = Schema.Struct({
   closedOffset: NonNegativeInt,
   activityTaskId: Schema.optionalKey(Schema.String),
   activityOffset: Schema.optionalKey(NonNegativeInt),
+  activityProgressOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type CoreTaskBoardInput = typeof CoreTaskBoardInput.Type;
 export const CoreTaskActorRole = Schema.Literals([
@@ -155,6 +185,9 @@ const CoreTaskMember = Schema.Struct({
 export type CoreTaskMember = typeof CoreTaskMember.Type;
 const CoreTaskActivityMember = Schema.Struct({
   ...CoreTaskMember.fields,
+  threadTitle: Schema.optionalKey(Schema.String),
+  stageAssignmentId: Schema.optionalKey(NodeId),
+  stageTitle: Schema.optionalKey(Schema.String),
   model: Schema.NullOr(Schema.String),
 });
 const CoreTaskActivityEntry = Schema.Struct({
@@ -176,10 +209,12 @@ const CoreTaskActivityEntry = Schema.Struct({
   ]),
   actorRole: Schema.optionalKey(CoreTaskActorRole),
   recipientRole: Schema.optionalKey(CoreTaskActorRole),
+  userFacing: Schema.optionalKey(Schema.Boolean),
   actorMemberId: Schema.optionalKey(NodeId),
   recipientMemberId: Schema.optionalKey(NodeId),
   sourceThreadId: Schema.optionalKey(ThreadId),
   sourceId: Schema.optionalKey(Schema.String),
+  receivedAt: Schema.optionalKey(Schema.String),
   memberId: Schema.NullOr(NodeId),
   parentMemberId: Schema.optionalKey(Schema.NullOr(NodeId)),
   text: Schema.String,
@@ -276,6 +311,7 @@ export const CoreTaskBoard = Schema.Struct({
 export type CoreTaskBoard = typeof CoreTaskBoard.Type;
 export const CoreMemoryFilter = Schema.Literals([
   "all",
+  "reports",
   "pending",
   "needs_work",
   "accepted",

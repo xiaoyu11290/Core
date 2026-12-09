@@ -24,7 +24,7 @@ const BOOT_MESSAGES: Readonly<Record<string, string>> = {
   "Copy command": "复制命令",
   Copied: "已复制",
   "Copied to clipboard.": "已复制到剪贴板。",
-  "Copy error details": "复制错误详情",
+  "Copy failure summary": "复制故障摘要",
   "Press ⌘C to copy": "按 ⌘C 复制",
   "Press Ctrl+C to copy": "按 Ctrl+C 复制",
   [COPY_BLOCKED]: "复制被阻止。已选中文本，你可以手动复制。",
@@ -35,8 +35,8 @@ const BOOT_MESSAGES: Readonly<Record<string, string>> = {
   "Download and reinstall Core": "下载并重新安装 Core",
   "Run this on the computer that runs Core. Your agent can check the local logs and help you file a bug report.":
     "请在运行 Core 的计算机上执行此命令。你的智能体可以检查本地日志，并帮助你提交错误报告。",
-  "Details may include local file paths and names. Check before sharing.":
-    "详情可能包含本地文件路径和名称。请在分享前检查。",
+  "These details may contain private information. Only the short summary below is copied.":
+    "本机详情可能包含私人信息。复制时只会使用下方的简短摘要。",
   "File a bug report on GitHub": "在 GitHub 上提交错误报告",
 };
 
@@ -167,7 +167,7 @@ export interface BootErrorEnvironment {
   readonly time: string;
 }
 
-/** Plain text that is shown and copied as-is, so users see exactly what they share. */
+/** Local troubleshooting details. Never put this text on the clipboard or in an issue URL. */
 export function buildErrorReport(error: unknown, environment: BootErrorEnvironment) {
   const parts: Array<string> = [];
   const seen = new Set<unknown>();
@@ -192,6 +192,37 @@ export function buildErrorReport(error: unknown, environment: BootErrorEnvironme
     `User agent: ${environment.userAgent}`,
     `Time: ${environment.time}`,
   ].join("\n");
+}
+
+// The fallback UI can run in an ordinary browser. Do not serialize raw error,
+// location or navigator data. The fixed category labels this boot path, not the cause.
+function reportPlatform(value: string) {
+  if (/^(?:darwin|mac(?:intel|arm|ppc)?|macos)$/i.test(value)) return "macOS";
+  if (/^(?:win32|win64|windows)$/i.test(value)) return "Windows";
+  if (/^linux(?: (?:x86_64|i686|aarch64|armv[78]l))?$/i.test(value)) return "Linux";
+  if (/^(?:iphone|ipad|ipod)$/i.test(value)) return "iOS";
+  if (/^android$/i.test(value)) return "Android";
+  return undefined;
+}
+
+export function buildBootSupport(
+  environment: Pick<BootErrorEnvironment, "version" | "surface" | "platform">,
+) {
+  const version =
+    environment.version.length <= 64 &&
+    /^\d+\.\d+\.\d+(?:-(?:alpha|beta|nightly|preview|rc|zh)(?:\.\d+)*)?$/.test(environment.version)
+      ? environment.version
+      : undefined;
+  const platform = reportPlatform(environment.platform);
+  const surface = environment.surface === "desktop" ? "desktop" : "web";
+  const where = platform ? `${surface}, ${platform}` : surface;
+  const summary = `Core ${version ?? "(unknown version)"} | ${where} | client-bootstrap`;
+  const issue = new URL(ISSUE_URL);
+  issue.searchParams.set("template", "bug_report.yml");
+  issue.searchParams.set("title", "Core failed to start");
+  if (version) issue.searchParams.set("version", version);
+  issue.searchParams.set("environment", where);
+  return { summary, issueUrl: issue.href };
 }
 
 function clientPlatform(bridge: DesktopBridge | undefined) {
@@ -260,7 +291,11 @@ function copySelection() {
 }
 
 /** Plain http has no Clipboard API, but the legacy copy command still works on a selection. */
-function copyText(target: HTMLElement, onCopied: () => void, onBlocked: (hint: string) => void) {
+export function copyText(
+  target: HTMLElement,
+  onCopied: () => void,
+  onBlocked: (hint: string) => void,
+) {
   const fallback = () => {
     selectContents(target);
     if (copySelection()) return onCopied();
@@ -441,10 +476,15 @@ export function showBootError(error: unknown) {
     tabIndex: 0,
     textContent: report,
   });
-  const copyDetails = localElement("button", { type: "button", textContent: "Copy error details" });
+  const support = buildBootSupport(environment);
+  const summary = localElement("code", { textContent: support.summary });
+  const copyDetails = localElement("button", {
+    type: "button",
+    textContent: "Copy failure summary",
+  });
   copyDetails.addEventListener("click", () =>
     copyText(
-      details,
+      summary,
       () => {
         setText(copyDetails, "Copied");
         announce("Copied to clipboard.");
@@ -456,12 +496,6 @@ export function showBootError(error: unknown) {
     ),
   );
 
-  const issue = new URL(ISSUE_URL);
-  issue.searchParams.set("template", "bug_report.yml");
-  issue.searchParams.set("title", "Core failed to start");
-  issue.searchParams.set("area", "apps/web");
-  issue.searchParams.set("version", `${environment.version} (${environment.channel})`);
-  issue.searchParams.set("environment", `${environment.surface}, ${environment.platform}`);
   const link = (href: string, textContent: string) =>
     localElement("a", { href, textContent, target: "_blank", rel: "noreferrer" });
   const nightly = environment.channel === "nightly";
@@ -488,11 +522,13 @@ export function showBootError(error: unknown) {
     localElement("div", {}, [
       details,
       localElement("p", {
-        textContent: "Details may include local file paths and names. Check before sharing.",
+        textContent:
+          "These details may contain private information. Only the short summary below is copied.",
       }),
+      summary,
       localElement("div", { id: "boot-error-report" }, [
         copyDetails,
-        link(issue.href, "File a bug report on GitHub"),
+        link(support.issueUrl, "File a bug report on GitHub"),
       ]),
     ]),
   ]);

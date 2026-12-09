@@ -39,8 +39,12 @@ export function isPickedElementPayload(value: unknown): value is PickedElementPa
 function isRect(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
   const rect = value as Record<string, unknown>;
-  return ["x", "y", "width", "height"].every(
-    (key) => typeof rect[key] === "number" && Number.isFinite(rect[key]),
+  return (
+    ["x", "y", "width", "height"].every(
+      (key) => typeof rect[key] === "number" && Number.isFinite(rect[key]),
+    ) &&
+    Number(rect["width"]) >= 0 &&
+    Number(rect["height"]) >= 0
   );
 }
 
@@ -64,6 +68,20 @@ export function isPreviewAnnotationPayload(value: unknown): value is PreviewAnno
   if (typeof annotation["comment"] !== "string") return false;
   if (typeof annotation["createdAt"] !== "string") return false;
   if (annotation["screenshot"] !== null) return false;
+
+  if (annotation["viewport"] !== undefined) {
+    const viewport = annotation["viewport"];
+    if (typeof viewport !== "object" || viewport === null) return false;
+    const dims = viewport as Record<string, unknown>;
+    if (
+      !["width", "height", "scrollX", "scrollY"].every(
+        (key) => typeof dims[key] === "number" && Number.isFinite(dims[key]),
+      ) ||
+      Number(dims["width"]) < 0 ||
+      Number(dims["height"]) < 0
+    )
+      return false;
+  }
 
   const elements = annotation["elements"];
   if (!Array.isArray(elements)) return false;

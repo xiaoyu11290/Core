@@ -4,6 +4,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  ProviderDriverKind,
   ProviderThreadId,
   RunId,
   ThreadId,
@@ -15,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
@@ -35,7 +37,7 @@ function importedItem(
         readonly text: string;
         readonly ordinal: number;
       },
-): OrchestrationV2TurnItem {
+): Extract<OrchestrationV2TurnItem, { type: "assistant_message" | "user_message" }> {
   const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
   const base = {
     id: TurnItemId.make(`turn-item:${input.id}`),
@@ -204,6 +206,23 @@ it.effect("caps the side chat context block without summarizing discarded parent
       ),
     );
 
+    const commandPreview = ContextHandoffService.makeSideChatContext({
+      parentThreadId,
+      digest: [
+        {
+          ...importedItem({ role: "assistant", ordinal: 1, id: "command", text: "" }),
+          type: "command_execution",
+          status: "failed",
+          input: "tool --token SYNTHETIC_SECRET",
+          output: "PRIVATE_OUTPUT",
+          exitCode: 1,
+        },
+      ],
+    });
+    assert.include(commandPreview, "exit 1 [item=turn-item:command]");
+    assert.notInclude(commandPreview, "SYNTHETIC_SECRET");
+    assert.notInclude(commandPreview, "PRIVATE_OUTPUT");
+
     const framingOnly = ContextHandoffService.makeSideChatContext({
       parentThreadId,
       digest: [],
@@ -241,6 +260,104 @@ it.effect("caps the side chat context block without summarizing discarded parent
     });
     assert.include(multiFilePatch, "- File change: src/a.ts, src/b.ts, src/new.ts");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "bounds long fork previews and keeps source pointers, intent, constraints and latest delivery",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const sourceThreadId = ThreadId.make("thread:fork-example");
+      const deltaItems = [
+        importedItem({
+          role: "user",
+          id: "policy",
+          ordinal: 1,
+          text: "No uploads. Keep the approved caption unchanged.",
+        }),
+        ...Array.from({ length: 1000 }, (_, i) =>
+          importedItem({
+            role: "assistant",
+            id: `update-${i}`,
+            ordinal: i + 2,
+            text: `旧进度 ${i} ${"占位".repeat(110)}`,
+          }),
+        ),
+        importedItem({
+          role: "user",
+          id: "followup",
+          ordinal: 1002,
+          text: "Revise Figure 3 only.",
+        }),
+        importedItem({
+          role: "assistant",
+          id: "delivery",
+          ordinal: 1003,
+          text: "Updated artifacts/figure-3.pdf.",
+        }),
+      ];
+      const result = yield* service.prepareForkDelta({
+        sourceThreadId,
+        targetThreadId: ThreadId.make("thread:parent"),
+        targetRunId: RunId.make("run:merge"),
+        transferId: ContextTransferId.make("transfer:fork-example"),
+        fromProviderThreadIds: [],
+        toProviderThreadId: ProviderThreadId.make("provider:parent"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex-a"),
+        toProviderInstanceId: ProviderInstanceId.make("codex-b"),
+        coveredRunOrdinals: { from: 1, to: 1003 },
+        deltaItems,
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+      });
+      const preview = result.summaryText;
+      assert.isAtMost(Buffer.byteLength(preview), 8_000);
+      for (const expected of [
+        "approved caption unchanged",
+        "Revise Figure 3 only",
+        "artifacts/figure-3.pdf",
+        "thread:fork-example",
+        "turn-item:policy",
+        "t3_thread_read",
+      ])
+        assert.include(preview, expected);
+      assert.notInclude(preview, "旧进度");
+      assert.isAbove(result.history!.omittedItems, 0);
+      // A fresh provider instance with no native copy must receive intact selected
+      // source messages, even those not in the cross-account merge preview.
+      const received = yield* deliverContextHandoffs({
+        handoffs: [result],
+        providerThread: {
+          id: result.toProviderThreadId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex-b"),
+          providerSessionId: null,
+          appThreadId: result.threadId,
+          ownerNodeId: null,
+          nativeThreadRef: {
+            driver: ProviderDriverKind.make("codex"),
+            strength: "strong",
+            nativeId: "fresh-account-b",
+          },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [result.id],
+          forkedFrom: null,
+          createdAt: result.createdAt,
+          updatedAt: result.updatedAt,
+        },
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      assert.include(received.context, "旧进度 999 ");
+      assert.include(received.context, "No uploads.");
+      assert.include(received.context, "Revise Figure 3 only.");
+      assert.include(received.context, "Updated artifacts/figure-3.pdf.");
+      assert.notInclude(received.context, "Condensed preview.");
+      assert.include(received.context, "t3_thread_read");
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it("covers the run range of a very long delta", () => {

@@ -147,6 +147,13 @@ export function useThreadShellsForProjectRefs(
   return useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(refs));
 }
 
+/** Project task journals need durable activity boundaries, not transient assistant text. */
+export function useTaskBoardProjectShells(
+  ref: ScopedProjectRef,
+): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(environmentThreadShells.taskBoardProjectShellsAtom(ref));
+}
+
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
   return useAtomValue(ref === null ? EMPTY_PROJECT_ATOM : environmentProjects.projectAtom(ref));
 }

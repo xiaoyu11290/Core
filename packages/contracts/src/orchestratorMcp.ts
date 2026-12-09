@@ -175,8 +175,24 @@ const continueDispatch = Schema.optional(
   }),
 );
 
+const stageTitle = Schema.optional(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(80)).annotate({
+    description:
+      "Core project main only. Reuse the existing stage title for edits, including work returning to an earlier stage. Give a new short title in the user's language when the objective changes.",
+  }),
+);
+
+const newProjectTaskTitle = Schema.optional(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(80)).annotate({
+    description:
+      "Core project main: name the new card for an independently accepted deliverable, in the user's language. Mutually exclusive with projectTaskThreadId. Use title for the child chat and stageTitle for the assignment.",
+  }),
+);
+
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   continueDispatch,
+  stageTitle,
+  newProjectTaskTitle,
   lightweightUse: Schema.optional(
     Schema.Literals(["bounded_task", "user_requested", "required_capability"]).annotate({
       description:
@@ -199,19 +215,13 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   projectTaskThreadId: Schema.optional(
     ThreadId.annotate({
       description:
-        "Core project main only. To add a worker to an existing project task, pass the childThreadId of a worker already on that task. Omit to create a separate task card. A follow-up sent to an existing worker keeps its task.",
+        "Core project main only. Pass the existing card’s projectTaskThreadId to add a worker to that deliverable. Omit for an independent task.",
     }),
   ),
   afterTaskId: Schema.optional(
     NodeId.annotate({
       description:
         "Core project main only. Pass the completed previous stage's taskId to hand its short result and file paths to a new worker in the shared project.",
-    }),
-  ),
-  goal: Schema.optional(
-    OrchestratorMcpPrompt.annotate({
-      description:
-        "Project director only. An ongoing acceptance objective for this worker, retained on follow-ups.",
     }),
   ),
   task: OrchestratorMcpPrompt,
@@ -242,6 +252,8 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });
+// Keep the wire vocabulary of older clients. The director rejects retired
+// child Plan/Goal mutations explicitly; existing persisted modes stay readable.
 export const ProjectChildState = Schema.Literals([
   "sleeping",
   "resting",
@@ -272,6 +284,8 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
+  projectTaskThreadId: Schema.optional(ThreadId),
+  projectTaskTitle: Schema.optional(Schema.String),
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
   childThreadId: Schema.NullOr(ThreadId),
   /** The linked environment and thread a remote task runs as. */
@@ -608,18 +622,14 @@ export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadRe
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   continueDispatch,
+  stageTitle,
   projectTaskThreadId: Schema.optional(
     ThreadId.annotate({
       description:
-        "Core main: assign this send to an existing project task, independently of where the child chat was created. Omit to continue its latest assignment.",
+        "Core main: assign this send to an existing project task. Required when this child has worked on multiple cards unless you supply newProjectTaskTitle.",
     }),
   ),
-  newProjectTaskTitle: Schema.optional(
-    TrimmedNonEmptyString.annotate({
-      description:
-        "Core main: reuse this child chat for a new project task with this title. Mutually exclusive with projectTaskThreadId; later sends can use the returned projectTaskThreadId.",
-    }),
-  ),
+  newProjectTaskTitle,
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,

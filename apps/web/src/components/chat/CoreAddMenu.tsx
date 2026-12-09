@@ -2,7 +2,6 @@ import type { ServerProviderSlashCommand, ServerProviderPlugin } from "@t3tools/
 import { useEffect, useRef, useState } from "react";
 import {
   PlusIcon,
-  PaperclipIcon,
   MonitorIcon,
   GoalIcon,
   LightbulbIcon,
@@ -18,6 +17,7 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -52,12 +52,12 @@ export type DraftActions = {
   exportLog: (() => void) | undefined;
   feedback: () => void;
   canEnterCommand: boolean;
-  goal: () => void;
+  goal: (() => void) | undefined;
   composingGoal: boolean;
-  plan: () => void;
+  plan: (() => void) | undefined;
   planning: boolean;
   executePlan?: (() => void) | undefined;
-  pickItems?: (() => void) | undefined;
+  pickItems: (pickFiles: () => void) => void;
   insert: (text: string) => void;
 };
 const order = ["figma", "canva", "zotero", "github", "outlook-calendar", "outlook-email", "gmail"];
@@ -71,7 +71,6 @@ export function CoreAddMenu({
   scanning,
   refresh,
   choose,
-  files,
   allowFiles,
   actions,
   attach,
@@ -80,7 +79,6 @@ export function CoreAddMenu({
   scanning: boolean;
   refresh: () => void;
   choose: ((p: ServerProviderPlugin) => void) | undefined;
-  files: () => void;
   allowFiles: boolean;
   actions: DraftActions;
   attach: (files: File[]) => Promise<boolean>;
@@ -148,19 +146,26 @@ export function CoreAddMenu({
           refreshTarget(generation);
         }}
       >
-        <MenuTrigger
-          ref={trigger}
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("corePlugins.add")}
-            />
-          }
-        >
-          <PlusIcon className="size-5" />
-        </MenuTrigger>
+        <Tooltip disabled={openMenu}>
+          <TooltipTrigger
+            render={
+              <MenuTrigger
+                ref={trigger}
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={t("corePlugins.add")}
+                  />
+                }
+              />
+            }
+          >
+            <PlusIcon className="size-5" />
+          </TooltipTrigger>
+          <TooltipPopup>{t("corePlugins.add")}</TooltipPopup>
+        </Tooltip>
         <MenuPopup
           data-core-add-menu=""
           anchor={() =>
@@ -199,10 +204,6 @@ export function CoreAddMenu({
           )}
           {!search && (
             <MenuGroup>
-              <MenuItem disabled={!allowFiles} onClick={actions.pickItems ?? files}>
-                <PaperclipIcon />
-                {t("coreMenu.files")}
-              </MenuItem>
               <MenuItem disabled={!target || !allowFiles} onClick={() => void capture()}>
                 {target?.icon ? (
                   <img alt="" src={target.icon} className="size-4 object-contain" />
@@ -211,16 +212,20 @@ export function CoreAddMenu({
                 )}
                 {target?.name ?? t("coreMenu.window")}
               </MenuItem>
-              <MenuItem onClick={actions.goal}>
-                <GoalIcon />
-                {t("coreMenu.goal")} <span className={detail}>goal</span>
-                {actions.composingGoal && <CheckIcon />}
-              </MenuItem>
-              <MenuItem onClick={actions.plan}>
-                <LightbulbIcon />
-                {t("coreMenu.plan")} <span className={detail}>plan</span>
-                {actions.planning && <CheckIcon />}
-              </MenuItem>
+              {actions.goal && (
+                <MenuItem onClick={actions.goal}>
+                  <GoalIcon />
+                  {t("coreMenu.goal")} <span className={detail}>goal</span>
+                  {actions.composingGoal && <CheckIcon />}
+                </MenuItem>
+              )}
+              {actions.plan && (
+                <MenuItem onClick={actions.plan}>
+                  <LightbulbIcon />
+                  {t("coreMenu.plan")} <span className={detail}>plan</span>
+                  {actions.planning && <CheckIcon />}
+                </MenuItem>
+              )}
               <MenuItem
                 disabled={!allowFiles || !window.desktopBridge?.coreAppshotTarget}
                 onClick={() => setTool("record")}

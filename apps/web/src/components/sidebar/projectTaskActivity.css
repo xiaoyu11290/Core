@@ -1,0 +1,64 @@
+[data-task-journal-scroll] {
+  container-type: inline-size;
+  container-name: task-journal;
+}
+
+[data-task-journal-entry] {
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+
+[data-task-journal] [data-task-event="request"] > [data-task-journal-entry],
+[data-task-journal] [data-task-event="summary"] > [data-task-journal-entry] {
+  background: var(--muted);
+  padding: 0.625rem 0.75rem;
+}
+
+[data-task-journal] [data-task-event="delivery"] > [data-task-journal-entry] {
+  background: color-mix(in oklab, var(--success) 6%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--success) 22%, var(--border));
+  padding: 0.625rem 0.75rem;
+}
+
+[data-task-journal] [data-task-event="failed"] > [data-task-journal-entry],
+[data-task-journal] [data-task-event="question"] > [data-task-journal-entry] {
+  border-inline-start: 2px solid var(--destructive);
+  border-radius: 0;
+}
+
+[data-task-journal] [data-task-event="question"] > [data-task-journal-entry] {
+  border-inline-start-color: var(--warning);
+}
+
+[data-task-journal-entry]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@container task-journal (max-width: 21rem) {
+  /* Keep both rails and their markers; reclaim the space before the result instead. */
+  [data-dispatch-branches] > ol > li:has(> [data-round]),
+  [data-round] > ol > [data-task-event] {
+    padding-inline-start: 0.5rem;
+  }
+
+  [data-round] > ol {
+    padding-inline: 0.25rem;
+  }
+
+  [data-task-journal] [data-task-event="delivery"] > [data-task-journal-entry] {
+    padding-inline: 0.5rem;
+  }
+
+  [data-task-journal-entry] > header {
+    flex-wrap: wrap;
+    row-gap: 0.125rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-panel-animations="true"] [data-task-journal-chevron] {
+    transition: rotate var(--motion-surface) var(--motion-ease-enter);
+  }
+}

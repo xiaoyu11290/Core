@@ -8,10 +8,9 @@ import "culori/css";
 import { converter, parse } from "culori/fn";
 import {
   BUILT_IN_THEMES,
-  EMBER_THEME,
+  CORE_ADAPTIVE_THEME,
+  SELECTABLE_THEME_PALETTES,
   GROVE_THEME,
-  IRIS_THEME,
-  OCEAN_THEME,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
   T3_CODE_DARK_THEME_COLORS,
@@ -34,7 +33,7 @@ import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
-export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
+export { GROVE_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 
 const T3_CHAT_THEME_ID = "t3-chat" as const;
@@ -1763,7 +1762,8 @@ export function resolveDesktopTheme(
 
 export function isKnownThemePreference(theme: string): boolean {
   if (theme === "light" || theme === "dark" || theme === "system") return true;
-  return getThemeDefinition(theme) !== null;
+  const id = normalizeThemeId(theme);
+  return SELECTABLE_THEME_PALETTES.some((palette) => palette.id === id);
 }
 
 export type ThemeHalves = Readonly<{ light?: string; dark?: string }>;
@@ -1788,10 +1788,32 @@ export function parseThemeHalves(raw: string | null): ThemeHalves | null {
   }
 }
 
+/** Core is a single adaptive theme. Keep the former Forest id readable without
+ * rewriting a user's stored appearance, theme halves, or synced preferences. */
+const CORE_LIGHT_PALETTE_ID = CORE_ADAPTIVE_THEME.id;
+export function selectedThemeCardId(
+  theme: ThemePreference,
+  halves: ThemeHalves | null,
+  appearance: ThemeAppearance,
+): string | null {
+  const id = getThemeDefinition(halves?.[appearance] ?? theme)?.id;
+  return id === CORE_LIGHT_PALETTE_ID ? null : (id ?? null);
+}
+
 export function resolveThemeHalf(
   theme: ThemePreference,
   halves: ThemeHalves | null,
   appearance: ThemeAppearance,
 ): ThemePreference {
-  return halves?.[appearance] ?? theme;
+  const choice = halves?.[appearance] ?? theme;
+  if (
+    choice === CORE_LIGHT_PALETTE_ID ||
+    choice === "system" ||
+    choice === "light" ||
+    choice === "dark"
+  ) {
+    // Preserve Core dark's unscoped CSS (grain, sidebar and code colors).
+    return appearance === "light" ? CORE_LIGHT_PALETTE_ID : "dark";
+  }
+  return choice;
 }

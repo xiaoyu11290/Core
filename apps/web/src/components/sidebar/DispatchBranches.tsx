@@ -6,7 +6,12 @@ import { observeResize } from "~/lib/observeResize";
 type Round = NonNullable<CoreTaskActivity["dispatches"]>[number];
 type Branch = { from: string; to: string; lane: number; slot: number; reportOnly: boolean };
 
-function layoutBranches(rounds: readonly Round[]) {
+function layoutBranches(
+  rounds: readonly {
+    memberId: string;
+    sources?: readonly { memberId: string; files: readonly unknown[] }[];
+  }[],
+) {
   const positions = new Map(rounds.map((round, i) => [round.memberId, i]));
   const spans = new Map<string, { start: number; end: number }>();
   for (const [i, round] of rounds.entries()) {
@@ -56,6 +61,7 @@ export function DispatchBranches({
   children: ReactNode;
 }) {
   const layout = layoutBranches(rounds);
+  const { branches, gutter } = layout;
   const root = useRef<HTMLDivElement>(null);
   const [paths, setPaths] = useState<
     {
@@ -71,36 +77,45 @@ export function DispatchBranches({
   useLayoutEffect(() => {
     const container = root.current;
     if (!container || !layout.branches.length) {
-      setPaths([]);
+      setPaths((current) => (current.length === 0 ? current : []));
       return;
     }
+    let frameId: number | null = null;
     const measure = () => {
       const bounds = container.getBoundingClientRect();
       const cards = new Map(
-        Array.from(container.querySelectorAll<HTMLDetailsElement>("details[data-round]"), (el) => [
+        Array.from(container.querySelectorAll<HTMLElement>("[data-round]"), (el) => [
           el.dataset.round!,
           el,
         ]),
       );
+      const markerBounds = (card: HTMLElement | undefined) =>
+        card?.parentElement
+          ?.querySelector(":scope > [data-task-timeline-marker]")
+          ?.getBoundingClientRect();
       const points = layout.branches.flatMap((branch) => {
         const target = cards.get(branch.to);
+        if (!target || target.parentElement?.closest("details:not([open])")) return [];
         const source = cards.get(branch.from);
-        const head = target?.querySelector("summary > svg")?.getBoundingClientRect();
-        if (!target || !head) return [];
-        const x = target.getBoundingClientRect().left - bounds.left - 4;
+        const head = markerBounds(target);
+        if (!head) return [];
+        const x = head.left - bounds.left - 3;
         const y = head.top - bounds.top + head.height / 2 + branch.slot;
-        const event =
-          source?.open &&
-          (source.querySelector('[data-task-event="received"] > span') ??
+        const event = source?.matches("details[open]")
+          ? (source.querySelector(
+              ':scope > ol > [data-task-event="received"] > [data-task-timeline-marker]',
+            ) ??
             source.querySelector(
-              '[data-task-event="delivery"] > span, [data-task-event="failed"] > span, [data-task-event="interrupted"] > span, [data-task-event="cancelled"] > span',
-            ));
-        const anchor = (event || source?.querySelector("summary > svg"))?.getBoundingClientRect();
+              ':scope > ol > :is([data-task-event="delivery"], [data-task-event="failed"], [data-task-event="interrupted"], [data-task-event="cancelled"]) > [data-task-timeline-marker]',
+            ))
+          : null;
+        const startMarker = markerBounds(source);
+        const anchor = event?.getBoundingClientRect() ?? startMarker;
         const origin =
-          anchor && source
+          anchor && startMarker
             ? {
-                x: source.getBoundingClientRect().left - bounds.left - 6,
-                y: anchor.top - bounds.top + anchor.height / 2 + (event ? 0 : 4),
+                x: startMarker.left - bounds.left - 5,
+                y: anchor.top - bounds.top + anchor.height / 2,
               }
             : null;
         const rail = layout.gutter - 16 - branch.lane * ((layout.gutter - 22) / layout.lanes);
@@ -113,7 +128,32 @@ export function DispatchBranches({
         const d = `${start} V ${y - direction * bend} Q ${rail} ${y} ${rail + bend} ${y} H ${x - 1}`;
         return [{ branch, d, x: x - 1, y, origin }];
       });
-      setPaths(points);
+      setPaths((current) =>
+        current.length === points.length &&
+        current.every((item, index) => {
+          const next = points[index]!;
+          return (
+            item.branch.from === next.branch.from &&
+            item.branch.to === next.branch.to &&
+            item.branch.reportOnly === next.branch.reportOnly &&
+            item.branch.lane === next.branch.lane &&
+            item.d === next.d &&
+            item.x === next.x &&
+            item.y === next.y &&
+            item.origin?.x === next.origin?.x &&
+            item.origin?.y === next.origin?.y
+          );
+        })
+          ? current
+          : points,
+      );
+    };
+    const scheduleMeasure = () => {
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        measure();
+      });
     };
     measure();
     const unobserve = observeResize(
@@ -121,12 +161,13 @@ export function DispatchBranches({
         container,
         ...container.querySelectorAll(":scope > ol > li, details > summary, [data-task-event]"),
       ],
-      measure,
+      scheduleMeasure,
     );
-    container.addEventListener("toggle", measure, true);
+    container.addEventListener("toggle", scheduleMeasure, true);
     return () => {
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
       unobserve();
-      container.removeEventListener("toggle", measure, true);
+      container.removeEventListener("toggle", scheduleMeasure, true);
     };
   }, [layout]);
 
@@ -135,10 +176,10 @@ export function DispatchBranches({
       ref={root}
       data-dispatch-branches
       className="relative flow-root"
-      style={{ paddingLeft: layout.gutter }}
+      style={{ paddingLeft: gutter }}
     >
       {children}
-      {layout.branches.length > 0 && (
+      {branches.length > 0 && (
         <svg
           aria-hidden
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"

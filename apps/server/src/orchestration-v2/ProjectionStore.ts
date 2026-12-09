@@ -1,3 +1,4 @@
+import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
 import { readCoreTaskRouting, type CoreTaskRouting } from "./CoreTaskRouting.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
@@ -7921,11 +7922,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT
               t.thread_id,
               t.payload_json,
-              (SELECT json_extract(pt.payload_json,'$.tokenUsage')
-                 FROM orchestration_v2_projection_provider_turns pt
-                WHERE pt.provider_thread_id = t.active_provider_thread_id
-                  AND json_type(pt.payload_json,'$.tokenUsage') = 'object'
-                ORDER BY julianday(json_extract(pt.payload_json,'$.tokenUsage.updatedAt')) DESC, pt.ordinal DESC LIMIT 1) AS context_usage_json,
+              (${sql.literal(latestShellContextUsageSql)}) AS context_usage_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
                   AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
@@ -9059,7 +9056,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           json_extract(t.payload_json, '$.pinOrderKey') AS pin_order_key,
           json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
-          -- and pending background work.
+          -- pending background work, and failures that still need a recovery decision.
           (
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs r
@@ -9069,6 +9066,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             OR EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+            )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items item
+              WHERE item.thread_id = t.thread_id AND item.type = 'error' AND item.status = 'failed'
+                AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
             )
             -- Same predicates as the shell's pending item and link reads, for their partial indexes.
             OR EXISTS (

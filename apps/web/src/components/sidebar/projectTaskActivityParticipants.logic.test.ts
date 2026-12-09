@@ -7,7 +7,11 @@ import {
   type CoreTaskActivityEntry,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { activityParticipants, taskWorkerThreads } from "./projectTaskActivityParticipants";
+import {
+  activityParticipants,
+  managerActivityAuthorRef,
+  taskWorkerThreads,
+} from "./projectTaskActivityParticipants";
 
 const worker = NodeId.make("worker");
 const manager = NodeId.make("manager");
@@ -66,6 +70,33 @@ describe("task activity participants", () => {
       actorId: null,
       recipientId: worker,
     });
+  });
+
+  it("uses the manager avatar only for the scoped author recorded on the event", () => {
+    const target = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("lead") };
+    const member = {
+      id: manager,
+      title: "Manager",
+      detail: "",
+      role: "manager" as const,
+      status: "completed" as const,
+      model: null,
+      driver: ProviderDriverKind.make("codex"),
+      instanceId: ProviderInstanceId.make("codex"),
+      ...target,
+    };
+    const entry = { ...answer, actorRole: "manager" as const, actorMemberId: manager };
+    expect(managerActivityAuthorRef(entry, member, target)).toBe(target);
+    expect(managerActivityAuthorRef(undefined, member, target)).toBeUndefined();
+    expect(
+      managerActivityAuthorRef({ ...entry, actorMemberId: worker }, member, target),
+    ).toBeUndefined();
+    expect(
+      managerActivityAuthorRef(entry, member, {
+        ...target,
+        environmentId: EnvironmentId.make("other"),
+      }),
+    ).toBeUndefined();
   });
 });
 

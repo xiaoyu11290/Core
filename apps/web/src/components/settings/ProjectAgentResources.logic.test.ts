@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { movedSettingsPath, SETTINGS_NAV_GROUPS, SETTINGS_RESOURCE_PATHS } from "./settingsSearch";
 import {
   activeProjectPrompt,
   applyProjectPrompt,
@@ -117,4 +118,18 @@ it("changes Codex marketplace plugins without editing an adjoining skill table",
   expect(projectConfigEntries("Plugins", ".codex/config.toml", off)).toEqual([
     { name: "review@local-repo", enabled: false },
   ]);
+});
+
+it("keeps each project resource editor reachable in the full-screen settings navigation", () => {
+  const visible = SETTINGS_NAV_GROUPS.flatMap((group) => group.paths);
+  for (const path of [
+    "/settings/mcp",
+    "/settings/skills",
+    "/settings/plugins",
+    "/settings/prompts",
+  ] as const) {
+    expect(SETTINGS_RESOURCE_PATHS.has(path)).toBe(true);
+    expect(visible.filter((candidate) => candidate === path)).toEqual([path]);
+    expect(movedSettingsPath(path, "")).toBeNull();
+  }
 });

@@ -3,10 +3,14 @@ import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
+import { isElectron } from "../../env";
 
-/** Settings and Usage open as modals over the last main-app view. */
+export function isSettingsPage(pathname: string) {
+  return pathname === "/settings" || pathname.startsWith("/settings/");
+}
+
 export function isAppModalPage(pathname: string) {
-  return pathname === "/settings" || pathname.startsWith("/settings/") || pathname === "/usage";
+  return pathname === "/usage";
 }
 
 export function isSidebarUtilityPage(pathname: string) {
@@ -18,6 +22,38 @@ export function isSidebarUtilityPage(pathname: string) {
 // are still recorded; they are real app URLs, so returning to one is harmless.
 const SHELL_LESS_PATHS = new Set(["/pair", "/connect", "/connect-agent", GUEST_PAGE_PATH]);
 
+interface SettingsOrigin {
+  href: string;
+  index: number | null;
+}
+
+function settingsEntryOrigin(key: string, previous: SettingsOrigin | null) {
+  const storageKey = "core.settings.origin." + key;
+  try {
+    const stored = window.sessionStorage.getItem(storageKey);
+    if (stored) {
+      const value: unknown = JSON.parse(stored);
+      if (Array.isArray(value)) {
+        const [href, index] = value;
+        if (
+          typeof href === "string" &&
+          /^\/(?![/\\])/u.test(href) &&
+          (index === null ||
+            (typeof index === "number" && Number.isSafeInteger(index) && index >= 0))
+        ) {
+          return { href, index };
+        }
+      }
+    }
+    if (previous)
+      window.sessionStorage.setItem(storageKey, JSON.stringify([previous.href, previous.index]));
+  } catch {
+    // Private browsing may restrict session storage; navigation still has its in-memory origin.
+  }
+  return previous;
+}
+
+let settingsOrigin: SettingsOrigin | null = null;
 let mainAppHref: string | null = null;
 let appModalReturnHref: string | null = null;
 let appModalReturnHistoryIndex: number | null = null;
@@ -27,8 +63,22 @@ let initialHistoryIndex = 0;
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
+  const settingsEntries = new Map<string, SettingsOrigin>();
+  settingsOrigin = null;
+  mainAppHref = null;
+  appModalReturnHref = null;
+  appModalReturnHistoryIndex = null;
+  appModalReturnThreadTarget = null;
   const record = () => {
-    const { pathname } = router.state.location;
+    const { pathname, state } = router.state.location;
+    if (isSettingsPage(pathname)) {
+      const key = state.__TSR_key ?? state.key;
+      if (key) {
+        settingsOrigin = settingsEntries.get(key) ?? settingsEntryOrigin(key, settingsOrigin);
+        if (settingsOrigin) settingsEntries.set(key, settingsOrigin);
+      }
+      return;
+    }
     if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
@@ -38,13 +88,29 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     appModalReturnThreadTarget = resolveThreadRouteTarget(
       router.state.matches.at(-1)?.params ?? {},
     );
+    settingsOrigin = { href, index: appModalReturnHistoryIndex };
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
-  return router.subscribe("onResolved", record);
+  const before = router.subscribe("onBeforeNavigate", ({ fromLocation, toLocation }) => {
+    if (
+      !fromLocation ||
+      !isSettingsPage(fromLocation.pathname) ||
+      isSettingsPage(toLocation.pathname)
+    )
+      return;
+    // Commit blur-saved fields even on browser Back, which unmounts without moving focus.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest("[data-settings-page]")) active.blur();
+  });
+  const resolved = router.subscribe("onResolved", record);
+  return () => {
+    before();
+    resolved();
+  };
 }
 
-/** The thread Settings or Usage opened over, for views mounted while the modal is open. */
+/** The workspace thread shown behind Usage. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
 }
@@ -54,7 +120,25 @@ export function useNavigateToMainApp() {
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
-/** Leaves Settings or Usage for the page that opened it. */
+export function useBackFromSettings() {
+  const router = useRouter();
+  return () => {
+    const origin = settingsOrigin;
+    const index = router.state.location.state.__TSR_index;
+    if (
+      !isElectron &&
+      origin?.index != null &&
+      origin.index >= initialHistoryIndex &&
+      origin.index < index
+    ) {
+      router.history.go(origin.index - index);
+      return;
+    }
+    void router.navigate({ href: origin?.href ?? "/", replace: true });
+  };
+}
+
+/** Leaves Usage for the page that opened it. */
 export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();

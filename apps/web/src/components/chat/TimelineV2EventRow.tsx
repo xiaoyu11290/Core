@@ -1,4 +1,5 @@
-import { CoreProjectTimeline } from "./coreProjectTimeline";
+import { useI18n } from "~/i18n/WebI18nContext";
+import { CoreProjectTimeline, ProjectTaskHistoryContext } from "./coreProjectTimeline";
 import { WorkLogBlock } from "./WorkLog";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,28 +21,44 @@ import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
   const brief = use(CoreProjectTimeline) === "brief";
+  const { locale } = useI18n();
   const { item, visibility } = row.projectedItem;
-  if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1) {
-    if (
-      brief &&
-      row.subagents?.every(({ item }) => item.type === "subagent" && item.origin === "app_owned")
-    ) {
-      return (
-        <div>
-          {row.subagents.map(({ item: task }) => (
-            <V2LifecycleRow
-              key={task.id}
-              item={task}
-              environmentId={ctx.activeThreadEnvironmentId}
-              runs={ctx.runs}
-              onOpenThread={ctx.onOpenThread}
-            />
-          ))}
-        </div>
+  if (item.type === "subagent" && brief && item.origin === "app_owned") {
+    const assignments = row.subagents ?? [row.projectedItem];
+    const history = use(ProjectTaskHistoryContext);
+    const task = history.assignments.get(item.subagentId);
+    const oneTask =
+      task &&
+      assignments.every(
+        ({ item: rowItem }) =>
+          rowItem.type === "subagent" &&
+          history.assignments.get(rowItem.subagentId)?.taskId === task.taskId,
       );
-    }
-    return <V2SubagentGroup key={row.id} row={row} />;
+    const dispatchLabel =
+      locale === "zh-CN"
+        ? oneTask
+          ? `${task.continuing ? "继续" : "开始"}处理「${task.title}」，已安排以下分工`
+          : "已安排以下分工"
+        : oneTask
+          ? `${task.continuing ? "Continuing" : "Starting"} “${task.title}”. Work assigned`
+          : "Work assigned";
+    return (
+      <div className="min-w-0 py-1">
+        <p className="mb-1 text-sm text-foreground">{dispatchLabel}</p>
+        {assignments.map(({ item: task }) => (
+          <V2LifecycleRow
+            key={task.id}
+            item={task}
+            environmentId={ctx.activeThreadEnvironmentId}
+            runs={ctx.runs}
+            onOpenThread={ctx.onOpenThread}
+          />
+        ))}
+      </div>
+    );
   }
+  if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1)
+    return <V2SubagentGroup key={row.id} row={row} />;
   if (item.type === "secret_request") {
     return (
       <SecretRequestCard

@@ -57,6 +57,16 @@ it("requires a quote in task chats and sends the selected passage with its sourc
   await using screen = await render(<AppRoot router={router} />, { router: false });
   const editor = screen.getByTestId("composer-editor").last();
   await expect.element(editor).toBeVisible();
+  await screen.getByRole("button", { name: "Tools and commands" }).last().click();
+  await expect.element(page.getByRole("menuitem", { name: /^Plan mode/i })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("menuitem", { name: /^Goal/i })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await editor.fill("/plan Review");
+  await expect
+    .element(
+      screen.getByRole("button", { name: "Use Plan or Goal in the project’s main chat." }).last(),
+    )
+    .toBeDisabled();
   await editor.fill("Check the quoted result");
   const send = screen
     .getByRole("button", {

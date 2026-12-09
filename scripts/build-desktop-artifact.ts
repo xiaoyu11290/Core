@@ -4,6 +4,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
+import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
+import { isPackableClientAsset } from "@t3tools/shared/packedClientAsset";
 // plist is CommonJS; Node cannot load its named exports from an ES module.
 import Plist from "plist";
 
@@ -57,6 +60,33 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+const compressBytes = NodeUtil.promisify(NodeZlib.gzip);
+
+export const stageServerDist = Effect.fn("desktopArtifact.stageServerDist")(function* (
+  source: string,
+  destination: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.copy(source, destination);
+  const assets = path.join(destination, "client", "assets");
+  if (!(yield* fs.exists(assets))) return;
+  const entries = yield* fs.readDirectory(assets);
+  yield* Effect.forEach(
+    entries.filter((name) => isPackableClientAsset("assets/" + name)),
+    (name) =>
+      Effect.gen(function* () {
+        const file = path.join(assets, name);
+        const bytes = yield* fs.readFile(file);
+        const compressed = yield* Effect.promise(() => compressBytes(bytes, { level: 9 }));
+        if (compressed.length >= bytes.length) return;
+        yield* fs.writeFile(file + ".gz", compressed);
+        yield* fs.remove(file);
+      }),
+    { concurrency: 2, discard: true },
+  );
+});
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "io.coreworkbench.desktop";
@@ -2934,6 +2964,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
+      format: "ULFO",
       // Finder caches DMG backgrounds by volume name; give each installer its own.
       title: `${resolveDesktopProductName(version)} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,
@@ -3164,7 +3195,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
 
   const serverStageDir = path.join(input.stageRoot, "server");
   yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
-  yield* fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
+  yield* stageServerDist(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
 
   const sidecarDependencies = {
     ...input.runtimeExternalDependencies,
@@ -3881,7 +3912,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     );
   }
   if (options.platform !== "win") {
-    yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
+    yield* stageServerDist(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
   yield* stageResourceMonitor({
     repoRoot,

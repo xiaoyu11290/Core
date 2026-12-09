@@ -46,6 +46,17 @@ export type StartupRecoveryOffer =
 const STARTUP_RECOVERY_ACTIONS = ["update", "reinstall", "releases", "copy", "quit"] as const;
 type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
 
+// A recovery report is often pasted into a public issue. Emit closed categories,
+// never a scrubbed version of free-form process output, which can contain anything.
+export function startupFailureCategory(
+  failure: Pick<BackendStartupFailure, "managedPolicy" | "reason">,
+) {
+  if (failure.managedPolicy) return "managed-policy";
+  if (failure.reason === "The server started but did not become ready in time.")
+    return "readiness-timeout";
+  return "backend-startup";
+}
+
 /** Prefer a newer build, then the last build that started on this machine, then the releases page. */
 export function resolveStartupRecoveryOffer(
   update: DesktopUpdateState,
@@ -146,9 +157,10 @@ h1{font-size:18px;margin:0}p{margin:0}.muted{color:var(--muted)}
 pre{flex:1;min-height:60px;margin:0;overflow:auto;background:var(--code);border:1px solid var(--line);border-radius:6px;padding:10px;font:11px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
 </style></head><body>
 <h1>${escapeHtml(messages.title)}</h1>
-<p>${escapeHtml(messages.failureReason(input.failure.reason))}</p>
 <p>${escapeHtml(offer.text)}</p>
 <div class="actions">${offer.action}${actionLink("copy", messages.copy)}${actionLink("quit", messages.quit)}</div>
+<p class="muted">${escapeHtml(messages.privateDetails)}</p>
+<p>${escapeHtml(messages.failureReason(input.failure.reason))}</p>
 <pre>${escapeHtml(output.length > 0 ? output : messages.noOutput)}</pre>
 <p class="muted">${escapeHtml(messages.footer(input.appVersion, input.logDir))}</p>
 </body></html>`;
@@ -254,8 +266,9 @@ export const listen: Effect.Effect<
       case "copy": {
         const failure = yield* Ref.get(failureRef);
         if (Option.isNone(failure)) return;
+        const messages = resolveStartupRecoveryMessages(yield* getLocale, []);
         yield* electronShell.copyText(
-          `Core ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
+          `Core ${environment.appVersion} (${environment.platform} ${environment.processArch})\n${messages.failureCategory}: ${startupFailureCategory(failure.value)}`,
         );
         return;
       }

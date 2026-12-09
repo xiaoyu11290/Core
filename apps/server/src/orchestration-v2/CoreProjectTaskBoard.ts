@@ -28,6 +28,7 @@ type BossRunRow = {
   receipt: number;
   routedTaskIdsJson: string | null;
   answeredChildThread: ThreadId | null;
+  answeredAssignmentId: string | null;
   status: OrchestrationV2RunStatus;
   at: string;
   continuation: string | null;
@@ -42,9 +43,13 @@ type RootSubagentRow = CoreTaskMember & {
   updatedAt: string;
   completedAt: string | null;
   rawChildThreadId: ThreadId | null;
+  displacedChild: number;
   childTitle: string | null;
   projectTaskThreadId: ThreadId | null;
+  lineageTaskThreadId: ThreadId | null;
   projectTaskTitle: string | null;
+  quotedAssignmentId: string | null;
+  directDiscussion: number;
   coreTaskRole: string | null;
   model: string | null;
 };
@@ -75,6 +80,7 @@ type TaskGroup = {
   createdAt: string;
   creationOrder: number;
   title: string;
+  hasExplicitTitle?: boolean;
   updatedAt: string;
   running: boolean;
   summaryAfter: string;
@@ -196,11 +202,20 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     SELECT t.thread_id AS id FROM orchestration_v2_projection_threads t
     WHERE t.project_id=${input.projectId} AND t.deleted_at IS NULL
       AND json_extract(t.payload_json,'$.lineage.parentThreadId') IS NULL
+      AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS NULL
+      AND COALESCE(json_extract(t.payload_json,'$.lineage.sideChat'),0)!=1
+      AND json_extract(t.payload_json,'$.delegatedFrom') IS NULL
       AND json_extract(t.payload_json,'$.forkedFrom') IS NULL
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents parent
         WHERE parent.child_thread_id=t.thread_id)
-      AND EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents s WHERE s.thread_id=t.thread_id)`;
+      AND EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents s WHERE s.thread_id=t.thread_id AND s.origin='app_owned')`;
   const roots = encodeIds([...new Set([input.rootThreadId, ...historicalRoots.map((r) => r.id)])]);
+  const activeAssignmentRun = sql`(SELECT r.run_id FROM orchestration_v2_projection_runs r
+    WHERE r.thread_id=s.child_thread_id AND r.status IN ('preparing','starting','running','waiting')
+      AND (json_extract(r.payload_json,'$.delegatedTaskId')=s.subagent_id OR
+        (r.ordinal=1 AND json_extract(r.payload_json,'$.delegatedTaskId') IS NULL
+          AND json_extract(child.payload_json,'$.forkedFrom.nodeId')=s.subagent_id))
+    ORDER BY r.ordinal DESC LIMIT 1)`;
   // The chat snapshot drops old turns. Read only labels and status from the durable projections.
   const [runs, rootSubagents] = yield* Effect.all([
     sql<BossRunRow>`SELECT r.run_id AS id, r.thread_id AS rootThreadId, r.ordinal AS ordinal, r.status,
@@ -209,6 +224,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       COALESCE(json_extract(m.payload_json,'$.delegatedCompletion.taskIds'),
         json_extract(m.payload_json,'$.notification.source.taskIds')) AS routedTaskIdsJson,
       json_extract(answered.payload_json,'$.delegatedQuestion.threadId') AS answeredChildThread,
+      COALESCE(json_extract(sourceRun.payload_json,'$.delegatedTaskId'),
+        CASE WHEN sourceRun.ordinal=1 THEN json_extract(sourceChild.payload_json,'$.forkedFrom.nodeId') END) AS answeredAssignmentId,
       substr(json_extract(m.payload_json,'$.text'),1,150) AS title,
       CASE WHEN m.role='user' THEN COALESCE(json_extract(m.payload_json,'$.createdBy'),'user') END AS actor,
       COALESCE(json_type(m.payload_json,'$.notification'),json_type(m.payload_json,'$.idleCompaction')) AS notification,
@@ -222,7 +239,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
                 WHERE json_extract(ref.value,'$.kind')='response' AND cited.thread_id=r.thread_id
                   AND cited.role='assistant' AND json_extract(ref.value,'$.citation.threadId')=r.thread_id LIMIT 1),
                (SELECT MIN(s.run_id) FROM orchestration_v2_projection_subagents s
-                WHERE json_extract(m.payload_json,'$.createdBy')='agent' AND s.thread_id=r.thread_id
+                WHERE s.origin='app_owned' AND json_extract(m.payload_json,'$.createdBy')='agent' AND s.thread_id=r.thread_id
                   AND s.child_thread_id=json_extract(m.payload_json,'$.senderThreadId')
                   AND m.created_at>=s.started_at AND (s.completed_at IS NULL OR m.created_at<=s.completed_at)
                 HAVING COUNT(*)=1)) AS continuation,
@@ -235,20 +252,30 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       ),json_extract(r.payload_json,'$.userMessageId'))
       LEFT JOIN orchestration_v2_projection_runtime_requests answered ON m.message_id GLOB 'async-answer:*'
         AND answered.runtime_request_id=substr(m.message_id,14) AND answered.thread_id=r.thread_id
-      LEFT JOIN orchestration_v2_projection_nodes question ON question.node_id=answered.node_id
+      LEFT JOIN orchestration_v2_projection_nodes question ON question.node_id=answered.node_id AND question.thread_id=r.thread_id
+      LEFT JOIN orchestration_v2_projection_runtime_requests source
+        ON source.runtime_request_id=json_extract(answered.payload_json,'$.delegatedQuestion.requestId')
+        AND source.thread_id=json_extract(answered.payload_json,'$.delegatedQuestion.threadId')
+      LEFT JOIN orchestration_v2_projection_threads sourceChild ON sourceChild.thread_id=source.thread_id AND sourceChild.project_id=${input.projectId}
+      LEFT JOIN orchestration_v2_projection_nodes sourceNode ON sourceNode.node_id=source.node_id AND sourceNode.thread_id=source.thread_id
+      LEFT JOIN orchestration_v2_projection_runs sourceRun ON sourceRun.thread_id=source.thread_id
+        AND sourceRun.run_id=COALESCE(sourceNode.run_id,
+          (SELECT i.run_id FROM orchestration_v2_projection_turn_items i WHERE source.node_id IS NOT NULL AND i.node_id=source.node_id
+           AND i.thread_id=source.thread_id AND i.type='user_input_request' AND json_extract(i.payload_json,'$.requestId')=source.runtime_request_id LIMIT 1))
       WHERE r.thread_id IN (SELECT value FROM json_each(${roots})) ORDER BY r.requested_at,r.ordinal`,
     sql<RootSubagentRow>`
       SELECT s.subagent_id AS id, s.thread_id AS rootThreadId, s.run_id AS runId, s.started_at AS startedAt,
         s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
-        (SELECT r.run_id FROM orchestration_v2_projection_runs r
-          WHERE r.thread_id=s.child_thread_id AND r.status IN ('queued','preparing','starting','running','waiting')
-            AND COALESCE(json_extract(r.payload_json,'$.delegatedTaskId'),json_extract(child.payload_json,'$.forkedFrom.nodeId'))=s.subagent_id
-          ORDER BY r.ordinal DESC LIMIT 1) AS activeRunId,
-        s.child_thread_id AS rawChildThreadId, child.title AS childTitle,
+        CASE WHEN displaced.thread_id IS NULL THEN ${activeAssignmentRun} END AS activeRunId,
+        CASE WHEN displaced.thread_id IS NULL THEN s.child_thread_id END AS rawChildThreadId,
+        displaced.thread_id IS NOT NULL AS displacedChild, child.title AS childTitle,
         json_extract(child.payload_json,'$.lineage.coreTaskRole') AS coreTaskRole,
-        COALESCE(json_extract(s.payload_json,'$.projectTaskThreadId'),
-          json_extract(child.payload_json,'$.lineage.projectTaskThreadId')) AS projectTaskThreadId,
+        json_extract(s.payload_json,'$.projectTaskThreadId') AS projectTaskThreadId,
+        json_extract(child.payload_json,'$.lineage.projectTaskThreadId') AS lineageTaskThreadId,
         json_extract(s.payload_json,'$.projectTaskTitle') AS projectTaskTitle,
+        json_extract(s.payload_json,'$.quote.delegatedTaskId') AS quotedAssignmentId,
+        (json_extract(s.payload_json,'$.createdBy') IS 'user' AND
+         (json_type(s.payload_json,'$.followupToAssignmentId') IS 'text' OR json_type(s.payload_json,'$.quote') IS 'object')) AS directDiscussion,
         COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                  child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
         COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
@@ -256,18 +283,20 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         COALESCE(json_extract(s.payload_json,'$.executedModel'),
                  json_extract(s.payload_json,'$.modelSelection.model'),
                  json_extract(s.payload_json,'$.model')) AS model,
-        CASE WHEN child.deleted_at IS NULL THEN COALESCE(s.child_thread_id,json_extract(s.payload_json,'$.remoteChild.threadId')) END AS threadId,
+        CASE WHEN displaced.thread_id IS NULL AND child.deleted_at IS NULL THEN COALESCE(s.child_thread_id,json_extract(s.payload_json,'$.remoteChild.threadId')) END AS threadId,
         json_extract(s.payload_json,'$.remoteChild.environmentId') AS environmentId,
         substr(COALESCE(NULLIF(json_extract(s.payload_json,'$.result'),''),json_extract(s.payload_json,'$.progress'),''),1,240) AS detail
       FROM orchestration_v2_projection_subagents s
-      LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id
-      WHERE s.thread_id IN (SELECT value FROM json_each(${roots})) ORDER BY s.started_at,s.rowid`,
+      LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id AND child.project_id=${input.projectId}
+      LEFT JOIN orchestration_v2_projection_threads displaced ON displaced.thread_id=s.child_thread_id AND displaced.project_id!=${input.projectId}
+      WHERE s.origin='app_owned' AND s.thread_id IN (SELECT value FROM json_each(${roots}))
+      ORDER BY s.started_at,s.rowid`,
   ]);
 
   const rolledBack = new Set<string>();
   const runById = new Map<string, BossRunRow>();
   const continuationsByParent = new Map<string, string[]>();
-  const answerRunsByChild = new Map<ThreadId, string[]>();
+  const answerRunsByChild = new Map<ThreadId, BossRunRow[]>();
   const routedRunsBySubagentId = new Map<string, string[]>();
 
   for (const run of runs) {
@@ -283,8 +312,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     }
     if (run.answeredChildThread) {
       const answerRuns = answerRunsByChild.get(run.answeredChildThread);
-      if (answerRuns) answerRuns.push(run.id);
-      else answerRunsByChild.set(run.answeredChildThread, [run.id]);
+      if (answerRuns) answerRuns.push(run);
+      else answerRunsByChild.set(run.answeredChildThread, [run]);
     }
     if (run.routedTaskIdsJson) {
       const parsed = decodeStringArray(run.routedTaskIdsJson);
@@ -304,7 +333,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     while (current?.continuation && !visited.has(current.id)) {
       visited.add(current.id);
       const parent = runById.get(current.continuation);
-      if (!parent) break;
+      if (!parent || parent.rootThreadId !== current.rootThreadId) break;
       current = parent;
     }
     return current;
@@ -312,11 +341,35 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
 
   const scopedSubagents: RootSubagentRow[] = [];
   const legacySubagents: RootSubagentRow[] = [];
-  for (const subagent of rootSubagents) {
-    if (subagent.runId && rolledBack.has(subagent.runId)) continue;
-    if (subagent.coreTaskRole === "manager" || subagent.coreTaskRole === "worker")
+  const liveAssignments = rootSubagents.filter((row) => !row.runId || !rolledBack.has(row.runId));
+  const assignmentById = new Map<string, RootSubagentRow>(
+    liveAssignments.map((row) => [row.id, row]),
+  );
+  for (const row of liveAssignments) {
+    const visited = new Set([row.id]);
+    let source = row;
+    while (!source.projectTaskThreadId && source.quotedAssignmentId) {
+      const anchor = assignmentById.get(source.quotedAssignmentId);
+      if (
+        !anchor ||
+        visited.has(anchor.id) ||
+        anchor.rootThreadId !== row.rootThreadId ||
+        !row.rawChildThreadId ||
+        anchor.rawChildThreadId !== row.rawChildThreadId
+      )
+        break;
+      source = anchor;
+      visited.add(anchor.id);
+    }
+    const taskKey = source.projectTaskThreadId ?? source.lineageTaskThreadId;
+    const subagent = taskKey ? { ...row, projectTaskThreadId: taskKey } : row;
+    if (
+      subagent.projectTaskThreadId ||
+      subagent.coreTaskRole === "manager" ||
+      subagent.coreTaskRole === "worker"
+    )
       scopedSubagents.push(subagent);
-    else legacySubagents.push(subagent);
+    else if (!subagent.directDiscussion) legacySubagents.push(subagent);
   }
 
   const taskIdOf = (row: RootSubagentRow) =>
@@ -325,7 +378,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       : `task:${row.projectTaskThreadId ?? row.rawChildThreadId ?? row.id}`;
   const dispatchTargetsByRun = new Map<string, Set<string>>();
   for (const row of scopedSubagents) {
-    if (!row.runId || !row.rawChildThreadId) continue;
+    if (!row.runId) continue;
     const targets = dispatchTargetsByRun.get(row.runId) ?? new Set<string>();
     targets.add(taskIdOf(row));
     dispatchTargetsByRun.set(row.runId, targets);
@@ -341,7 +394,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         for (const childId of next) {
           const child = runById.get(childId);
           // Follow non-receipt continuations (restart/manual/usageLimit) of this specific wake/dispatch run.
-          if (!child || child.routedTaskIdsJson || child.answeredChildThread) continue;
+          if (
+            !child ||
+            child.rootThreadId !== runById.get(current)?.rootThreadId ||
+            child.routedTaskIdsJson ||
+            child.answeredChildThread
+          )
+            continue;
           const targets = dispatchTargetsByRun.get(childId);
           if (targets ? targets.has(taskId) : (dispatchTargetsByRun.get(current)?.size ?? 0) <= 1) {
             queue.push(childId);
@@ -363,6 +422,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
           sql<WorkerSubagentRow>`
             SELECT s.subagent_id AS id, s.thread_id AS managerThreadId, s.run_id AS runId,
               s.started_at AS startedAt, s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
+              ${activeAssignmentRun} AS activeRunId,
               COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                        child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
               COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
@@ -377,7 +437,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
             JOIN orchestration_v2_projection_subagents s ON s.thread_id=wanted.value
             LEFT JOIN orchestration_v2_projection_runs mr ON mr.thread_id=s.thread_id AND mr.run_id=s.run_id
             LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id
-            WHERE (mr.status IS NULL OR mr.status!='rolled_back')
+            WHERE s.origin='app_owned' AND (child.thread_id IS NULL OR child.project_id=${input.projectId}) AND (mr.status IS NULL OR mr.status!='rolled_back')
               AND (json_extract(mr.payload_json,'$.delegatedTaskId') IS NULL OR
                 json_extract(mr.payload_json,'$.delegatedTaskId') IN (SELECT value FROM json_each(${managerAssignmentIds})))
             ORDER BY s.started_at,s.rowid`,
@@ -407,12 +467,20 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   }
 
   const groups = new Map<string, TaskGroup>();
+  const soleTaskByChild = new Map<ThreadId, string | null>();
   let creationCounter = 0;
 
   // Each direct worker keeps its task identity across later sends. Older managers own a separate task namespace.
   for (const row of scopedSubagents) {
     const isManager = row.coreTaskRole === "manager";
     const taskId = taskIdOf(row);
+    if (row.rawChildThreadId) {
+      const previous = soleTaskByChild.get(row.rawChildThreadId);
+      soleTaskByChild.set(
+        row.rawChildThreadId,
+        previous === undefined || previous === taskId ? taskId : null,
+      );
+    }
     const member: CoreTaskMember = {
       id: row.id,
       title: row.title,
@@ -447,7 +515,12 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         createdAt: row.startedAt,
         creationOrder: creationCounter++,
         title:
-          row.projectTaskTitle || row.childTitle?.trim() || row.title || sourceRequest?.title || "",
+          row.projectTaskTitle?.trim() ||
+          row.title.trim() ||
+          sourceRequest?.title ||
+          row.childTitle?.trim() ||
+          "",
+        hasExplicitTitle: Boolean(row.projectTaskTitle?.trim()),
         updatedAt: row.updatedAt,
         running: false,
         summaryAfter: "",
@@ -469,6 +542,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     }
 
     group.allRootSubagents.push(member);
+    // Direct discussion follows an existing stage without changing the card's work state.
+    if (row.directDiscussion) continue;
     group.revision = row.id;
     if (!isManager) {
       upsertMember(group.workers, member);
@@ -481,13 +556,10 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       group.manager = member;
       group.managerCompletedAt = row.completedAt;
     }
-    if (row.projectTaskTitle) group.title = row.projectTaskTitle;
-    else if (
-      (isManager || row.projectTaskThreadId === row.rawChildThreadId) &&
-      row.childTitle?.trim()
-    )
-      group.title = row.childTitle.trim();
-    else if (!group.title && row.title) group.title = row.title;
+    if (!group.hasExplicitTitle && row.projectTaskTitle?.trim()) {
+      group.title = row.projectTaskTitle.trim();
+      group.hasExplicitTitle = true;
+    }
     if (row.updatedAt > group.updatedAt) group.updatedAt = row.updatedAt;
     if (row.completedAt && row.completedAt > group.summaryAfter)
       group.summaryAfter = row.completedAt;
@@ -497,10 +569,10 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     if (row.runId) {
       const dispatchRun = runById.get(row.runId);
       const originRun = originRunOf(row.runId);
-      if (originRun && !rolledBack.has(originRun.id)) {
+      if (originRun?.rootThreadId === row.rootThreadId && !rolledBack.has(originRun.id)) {
         if (originRun.id !== row.runId) group.bossRunIds.add(originRun.id);
       }
-      if (dispatchRun && !rolledBack.has(dispatchRun.id)) {
+      if (dispatchRun?.rootThreadId === row.rootThreadId && !rolledBack.has(dispatchRun.id)) {
         collectRunWithContinuations(dispatchRun.id, group.bossRunIds, group.id);
         if (
           dispatchRun.actor === "user" &&
@@ -512,7 +584,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       }
     }
     for (const wakeRunId of routedRunsBySubagentId.get(row.id) ?? []) {
-      collectRunWithContinuations(wakeRunId, group.bossRunIds, group.id);
+      if (runById.get(wakeRunId)?.rootThreadId === group.rootThreadId)
+        collectRunWithContinuations(wakeRunId, group.bossRunIds, group.id);
     }
   }
 
@@ -523,7 +596,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     for (const member of group.members.values()) {
       if (!member.threadId) continue;
       for (const answerRun of answerRunsByChild.get(member.threadId) ?? []) {
-        collectRunWithContinuations(answerRun, group.bossRunIds, group.id);
+        if (answerRun.rootThreadId !== group.rootThreadId) continue;
+        const ownsAnswer = answerRun.answeredAssignmentId
+          ? group.allRootSubagents.some(
+              (assignment) => assignment.id === answerRun.answeredAssignmentId,
+            )
+          : soleTaskByChild.get(member.threadId) === group.id;
+        if (ownsAnswer) collectRunWithContinuations(answerRun.id, group.bossRunIds, group.id);
       }
     }
 
@@ -537,6 +616,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
           threadId: workerRow.threadId,
           environmentId: workerRow.environmentId,
           status: workerRow.status,
+          activeRunId: workerRow.activeRunId ?? null,
           detail: workerRow.detail,
           model: workerRow.model,
           role: "worker",
@@ -556,6 +636,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
 
     const wakeRunIds = new Set<string>();
     for (const rootSub of group.allRootSubagents) {
+      if (assignmentById.get(rootSub.id)?.directDiscussion) continue;
       for (const wakeId of routedRunsBySubagentId.get(rootSub.id) ?? []) {
         collectRunWithContinuations(wakeId, wakeRunIds, group.id);
       }
@@ -583,8 +664,14 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
 
     for (const run of runs) {
       let group = run.continuation ? legacyRunGroups.get(run.continuation) : undefined;
+      if (group?.rootThreadId !== run.rootThreadId) group = undefined;
       if (!group) {
-        if (run.notification || (run.actor !== "user" && !legacyAssignedRuns.has(run.id))) continue;
+        if (
+          run.status === "rolled_back" ||
+          run.notification ||
+          (run.actor !== "user" && !legacyAssignedRuns.has(run.id))
+        )
+          continue;
         group = {
           id: run.id,
           rootThreadId: run.rootThreadId,
@@ -640,11 +727,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         threadId: row.threadId,
         environmentId: row.environmentId,
         status: row.status,
+        activeRunId: row.activeRunId ?? null,
         detail: row.detail,
         model: row.model,
         role: "worker",
       };
       let group = row.runId ? legacyRunGroups.get(row.runId) : undefined;
+      if (group && group.rootThreadId !== row.rootThreadId) continue;
       if (!group) {
         if (row.runId) continue;
         group = {
@@ -711,6 +800,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   for (const group of groups.values()) {
     const override = config.taskDispositions?.[group.revision];
     const { state, executing } = taskState(group, override, now);
+    if (!executing && override === "deleted") continue;
     counts[state] = (counts[state] ?? 0) + 1;
     if (state === "snoozed" && typeof override === "object")
       nextWakeAt = Math.min(nextWakeAt ?? Infinity, override.snoozedUntil);
@@ -741,7 +831,15 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     a.id.localeCompare(b.id);
   const page = closed.sort(byRecent).slice(input.closedOffset, input.closedOffset + closedPageSize);
   const visible = new Set([...open, ...page].map((t) => t.id));
-  const selected = input.activityTaskId ? groups.get(input.activityTaskId) : undefined;
+  const selectedGroup = input.activityTaskId ? groups.get(input.activityTaskId) : undefined;
+  const selectedOverride = selectedGroup
+    ? config.taskDispositions?.[selectedGroup.revision]
+    : undefined;
+  const selected =
+    selectedGroup &&
+    !(selectedOverride === "deleted" && !taskState(selectedGroup, selectedOverride, now).executing)
+      ? selectedGroup
+      : undefined;
   if (selected) visible.add(selected.id);
 
   // Only the initiating request is attributable to every manager dispatched in one Boss turn.
@@ -828,6 +926,11 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     });
   }
 
+  // A parent still owns its assignment after the child moves to another project.
+  // Keep the card, but don't expand its child history, labels, quoted text, or links.
+  const displacedAssignments = new Set(
+    rootSubagents.filter((row) => row.displacedChild).map((row) => row.id),
+  );
   const selectedReply = selected && replies.get(selected.id);
   const activity = selected
     ? yield* readTaskActivity({
@@ -845,10 +948,11 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         sharedDispatchRuns: [...selected.bossRunIds].filter(
           (id) => sharedBossRuns.has(id) && (!selected.isThreeTier || !runById.get(id)?.receipt),
         ),
-        members: selected.allRootSubagents,
+        members: selected.allRootSubagents.filter((member) => !displacedAssignments.has(member.id)),
         workerSubagents: selected.allWorkerSubagents,
         summaryId: selectedReply?.isSummary ? selectedReply.itemId : null,
         offset: input.activityOffset ?? 0,
+        progressOnly: input.activityProgressOnly ?? false,
       })
     : null;
 

@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -35,6 +36,7 @@ const state = vi.hoisted(() => ({
   config: null as unknown,
   candidates: null as unknown,
   createProject: vi.fn(),
+  createNew: vi.fn(),
   updateSettings: vi.fn(),
   openMain: vi.fn(),
   importThreads: vi.fn(),
@@ -131,7 +133,7 @@ vi.mock(import("../../state/entities"), async (original) => {
 });
 vi.mock(import("../../state/projects"), async (original) => ({
   ...(await original()),
-  projectEnvironment: { create: "createProject" } as never,
+  projectEnvironment: { create: "createProject", createNew: "createNew" } as never,
 }));
 vi.mock(import("../../state/agentSessions"), async (original) => ({
   ...(await original()),
@@ -195,6 +197,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       | "openMain"
       | "createProject"
       | "importThreads"
+      | "createNew"
       | "refreshProviders"
       | "openTerminal"
       | "writeTerminal"
@@ -202,7 +205,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ) => state[command]) as never,
 }));
 
-import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
+import { welcomeProgressKey, welcomeImportSelectionKey } from "../../onboarding/welcomeState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
 import { CoreWelcomePage } from "./CoreWelcomePage";
@@ -382,6 +385,8 @@ function setup() {
   for (const command of [state.openTerminal, state.writeTerminal, state.closeTerminal]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+  state.createNew.mockReset();
+  localStorage.removeItem(welcomeProgressKey(primaryId));
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
   return now;
 }
@@ -493,7 +498,6 @@ it.each(["legacy", "Core"])(
     );
     await using screen = await mountWelcome(mode === "Core" ? CoreWelcomePage : WelcomePage);
     if (mode === "Core") {
-      await click("Next");
       await click("Review projects");
     }
     await click(
@@ -892,12 +896,154 @@ it.each(["legacy", "Core"])(
     await using _screen = await mountWelcome(mode === "Core" ? CoreWelcomePage : WelcomePage);
     expect(pageText()).not.toContain("Review all");
 
-    if (mode === "Core") await click("Next");
     await click(mode === "Core" ? "Open Core without importing" : "Start");
     await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
     expect(state.createProject).not.toHaveBeenCalled();
   },
 );
+
+it("skips setup without scanning project history or changing agents", async () => {
+  using _now = setup();
+  await using _screen = await mountWelcome(CoreWelcomePage);
+  expect(state.scan).not.toHaveBeenCalled();
+  await click("Skip setup");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledWith(undefined));
+  expect(state.completeOnboarding).toHaveBeenCalledOnce();
+  expect(state.scan).not.toHaveBeenCalled();
+  expect(state.updateSettings).not.toHaveBeenCalled();
+});
+it.each([320, 1200])(
+  "orients keyboard focus on an explicit Core setup step at %ipx",
+  async (width) => {
+    using _now = setup();
+    state.config = Atom.make({
+      newProjectsRoot: "/scratch/projects",
+      settings: { providerInstances: {} },
+      environment: { platform: { os: "linux" } },
+    }).pipe(Atom.keepAlive);
+    state.providers = Atom.make([]).pipe(Atom.keepAlive);
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(width, width === 320 ? 568 : 800);
+    try {
+      await using screen = await mountWelcome(CoreWelcomePage);
+      const heading = screen.getByRole("heading", { level: 1 });
+      await expect.element(heading).not.toHaveFocus();
+      const start = screen.getByRole("button", { name: "Start with a project" });
+      (start.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(heading).toHaveTextContent("Open your project chat");
+      const bounds = heading.element().getBoundingClientRect();
+      await expect.element(heading).toHaveFocus();
+      expect(bounds.top).toBeGreaterThanOrEqual(0);
+      expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
+      await userEvent.keyboard("{Tab}");
+      const name = screen.getByLabelText("Project name", { exact: true });
+      await expect.element(name).toHaveFocus();
+      await userEvent.keyboard("Example");
+      await expect.element(name).toHaveValue("Example");
+      await expect.element(name).toHaveFocus();
+      const back = screen.getByRole("button", { name: "Back" });
+      (back.element() as HTMLButtonElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(heading).toHaveTextContent("Connect your local agents");
+      await expect.element(heading).toHaveFocus();
+      expect(state.scan).not.toHaveBeenCalled();
+      expect(state.createNew).not.toHaveBeenCalled();
+    } finally {
+      await page.viewport(viewport.width, viewport.height);
+    }
+  },
+);
+
+it("leaves keyboard focus elsewhere when saving finishes during Core setup", async () => {
+  using _now = setup();
+  state.sessions.set(
+    primaryId,
+    Atom.make(
+      AsyncResult.success(session([AuthOrchestrationOperateScope, AuthSettingsWriteScope])),
+    ).pipe(Atom.keepAlive),
+  );
+  state.config = Atom.make({
+    newProjectsRoot: "/scratch/projects",
+    settings: { providerInstances: {} },
+    environment: { platform: { os: "linux" } },
+  }).pipe(Atom.keepAlive);
+  const save = deferred<void>();
+  state.updateSettings.mockImplementationOnce(async () => {
+    await save.promise;
+    return AsyncResult.success({});
+  });
+  await using screen = await mountWelcome(CoreWelcomePage);
+  await screen.getByLabelText("Type of work").selectOptions("research");
+  const start = screen.getByRole("button", { name: "Start with a project" });
+  (start.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(state.updateSettings).toHaveBeenCalledOnce());
+  const elsewhere = document.createElement("button");
+  document.body.append(elsewhere);
+  try {
+    elsewhere.focus();
+    await act(async () => {
+      save.resolve();
+      await save.promise;
+    });
+    await expect
+      .element(screen.getByRole("heading", { name: "Open your project chat" }))
+      .toBeVisible();
+    expect(document.activeElement).toBe(elsewhere);
+  } finally {
+    elsewhere.remove();
+  }
+});
+
+it("restores the project draft and retries the opening without creating a second project", async () => {
+  using _now = setup();
+  state.config = Atom.make({
+    newProjectsRoot: "/scratch/projects",
+    settings: { providerInstances: {} },
+    environment: { platform: { os: "linux" } },
+  }).pipe(Atom.keepAlive);
+  state.providers = Atom.make([]).pipe(Atom.keepAlive);
+  state.createNew.mockResolvedValue(
+    AsyncResult.success({
+      projectId: ProjectId.make("first"),
+      workspaceRoot: "/scratch/projects/My first project",
+    }),
+  );
+  {
+    await using screen = await mountWelcome(CoreWelcomePage);
+    await click("Start with a project");
+    await screen.getByLabelText("Project name", { exact: true }).fill("My first project");
+  }
+  await using screen = await mountWelcome(CoreWelcomePage);
+  await expect
+    .element(screen.getByLabelText("Project name", { exact: true }))
+    .toHaveValue("My first project");
+  await expect.element(screen.getByRole("heading", { level: 1 })).not.toHaveFocus();
+  await expect.element(screen.getByText(/Connect an agent in Settings/)).toBeVisible();
+  state.completeOnboarding.mockRejectedValueOnce(new Error("Offline"));
+  await click("Create and open chat");
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  state.onDone.mockResolvedValueOnce(false);
+  await click("Open main chat");
+  await expect
+    .element(
+      screen.getByText(
+        "Could not open the main chat. Check the environment connection and try again.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await click("Open main chat");
+  await vi.waitFor(() =>
+    expect(state.onDone).toHaveBeenCalledWith({ environmentId: primaryId, projectId: "first" }),
+  );
+  expect(state.createNew).toHaveBeenCalledExactlyOnceWith({
+    environmentId: primaryId,
+    input: { name: "My first project" },
+  });
+  expect(state.scan).not.toHaveBeenCalled();
+});
 
 it("reviews verified projects before importing their conversations", async () => {
   using _now = setup();
@@ -910,8 +1056,9 @@ it("reviews verified projects before importing their conversations", async () =>
       <CoreWelcomePage environmentId={primaryId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
-  await click("Next");
+  expect(state.scan).not.toHaveBeenCalled();
   await click("Review projects");
+  expect(state.scan).toHaveBeenCalled();
   expect(state.createProject).not.toHaveBeenCalled();
   await expect.element(_screen.getByText("saved", { exact: true }).first()).toBeVisible();
   await click("Import 1 project and its conversations");
@@ -973,7 +1120,7 @@ it("saves the chosen main model before importing history during normal Core setu
     </RegistryContext.Provider>,
   );
   await screen.getByLabelText("Type of work").selectOptions("research");
-  await click("Next");
+  await click("Models and notes");
   await screen
     .getByLabelText("Default main chat model")
     .selectOptions(JSON.stringify([readyClaude.instanceId, "logic"]));
@@ -1017,7 +1164,6 @@ it("stops before reading history when access changes while Core opens the projec
     return AsyncResult.success("root");
   });
   await using _screen = await mountWelcome(CoreWelcomePage);
-  await click("Next");
   await click("Review projects");
   await click("Import 1 project and its conversations");
   await vi.waitFor(() => expect(state.openMain).toHaveBeenCalledOnce());
@@ -1049,7 +1195,6 @@ it("retries a quick setup profile save before importing and leaves manual settin
   await using screen = await mountWelcome(CoreWelcomePage);
   const input = screen.getByLabelText("Type of work");
   await input.selectOptions("product");
-  await click("Next");
   await click("Review projects");
   await expect.element(screen.getByRole("alert")).toBeVisible();
   expect(state.createProject).not.toHaveBeenCalled();

@@ -1,0 +1,101 @@
+import type { OrchestrationV2Subagent, ProjectCoordinator } from "@t3tools/contracts";
+import {
+  isDirectProjectDiscussion,
+  projectReportId,
+  reportRevision,
+} from "@t3tools/shared/coreProjectMemory";
+
+function shortExcerpt(value: string, max: number): string {
+  if (Buffer.byteLength(value, "utf8") <= max) return value;
+  const gap = " … ";
+  const half = Math.floor((max - Buffer.byteLength(gap)) / 2);
+  let left = 0,
+    right = value.length,
+    bytes = 0;
+  for (const char of value) {
+    const n = Buffer.byteLength(char);
+    if (bytes + n > half) break;
+    bytes += n;
+    left += char.length;
+  }
+  bytes = 0;
+  while (right > left) {
+    const low = value.charCodeAt(right - 1);
+    const pair =
+      low >= 0xdc00 &&
+      low <= 0xdfff &&
+      right >= 2 &&
+      value.charCodeAt(right - 2) >= 0xd800 &&
+      value.charCodeAt(right - 2) <= 0xdbff;
+    const pos = right - (pair ? 2 : 1);
+    const n = Buffer.byteLength(value.slice(pos, right));
+    if (bytes + n > half) break;
+    bytes += n;
+    right = pos;
+  }
+  return value.slice(0, left) + gap + value.slice(right);
+}
+
+const DELEGATED_RESULT_INLINE_BYTES = 16_000;
+
+export function delegatedCompletionWakeDetail(
+  taskIds: ReadonlyArray<string>,
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  project: ProjectCoordinator | undefined,
+): string {
+  let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
+  return taskIds
+    .map((taskId) => {
+      const task = tasks.find((candidate) => candidate.id === taskId);
+      const contact = task?.childConversation
+        ? ` [user participation in child: ${task.childConversation}]`
+        : "";
+      // A direct discussion is kept intact on the child/card. A terminal error or
+      // an actual delegated delivery keeps the existing full-size evidence path.
+      const compact = !!project && task?.status === "completed" && isDirectProjectDiscussion(task);
+      const discussion =
+        project && task && isDirectProjectDiscussion(task)
+          ? ` [direct discussion; projectTaskThreadId=${task.projectTaskThreadId}; stageAssignmentId=${task.followupToAssignmentId ?? task.quote?.delegatedTaskId}; stageTitle=${JSON.stringify(compact && task.stageTitle ? shortExcerpt(task.stageTitle, 100) : (task.stageTitle ?? null))}; user message=${JSON.stringify(compact ? shortExcerpt(task.prompt, 240) : task.prompt.slice(0, 500))}]`
+          : "";
+      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${compact ? shortExcerpt(task.title, 120) : task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}${contact}${discussion}`;
+      if (compact && task) {
+        const pointer = `task_status(taskId=${taskId})`;
+        const result = shortExcerpt(task.result ?? "", 600);
+        const detail = `${label} sourceThreadId=${task.childThreadId}; child discussion excerpt (not a new assignment). Full detail before decisions: ${pointer}.\n${result}`;
+        if (Buffer.byteLength(detail) > remainingBytes)
+          return `Direct discussion ${taskId}; projectTaskThreadId=${task.projectTaskThreadId}; stageAssignmentId=${task.followupToAssignmentId ?? task.quote?.delegatedTaskId}; ${pointer}.`;
+        remainingBytes -= Buffer.byteLength(detail);
+        return detail;
+      }
+      if (task?.result != null) {
+        const source =
+          project &&
+          !discussion &&
+          task.origin === "app_owned" &&
+          task.status === "completed" &&
+          task.result.trim()
+            ? task.childThreadId
+            : null;
+        let header = label;
+        if (Buffer.byteLength(task.result) <= remainingBytes) {
+          if (source) {
+            const id = projectReportId(taskId);
+            const revision = reportRevision({ id, source, text: task.result });
+            header += ` sourceThreadId=${source} entryId=${id} revision=${revision}`;
+            const review = project?.reportReviews?.[id];
+            if (review?.revision === revision) header += ` [${review.outcome}: ${review.note}]`;
+          }
+          const detail = `${header}:\n${task.result}`;
+          const bytes = Buffer.byteLength(detail);
+          if (bytes <= remainingBytes) {
+            remainingBytes -= bytes;
+            return detail;
+          }
+        }
+        if (source)
+          return `${label}. Read t3_project_memory with entryId=${projectReportId(taskId)} for the report and revision.`;
+      }
+      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
+    })
+    .join("\n\n");
+}

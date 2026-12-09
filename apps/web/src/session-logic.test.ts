@@ -25,7 +25,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
-import { projectBriefItems } from "./components/chat/coreProjectTimeline";
+import { projectBriefItems, projectRunActivity } from "./components/chat/coreProjectTimeline";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -182,6 +182,19 @@ describe("V2 session presentation", () => {
 
     expect(projectBriefItems(rows([narration, tool]), f.runId)).toEqual([]);
     expect(projectBriefItems(rows([commentary]), f.runId)).toEqual([]);
+    expect(projectRunActivity(rows([commentary]), f.runId, "en")).toBe("commentary");
+    expect(
+      projectRunActivity(
+        rows([commentary, { ...tool, toolName: "delegate_task", status: "running" }]),
+        f.runId,
+        "en",
+      ),
+    ).toBe("Assigning work");
+    expect(projectRunActivity(rows([commentary, task]), f.runId, "en")).toBeUndefined();
+    const liveFinal = { ...reply("answering", "final_answer"), streaming: true };
+    expect(projectBriefItems(rows([liveFinal]), f.runId)).toEqual(rows([liveFinal]));
+    const partialReceipt = { ...liveFinal, text: "[[core:" };
+    expect(projectBriefItems(rows([partialReceipt]), f.runId)).toEqual([]);
     expect(brief([narration, { ...tool, output: { isError: true } }, untaggedAnswer])).toEqual([
       untaggedAnswer,
     ]);

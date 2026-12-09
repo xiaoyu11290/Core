@@ -7,6 +7,52 @@ import * as DateTime from "effect/DateTime";
 
 import type { ResolvedAppLocale } from "./appLocale.ts";
 
+const HANDOFF_FAILURES = {
+  core_handoff_context_limit: {
+    en: {
+      label: "Not enough room for the handoff",
+      detail:
+        "The message and the context being carried over do not fit together. Core did not send this turn. Shorten the message and resend it, or choose an available model with a larger context window.",
+    },
+    "zh-CN": {
+      label: "上下文空间不足，未发送",
+      detail:
+        "当前消息和需要带入的上下文放不下，Core 没有把这条消息发给模型。请缩短消息后重发，或选择上下文窗口更大的可用模型。",
+    },
+  },
+  core_handoff_summary_unavailable: {
+    en: {
+      label: "Earlier context could not be carried over",
+      detail:
+        "An earlier summary will not fit, and Core could not verify another way to read it. This turn was not sent. Shorten the message, choose a model with a larger context window, or start a separate chat and restate the details you need.",
+    },
+    "zh-CN": {
+      label: "无法完整带入先前的摘要",
+      detail:
+        "先前的摘要放不下，Core 也无法确认能从历史记录中完整读取它，因此没有把这条消息发给模型。请缩短消息，或选择上下文窗口更大的可用模型。也可以新开一个独立对话，补上需要保留的关键信息。",
+    },
+  },
+} as const;
+export type ContextHandoffFailureCode = keyof typeof HANDOFF_FAILURES;
+export const isContextHandoffFailureCode = (code: unknown): code is ContextHandoffFailureCode =>
+  typeof code === "string" && Object.hasOwn(HANDOFF_FAILURES, code);
+export const contextHandoffFailureMessage = (code: ContextHandoffFailureCode): string =>
+  HANDOFF_FAILURES[code].en.detail;
+
+/** Never infer ownership from prose: old code-less rows and provider diagnostics stay verbatim. */
+export function contextHandoffFailurePresentation(
+  errorClass: OrchestrationV2ProviderFailure["class"] | null | undefined,
+  code: string | null | undefined,
+  message: string,
+  locale: ResolvedAppLocale,
+) {
+  return errorClass === "provider_error" &&
+    isContextHandoffFailureCode(code) &&
+    message === contextHandoffFailureMessage(code)
+    ? HANDOFF_FAILURES[code][locale]
+    : null;
+}
+
 export function promptInactivityMessage(agent: string, minutes: number) {
   return `Core stopped this turn after ${minutes} ${minutes === 1 ? "minute" : "minutes"} without a progress update from ${agent}. Send a message in this chat to restart the agent and continue.`;
 }

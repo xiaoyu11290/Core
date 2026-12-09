@@ -134,18 +134,17 @@ export function projectActivityLabel(
   if (!rootId) return null;
   const main = projectThreads.find((thread) => thread.id === rootId);
   if (main?.archivedAt || main?.deletedAt) return null;
-  if (main?.hasPendingApprovals || main?.pendingSubagentRequest === "approval")
-    return "sidebar.status.approval";
+  const mainState = main && projectTaskState(main);
+  if (mainState?.group === "approval") return "sidebar.status.approval";
   if (main?.hasPendingUserInput) return "sidebar.status.projectQuestion";
   let childQuestion = main?.pendingSubagentRequest === "user_input";
+  let needsInput = mainState?.group === "user" && !childQuestion;
   let childWorking = false;
   for (const thread of projectThreads) {
     if (thread.deletedAt || thread.archivedAt || thread.lineage.sideChat || thread.id === rootId)
       continue;
-    const approval = thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval";
-    const question = thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input";
-    const working = !childWorking && projectTaskState(thread).group === "working";
-    if (!approval && !question && !working) continue;
+    const { group } = projectTaskState(thread);
+    if (group !== "approval" && group !== "user" && (group !== "working" || childWorking)) continue;
     const lineage = thread.lineage;
     const belongs =
       isProjectWorker(rootId, thread) ||
@@ -158,14 +157,19 @@ export function projectActivityLabel(
               projectThreads.find((parent) => parent.id === lineage.parentThreadId),
             ))));
     if (!belongs) continue;
-    if (approval) return "sidebar.status.approval";
-    childQuestion ||= question;
-    if (working) childWorking = true;
+    if (group === "approval") return "sidebar.status.approval";
+    if (group === "user") {
+      if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input")
+        childQuestion = true;
+      else needsInput = true;
+    } else childWorking = true;
   }
   if (childQuestion) return "sidebar.status.projectChildQuestion";
-  const state = main && projectTaskState(main);
-  if (state?.group === "working")
-    return state.ring === "waiting" ? "sidebar.status.projectWaiting" : "sidebar.status.working";
+  if (needsInput) return "audit6.needsInput";
+  if (mainState?.group === "working")
+    return mainState.ring === "waiting"
+      ? "sidebar.status.projectWaiting"
+      : "sidebar.status.working";
   return childWorking ? "sidebar.status.projectChildWorking" : null;
 }
 

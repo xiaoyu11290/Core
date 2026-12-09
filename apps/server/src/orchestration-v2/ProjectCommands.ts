@@ -22,6 +22,7 @@ export interface ProjectCreateCommand {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly additionalFolders?: ReadonlyArray<string>;
   readonly scripts?: ReadonlyArray<ProjectScript>;
 }
 
@@ -160,6 +161,13 @@ export function planProjectCommand(input: {
           projectId: command.projectId,
           title: command.title,
           workspaceRoot: command.workspaceRoot,
+          ...(command.additionalFolders === undefined
+            ? {}
+            : {
+                additionalFolders: [...new Set(command.additionalFolders)].filter(
+                  (folder) => folder !== command.workspaceRoot,
+                ),
+              }),
           defaultModelSelection: null,
           faviconPath: null,
           projectIcon: null,

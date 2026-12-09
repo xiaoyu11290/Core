@@ -22,6 +22,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsModifyFolder]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsProbeMcp]: AuthTerminalOperateScope,
   [WS_METHODS.projectsAssignSkill]: AuthFilesystemWriteScope,
+  [WS_METHODS.agentDataTransfer]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.

@@ -1,5 +1,5 @@
 import type { ProjectScript, ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { SettingsIcon } from "lucide-react";
+import { PencilIcon } from "lucide-react";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { commandForProjectScript } from "../../projectScripts";
 import { ScriptIcon } from "../projectScriptEditor";
@@ -32,7 +32,7 @@ export function ProjectActionsList({
     return (
       <SettingsRow
         key={script.id}
-        className="group py-2"
+        className="py-2"
         title={
           <span className="flex min-w-0 items-center gap-2">
             <ScriptIcon icon={script.icon} className="size-4 shrink-0 text-muted-foreground" />
@@ -60,17 +60,16 @@ export function ProjectActionsList({
             {shortcutLabel ? (
               <span className="text-xs text-muted-foreground">{shortcutLabel}</span>
             ) : null}
-            <span className="flex shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={t("settingsControls.editAction", { name: script.name })}
-                disabled={disabled}
-                onClick={() => onEdit(script)}
-              >
-                <SettingsIcon className="size-3.5" />
-              </Button>
-            </span>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-label={t("settingsControls.editAction", { name: script.name })}
+              disabled={disabled}
+              onClick={() => onEdit(script)}
+            >
+              <PencilIcon aria-hidden />
+              {translate("Edit")}
+            </Button>
           </>
         }
       />

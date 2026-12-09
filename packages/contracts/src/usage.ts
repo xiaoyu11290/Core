@@ -137,6 +137,7 @@ export type UsageModelFilter = typeof UsageModelFilter.Type;
 export const UsageSummaryInput = Schema.Struct({
   /** Omitted for all projects, null for records without a verified project. */
   projectId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  attributedProjectsOnly: Schema.optionalKey(Schema.Literal(true)),
   sinceDay: UsageDay,
   untilDay: UsageDay,
   /** IANA bucketing zone; offsets fail across DST boundaries. */
@@ -147,12 +148,15 @@ export const UsageSummaryInput = Schema.Struct({
   awaitRefresh: Schema.optional(Schema.Boolean),
   /** Accept an immediate answer from the last scan; its sources are marked refreshing. */
   provisional: Schema.optional(Schema.Boolean),
+  /** Token-only views can use available rates without waiting for pricing or service-tier lookups. */
+  pricingMode: Schema.optionalKey(Schema.Literal("cached")),
   modelFilter: Schema.optional(UsageModelFilter),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
 export const UsageSummary = Schema.Struct({
   projectId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  attributedProjectsOnly: Schema.optionalKey(Schema.Literal(true)),
   contractVersion: Schema.Number,
   readAt: Schema.String,
   timeZone: TrimmedNonEmptyString,

@@ -10,6 +10,8 @@ import {
   FileSurfaceLoading,
   FILE_SURFACE_SUBHEADER_CLASS,
 } from "../fileSurfaceChrome";
+import { RegionOverlay } from "../visualReview/RegionOverlay";
+import { VisualReviewToolbar } from "../visualReview/VisualReviewProvider";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import type { SlideMethods, SlideSummary } from "./slide-protocol";
@@ -111,6 +113,7 @@ export default function Presentation(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
+        <VisualReviewToolbar />
         <FileSurfaceAction
           label={translateWebSource(locale, "Previous slide")}
           disabled={page === 0}
@@ -143,6 +146,13 @@ export default function Presentation(props: {
           <>
             {opened.slides[index]?.hidden ? (
               <div className="pointer-events-none absolute inset-0 bg-white/50" />
+            ) : null}
+            {!failed[index] ? (
+              <RegionOverlay
+                pageIndex={index}
+                shapes={opened.slides[index]?.reviewShapes}
+                slidePart={opened.slides[index]?.sourcePart}
+              />
             ) : null}
             {failed[index] ? (
               <p

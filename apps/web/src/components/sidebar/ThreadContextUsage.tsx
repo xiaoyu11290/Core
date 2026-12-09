@@ -5,70 +5,52 @@ type ContextUsage =
   | null
   | undefined;
 
-function contextTone(percent: number | null) {
-  if (percent === null) return "text-muted-foreground/60";
-  if (percent >= 85) return "text-destructive";
-  if (percent >= 60) return "text-warning";
-  return "text-primary";
-}
-
-/**
- * A small progress ring showing how full a conversation's context window is.
- * Unknown limits render a dashed outline so "not reported" never reads as empty.
- */
-export function ContextRing({
+export function ContextUsageTrack({
   percent,
-  size = 14,
-  strokeWidth = 2,
-  className,
+  fullWidth = false,
 }: {
   percent: number | null;
-  size?: number;
-  strokeWidth?: number;
-  className?: string;
+  fullWidth?: boolean;
 }) {
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const fill = percent === null ? 0 : Math.max(percent, percent > 0 ? 4 : 0);
   return (
-    <svg
-      aria-hidden
-      width={size}
-      height={size}
-      viewBox={`0 0 ${size} ${size}`}
-      className={cn("shrink-0 -rotate-90", contextTone(percent), className)}
+    <span
+      aria-hidden="true"
+      className={cn(
+        "relative block h-1.5 shrink-0 overflow-hidden rounded-xs border border-foreground/20 text-muted-foreground/35",
+        fullWidth ? "w-full" : "w-12",
+        percent === null && "border-dashed",
+      )}
+      style={
+        percent !== null
+          ? {
+              backgroundImage:
+                "repeating-linear-gradient(120deg, transparent 0 3px, currentColor 3px 4px)",
+            }
+          : undefined
+      }
     >
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={radius}
-        fill="none"
-        stroke="currentColor"
-        strokeOpacity={percent === null ? 0.7 : 0.18}
-        strokeWidth={strokeWidth}
-        strokeDasharray={percent === null ? "2 2.2" : undefined}
-      />
       {percent !== null && (
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - fill / 100)}
-          className="transition-[stroke-dashoffset] duration-500 ease-out motion-reduce:transition-none"
+        <span
+          className={cn(
+            "absolute inset-y-0 start-0",
+            percent >= 85 ? "bg-destructive" : percent >= 60 ? "bg-warning" : "bg-success",
+          )}
+          style={{ width: Math.min(100, percent) + "%" }}
         />
       )}
-    </svg>
+    </span>
   );
 }
 
 export function contextUsagePercent(usage: ContextUsage) {
-  const limit = usage?.maxTokens;
-  return usage && limit && limit > 0
-    ? Math.min(100, Math.round((usage.usedTokens / limit) * 100))
-    : null;
+  if (
+    !usage ||
+    !Number.isFinite(usage.usedTokens) ||
+    usage.usedTokens < 0 ||
+    !usage.maxTokens ||
+    !Number.isFinite(usage.maxTokens) ||
+    usage.maxTokens <= 0
+  )
+    return null;
+  return (usage.usedTokens / usage.maxTokens) * 100;
 }

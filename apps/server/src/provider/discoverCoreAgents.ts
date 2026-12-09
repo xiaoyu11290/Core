@@ -8,6 +8,7 @@ import {
   isMiMoCodeCli,
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
+  ProviderInstanceId,
   type ProviderInstanceConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -189,6 +190,7 @@ export async function discoverCoreAgents(
 export function addNewlyDiscoveredAgents(
   settings: ServerSettings,
   found: Record<string, ProviderInstanceConfig>,
+  firstSetup = false,
 ): ServerSettings {
   const seen = new Set(settings.coreDiscoveredAgentIds ?? []);
   const hasDesktopCodeBuddy = Object.values(settings.providerInstances).some(
@@ -218,7 +220,18 @@ export function addNewlyDiscoveredAgents(
       renamed = true;
     }
   }
-  if (!additions.length && !renamed) return settings;
+  const claudeId = ProviderInstanceId.make("claudeAgent");
+  const offerClaude =
+    firstSetup &&
+    !instances[claudeId] &&
+    !settings.removedDefaultProviderInstances?.includes(claudeId);
+  if (offerClaude) {
+    instances[claudeId] = {
+      ...(found[claudeId] ?? { driver: ProviderDriverKind.make("claudeAgent") }),
+      enabled: false,
+    };
+  }
+  if (!additions.length && !renamed && !offerClaude) return settings;
   for (const [id, instance] of additions) {
     seen.add(id);
     const alreadyConfigured = Object.values(instances).some((existing) => {

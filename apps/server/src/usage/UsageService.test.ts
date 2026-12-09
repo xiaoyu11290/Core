@@ -531,6 +531,7 @@ describe("UsageService", () => {
       Effect.gen(function* () {
         const { home, settings, transcript } = yield* setup;
         const root = NodePath.join(home, "work");
+        const ratesFetch = vi.fn();
         const nested = NodePath.join(root, "nested");
         const routes = [root, nested, NodePath.join(home, "work-other")];
         const lines = routes.map((cwd, i) => ({ ...JSON.parse(claudeLine(i, (i + 1) * 5)), cwd }));
@@ -586,10 +587,22 @@ describe("UsageService", () => {
             yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES(${id},${id},${cwd},'[]','','')`;
           }
           const service = yield* UsageService.make;
+          const recent = yield* service.readSummary({
+            ...WINDOW,
+            attributedProjectsOnly: true,
+            pricingMode: "cached",
+            provisional: true,
+          });
+          assert.strictEqual(totalOutputTokens(recent), 28);
+          assert.lengthOf(ratesFetch.mock.calls, 0);
           const all = yield* service.readSummary(WINDOW);
+          assert.isAbove(ratesFetch.mock.calls.length, 0);
           const a = yield* service.readSummary({ ...WINDOW, projectId: "a" });
           const b = yield* service.readSummary({ ...WINDOW, projectId: "b" });
           const unknown = yield* service.readSummary({ ...WINDOW, projectId: null });
+          const projects = yield* service.readSummary({ ...WINDOW, attributedProjectsOnly: true });
+          assert.strictEqual(totalOutputTokens(projects), 28);
+          assert.strictEqual(projects.attributedProjectsOnly, true);
           assert.deepStrictEqual([all, a, b, unknown].map(totalOutputTokens), [43, 5, 23, 15]);
           assert.deepStrictEqual(
             [a, b, unknown].map((s) => s.projectId),
@@ -609,6 +622,7 @@ describe("UsageService", () => {
           Effect.provide(
             layerService({
               prefix: "project-usage",
+              onRatesFetch: ratesFetch,
               home,
               settings: { providerInstances: instances },
               ratesDocument: { "claude-fable-5": { output_cost_per_token: 1 } },

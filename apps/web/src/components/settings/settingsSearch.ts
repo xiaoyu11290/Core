@@ -20,6 +20,14 @@ import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
+  | "/settings/profile"
+  | "/settings/attention"
+  | "/settings/companions"
+  | "/settings/import"
+  | "/settings/models"
+  | "/settings/memory"
+  | "/settings/workspace-index"
+  | "/settings/code-safety"
   | "/settings/core"
   | "/settings/projects"
   | "/settings/mcp"
@@ -102,6 +110,14 @@ export interface SettingsSearchAvailability {
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+  "/settings/profile": msg("Profile"),
+  "/settings/attention": msg("Needs you"),
+  "/settings/companions": msg("Companions"),
+  "/settings/import": msg("Data import"),
+  "/settings/models": msg("Models"),
+  "/settings/memory": msg("Memory library"),
+  "/settings/workspace-index": msg("Project discovery"),
+  "/settings/code-safety": msg("Execution permissions"),
   "/settings/core": msg("Project coordination"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
@@ -115,7 +131,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
-  "/settings/providers": msg("Agent connections"),
+  "/settings/providers": msg("Agents and models"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -139,36 +155,31 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   {
     heading: msg("Preferences"),
     paths: [
+      "/settings/profile",
       "/settings/general",
-      "/settings/appearance",
-      "/settings/chat",
+      "/settings/attention",
       "/settings/keybindings",
+      "/settings/appearance",
       "/settings/voice",
+      "/settings/companions",
+      "/settings/import",
     ],
   },
   {
     heading: msg("Agents"),
-    paths: [
-      "/settings/providers",
-      "/settings/core",
-      "/settings/threads",
-      "/settings/scheduled-tasks",
-    ],
+    paths: ["/settings/providers", "/settings/projects", "/settings/memory"],
   },
   {
     heading: msg("Agent resources"),
     paths: ["/settings/mcp", "/settings/skills", "/settings/plugins", "/settings/prompts"],
   },
   {
-    heading: msg("Projects & code"),
-    paths: [
-      "/settings/projects",
-      "/settings/source-control",
-      "/settings/diffs",
-      "/settings/worktrees",
-      "/settings/browser",
-      "/settings/snap-shot",
-    ],
+    heading: msg("Development"),
+    paths: ["/settings/source-control", "/settings/worktrees", "/settings/code-safety"],
+  },
+  {
+    heading: msg("Devices & connections"),
+    paths: ["/settings/access", "/settings/browser", "/settings/snap-shot"],
   },
   {
     heading: msg("System"),
@@ -193,21 +204,23 @@ export function keybindingSearchAnchorId<Command extends KeybindingCommand>(comm
   return `keybinding-${command}` as const;
 }
 
-const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right) =>
-  commandLabel(left).localeCompare(commandLabel(right)),
-).map((command) => {
-  const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
-    (binding) => binding.key,
-  );
-  return {
-    id: keybindingSearchAnchorId(command),
-    title: commandLabel(command),
-    to: "/settings/keybindings" as const,
-    searchTerms: [command, ...defaultKeys],
-    secondary: true,
-    ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
-  };
-});
+const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.filter(
+  (command) => command !== "themeEditor.toggle",
+)
+  .toSorted((left, right) => commandLabel(left).localeCompare(commandLabel(right)))
+  .map((command) => {
+    const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
+      (binding) => binding.key,
+    );
+    return {
+      id: keybindingSearchAnchorId(command),
+      title: commandLabel(command),
+      to: "/settings/keybindings" as const,
+      searchTerms: [command, ...defaultKeys],
+      secondary: true,
+      ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
+    };
+  });
 
 export function sourceControlHostSettingsSearchId(kind: string) {
   return `source-control-host-${kind}` as const;
@@ -251,6 +264,25 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
+  { id: "section-profile", title: "Profile", to: "/settings/profile" },
+  { id: "section-attention", title: "Needs you", to: "/settings/attention" },
+  { id: "section-companions", title: "Companions", to: "/settings/companions" },
+  { id: "section-import", title: "Data import", to: "/settings/import" },
+  { id: "section-models", title: "Models", to: "/settings/models" },
+  { id: "section-memory", title: "Memory", to: "/settings/memory" },
+  {
+    id: "section-workspace-index",
+    title: "Project discovery",
+    to: "/settings/workspace-index",
+    searchTerms: ["Workspace index 工作区索引 发现工作区 扫描项目"],
+  },
+  {
+    id: "section-code-safety",
+    title: "Execution permissions",
+    to: "/settings/code-safety",
+    searchTerms: ["Code safety 代码安全 Agent 权限 审批"],
+  },
+
   {
     id: "project-resource-mcp",
     title: "MCP",
@@ -288,11 +320,24 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["Core 倒计时 10 秒 派单 等待 推荐模型"],
   },
   {
+    id: "core-default-model-notes",
+    title: "Default model notes",
+    to: "/settings/core",
+    searchTerms: ["default notes shared model guidance 默认模型备注 全局备注 通用模型备注"],
+  },
+  {
+    id: "core-enabled-models",
+    title: "Available models",
+    to: "/settings/models",
+    searchTerms: ["enable model 可用模型 启用模型 模型选择"],
+  },
+  {
     id: "core-model-notes",
-    title: "模型备注",
+    title: "Project model notes",
+    scope: "project",
     to: "/settings/core",
     searchTerms: [
-      "Model notes worker model preferences shared project notes 项目备注 通用备注 模型建议",
+      "Model notes enabled agents project models visibility default 项目启用 Agent 可用模型 模型选择 默认模型 项目备注 通用备注 模型建议",
     ],
   },
   {
@@ -398,6 +443,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "appearance",
   },
   {
+    id: "interface-accent-color",
+    title: "Interface accent color",
+    to: "/settings/appearance",
+    searchTerms: ["custom highlight hue buttons links focus 强调色 自定义 主题颜色"],
+  },
+  {
     id: "theme",
     title: "Themes",
     to: "/settings/appearance",
@@ -424,19 +475,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/diffs",
     searchTerms: ["red green blue orange additions deletions changes counts palette colorblind"],
   },
-  {
-    id: "chat-accent-color",
-    title: "Chat accent color",
-    to: "/settings/appearance",
-    searchTerms: [
-      "accent color green bubble message links files color picker 聊天气泡 链接 文件 配色",
-    ],
-  },
+
   {
     id: "chat-width",
     title: "Chat width",
     to: "/settings/appearance",
     searchTerms: ["wide full width column layout messages composer monitor"],
+  },
+  {
+    id: "user-message-background",
+    title: "User message background",
+    to: "/settings/appearance",
+    searchTerms: ["chat bubble color tint contrast"],
   },
   {
     id: "thread-details-items",
@@ -446,16 +496,11 @@ export const SETTINGS_SEARCH_ITEMS = [
       "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
     ],
   },
-  {
-    id: "effort-display",
-    title: "Effort display",
-    to: "/settings/appearance",
-    searchTerms: ["reasoning effort thinking bars graph word label level composer"],
-  },
+
   {
     id: "composer-companions",
     title: "Show pixel companions",
-    to: "/settings/appearance",
+    to: "/settings/companions",
     searchTerms: ["pixel mascot companion avatar 伙伴 形象 像素"],
   },
   {
@@ -602,17 +647,11 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "guest-links",
+    cloudOnly: true,
     title: "Guest links",
     to: "/settings/labs",
     scope: "environment",
     searchTerms: ["beta share guest invite link teammate watch t3 connect tunnel"],
-  },
-  {
-    id: "linked-environments-beta",
-    title: "Linked environments",
-    to: "/settings/labs",
-    scope: "environment",
-    searchTerms: ["beta link another machine vps peer agents work there delegate"],
   },
   {
     id: "prompt-suggestions-beta",
@@ -666,7 +705,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "speech-dictionary",
     title: "Dictionary",
     to: "/settings/voice",
-    searchTerms: ["speech voice transcription vocabulary names glossary alias"],
+    searchTerms: [
+      "speech voice transcription vocabulary names glossary alias 语音识别用词 听写 术语 词典 别名",
+    ],
   },
   {
     id: "speech-project-dictionary",
@@ -790,7 +831,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
-    to: "/settings/general",
+    to: "/settings/attention",
     searchTerms: ["notification toast popup completion input approval failure"],
   },
   {
@@ -1087,16 +1128,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
     providerSettingsOnly: true,
   },
-  {
-    id: "text-generators",
-    title: "Text generators",
-    to: "/settings/providers",
-    searchTerms: [
-      "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
-    ],
-    providerSettingsOnly: true,
-    textGeneratorsOnly: true,
-  },
+
   {
     id: "provider-health-check-interval",
     title: "Health check interval",
@@ -1475,6 +1507,9 @@ export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
 
 const SETTINGS_SEARCH_TITLE_MESSAGES: Readonly<Record<string, string>> = {
+  "core-default-model-notes": "默认模型备注",
+  "core-enabled-models": "可用模型",
+  "core-model-notes": "项目模型备注",
   "storage-worktrees": "工作树清理",
   "project-defaults": "项目默认值与覆盖设置",
   "project-overview": "项目概览",
@@ -1531,6 +1566,14 @@ export function translateSettingsSearchTitle(
 }
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
+  "/settings/profile": null,
+  "/settings/attention": null,
+  "/settings/companions": null,
+  "/settings/import": "environment",
+  "/settings/models": "environment",
+  "/settings/memory": null,
+  "/settings/workspace-index": "environment",
+  "/settings/code-safety": null,
   "/settings/core": null,
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
@@ -1682,7 +1725,8 @@ export function filterAvailableSettingsSearchItems(
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
-      !["/settings/connections", "/settings/access", "/settings/devices"].includes(item.to) &&
+      item.to !== "/settings/connections" &&
+      item.to !== "/settings/devices" &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&

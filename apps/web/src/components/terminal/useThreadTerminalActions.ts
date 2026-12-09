@@ -11,7 +11,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { useProject, useQuietThreadShell } from "../../state/entities";
+import { useProject, useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
@@ -25,22 +25,27 @@ export interface TerminalLaunchLocation {
   readonly worktreePath: string | null;
 }
 
+export function useTerminalWorkspace(threadRef: ScopedThreadRef | null) {
+  const serverThread = useQuietThreadShell(threadRef);
+  const draftThread = useComposerDraftStore((store) =>
+    threadRef ? store.getDraftThreadByRef(threadRef) : null,
+  );
+  // Embedded workers can have a loaded detail before the environment publishes their shell.
+  const detail = useQuietThreadProjection(serverThread || draftThread ? null : threadRef);
+  const thread = serverThread ?? detail?.projection.thread ?? draftThread;
+  const projectRef =
+    thread && threadRef ? scopeProjectRef(threadRef.environmentId, thread.projectId) : null;
+  const project = useProject(projectRef);
+  const threadWorktreePath = thread?.worktreePath ?? null;
+  return { project, threadWorktreePath };
+}
+
 /** Allocate terminal ids and launch locations centrally so all surfaces share one view of sessions. */
 export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
-  const serverThread = useQuietThreadShell(threadRef);
-  const draftThread = useComposerDraftStore((store) =>
-    threadRef ? store.getDraftThreadByRef(threadRef) : null,
-  );
-  const projectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
-    : draftThread
-      ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
-      : null;
-  const project = useProject(projectRef);
-  const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
+  const { project, threadWorktreePath } = useTerminalWorkspace(threadRef);
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,
     threadId: threadRef?.threadId ?? null,
@@ -145,6 +150,8 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   };
 
   return {
+    project,
+    threadWorktreePath,
     canWrite: useStableCallback(canWrite),
     allocateTerminalId: useStableCallback(allocateTerminalId),
     launchTerminal: useStableCallback(launchTerminal),

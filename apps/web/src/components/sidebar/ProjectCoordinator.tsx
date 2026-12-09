@@ -5,13 +5,11 @@ import {
 } from "../../providerInstances";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ProjectMemoryLibrary } from "./ProjectMemoryLibrary";
 import { useEnvironmentScope } from "../../state/session";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import {
   englishProjectTaskGroups,
   groupProjectDiscussions,
@@ -24,13 +22,10 @@ import { ProjectDiscussionRow } from "./ProjectDiscussionRow";
 import { highlightConversation } from "../chat/ConversationHighlight";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  AuthSettingsWriteScope,
   AuthOrchestrationOperateScope,
-  type ContextMenuSource,
   type ThreadId,
   type ProjectId,
   type EnvironmentId,
-  type ProjectCoordinator,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useQuietThreadShells } from "../../state/entities";
@@ -62,99 +57,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-
-interface ProjectProps {
-  project: SidebarProjectGroupMember;
-  navigate: (ref: ScopedThreadRef) => Promise<unknown>;
-}
-const field = "w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm";
-
-export function CoordinatorSettings(
-  props: ProjectProps & {
-    config?: ProjectCoordinator | undefined;
-    openMenu: (
-      position: { x: number; y: number },
-      source: ContextMenuSource,
-      openMemory?: () => void,
-    ) => void;
-  },
-) {
-  const { locale } = useI18n();
-  const actionsLabel = translateWebSource(locale, "Project actions");
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const rootId = props.config?.rootThreadId;
-  const writable = useEnvironmentScope(props.project.environmentId, AuthSettingsWriteScope);
-  return (
-    <>
-      <div className="flex shrink-0 items-center">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={actionsLabel}
-                aria-haspopup="menu"
-                onClick={(event) => {
-                  const box = event.currentTarget.getBoundingClientRect();
-                  props.openMenu(
-                    { x: box.left, y: box.bottom },
-                    event.detail === 0 ? "keyboard" : "mouse",
-                    rootId && props.config?.enabled ? () => setMemoryOpen(true) : undefined,
-                  );
-                }}
-              />
-            }
-          >
-            <EllipsisIcon />
-          </TooltipTrigger>
-          <TooltipPopup>{actionsLabel}</TooltipPopup>
-        </Tooltip>
-      </div>
-      {memoryOpen && (
-        <Dialog open onOpenChange={setMemoryOpen}>
-          <DialogPopup className="sm:max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>{props.project.title} · 项目记忆</DialogTitle>
-            </DialogHeader>
-            <p className="px-6 text-xs text-muted-foreground">
-              Core 自动整理项目决定和任务回报。点开条目可查看原对话。
-            </p>
-            <DialogPanel className="max-h-[min(70dvh,38rem)] overflow-auto">
-              <div className="space-y-3">
-                {props.config?.instructions && (
-                  <p className="text-sm">{props.config.instructions}</p>
-                )}
-                {rootId && props.config && (
-                  <ProjectMemoryLibrary
-                    project={props.project}
-                    config={props.config}
-                    rootId={rootId}
-                    writable={writable}
-                    navigate={props.navigate}
-                    onNavigate={() => setMemoryOpen(false)}
-                  />
-                )}
-                {rootId && writable && (
-                  <details>
-                    <summary className="cursor-pointer text-xs text-muted-foreground">
-                      手动补充决定
-                    </summary>
-                    <SaveProjectDecision
-                      environmentId={props.project.environmentId}
-                      projectId={props.project.id}
-                      threadId={rootId}
-                    />
-                  </details>
-                )}
-              </div>
-            </DialogPanel>
-          </DialogPopup>
-        </Dialog>
-      )}
-    </>
-  );
-}
 
 export function ProjectChildrenPanel({
   project,
@@ -405,7 +307,7 @@ function DiscussionGroup({
   );
 }
 
-function SaveProjectDecision({
+export function SaveProjectDecision({
   environmentId,
   projectId,
   threadId,
@@ -414,6 +316,7 @@ function SaveProjectDecision({
   projectId: ProjectId;
   threadId: ThreadId;
 }) {
+  const zh = useI18n().locale === "zh-CN";
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
@@ -446,7 +349,7 @@ function SaveProjectDecision({
           setOpen(true);
         }}
       >
-        添加项目决定
+        {zh ? "添加决定" : "Add decision"}
       </Button>
       <Dialog
         open={open}
@@ -456,16 +359,16 @@ function SaveProjectDecision({
       >
         <DialogPopup className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>记为项目决定</DialogTitle>
+            <DialogTitle>{zh ? "记为项目决定" : "Save project decision"}</DialogTitle>
           </DialogHeader>
           <DialogPanel>
             <label className="grid gap-2 text-sm">
-              主会话会参考这条决定，并在派单时把相关内容交给子任务。
+              {zh ? "决定内容" : "Decision"}
               <textarea
                 autoFocus
                 rows={4}
                 maxLength={800}
-                className={field}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />
@@ -473,10 +376,10 @@ function SaveProjectDecision({
           </DialogPanel>
           <DialogFooter>
             <Button variant="outline" disabled={saving} onClick={() => setOpen(false)}>
-              取消
+              {zh ? "取消" : "Cancel"}
             </Button>
             <Button disabled={!text.trim() || saving} onClick={() => void save()}>
-              确认记入
+              {zh ? "保存" : "Save"}
             </Button>
           </DialogFooter>
         </DialogPopup>

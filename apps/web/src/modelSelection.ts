@@ -244,7 +244,7 @@ export function getAppModelOptionsForInstance(
     entry.driverKind,
     selectedModel,
     preferences.hiddenModels,
-  );
+  ).filter((option) => !entry.excludedModels?.includes(option.slug));
 }
 
 export function resolveAppModelSelection(

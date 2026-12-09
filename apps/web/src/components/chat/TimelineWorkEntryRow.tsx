@@ -1,7 +1,7 @@
 import { presentTimelineWorkEntry, timelineOwnedText } from "./timelineOwnedPresentation";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import { WorkLogDetails, WorkLogRow } from "./WorkLog";
+import { WorkLogButton, WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerPreview,
   getQuestionAnswerText,
@@ -251,21 +251,49 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
   if (failureItem?.type === "error" && failureItem.status === "failed") {
-    const warning = failureItem.failure.class === "usage_limit";
-    const resetAt = failureItem.failure.resetAt;
-    // The reset time is the viewer's local time; naming the zone keeps it
-    // unambiguous. Both read the zone now, since the device's can change.
-    const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const resetTime = resetAt
-      ? `${formatUpcomingTimestamp(resetAt, timestampFormat, undefined, timeZone, locale)} (${timeZone})`
-      : null;
-    const label = warning
-      ? timelineOwnedText(
-          locale,
-          resetTime ? "Usage limit reached. Retry after {0}." : "Usage limit reached.",
-          resetTime ? [resetTime] : [],
-        )
-      : workEntry.label;
+    if (failureItem.failure.class === "usage_limit") {
+      const label = timelineOwnedText(locale, "Turn paused");
+      const resetAt = failureItem.failure.resetAt;
+      const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const detail = resetAt
+        ? timelineOwnedText(locale, "Usage limit reached. Retry after {0}.", [
+            `${formatUpcomingTimestamp(resetAt, timestampFormat, undefined, timeZone, locale)} (${timeZone})`,
+          ])
+        : timelineOwnedText(locale, "Usage limit reached.");
+      return (
+        <>
+          <WorkLogButton
+            aria-label={label}
+            aria-expanded={expanded}
+            onClick={toggleExpanded}
+            data-v2-item-type="error"
+            data-v2-item-visibility={workEntry.projectedItem?.visibility}
+            icon={
+              <ChevronRightIcon
+                className={cn("size-3.5 transition-transform", expanded && "rotate-90")}
+              />
+            }
+            label={label}
+            trailing={
+              <TimelineRowTimestamp
+                createdAt={workEntry.createdAt}
+                timestampFormat={timestampFormat}
+              />
+            }
+          />
+          {expanded && (
+            <WorkLogDetails>
+              <p className="text-sm text-secondary-label">{detail}</p>
+              {failureItem.failure.message && failureItem.failure.message !== detail && (
+                <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                  {failureItem.failure.message}
+                </p>
+              )}
+            </WorkLogDetails>
+          )}
+        </>
+      );
+    }
     const retryRunId =
       failureItem.runId !== null &&
       retryableWorkspacePreparationRunIds.has(failureItem.runId) &&
@@ -277,18 +305,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         data-v2-item-type="error"
         data-v2-item-visibility={workEntry.projectedItem?.visibility}
         wrapLabel
-        icon={
-          <CircleAlertIcon
-            className={cn("size-4", warning ? "text-warning" : "text-destructive")}
-          />
-        }
-        label={
-          <span
-            className={cn("text-sm font-medium", warning ? "text-warning" : "text-destructive")}
-          >
-            {label}
-          </span>
-        }
+        icon={<CircleAlertIcon className="size-4 text-destructive" />}
+        label={<span className="text-sm font-medium text-destructive">{workEntry.label}</span>}
         trailing={
           <TimelineRowTimestamp
             createdAt={workEntry.createdAt}
@@ -297,11 +315,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           />
         }
       >
-        {!warning ? (
-          <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-            {workEntry.detail ?? failureItem.failure.message}
-          </p>
-        ) : null}
+        <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
+          {workEntry.detail ?? failureItem.failure.message}
+        </p>
         {retryRunId !== null && onRetryWorkspacePreparation ? (
           <div className="ms-7 pb-1">
             <Button

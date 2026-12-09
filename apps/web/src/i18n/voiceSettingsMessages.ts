@@ -1,6 +1,20 @@
 import type { ResolvedAppLocale } from "@t3tools/shared/appLocale";
 
 const VOICE_SETTINGS_MESSAGES = {
+  "Use a model to fix punctuation and lists. The model receives the transcript and nearby draft text only.":
+    "让模型整理标点和列表。发送给模型的内容仅包括转写文字和相邻草稿。",
+  "Polish dictated text": "用模型整理听写草稿",
+  "After transcription": "转写完成后",
+  "Everyone dictating on this environment uses these spellings.":
+    "此环境的所有成员使用语音输入时都会用到这些词。",
+  "Everyone dictating in {project} uses these spellings.":
+    "在「{project}」中使用语音输入时，所有成员都会用到这些词。",
+  "Add names and technical terms as you want them transcribed. Add a common misspelling as an alias.":
+    "填入人名、项目名或术语的正确写法。若经常识别成另一个词，可以把错词添加为别名。",
+  "Shared in this environment": "环境共享用词",
+  "Shared in this project": "项目共享用词",
+  "On this device": "本机用词",
+  "Dictation vocabulary": "语音识别用词",
   Hold: "按住",
   Toggle: "切换",
   "Tap to toggle, hold to talk": "轻按切换，按住说话",

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { AnnotationViewport } from "./previewAnnotationGeometry.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
@@ -938,6 +939,7 @@ export interface PreviewAnnotationPayload {
   pageTitle: string | null;
   comment: string;
   elements: ReadonlyArray<PreviewAnnotationElementTarget>;
+  viewport?: AnnotationViewport;
   regions: ReadonlyArray<PreviewAnnotationRegionTarget>;
   strokes: ReadonlyArray<PreviewAnnotationStrokeTarget>;
   styleChanges: ReadonlyArray<PreviewAnnotationStyleChange>;
@@ -952,6 +954,7 @@ export const PreviewAnnotationPayloadSchema: Schema.Codec<PreviewAnnotationPaylo
     pageTitle: Schema.NullOr(Schema.String),
     comment: Schema.String,
     elements: Schema.Array(PreviewAnnotationElementTargetSchema),
+    viewport: Schema.optionalKey(AnnotationViewport),
     regions: Schema.Array(PreviewAnnotationRegionTargetSchema),
     strokes: Schema.Array(PreviewAnnotationStrokeTargetSchema),
     styleChanges: Schema.Array(PreviewAnnotationStyleChangeSchema),

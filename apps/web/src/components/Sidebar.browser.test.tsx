@@ -186,6 +186,8 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
       [
         active.environmentId,
         {
+          availableEditors: [],
+          environment: { capabilities: {} },
           settings: {
             projectCoordinators: { [active.id]: { enabled: true, rootThreadId: main.id } },
           },
@@ -219,6 +221,21 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
         .getByRole("img", { name: "Child task in progress" }),
     )
     .not.toBeInTheDocument();
+  // Even with its group collapsed, a worker blocked on a guest reply is not just running.
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    main,
+    older,
+    { ...worker, pendingGuestMessageCount: 1 },
+    threadShell(other.id, 3),
+  ]);
+  await screen.rerender(
+    <SidebarProvider style={{ width: 216 }}>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const needsInput = left.getByRole("img", { name: "Needs your input", exact: true });
+  await expect.element(needsInput).toBeVisible();
+  await expect.element(progress).not.toBeInTheDocument();
   vi.mocked(useQuietThreadShells).mockReturnValue([
     main,
     older,
@@ -234,6 +251,7 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
     </SidebarProvider>,
   );
   await expect.element(progress).not.toBeInTheDocument();
+  await expect.element(needsInput).not.toBeInTheDocument();
   await userEvent.keyboard("{Enter}");
   await expect.element(row).toBeVisible();
   using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
@@ -430,6 +448,7 @@ describe("sidebar settled pagination", () => {
     const focusController = createWorkspaceFocusController(document);
     stack.defer(() => focusController.dispose());
     let loading = false;
+    stack.defer(() => vi.mocked(useServerConfigs).mockReset());
     const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
     using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
       ...originalShelf(input),
@@ -474,6 +493,7 @@ describe("sidebar settled pagination", () => {
         [
           activeProject.environmentId,
           {
+            availableEditors: [],
             scratchWorkspaceRoot: null,
             shellThreadFamilies: false,
             settings: {},

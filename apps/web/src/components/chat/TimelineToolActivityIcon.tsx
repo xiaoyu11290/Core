@@ -6,7 +6,7 @@ import { use, useState } from "react";
 import { CoreMark } from "../CoreMark";
 import {
   BotIcon,
-  BrainIcon,
+  EllipsisIcon,
   CheckIcon,
   CircleAlertIcon,
   EyeIcon,
@@ -236,7 +236,7 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
     case "bot":
       return <BotIcon className={className} aria-hidden />;
     case "brain":
-      return <BrainIcon className={className} aria-hidden />;
+      return <EllipsisIcon className={className} aria-hidden />;
     case "browser":
     case "computer":
       return <BrowserAppIcon className={className} />;

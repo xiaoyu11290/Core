@@ -6,7 +6,6 @@ import type { PullRequestListPreferences } from "./components/pullRequest/pullRe
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import { hasValidProjectWorkspaceView } from "./rightPanelProjectView";
 import {
-  rightPanelHostRef,
   type RightPanelSurface,
   selectThreadRightPanelState,
   type ThreadRightPanelState,
@@ -144,10 +143,9 @@ export async function reopenClosedView(
       }
       break;
     case "files": {
-      const rootAlreadyExists = selectThreadRightPanelState(
-        panels.byThreadKey,
-        rightPanelHostRef(ref),
-      ).surfaces.some((current) => current.kind === "files");
+      const rootAlreadyExists = selectThreadRightPanelState(panels.byThreadKey, ref).surfaces.some(
+        (current) => current.kind === "files",
+      );
       panels.open(ref, "files");
       if (!rootAlreadyExists && typeof surface.folderTrail === "string") {
         panels.navigateFolder(ref, surface.id, "", surface.folderTrail);

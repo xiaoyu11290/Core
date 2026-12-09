@@ -590,7 +590,6 @@ export function SourceControlSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <ProjectDefaultsSettings category="source-control" />
       {environmentId === null ? (
         <SettingsSection
           id={searchableSetting("source-control").id}
@@ -673,6 +672,7 @@ export function SourceControlSettingsPanel() {
         />
       )}
 
+      <ProjectDefaultsSettings category="source-control" />
       <SourceControlWritingSettingsSection />
     </SettingsPageContainer>
   );

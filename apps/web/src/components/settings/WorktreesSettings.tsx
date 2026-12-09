@@ -2,6 +2,7 @@ import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { BranchNamingSettings } from "./BranchNamingSettings";
 import { WorktreeSubmodulesRow } from "./ProjectDefaultsSettings";
@@ -55,6 +56,7 @@ function StartFromRemoteRow() {
 }
 
 export function WorktreesSettingsPanel() {
+  const { locale } = useI18n();
   const { scope } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
 
@@ -67,9 +69,13 @@ export function WorktreesSettingsPanel() {
           <WorktreeSubmodulesRow />
         </AdvancedSettings>
       </SettingsSection>
-      <SettingsSection id="worktree-branches" title="Branches">
+      <FoldedSettingsSection
+        id="worktree-branches"
+        title={translateWebSource(locale, "Branches")}
+        revealTargets={["worktree-branch-naming", "branch-name-prefix", "branch-name-instructions"]}
+      >
         <BranchNamingSettings />
-      </SettingsSection>
+      </FoldedSettingsSection>
       <WorktreeCleanupSection />
     </SettingsPageContainer>
   );

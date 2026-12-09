@@ -809,6 +809,29 @@ export const AcpRegistryDriver: ProviderDriver<
             }),
           );
     });
+    const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
+      generation: 0,
+      entry: null,
+    });
+    const cachedEnrichment = (
+      base: ServerProvider,
+      cache: AcpRegistryEnrichmentCache,
+      now: number,
+    ) => {
+      const entry = cache.entry;
+      if (
+        !base.enabled ||
+        !base.installed ||
+        !entry ||
+        !isAcpRegistryCacheValid(entry, base.version, effectiveConfig.source === "local", now)
+      )
+        return undefined;
+      return {
+        ...entry.provider,
+        checkedAt: base.checkedAt,
+        ...(base.accountUsage ? { accountUsage: base.accountUsage } : {}),
+      };
+    };
     // A local executable's version comes only from probing it, so readiness checks reuse the last report.
     const reportedLocalVersion = yield* Ref.make<string | null>(null);
     const checkProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
@@ -851,6 +874,11 @@ export const AcpRegistryDriver: ProviderDriver<
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      Effect.flatMap((base) =>
+        Effect.all([Ref.get(enrichmentCache), Clock.currentTimeMillis]).pipe(
+          Effect.map(([cache, now]) => cachedEnrichment(base, cache, now) ?? base),
+        ),
+      ),
       Effect.flatMap(withLiveRuntimeState),
     );
     const enrichProvider = checkAcpRegistryProviderStatus(
@@ -864,10 +892,6 @@ export const AcpRegistryDriver: ProviderDriver<
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
-    const enrichmentCache = yield* Ref.make<AcpRegistryEnrichmentCache>({
-      generation: 0,
-      entry: null,
-    });
     const liveSnapshotSemaphore = yield* Semaphore.make(1);
     const invalidateEnrichmentCache = Ref.update(enrichmentCache, (current) => ({
       generation: current.generation + 1,
@@ -878,21 +902,8 @@ export const AcpRegistryDriver: ProviderDriver<
     ) {
       const now = yield* Clock.currentTimeMillis;
       const cacheState = yield* Ref.get(enrichmentCache);
-      const cached = cacheState.entry;
-      if (
-        cached !== null &&
-        isAcpRegistryCacheValid(
-          cached,
-          baseSnapshot.version,
-          effectiveConfig.source === "local",
-          now,
-        )
-      ) {
-        return {
-          provider: { ...cached.provider, checkedAt: baseSnapshot.checkedAt },
-          generation: cacheState.generation,
-        };
-      }
+      const provider = cachedEnrichment(baseSnapshot, cacheState, now);
+      if (provider) return { provider, generation: cacheState.generation };
       const enriched = yield* enrichProvider;
       if (effectiveConfig.source === "local" && enriched.status === "ready") {
         yield* Ref.set(reportedLocalVersion, enriched.version);
@@ -913,6 +924,16 @@ export const AcpRegistryDriver: ProviderDriver<
       }
       return { provider: enriched, generation: cacheState.generation };
     });
+    const probeSemaphore = yield* Semaphore.make(1);
+    const runCatalogProbe = (base: ServerProvider) => {
+      const probe = probeSemaphore.withPermit(enrichProviderCached(base));
+      return Option.isSome(runtimeCoordinator)
+        ? runtimeCoordinator.value.runBackgroundProbe(
+            effectiveConfig.source === "local" ? `local:${instanceId}` : effectiveConfig.agentId,
+            probe,
+          )
+        : probe.pipe(Effect.asSome);
+    };
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
@@ -930,16 +951,7 @@ export const AcpRegistryDriver: ProviderDriver<
         publishSnapshot,
       }) {
         if (!snapshot.installed) return Effect.void;
-        const publishEnrichment = (
-          Option.isSome(runtimeCoordinator)
-            ? runtimeCoordinator.value.runBackgroundProbe(
-                effectiveConfig.source === "local"
-                  ? `local:${instanceId}`
-                  : effectiveConfig.agentId,
-                enrichProviderCached(snapshot),
-              )
-            : enrichProviderCached(snapshot).pipe(Effect.asSome)
-        ).pipe(
+        const publishEnrichment = runCatalogProbe(snapshot).pipe(
           Effect.flatMap(
             Option.match({
               onNone: () => Effect.void,
@@ -1060,6 +1072,27 @@ export const AcpRegistryDriver: ProviderDriver<
       ),
     );
 
+    const refreshModels = Effect.fn("AcpRegistryDriver.refreshModels")(function* () {
+      const result = yield* runCatalogProbe(yield* snapshot.getSnapshot);
+      if (Option.isNone(result))
+        return yield* new ProviderDriverError({
+          driver: DRIVER_KIND,
+          instanceId,
+          detail: "The ACP agent is busy. Refresh its model list when the current work finishes.",
+        });
+      const { provider, generation } = result.value;
+      if (
+        provider.status !== "ready" ||
+        generation !== (yield* Ref.get(enrichmentCache)).generation
+      ) {
+        return yield* new ProviderDriverError({
+          driver: DRIVER_KIND,
+          instanceId,
+          detail: provider.message ?? "Could not read the ACP agent's latest model list.",
+        });
+      }
+    });
+
     const provideAcpManagementServices = <A, E>(
       effect: Effect.Effect<
         A,
@@ -1133,6 +1166,7 @@ export const AcpRegistryDriver: ProviderDriver<
         ...snapshot,
         refresh: snapshot.refresh.pipe(Effect.tap(() => controller.refreshMethods ?? Effect.void)),
       },
+      refreshModels,
       invalidateCaches: (Option.isSome(runtimeCoordinator)
         ? runtimeCoordinator.value.clearLiveConfiguration(instanceId)
         : Effect.void

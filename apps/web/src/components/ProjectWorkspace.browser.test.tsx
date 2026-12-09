@@ -1,5 +1,6 @@
 import "~/index.css";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { useDiffPanelStore } from "~/diffPanelStore";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -20,13 +21,14 @@ import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
+import { applyThemeCss } from "~/themeCss";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { openCommandPalette } from "~/commandPaletteBus";
+import { useUiStateStore } from "~/uiStateStore";
 import { getRouter } from "~/router";
-import { translateWebMessage } from "~/i18n/messages";
 import {
   answerRpc,
   assistantItem,
@@ -51,6 +53,11 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
 });
 
 it("opens the main chat without a dashboard and keeps linked discussions and their drafts", async () => {
+  const previousExpansion = useUiStateStore.getState().projectExpandedById;
+  using _expansion = {
+    [Symbol.dispose]: () => useUiStateStore.setState({ projectExpandedById: previousExpansion }),
+  };
+  useUiStateStore.setState({ projectExpandedById: {} });
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("project-main", 1), title: "Research workspace" };
   const child = {
@@ -62,7 +69,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   const activeThread = threadWithHistory("running-analysis", 0);
   const running = {
     ...activeThread,
-    title: "Analyze results",
+    title: "Analyze results from the latest experiment",
     runs: [runningRun(activeThread.id, "analysis-run", 1, "analysis-user")],
   };
   const notes = {
@@ -160,9 +167,13 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   const newProject = screen.getByRole("button", { name: "New project", exact: true });
   expect(newChat.element().nextElementSibling).toBe(newProject.element());
   await newProject.click();
-  const create = page.getByRole("dialog").getByRole("button", { name: /^Create \(/ });
-  await expect.element(create).toBeDisabled();
-  await page.getByRole("dialog").getByRole("combobox").fill("voxel-town");
+  const create = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Create project", exact: true });
+  const projectName = page.getByRole("textbox", { name: "Project name" });
+  await create.click();
+  await expect.element(projectName).toBeInvalid();
+  await projectName.fill("voxel-town");
   await expect.element(create).toBeEnabled();
   await userEvent.keyboard("{Escape}");
   await expect.element(mainEditor).toBeVisible();
@@ -170,6 +181,46 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     .getByRole("button", { name: /Analyze results/ })
     .getByRole("img", { name: /working/i });
   await expect.element(busy).toBeVisible();
+
+  const idle = left.getByRole("button", { name: /^Plan next experiment,/ });
+  const idleTitle = idle.getByText(second.title, { exact: true }).element();
+  const idleActions = idle.getByRole("button", { name: "Thread actions for Plan next experiment" });
+  const target = idleActions.element() as HTMLButtonElement;
+  const titleWidth = () => idleTitle.getBoundingClientRect().width;
+  const initialWidth = titleWidth();
+  expect(getComputedStyle(idleTitle).maskImage).toBe("none");
+  expect(idleTitle.scrollWidth).toBeLessThanOrEqual(idleTitle.clientWidth);
+  expect(target.parentElement!.getBoundingClientRect().width).toBeCloseTo(
+    target.getBoundingClientRect().width,
+    1,
+  );
+  await idle.hover();
+  expect(titleWidth()).toBeCloseTo(initialWidth, 1);
+  (idle.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Tab}");
+  expect(document.activeElement).toBe(target);
+  expect(titleWidth()).toBeCloseTo(initialWidth, 1);
+  expect(
+    target.getBoundingClientRect().left - idleTitle.getBoundingClientRect().right,
+  ).toBeGreaterThanOrEqual(7);
+  const longRow = left.getByRole("button", { name: new RegExp(`^${running.title},`) });
+  const longTitle = longRow.getByText(running.title, { exact: true }).element();
+  expect(longTitle.scrollWidth).toBeGreaterThan(longTitle.clientWidth);
+  expect(getComputedStyle(longTitle).textOverflow).toBe("ellipsis");
+  expect(getComputedStyle(longTitle).maskImage).toBe("none");
+  await userEvent.keyboard("{Tab}");
+  expect(document.activeElement).toBe(longRow.element());
+  await expect
+    .poll(
+      () => {
+        const popup = document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]');
+        return Boolean(popup?.checkVisibility() && popup.textContent?.includes(running.title));
+      },
+      { timeout: 2500 },
+    )
+    .toBe(true);
+  await expect.element(busy).toBeVisible();
+  await userEvent.keyboard("{Escape}");
   await expect
     .element(screen.getByRole("button", { name: "Explore project files" }))
     .not.toBeInTheDocument();
@@ -183,6 +234,11 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   const working = discussions.getByRole("button", { name: /In progress.*0/ });
   await working.click();
   await expect.element(working).toHaveAttribute("aria-expanded", "false");
+  const projectBar = page.getByTestId("workspace-navigation");
+  await projectBar.getByRole("button", { name: "Files", exact: true }).click();
+  await expect.element(screen.getByRole("region", { name: "Source files" })).toBeVisible();
+  await projectBar.getByRole("button", { name: "Discussions", exact: true }).click();
+  await expect.element(working).toHaveAttribute("aria-expanded", "false");
   expect(
     left
       .getByText(second.title, { exact: true })
@@ -195,6 +251,16 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await expect.element(left.getByText(notes.title)).not.toBeInTheDocument();
   await expect.element(discussions.getByText(second.title)).not.toBeInTheDocument();
   await mainEditor.fill("Keep this draft");
+  await page.viewport(820, 760);
+  const panelToggle = screen
+    .getByRole("button", { name: "Toggle right panel", exact: true })
+    .first();
+  await expect.element(panelToggle).toHaveAttribute("aria-pressed", "false");
+  await expect.element(mainEditor).toBeVisible();
+  await panelToggle.click();
+  await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
+  await page.viewport(1440, 900);
+  await expect.element(discussions).toBeVisible();
   await discussions.getByRole("link", { name: child.title, exact: true }).click();
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${child.title}`, exact: true }))
@@ -206,7 +272,54 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await planEditor.fill("Keep the plan");
   await expect.element(header).not.toHaveAttribute("aria-current");
   const collapse = left.getByRole("button", { name: "Collapse render" });
-  await collapse.click();
+  const directoryActions = left.getByRole("button", { name: "Project actions" });
+  // An existing theme can still target the project glyph without changing its title.
+  const glyph = header.element().querySelector('[data-slot="project-monogram"] > svg');
+  expect(glyph).toBeInstanceOf(SVGSVGElement);
+  expect(glyph?.querySelector("path")).not.toBeNull();
+  try {
+    applyThemeCss('[data-slot="project-monogram"] > svg { stroke: rgb(13, 47, 83); }');
+    expect(getComputedStyle(glyph!).stroke).toBe("rgb(13, 47, 83)");
+  } finally {
+    applyThemeCss(undefined);
+  }
+  const headerWidth = header.element().getBoundingClientRect().width;
+  await header.hover();
+  expect(header.element().getBoundingClientRect().width).toBeCloseTo(headerWidth, 1);
+  expect(directoryActions.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    header.element().getBoundingClientRect().right - 1,
+  );
+  const session = cdp();
+  await session.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  try {
+    const chevron = collapse.element().querySelector("[data-directory-chevron]")!;
+    // The global reduced-motion reset retains a 0.01ms transition so end events still fire.
+    expect(Number.parseFloat(getComputedStyle(chevron).transitionDuration)).toBeLessThan(0.001);
+    // The first real project replaces the old shelf. Keyboard navigation must still be
+    // attached to the directory, and expanding a project must not open its main chat.
+    const originalThread = router.state.location.pathname;
+    const projectButton = header.element() as HTMLElement;
+    projectButton.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    const expand = left.getByRole("button", { name: "Expand render" });
+    await expect.element(expand, { timeout: 2500 }).toHaveAttribute("aria-expanded", "false");
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(collapse).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{ArrowRight}");
+    expect((document.activeElement as HTMLElement).dataset.sidebarParent).toBe(
+      projectButton.dataset.sidebarRow,
+    );
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(projectButton);
+    expect(router.state.location.pathname).toBe(originalThread);
+    (collapse.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    await session.send("Emulation.setEmulatedMedia", { features: [] });
+  }
   await expect.element(planEditor).toBeVisible();
   await header.click();
   await expect.element(left.getByText(second.title)).not.toBeInTheDocument();
@@ -215,11 +328,14 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   const mutate = vi.fn(() => Effect.never);
   using _unpin = answerRpc("projects.mutate", mutate);
   await left.getByRole("button", { name: "Project actions" }).click();
-  await expect
-    .element(page.getByRole("menuitem", { name: "Pin project", exact: true }))
-    .toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "Pin render", exact: true })).toBeEnabled();
   await userEvent.keyboard("{Escape}");
-  await otherProject.getByRole("button", { name: "Unpin Field notes", exact: true }).click();
+  await otherProject.getByRole("button", { name: "Field notes", exact: true }).hover();
+  await expect
+    .element(page.getByRole("button", { name: "Edit project", exact: true }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Unpin Field notes", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
   await expect.poll(() => mutate.mock.calls.length).toBe(1);
   expect(mutate).toHaveBeenCalledWith(
     expect.objectContaining({ projectId: otherId, pinned: false }),
@@ -230,13 +346,11 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await userEvent.keyboard("{Enter}");
   const emptyEditor = screen.getByRole("textbox", { name: `Message ${other.title}`, exact: true });
   await expect.element(emptyEditor).toBeVisible();
-  await expect.element(screen.getByRole("heading", { name: "Field notes" })).toBeVisible();
-  await emptyEditor.fill("My draft.");
-  await screen.getByRole("button", { name: "Explore project files" }).click();
   await expect
-    .element(emptyEditor)
-    .toHaveTextContent(`My draft. ${translateWebMessage("en", "coreWelcome.readPrompt")}`);
-  await expect.element(emptyEditor).toHaveFocus();
+    .element(screen.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/ }))
+    .toBeVisible();
+  await emptyEditor.fill("My draft.");
+  await expect.element(emptyEditor).toHaveTextContent("My draft.");
   const firstMessages = () =>
     dispatchedCommands().filter(
       (command) => command.type === "message.dispatch" && command.threadId === other.id,
@@ -245,7 +359,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await userEvent.keyboard("{Enter}");
   await expect.poll(firstMessages).toHaveLength(1);
   await expect
-    .element(screen.getByRole("heading", { name: "Field notes" }))
+    .element(screen.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/ }))
     .not.toBeInTheDocument();
   await screen.getByRole("button", { name: "New chat", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toMatch(/draft/);
@@ -386,7 +500,10 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
       },
     ],
   };
-  const original = threadWithHistory("workspace-main", 2);
+  const original = threadWithHistory("workspace-main", 2, {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model: "claude-sonnet-4-6",
+  });
   const dispatch = original.runs[0]!.id;
   const wake = original.runs[1]!.id;
   const aside = assistantItem(
@@ -423,6 +540,7 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
   };
   const main = {
     ...original,
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     items: [
       original.items[0]!,
       aside,
@@ -434,6 +552,16 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
         prompt: "",
       },
       notice,
+      {
+        ...assistantItem(
+          original.id,
+          wake,
+          "key-update",
+          3,
+          "The input is missing one required file.",
+        ),
+        phase: "partial_answer" as const,
+      },
       {
         ...assistantItem(
           original.id,
@@ -464,40 +592,91 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
     .element(screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true }))
     .toBeVisible();
   await expect.element(screen.getByText("model", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("The input is missing one required file.")).toBeVisible();
   expect(screen.getByText("model", { exact: true }).element().tagName).toBe("STRONG");
   await expect.element(screen.getByText(/The interactive model is ready to rotate/)).toBeVisible();
-  const links = screen.getByRole("link", { name: /Thread model-studio.*Completed/i });
-  await expect.element(links.nth(1)).toBeVisible();
-  expect(links.elements()).toHaveLength(2);
+  await expect
+    .element(screen.getByRole("heading", { name: "Anthropic", level: 3 }).first())
+    .toBeVisible();
+  expect(screen.container.querySelector("[data-chat-header] [data-vendor-avatar]")).toHaveAttribute(
+    "data-vendor-avatar",
+    "OpenAI",
+  );
+  const dispatchRow = screen.container.querySelector(".core-project-dispatch")!;
+  const details = screen.container.querySelector("[data-project-report-details]")!;
+  const name = /Thread model-studio.*Completed/i;
+  const dispatchLink = page.elementLocator(dispatchRow).getByRole("link", { name });
+  const reportLink = page.elementLocator(details).getByRole("link", { name });
+  for (const link of [dispatchLink, reportLink]) {
+    await expect.element(link.getByTestId("project-worker-link-icon")).toBeVisible();
+    await expect.element(link).toHaveAttribute("data-size", "compact");
+  }
   await expect.element(screen.getByText("Worked for 26m 59s")).toBeVisible();
+  await expect
+    .element(screen.getByText("Implementation and file changes from the old client"))
+    .toBeVisible();
   for (const hidden of [
     "Private model selection",
     "Internal worker report",
     "Internal completion receipt",
-    "Implementation and file changes",
   ]) {
     expect(screen.container.textContent).not.toContain(hidden);
   }
   const mainEditor = screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true });
   await mainEditor.fill("Keep my draft");
-  for (const index of [0, 1]) {
-    await links.nth(index).click();
+  for (const link of [dispatchLink, reportLink]) {
+    await link.click();
     const editor = screen.getByRole("textbox", { name: `Message ${child.title}`, exact: true });
     await expect.element(editor).toBeVisible();
-    expect(
-      editor.element().closest("[data-side-chat-pane]")?.getAttribute("data-side-chat-pane"),
-    ).toBe(child.id);
+    const workerPane = editor.element().closest("[data-side-chat-pane]");
+    expect(workerPane).toHaveAttribute("data-side-chat-pane", child.id);
+    await expect
+      .element(page.elementLocator(workerPane!).getByText("Answer 0 for model-studio."))
+      .toBeVisible();
+    expect(workerPane!.querySelector("[data-vendor-avatar]")).toBeVisible();
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${main.id}`);
     await expect.element(mainEditor).toHaveTextContent("Keep my draft");
   }
   await expect
-    .element(screen.getByRole("button", { name: child.title + " · Completed", exact: true }))
+    .element(screen.getByRole("button", { name: "Switch view · " + child.title, exact: true }))
     .toBeVisible();
-  await screen.getByRole("button", { name: "Worker tools", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Thread details" }).click();
-  const resources = page.getByRole("dialog").getByRole("button", { name: "Project resources" });
-  await expect.element(resources).not.toBeInTheDocument();
-  await userEvent.keyboard("{Escape}");
+  const workerView = page.elementLocator(screen.container.querySelector("[data-side-chat-pane]")!);
+  const workerEditor = workerView.getByRole("textbox", {
+    name: `Message ${child.title}`,
+    exact: true,
+  });
+  await workerEditor.fill("Keep my child draft");
+  await screen.getByRole("button", { name: "Discussion tools" }).click();
+  await page
+    .getByRole("menuitem", { name: /^Terminal(?: 1)?$/ })
+    .first()
+    .click();
+  const back = screen.getByRole("button", { name: "Back to discussion", exact: true });
+  await expect.element(back).toBeVisible();
+  await vi.waitFor(() => {
+    expect(workerView.element().querySelector('[data-terminal-owner="right-panel"]')).toBeVisible();
+  });
+  expect(workerEditor.element().closest("[data-chat-column]")).toHaveAttribute("inert");
+  expect(
+    screen.container.querySelector("[data-chat-workspace=main] > [data-chat-column]"),
+  ).not.toHaveAttribute("inert");
+  await back.click();
+  await expect.element(workerEditor).toHaveTextContent("Keep my child draft");
+  const discussionTerminals = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, {
+      environmentId: ENVIRONMENT_ID,
+      threadId: child.id,
+    }).surfaces.filter((surface) => surface.kind === "terminal");
+  const originalTerminals = discussionTerminals();
+  expect(originalTerminals).toHaveLength(1);
+  await screen.getByRole("button", { name: "Discussion tools" }).click();
+  await page
+    .getByRole("menuitem", { name: /^Terminal(?: 1)?$/ })
+    .first()
+    .click();
+  await expect.element(back).toBeVisible();
+  expect(discussionTerminals()).toEqual(originalTerminals);
+  await back.click();
   const diff = screen.getByRole("button", { name: "Open diff", exact: true });
   await expect.element(diff).toBeVisible();
   expect(diff.element().closest("[data-side-chat-pane]")?.getAttribute("data-side-chat-pane")).toBe(
@@ -505,6 +684,9 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
   );
   await diff.click();
   await expect.element(screen.getByRole("button", { name: /Diff scope/i })).toBeVisible();
+  await expect.element(back).toBeVisible();
+  await back.click();
+  await expect.element(workerEditor).toHaveTextContent("Keep my child draft");
   expect(
     useDiffPanelStore.getState().byThreadKey[
       scopedThreadKey({ environmentId: ENVIRONMENT_ID, threadId: child.id })

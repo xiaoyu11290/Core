@@ -303,6 +303,7 @@ export class AgentSessionScanner extends Context.Service<
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
       projectHistory?: boolean,
+      source?: AgentSessionSource,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -2439,6 +2440,7 @@ export const make = Effect.gen(function* () {
         title: string | undefined;
         verifiedProject: boolean;
         sources: Array<AgentSessionSource>;
+        counts: Map<AgentSessionSource, number>;
         threadCount: number;
         lastActiveAtMs: number | null;
         git: AgentSessionProjectGit | null;
@@ -2468,6 +2470,7 @@ export const make = Effect.gen(function* () {
           title: candidate.title,
           verifiedProject,
           sources: [candidate.source],
+          counts: new Map([[candidate.source, candidate.threadCount]]),
           threadCount: candidate.threadCount,
           lastActiveAtMs: candidate.lastActiveAtMs,
           git: project.git,
@@ -2480,6 +2483,10 @@ export const make = Effect.gen(function* () {
       existing.verifiedProject ||= verifiedProject;
       existing.title ??= candidate.title;
       existing.threadCount += candidate.threadCount;
+      existing.counts.set(
+        candidate.source,
+        (existing.counts.get(candidate.source) ?? 0) + candidate.threadCount,
+      );
       existing.lastActiveAtMs =
         existing.lastActiveAtMs === null || candidate.lastActiveAtMs === null
           ? (existing.lastActiveAtMs ?? candidate.lastActiveAtMs)
@@ -2512,6 +2519,7 @@ export const make = Effect.gen(function* () {
         title: entry.title ?? (path.basename(candidatePath) || candidatePath),
         ...(importedProject === undefined ? {} : { projectId: importedProject.id }),
         sources: entry.sources,
+        sourceCounts: [...entry.counts].map(([source, count]) => ({ source, count })),
         threadCount: entry.threadCount,
         lastActiveAt:
           entry.lastActiveAtMs === null
@@ -2541,6 +2549,7 @@ export const make = Effect.gen(function* () {
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
     projectHistory: boolean,
+    source?: AgentSessionSource,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2553,7 +2562,9 @@ export const make = Effect.gen(function* () {
     if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
       cachedCandidates = yield* collectCandidates();
     }
-    const { candidates } = cachedCandidates;
+    const candidates = source
+      ? cachedCandidates.candidates.filter((candidate) => candidate.source === source)
+      : cachedCandidates.candidates;
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
@@ -2824,7 +2835,8 @@ export const make = Effect.gen(function* () {
     workspaceRoot,
     completedSources = [],
     projectHistory = false,
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, projectHistory));
+    source,
+  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, projectHistory, source));
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });

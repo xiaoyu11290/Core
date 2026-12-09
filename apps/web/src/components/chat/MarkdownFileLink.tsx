@@ -12,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { FolderIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon } from "lucide-react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";
@@ -21,6 +21,7 @@ import { shouldOpenMarkdownFileLinkInEditor } from "../../markdown-links";
 import type { markdownFileCopyPaths } from "../../markdownFileHostPath";
 import { documentChipKindForFileName } from "../../pierre-icons";
 import { ContextChip } from "../ContextChip";
+import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { FileTagChipContent } from "./FileTagChip";
@@ -30,7 +31,7 @@ import {
   shouldUseMarkdownFileBrowserPrimaryAction,
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
-import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
+import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
@@ -42,6 +43,7 @@ interface MarkdownFileLinkProps {
   panelPath: string | null;
   line?: number | undefined;
   label: string;
+  card?: boolean;
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
@@ -67,6 +69,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   panelPath,
   line,
   label,
+  card = false,
   copyMarkdown,
   theme,
   threadRef,
@@ -371,6 +374,61 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     canOpenInPanel,
   });
   const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
+  const onPrimaryClick = (event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) handleOpenInEditor();
+    else if (useBrowserPrimaryAction) handleOpenInBrowser();
+    else handleOpenInFilePreview();
+  };
+  const icon = isAppBundle ? (
+    <AppBundleIcon environmentId={environmentId} path={iconPath} />
+  ) : undefined;
+  const fileOptions = translateRelease("audit4.fileOptions", { name: label });
+
+  if (card) {
+    const identity = (
+      <>
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted">
+          {icon ?? (
+            <WorkspaceEntryIcon path={iconPath} environmentId={environmentId} theme={theme} />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{label}</span>
+          <span className="block text-xs text-muted-foreground">
+            {iconPath.split(".").at(-1)?.toUpperCase()}
+          </span>
+        </span>
+      </>
+    );
+    return (
+      <div className="flex min-w-0 items-center gap-2 px-3 py-2" data-deliverable-file={targetPath}>
+        {hasPrimaryAction ? (
+          <a
+            href={href}
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm text-sm text-foreground hover:bg-accent/40 focus-visible:outline-ring"
+            onClick={onPrimaryClick}
+            onContextMenu={handleContextMenu}
+          >
+            {identity}
+          </a>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 text-sm">{identity}</div>
+        )}
+        <Button
+          size="xs"
+          variant="outline"
+          aria-label={fileOptions}
+          aria-haspopup="menu"
+          onClick={handleContextMenu}
+        >
+          {releaseLocale === "zh-CN" ? "打开" : "Open"}
+          <ChevronDownIcon aria-hidden />
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <Tooltip>
@@ -383,27 +441,11 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
               render={<a href={href} />}
               className={MARKDOWN_FILE_LINK_CLASS_NAME}
               data-markdown-copy={copyMarkdown}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
-                  handleOpenInEditor();
-                  return;
-                }
-                if (useBrowserPrimaryAction) {
-                  handleOpenInBrowser();
-                  return;
-                }
-                handleOpenInFilePreview();
-              }}
+              onClick={onPrimaryClick}
               onContextMenu={handleContextMenu}
             >
               <FileTagChipContent
-                icon={
-                  isAppBundle ? (
-                    <AppBundleIcon environmentId={environmentId} path={iconPath} />
-                  ) : undefined
-                }
+                icon={icon}
                 path={iconPath}
                 environmentId={environmentId}
                 label={label}
@@ -415,9 +457,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
               kind={chipKind}
               dir="ltr"
               render={<button type="button" />}
-              aria-label={translateRelease("audit4.fileOptions", {
-                name: label,
-              })}
+              aria-label={fileOptions}
               aria-haspopup="menu"
               className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
               data-markdown-copy={copyMarkdown}
@@ -425,11 +465,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
               onContextMenu={handleContextMenu}
             >
               <FileTagChipContent
-                icon={
-                  isAppBundle ? (
-                    <AppBundleIcon environmentId={environmentId} path={iconPath} />
-                  ) : undefined
-                }
+                icon={icon}
                 path={iconPath}
                 environmentId={environmentId}
                 label={label}
@@ -459,6 +495,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.panelPath === next.panelPath &&
     previous.line === next.line &&
     previous.label === next.label &&
+    previous.card === next.card &&
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&

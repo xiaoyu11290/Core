@@ -1,5 +1,15 @@
 name: Core Windows x64
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      verify_v039_upgrade:
+        description: "Release gate: install over the original published v0.3.9 in a separate Windows VM"
+        type: boolean
+        default: false
+      expected_source_sha:
+        description: "Reviewed full 40-character commit SHA (required for the v0.3.9 release gate)"
+        type: string
+        default: ""
 permissions:
   contents: read
 
@@ -13,11 +23,30 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify full checkout and reviewed commit
+        shell: pwsh
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          REQUIRE_PIN: ${{ inputs.verify_v039_upgrade }}
+        run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cnotmatch '^[0-9a-f]{40}$' -or $head -cne $env:GITHUB_SHA) { throw "Checkout does not match the workflow SHA" }
+          if ($env:REQUIRE_PIN -eq 'true' -or $env:EXPECTED_SOURCE_SHA) {
+            if ($env:EXPECTED_SOURCE_SHA -cne $head) { throw "Reviewed source SHA does not match checkout" }
+          }
+          if ((git config --type=bool --default=false --get core.sparseCheckout) -eq 'true') { throw "A full workspace checkout is required" }
+          if (!(Test-Path -LiteralPath "pnpm-lock.yaml") -or !(Test-Path -LiteralPath "pnpm-workspace.yaml")) { throw "Missing workspace or lockfile" }
+          Write-Host "Building Core from full checkout $head"
+          exit 0
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
         with:
           node-version-file: package.json
           run-install: false
       - run: vp install --frozen-lockfile
+      - name: Confirm frozen lockfile stayed unchanged
+        run: git diff --exit-code HEAD -- pnpm-lock.yaml
       - name: Verify Windows agent discovery, history import, and project recovery
         shell: pwsh
         run: |
@@ -56,6 +85,13 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one x64 installer" }
           $hash = (Get-FileHash -Algorithm SHA256 $installers[0].FullName).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$($installers[0].FullName).sha256", "$hash  $($installers[0].Name)`n", [Text.Encoding]::ASCII)
+          $source = (git rev-parse HEAD).Trim()
+          if ($source -cne $env:GITHUB_SHA) { throw "Source changed during packaging" }
+          @{
+            repository = $env:GITHUB_REPOSITORY; sourceSha = $source; runId = $env:GITHUB_RUN_ID
+            runAttempt = $env:GITHUB_RUN_ATTEMPT; name = $installers[0].Name
+            sha256 = $hash; size = $installers[0].Length
+          } | ConvertTo-Json | Set-Content -LiteralPath candidate/windows-source.json -Encoding utf8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: core-windows-x64
@@ -64,6 +100,7 @@ jobs:
             candidate/*.exe.sha256
             candidate/*.exe.blockmap
             candidate/latest.yml
+            candidate/windows-source.json
           if-no-files-found: error
           retention-days: 2
           compression-level: 0
@@ -79,9 +116,65 @@ jobs:
           $env:CORE_TEST_WINDOWS_HISTORY = "1"
           node .github/scripts/check-clean-desktop-first-start.mjs --executable "$dir/Core.exe" --platform Windows --playwright-module "$driver" --artifacts-dir proof
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inspect = @'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import path from "node:path";
+          import { createRequire } from "node:module";
+          import { pathToFileURL } from "node:url";
+          const req = createRequire(path.resolve("scripts/package.json"));
+          const { extractFile } = await import(pathToFileURL(req.resolve("@electron/asar")).href);
+          const meta = JSON.parse(extractFile(process.argv[2], "package.json").toString("utf8"));
+          assert.equal(meta.version, JSON.parse(fs.readFileSync("apps/desktop/package.json","utf8")).version);
+          assert.equal(meta.t3codeCommitHash, process.env.GITHUB_SHA.slice(0,12), "Wrong source embedded in installed app.asar");
+          console.log(JSON.stringify({version:meta.version, commit:meta.t3codeCommitHash}));
+          '@
+          $embeddedJson = $inspect | node --input-type=module - (Join-Path $dir "resources/app.asar")
+          if ($LASTEXITCODE -ne 0) { throw "Installed package failed source/version verification" }
+          $embedded = $embeddedJson | ConvertFrom-Json
+          @{
+            sourceSha = $env:GITHUB_SHA; runId = $env:GITHUB_RUN_ID; runAttempt = $env:GITHUB_RUN_ATTEMPT
+            installedVersion = $embedded.version; installedCommit = $embedded.commit
+            installedAsarSha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $dir "resources/app.asar")).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content -LiteralPath proof/fresh-package.json -Encoding utf8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: core-windows-first-start
           path: proof/
           retention-days: 2
+
+  v039-upgrade:
+    name: Verify original v0.3.9 over-install
+    if: github.repository == 'xiaoyu11290/Core' && inputs.verify_v039_upgrade
+    needs: installer
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: core-windows-x64
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: core-windows-first-start
+          path: fresh-proof
+      - name: Check same-version over-install and persistent Core profile
+        shell: pwsh
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+        run: ./.github/scripts/test-core-windows-upgrade.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: core-windows-v039-upgrade-proof
+          path: upgrade-proof.json
+          retention-days: 2
+          if-no-files-found: error

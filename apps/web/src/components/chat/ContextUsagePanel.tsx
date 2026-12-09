@@ -2,9 +2,9 @@ import { Button } from "../ui/button";
 import { useState } from "react";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useI18n } from "../../i18n/WebI18nContext";
-import { formatContextWindowTokens } from "../../lib/contextWindow";
-import { ContextRing, contextUsagePercent } from "../sidebar/ThreadContextUsage";
+import { ContextUsageTrack, contextUsagePercent } from "../sidebar/ThreadContextUsage";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 type Usage = { usedTokens: number; maxTokens?: number | null | undefined };
 type Cost = { amount: number; currency: string };
@@ -116,6 +116,12 @@ function ContextStats({
     0,
   );
   const output = measured.flatMap((u) => (u.outputTokens === undefined ? [] : [u.outputTokens]));
+  const turnDuration = activeDuration(turns);
+  const toolDuration = activeDuration(toolRows);
+  const hasTiming =
+    turnDuration !== null || toolDuration !== null || firstReplies > 0 || outputMs > 0;
+  const hasTokenStats = cost !== undefined || cacheKnown.length > 0 || output.length > 0;
+  if (!hasTiming && !hasTokenStats) return null;
   function metric(label: string, value: string) {
     return (
       <div className="min-w-0">
@@ -126,50 +132,54 @@ function ContextStats({
   }
   return (
     <>
-      <section className="border-t pt-3">
-        <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-          {zh ? "会话统计" : "Conversation"}
-        </h3>
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
-          {metric(zh ? "已结束轮次用时" : "Completed turn time", timed(activeDuration(turns)))}
-          {metric(zh ? "工具活动用时" : "Tool activity time", timed(activeDuration(toolRows)))}
-          {metric(
-            zh ? "首次响应（估算）" : "First response (est.)",
-            firstReplies ? (firstReplyMs / firstReplies / 1000).toFixed(1) + " s" : "–",
-          )}
-          {metric(
-            zh ? "输出速度（估算）" : "Output rate (est.)",
-            outputMs ? count(Math.round((timedTokens * 1000) / outputMs)) + " tok/s" : "–",
-          )}
-        </dl>
-      </section>
-      <section>
-        <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-          {zh ? "Token 用量" : "Token usage"}
-        </h3>
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
-          {cost &&
-            metric(
-              zh ? "当前模型会话费用" : "Provider session cost",
-              cost.currency +
-                " " +
-                cost.amount.toLocaleString(undefined, { maximumFractionDigits: 5 }),
+      {hasTiming && (
+        <section className="border-t pt-3">
+          <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
+            {zh ? "会话统计" : "Conversation"}
+          </h3>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+            {metric(zh ? "已结束轮次用时" : "Completed turn time", timed(turnDuration))}
+            {metric(zh ? "工具活动用时" : "Tool activity time", timed(toolDuration))}
+            {metric(
+              zh ? "首次响应（估算）" : "First response (est.)",
+              firstReplies ? (firstReplyMs / firstReplies / 1000).toFixed(1) + " s" : "–",
             )}
-          {metric(
-            zh ? "缓存命中" : "Cache hit rate",
-            input > 0 ? Math.round((read / input) * 100) + "%" : "–",
-          )}
-          {metric(
-            zh ? "未缓存输入" : "Uncached input",
-            cacheKnown.length ? count(input - read) : "–",
-          )}
-          {metric(zh ? "缓存读取" : "Cache reads", cacheKnown.length ? count(read) : "–")}
-          {metric(
-            zh ? "输出" : "Output",
-            output.length ? count(output.reduce((a, b) => a + b, 0)) : "–",
-          )}
-        </dl>
-      </section>
+            {metric(
+              zh ? "输出速度（估算）" : "Output rate (est.)",
+              outputMs ? count(Math.round((timedTokens * 1000) / outputMs)) + " tok/s" : "–",
+            )}
+          </dl>
+        </section>
+      )}
+      {hasTokenStats && (
+        <section className={hasTiming ? undefined : "border-t pt-3"}>
+          <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
+            {zh ? "Token 用量" : "Token usage"}
+          </h3>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+            {cost &&
+              metric(
+                zh ? "当前模型会话费用" : "Provider session cost",
+                cost.currency +
+                  " " +
+                  cost.amount.toLocaleString(undefined, { maximumFractionDigits: 5 }),
+              )}
+            {metric(
+              zh ? "缓存命中" : "Cache hit rate",
+              input > 0 ? Math.round((read / input) * 100) + "%" : "–",
+            )}
+            {metric(
+              zh ? "未缓存输入" : "Uncached input",
+              cacheKnown.length ? count(input - read) : "–",
+            )}
+            {metric(zh ? "缓存读取" : "Cache reads", cacheKnown.length ? count(read) : "–")}
+            {metric(
+              zh ? "输出" : "Output",
+              output.length ? count(output.reduce((a, b) => a + b, 0)) : "–",
+            )}
+          </dl>
+        </section>
+      )}
       <p className="text-2xs leading-relaxed text-muted-foreground">
         {zh
           ? "仅累计已上报的轮次和计数。– 表示暂无数据。"
@@ -181,11 +191,9 @@ function ContextStats({
 
 export function ContextUsagePanel({
   usage,
-  compact = false,
   projection,
   cost,
 }: {
-  compact?: boolean;
   usage: Usage | null | undefined;
   projection: ThreadStructure | null;
   cost?: Cost | undefined;
@@ -195,74 +203,91 @@ export function ContextUsagePanel({
   const [open, setOpen] = useState(false);
   const percent = contextUsagePercent(usage);
   const title = zh ? "上下文已用" : "Context used";
-  const amount = usage ? formatContextWindowTokens(usage.usedTokens).toUpperCase() : "–";
-  const limit = usage?.maxTokens ? formatContextWindowTokens(usage.maxTokens).toUpperCase() : "–";
+  const used = usage?.usedTokens;
+  const capacity = usage?.maxTokens;
+  const knownUsed = typeof used === "number" && Number.isFinite(used) && used >= 0 ? used : null;
+  const knownCapacity =
+    typeof capacity === "number" && Number.isFinite(capacity) && capacity > 0 ? capacity : null;
+  const count = (tokens: number | null) =>
+    tokens === null ? "–" : tokens.toLocaleString(zh ? "zh-CN" : "en");
+  const percentageLabel =
+    percent === null ? "–" : percent > 0 && percent < 1 ? "<1%" : Math.round(percent) + "%";
+  const usageDescription =
+    percent === null
+      ? zh
+        ? "占比尚未上报"
+        : "Percentage unavailable"
+      : title + " " + percentageLabel;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button
-            type="button"
-            size={compact ? "icon-xs" : "xs"}
-            variant={compact ? "ghost-muted" : "secondary"}
-            title={percent === null ? title : title + " · " + percent + "%"}
-          />
-        }
-        aria-label={zh ? "查看上下文用量" : "View context usage"}
-        data-core-context-usage
-      >
-        <ContextRing percent={percent} size={14} />
-        {!compact &&
-          (percent === null ? (usage ? amount : zh ? "上下文" : "Context") : percent + "%")}
-      </PopoverTrigger>
-      <PopoverPopup
-        side="top"
-        align="end"
-        width="md"
-        aria-label={title}
-        className="max-w-[calc(100vw-1.5rem)]"
-      >
+      <Tooltip disabled={open}>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={<Button type="button" size="xs" variant="ghost-muted" />}
+              aria-label={zh ? "查看上下文用量" : "View context usage"}
+              aria-description={usageDescription}
+              data-core-context-usage
+            />
+          }
+        >
+          <ContextUsageTrack percent={percent} />
+          <span className="text-2xs tabular-nums">{percentageLabel}</span>
+        </TooltipTrigger>
+        <TooltipPopup side="top" align="end">
+          {percent === null
+            ? (zh ? "上下文用量 · " : "Context usage · ") + usageDescription
+            : `${usageDescription} · ${count(knownUsed)} / ${count(knownCapacity)} tokens`}
+        </TooltipPopup>
+      </Tooltip>
+      <PopoverPopup side="top" align="end" width="md" aria-label={title}>
         {open && (
           <div className="space-y-3 text-foreground">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-              <h2>
-                {title} <strong>{percent === null ? "–" : percent + "%"}</strong>
-              </h2>
-              <span className="tabular-nums">
-                {amount} / {limit}
-              </span>
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold">{title}</h2>
+              <strong className="text-sm tabular-nums">{percentageLabel}</strong>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-              {percent !== null && (
-                <div
-                  className="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none"
-                  style={{ width: percent + "%" }}
-                />
-              )}
+            <div
+              role="progressbar"
+              aria-label={title}
+              aria-valuenow={percent === null ? undefined : Math.min(percent, 100)}
+              aria-valuetext={usageDescription}
+            >
+              <ContextUsageTrack percent={percent} fullWidth />
             </div>
-            {usage && percent !== null && (
-              <div className="flex justify-between text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-sm bg-primary" />
-                  {zh ? "已用" : "Used"} {amount}
-                </span>
-                <span>
-                  {zh ? "可用" : "Available"}{" "}
-                  {formatContextWindowTokens(
-                    Math.max(0, usage.maxTokens! - usage.usedTokens),
-                  ).toUpperCase()}
-                </span>
+            <dl className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <dt className="text-muted-foreground">{zh ? "已用 token" : "Used tokens"}</dt>
+                <dd className="mt-1 break-words font-medium tabular-nums">{count(knownUsed)}</dd>
               </div>
+              <div>
+                <dt className="text-muted-foreground">{zh ? "窗口上限" : "Window capacity"}</dt>
+                <dd className="mt-1 break-words font-medium tabular-nums">
+                  {count(knownCapacity)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">{zh ? "剩余 token" : "Remaining tokens"}</dt>
+                <dd className="mt-1 break-words font-medium tabular-nums">
+                  {count(
+                    knownUsed === null || knownCapacity === null
+                      ? null
+                      : Math.max(0, knownCapacity - knownUsed),
+                  )}
+                </dd>
+              </div>
+            </dl>
+            {percent === null && (
+              <p className="text-xs text-muted-foreground">
+                {knownUsed === null
+                  ? zh
+                    ? "等待模型上报上下文用量。"
+                    : "Waiting for context usage."
+                  : zh
+                    ? "模型尚未上报上下文窗口上限。"
+                    : "The model has not reported its context limit."}
+              </p>
             )}
-            <p className="text-xs text-muted-foreground">
-              {!usage
-                ? zh
-                  ? "等待模型上报窗口用量"
-                  : "Waiting for context usage"
-                : zh
-                  ? "提供方未拆分系统提示词、工具定义和对话消息。"
-                  : "System, tool definition and message counts are not reported separately."}
-            </p>
             <ContextStats projection={projection} cost={cost} zh={zh} />
           </div>
         )}

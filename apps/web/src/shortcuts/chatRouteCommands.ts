@@ -7,7 +7,7 @@ import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
-import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import { isAppModalPage, isSettingsPage } from "../components/sidebar/mainAppLocation";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { readEnvironmentScope } from "../state/session";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -104,7 +104,9 @@ export function installChatRouteCommands(
     {
       when: () =>
         router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
-        !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
+        !router.state.matches.some(
+          (match) => isAppModalPage(match.pathname) || isSettingsPage(match.pathname),
+        ) &&
         !isCommandPaletteOpen(),
       context: () => {
         const threadRef = readRouteThreadRef();

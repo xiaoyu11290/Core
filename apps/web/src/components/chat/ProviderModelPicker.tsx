@@ -1,3 +1,5 @@
+import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
+import { VendorAvatar } from "./VendorAvatar";
 import { useI18n } from "~/i18n/WebI18nContext";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -8,7 +10,6 @@ import {
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import {
-  createContext,
   memo,
   type ReactNode,
   useContext,
@@ -17,13 +18,19 @@ import {
   useRef,
   useState,
 } from "react";
+import { ChevronRightIcon, Settings2Icon } from "lucide-react";
+import { flushSync } from "react-dom";
+import { translateWebSource } from "../../i18n/messages";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
+import {
+  duplicateAccountMarkers,
+  retainedModelWhileProviderLocked,
+} from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
@@ -85,9 +92,6 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   };
 }
 
-/** What a docked effort column needs from its picker: the model it serves. */
-export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
-
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
   workspaceCwd?: string | null;
@@ -113,7 +117,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   triggerLabel?: string;
   triggerAriaLabel?: string;
   onOpenChange?: (open: boolean) => void;
-  onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
+  onOpenProviderSetup?: (instanceId: ProviderInstanceId, target?: "models") => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** Shown after the model name inside the same trigger, such as the effort level. */
@@ -123,10 +127,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** Composer shortcuts this trigger answers besides the picker's own. */
   triggerShortcuts?: string;
   /**
-   * Docks an effort column beside the list and a footer under both. The popup then stays open
-   * until Escape or an outside press, and picking a model moves focus to its levels.
+   * Model options open inside the composer picker. ArrowRight on a model selects it and opens its options.
    */
-  effortColumn?: ReactNode;
+  renderEffortColumn?: ((modelButton: ReactNode) => ReactNode) | null;
+  modelOptionsFooter?: ReactNode;
   footer?: ReactNode;
 }) {
   const { locale, t: controlsT } = useI18n();
@@ -137,26 +141,42 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  const refreshModelCatalog = useEffectEvent(() => {
-    const environmentId = props.environmentId;
+  const refreshModelCatalog = useEffectEvent((environmentId: EnvironmentId | null) => {
     if (environmentId === null) return;
     // An older server drops the field and probes every provider.
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
     void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server for newly released models on every open; a parent, a keybinding or the palette can open the picker, so no one handler sees them all
-  useEffect(() => {
-    if (isMenuOpen) refreshModelCatalog();
-  }, [isMenuOpen]);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const size = props.size ?? "sm";
-  const docked = props.effortColumn !== undefined;
+  const docked = props.renderEffortColumn !== undefined;
+  const [pickerView, setPickerView] = useState<"options" | "models" | null>(null);
+  if (!isMenuOpen && pickerView !== null) setPickerView(null);
+  const optionsVisible =
+    Boolean(props.renderEffortColumn) &&
+    (pickerView === "options" || (pickerView === null && props.selectedModels === undefined));
+  const showingCatalog = isMenuOpen && !optionsVisible;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh the environment catalog when its list becomes visible through any entry point
+  useEffect(() => {
+    if (showingCatalog) refreshModelCatalog(props.environmentId);
+  }, [showingCatalog, props.environmentId]);
+  const tx = (label: string) => translateWebSource(locale, label);
 
+  const accountMarkers = duplicateAccountMarkers(props.instanceEntries);
+  const catalogEntries =
+    accountMarkers.size === 0
+      ? props.instanceEntries
+      : props.instanceEntries.map((entry) => {
+          const marker = accountMarkers.get(entry.instanceId);
+          return marker ? { ...entry, displayName: `${entry.displayName} ${marker}` } : entry;
+        });
+  const activeMarker =
+    props.selectedModels === undefined ? accountMarkers.get(props.activeInstanceId) : undefined;
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
 
@@ -190,22 +210,17 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     }
   };
 
-  /**
-   * Focuses the selected reasoning level, else the first level. With `rows: "any"` it falls back
-   * to the column's first enabled option. False when nothing took focus.
-   */
-  const focusEffort = (rows: "levels" | "any") => {
+  const effortFocusTarget = () => {
     const column = popupRef.current?.querySelector("[data-model-picker-effort]");
     const level =
       column?.querySelector<HTMLElement>(
         '[data-effort-level][aria-checked="true"]:not(:disabled)',
       ) ?? column?.querySelector<HTMLElement>("[data-effort-level]:not(:disabled)");
     // No aria-checked here: an On switch is checked but is not where focus belongs.
-    const row =
-      level ??
-      (rows === "any"
-        ? column?.querySelector<HTMLElement>("[data-effort-row]:not(:disabled)")
-        : null);
+    return level ?? column?.querySelector<HTMLElement>("[data-effort-row]:not(:disabled)") ?? null;
+  };
+  const focusEffort = () => {
+    const row = effortFocusTarget();
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
     return row != null;
@@ -216,15 +231,41 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ?.click();
   };
 
-  const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
+  const openOptions = () => {
+    flushSync(() => setPickerView("options"));
+    if (!focusEffort())
+      popupRef.current?.querySelector<HTMLButtonElement>("[data-model-options-back]")?.focus();
+  };
+  const backToModels = () => {
+    flushSync(() => setPickerView("models"));
+    if (!isCoarsePointer) searchInputRef.current?.focus();
+  };
+  const openShortcutTarget = () => {
+    if (takeOpenToPermissions(triggerRef.current)) {
+      flushSync(() => setPickerView("models"));
+      openPermissions();
+      return true;
+    }
+    if (triggerRef.current?.dataset.openToEffort) {
+      delete triggerRef.current.dataset.openToEffort;
+      openOptions();
+      return true;
+    }
+    return false;
+  };
+
+  const handleInstanceModelChange = (
+    instanceId: ProviderInstanceId,
+    model: string,
+    openModelOptions?: boolean,
+  ) => {
     if (props.disabled) return;
     props.onInstanceModelChange(instanceId, model);
-    if (!docked) {
-      setIsMenuOpen(false);
+    if (openModelOptions && docked) {
+      window.requestAnimationFrame(openOptions);
       return;
     }
-    // The column renders the new model's levels on commit.
-    window.requestAnimationFrame(() => focusEffort("levels"));
+    setIsMenuOpen(false);
   };
 
   const shortcutLabel = props.keybindings
@@ -240,15 +281,17 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       options: props.modelOptionsByInstance.get(selection.instanceId) ?? [],
     });
     const unavailable = model?.isUnavailable ? controlsT("chatControls.copy50") : "";
+    const marker = accountMarkers.get(selection.instanceId);
+    const suffix = marker && entry ? ` · ${entry.displayName} ${marker}` : "";
     return {
       ...selection,
       entry,
       label: model
-        ? `${getTriggerDisplayModelName(model, entry?.driverKind, locale)}${unavailable}`
-        : selection.model,
+        ? `${getTriggerDisplayModelName(model, entry?.driverKind, locale)}${unavailable}${suffix}`
+        : selection.model + suffix,
       fullLabel: model
-        ? `${getDisplayModelName(model, { driverKind: entry?.driverKind, locale })}${unavailable}`
-        : selection.model,
+        ? `${getDisplayModelName(model, { driverKind: entry?.driverKind, locale })}${unavailable}${suffix}`
+        : selection.model + suffix,
     };
   });
   const multipleLabel = selectedEntries
@@ -265,15 +308,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") ||
       controlsT("chatControls.copy51")
     : undefined;
+  const activeAccountHint =
+    activeMarker && activeEntry ? `${activeEntry.displayName} ${activeMarker}` : undefined;
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
+    activeAccountHint,
     props.triggerDetail,
     shortcutLabel,
   ]
     .filter(Boolean)
     .join(" · ");
 
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const triggerText =
+    props.triggerLabel ?? multipleLabel ?? (props.isComposerOwned ? triggerLabel : triggerTitle);
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
@@ -300,7 +347,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         : {})}
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
-      instanceEntries={props.instanceEntries}
+      instanceEntries={catalogEntries}
+      accountMarkers={accountMarkers}
       {...(props.keybindings ? { keybindings: props.keybindings } : {})}
       modelOptionsByInstance={props.modelOptionsByInstance}
       terminalOpen={props.terminalOpen ?? false}
@@ -315,7 +363,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       {...(docked
         ? {
             docked,
-            onFocusEffort: () => void focusEffort("any"),
+            onFocusEffort: openOptions,
             // Inside the fixed height, so switching to or from a ChatGPT plan never resizes it.
             ...(props.selectedModels === undefined
               ? { listFooter: <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} /> }
@@ -325,6 +373,36 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     />
   );
 
+  const modelIcon = (
+    <VendorAvatar
+      avatar={modelVendorAvatar(
+        { instanceId: activeInstanceId, model: props.model },
+        activeEntry?.snapshot ? [activeEntry.snapshot] : undefined,
+      )}
+      size={16}
+      decorative
+    />
+  );
+  const modelButton = (
+    <button
+      type="button"
+      aria-label={[controlsT("providers.models.title"), triggerLabel, activeAccountHint]
+        .filter(Boolean)
+        .join(" · ")}
+      data-model-options-back
+      onClick={backToModels}
+      className="mx-auto flex max-w-full items-center justify-center gap-1 rounded-sm px-1 text-xs leading-4 text-muted-foreground hover:text-foreground focus-visible:outline-ring"
+    >
+      {modelIcon}
+      <span className="truncate">{triggerLabel}</span>
+      {activeMarker ? (
+        <span aria-hidden="true" className="shrink-0 font-mono">
+          {activeMarker}
+        </span>
+      ) : null}
+      <ChevronRightIcon aria-hidden className="size-3 shrink-0 opacity-70" />
+    </button>
+  );
   return (
     <Popover
       open={isMenuOpen}
@@ -336,7 +414,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         setIsMenuOpen(open);
       }}
       onOpenChangeComplete={(open) => {
-        if (open && docked && takeOpenToPermissions(triggerRef.current)) openPermissions();
+        if (open && docked) openShortcutTarget();
       }}
     >
       <PopoverTrigger
@@ -345,6 +423,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             ref={triggerRef}
             aria-label={[
               props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
+              activeAccountHint,
               props.triggerDetail,
             ]
               .filter(Boolean)
@@ -354,12 +433,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             data-composer-shortcut={props.triggerShortcuts}
             onClick={(event) => {
               if (!isMenuOpen || !docked) return;
-              if (!takeOpenToPermissions(triggerRef.current)) return;
+              if (!openShortcutTarget()) return;
               // A shortcut aimed at the open picker moves within it instead of closing it.
               (
                 event as typeof event & { preventBaseUIHandler?: () => void }
               ).preventBaseUIHandler?.();
-              openPermissions();
             }}
             className={cn(
               "min-w-0 shrink justify-between whitespace-nowrap",
@@ -404,6 +482,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 </span>
               ) : null}
             </span>
+          ) : props.isComposerOwned && props.triggerLabel === undefined ? (
+            <span data-chat-provider-model-picker-icon className="contents">{modelIcon}</span>
           ) : activeEntry && props.triggerLabel === undefined ? (
             // Narrow compacted composers hide the provider icon before truncating the name.
             <span data-chat-provider-model-picker-icon className="contents">
@@ -425,7 +505,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               />
             </span>
           ) : null}
-          {props.isComposerOwned ? (
+          {props.isComposerOwned && !activeAccountHint ? (
             <span {...triggerTextProps}>{triggerText}</span>
           ) : (
             <Tooltip>
@@ -433,6 +513,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               <TooltipPopup side="top">{triggerTooltipContent}</TooltipPopup>
             </Tooltip>
           )}
+          {activeMarker ? (
+            <span
+              aria-hidden="true"
+              className="shrink-0 font-mono text-2xs text-muted-foreground"
+            >
+              {activeMarker}
+            </span>
+          ) : null}
           {props.triggerSuffix}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
@@ -451,41 +539,81 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             unlock?.();
           };
         }}
-        initialFocus={isCoarsePointer ? popupRef : searchInputRef}
-        align={props.popupAlign ?? "start"}
+        initialFocus={() =>
+          isCoarsePointer
+            ? popupRef.current
+            : optionsVisible
+              ? (effortFocusTarget() ?? popupRef.current)
+              : searchInputRef.current
+        }
+        align={props.popupAlign ?? (docked ? "end" : "start")}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
         {...(docked
           ? { side: "top" as const, collisionAvoidance: { side: "shift", align: "shift" } as const }
           : {})}
+        data-model-effort-popup={optionsVisible || undefined}
         className="before:hidden"
         padding="none"
         touchBackdrop
       >
         {docked ? (
-          <DockedPickerContext value={{ modelLabel: triggerTitle }}>
-            <div className="flex max-h-(--available-height) flex-col">
-              {/* One fixed height, so a model with more options never resizes the popup. Short
-                  windows shrink it and keep the footer. */}
-              <div className="flex h-[min(26rem,65dvh)] min-h-0 max-sm:h-auto max-sm:flex-col">
-                {picker}
+          <div
+            className={cn(
+              "flex max-h-(--available-height) flex-col overflow-hidden",
+              optionsVisible
+                ? "w-[min(15.875rem,calc(100vw-1rem))]"
+                : "w-[min(20rem,calc(100vw-1rem))]",
+            )}
+          >
+            {optionsVisible ? (
+              <>
                 <div
                   data-model-picker-effort
-                  className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 empty:hidden max-sm:max-h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                  className="min-h-0 overflow-y-auto overscroll-contain px-3 py-2"
                   onKeyDown={(event) => {
-                    if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
-                      return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    searchInputRef.current?.focus();
+                    if (
+                      event.key === "ArrowLeft" &&
+                      !(event.target instanceof HTMLInputElement) &&
+                      event.currentTarget.contains(event.target as Node)
+                    ) {
+                      event.preventDefault();
+                      backToModels();
+                    }
                   }}
                 >
-                  {props.effortColumn}
+                  {props.renderEffortColumn?.(modelButton)}
                 </div>
+              </>
+            ) : (
+              <>
+                {picker}
+                {props.modelOptionsFooter && (
+                  <div className="max-h-40 overflow-y-auto px-2 empty:hidden">
+                    {props.modelOptionsFooter}
+                  </div>
+                )}
+              </>
+            )}
+            {!optionsVisible && props.footer}
+            {!optionsVisible && (
+              <div className="flex shrink-0 items-center justify-between gap-1 border-t border-border/70 px-1.5 py-1 empty:hidden">
+                {props.onOpenProviderSetup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      props.onOpenProviderSetup?.(activeInstanceId, "models");
+                    }}
+                    className="hover-feedback inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-ring"
+                  >
+                    <Settings2Icon aria-hidden className="size-3.5" />
+                    {tx("Manage models")}
+                  </button>
+                )}
               </div>
-              {props.footer}
-            </div>
-          </DockedPickerContext>
+            )}
+          </div>
         ) : (
           picker
         )}

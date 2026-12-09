@@ -240,6 +240,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly worktreePath?: string;
   readonly coreTaskRole?: "worker" | "manager";
   readonly workerOf?: ThreadId;
   readonly quotaStop?: { parentThreadId: ThreadId; resetAt: string };
@@ -341,7 +342,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
-    worktreePath: null,
+    worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     lineage: {
       rootThreadId:
@@ -471,6 +472,7 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
+const shellSubscribers = new Set<Queue.Queue<OrchestrationV2ShellStreamItem>>();
 const configSubscribers = new Set<Queue.Queue<ServerConfigStreamSnapshotEvent>>();
 const configSnapshot = (): ServerConfigStreamSnapshotEvent => ({
   version: 1,
@@ -484,6 +486,19 @@ const subscribeConfig = () =>
       configSubscribers.delete(queue);
     };
   });
+
+function fixtureShellSnapshot(): OrchestrationV2ShellStreamItem {
+  return {
+    kind: "snapshot",
+    snapshot: {
+      schemaVersion: 1,
+      snapshotSequence: sequence,
+      projects,
+      threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
+      archivedThreads: [],
+    },
+  };
+}
 
 const handlers: Record<string, (input: never) => unknown> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
@@ -512,19 +527,15 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-    subscribe<OrchestrationV2ShellStreamItem>([
-      {
-        kind: "snapshot",
-        snapshot: {
-          schemaVersion: 1,
-          snapshotSequence: sequence,
-          projects,
-          threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
-          archivedThreads: [],
-        },
+    subscribe<OrchestrationV2ShellStreamItem>(
+      [fixtureShellSnapshot(), { kind: "synchronized" }],
+      (queue) => {
+        shellSubscribers.add(queue);
+        return () => {
+          shellSubscribers.delete(queue);
+        };
       },
-      { kind: "synchronized" },
-    ]),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
@@ -652,6 +663,9 @@ export function installFakeEnvironment(
       workspaceRoot: `/workspace/${extra.title}`,
     })),
   ];
+  // A retained app connection must see the newly installed fixture, even when IDs repeat.
+  sequence++;
+  for (const queue of shellSubscribers) Queue.offerUnsafe(queue, fixtureShellSnapshot());
   holdCommand = options?.holdCommand ?? (() => false);
   const encodedDescriptor = encodeDescriptor(baseServerConfig.environment);
   globalThis.fetch = async (input, init) => {
@@ -744,6 +758,21 @@ export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): 
 /** Whether the app holds a live subscription to the thread, so events reach it. */
 export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
+}
+
+/** Push a synthetic server shell update (e.g. an acknowledged pin or a completed run). */
+export async function emitShellThreadUpdate(
+  thread: FakeThread,
+  changes: Partial<Pick<OrchestrationV2ThreadShell, "pinnedAt" | "pinOrderKey" | "updatedAt">>,
+): Promise<void> {
+  if (!shellSubscribers.size) throw new Error("No live shell subscription");
+  const item: OrchestrationV2ShellStreamItem = {
+    kind: "thread.updated",
+    sequence: ++sequence,
+    location: "active",
+    thread: { ...shellOf(thread), ...changes },
+  };
+  for (const queue of shellSubscribers) await Effect.runPromise(Queue.offer(queue, item));
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */

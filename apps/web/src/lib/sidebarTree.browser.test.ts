@@ -55,6 +55,39 @@ describe("sidebar keyboard navigation", () => {
     expect([first.tabIndex, second.tabIndex, last.tabIndex]).toEqual([0, 0, 0]);
   });
 
+  it("uses the separate disclosure without activating the project or its menu", () => {
+    using tree = setup();
+    const project = tree.row("project:main");
+    const menu = document.createElement("button");
+    menu.dataset.sidebarActionFor = "project:main";
+    menu.setAttribute("aria-expanded", "false");
+    const disclosure = document.createElement("button");
+    disclosure.dataset.sidebarDisclosureFor = "project:main";
+    disclosure.setAttribute("aria-expanded", "false");
+    tree.root.append(menu, disclosure);
+    const child = tree.row("child", "project:main");
+    child.hidden = true;
+    const open = vi.fn();
+    project.addEventListener("click", open);
+    menu.addEventListener("click", open);
+    disclosure.onclick = () => {
+      child.hidden = !child.hidden;
+      disclosure.setAttribute("aria-expanded", String(!child.hidden));
+    };
+    tree.install();
+    project.focus();
+    press(project, "ArrowRight");
+    expect(child.hidden).toBe(false);
+    expect(document.activeElement).toBe(project);
+    press(project, "ArrowRight");
+    expect(document.activeElement).toBe(child);
+    press(child, "ArrowLeft");
+    expect(document.activeElement).toBe(project);
+    press(project, "ArrowLeft");
+    expect(child.hidden).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("expands a group before entering its first child and returns to the parent", () => {
     using tree = setup();
     const group = tree.row("project");

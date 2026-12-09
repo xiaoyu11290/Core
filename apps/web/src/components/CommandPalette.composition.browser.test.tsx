@@ -1,3 +1,4 @@
+import "~/index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -16,26 +17,6 @@ const setup = (deniedScope?: string, sourceControl?: unknown) => {
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
 };
-const githubAvailable = {
-  versionControlSystems: [],
-  sourceControlProviders: [
-    {
-      kind: "github",
-      label: "GitHub",
-      status: "available",
-      version: { _tag: "None" },
-      installHint: "Install GitHub CLI",
-      detail: { _tag: "None" },
-      auth: {
-        status: "authenticated",
-        account: { _tag: "Some", value: "demo" },
-        host: { _tag: "None" },
-        detail: { _tag: "None" },
-      },
-    },
-  ],
-};
-
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
   useAtomValue: (atom: unknown) =>
@@ -175,7 +156,6 @@ it.each([
     description: /Add.*(Ctrl|⌘) Enter/,
   },
   { step: "repository", source: "Git URL", keys: "", description: /Continue.*Enter/ },
-  { step: "new project", source: "New project", keys: "", description: /Create.*Enter/ },
   {
     step: "permission-blocked folder",
     source: "Local folder",
@@ -217,29 +197,34 @@ it("keeps the caret in place when an edit briefly makes the folder path not a pa
   await expect.element(input()).toHaveValue("/wworkspace/project");
 });
 
-it.each([
-  { flow: "Git URL", value: "https://github.com/pingdotgg/t3code.git", submit: "Continue (Enter)" },
-  { flow: "New project", value: "demo-tab-order", submit: /^Create \(/ },
-])("moves focus from the $flow input to its enabled submit button on Tab", async (step) => {
+it("moves focus from a Git URL to its submit button on Tab", async () => {
+  setup();
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText(step.flow, { exact: true }).click();
+  await page.getByText("Git URL", { exact: true }).click();
   const input = page.getByRole("combobox");
-  await input.fill(step.value);
-  const submit = page.getByRole("button", { name: step.submit });
+  await input.fill("https://example.com/demo/repository.git");
+  const submit = page.getByRole("button", { name: "Continue (Enter)" });
   await expect.element(submit).toBeEnabled();
   await userEvent.keyboard("{Tab}");
   await expect.element(submit).toHaveFocus();
 });
 
-it("tells screen readers whether a new project will be published", async () => {
-  setup(undefined, githubAvailable);
+it("preserves the project name while adding or removing a source folder", async () => {
+  setup();
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("New project", { exact: true }).click();
-  await page.getByRole("combobox").fill("demo-project");
-  const option = page.getByRole("option", { name: /Create private repository/ });
-  await expect.element(option).toHaveAttribute("aria-checked", "false");
-  await option.click();
-  await expect.element(option).toHaveAttribute("aria-checked", "true");
+  await act(() => openCommandPalette({ open: "new-project" }));
+  const name = page.getByRole("textbox", { name: "Project name" });
+  await expect.element(name).toHaveFocus();
+  await name.fill("Demo");
+  await page.getByRole("button", { name: /Add folders from/i }).click();
+  await page.getByText("Enter folder path", { exact: true }).click();
+  const path = page.getByRole("textbox", { name: "Folder path" });
+  await path.fill("/workspace/docs");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("/workspace/docs", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Remove /workspace/docs" }).click();
+  await expect.element(name).toHaveValue("Demo");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(name).not.toBeInTheDocument();
 });

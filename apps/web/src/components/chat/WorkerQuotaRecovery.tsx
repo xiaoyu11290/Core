@@ -1,4 +1,8 @@
 import { type ModelSelection, type ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { usageLimitRecoveryBannerItem } from "./UsageLimitRecoveryBanner";
+import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { projectWorkerQuotaRun } from "./workerQuotaRecovery.logic";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -22,47 +26,71 @@ import { Button } from "../ui/button";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { resolveCompatibleRuntimeMode } from "./runtimeModeConfig";
 
-export function ProjectQuotaDecisions({
-  parent,
-  projectId,
-}: {
+export interface ProjectQuotaScope {
   parent: ScopedThreadRef;
   projectId: ProjectId;
-}) {
-  const children = useThreadShellsForProjectRefs([
-    scopeProjectRef(parent.environmentId, projectId),
-  ]);
-  const limited = children.filter(
-    (child) =>
-      child.lineage.relationshipToParent === "subagent" &&
-      child.lineage.parentThreadId === parent.threadId &&
-      child.source.status === "failed" &&
-      child.source.lastErrorClass === "usage_limit" &&
-      !child.archivedAt &&
-      child.settledOverride !== "settled" &&
-      !child.source.pendingRuntimeRequest,
+  visibleWorker: ScopedThreadRef | null;
+  timestampFormat: TimestampFormat;
+}
+export function useProjectQuotaItems(scope: ProjectQuotaScope | null) {
+  const children = useThreadShellsForProjectRefs(
+    scope ? [scopeProjectRef(scope.parent.environmentId, scope.projectId)] : [],
   );
-  if (!limited.length) return null;
+  if (!scope) return [];
+  const { parent, visibleWorker, timestampFormat } = scope;
+  return children.flatMap((child) => {
+    const runId = projectWorkerQuotaRun(parent, child, visibleWorker);
+    if (!runId) return [];
+    return [
+      usageLimitRecoveryBannerItem({
+        runId,
+        threadTitle: child.title,
+        errorCode: child.source.lastErrorCode ?? null,
+        resetAt: child.source.usageLimitResetAt ?? null,
+        stoppedAt: child.latestRun?.completedAt ?? child.updatedAt,
+        settled: false,
+        requestPending: false,
+        recovery: child.limitRecovery ?? null,
+        snoozedUntil: child.snoozedUntil,
+        timestampFormat,
+        workerActions: <WorkerQuotaRecovery key={runId} thread={child} />,
+      }),
+    ];
+  });
+}
+
+export function QuotaRecoveryCard({ item }: { item: ComposerBannerStackItem }) {
   return (
-    <div className="mx-auto grid max-h-[32dvh] max-w-(--chat-content-max-width) gap-1 overflow-y-auto px-2 py-1">
-      {limited.map((child) => (
-        <WorkerQuotaRecovery
-          key={child.id + ":" + child.source.latestRunId}
-          thread={child}
-          showTitle
-        />
-      ))}
-    </div>
+    <article
+      data-quota-card
+      aria-label={typeof item.title === "string" ? item.title : undefined}
+      className="my-3 max-w-xl rounded-xl border border-border bg-card p-3.5 text-card-foreground sm:p-4"
+    >
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden
+          className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-4"
+        >
+          {item.icon}
+        </span>
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold leading-5 break-words">{item.title}</h3>
+          {item.description && (
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{item.description}</p>
+          )}
+        </div>
+      </div>
+      {(item.children || item.actions) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+          {item.children}
+          {item.actions}
+        </div>
+      )}
+    </article>
   );
 }
 
-export function WorkerQuotaRecovery({
-  thread,
-  showTitle = false,
-}: {
-  thread: EnvironmentThreadShell;
-  showTitle?: boolean;
-}) {
+export function WorkerQuotaRecovery({ thread }: { thread: EnvironmentThreadShell }) {
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
   const { environmentId, id: threadId, projectId, source } = thread;
@@ -133,11 +161,6 @@ export function WorkerQuotaRecovery({
   }
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-      {showTitle && (
-        <span className="min-w-0 wrap-anywhere">
-          {thread.title} · {zh ? "额度已用尽" : "Usage limit reached"}
-        </span>
-      )}
       <ProviderModelPicker
         environmentId={environmentId}
         workspaceCwd={thread.worktreePath ?? project?.workspaceRoot ?? null}
@@ -175,12 +198,6 @@ export function WorkerQuotaRecovery({
               ? "等待原模型"
               : "Wait for original model"}
         </Button>
-      )}
-      {scheduled && resetAt && (
-        <span className="text-muted-foreground">
-          {zh ? "恢复时间 " : "Resumes "}
-          {new Date(resetAt).toLocaleString(locale)}
-        </span>
       )}
       {manualWait && !resetAt && (
         <span className="text-muted-foreground">

@@ -1,5 +1,10 @@
 import { coreReasoningDescriptor, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
-import { newCoreTaskIssue, readCoreTaskRouting } from "./CoreTaskRouting.ts";
+import {
+  CoreProposalRevisionConflict,
+  managerProposalIssue,
+  newCoreTaskIssue,
+  readCoreTaskRouting,
+} from "./CoreTaskRouting.ts";
 import { readProjectTaskBoard } from "./CoreProjectTaskBoard.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import {
@@ -12,6 +17,7 @@ import {
   coreTaskRole,
   type ThreadId,
   isProviderAvailable,
+  projectExcludedModels,
   resolveProjectProviderInstanceEnabled,
   ModelSelection,
   type CoreDecision,
@@ -57,6 +63,7 @@ type Row = {
 };
 const err = (message: string) => new CoreProjectError({ message });
 const isCoreProjectError = Schema.is(CoreProjectError);
+const isRevisionConflict = Schema.is(CoreProposalRevisionConflict);
 const errorOf = (e: unknown) =>
   isCoreProjectError(e) ? e : err(e instanceof Error ? e.message : String(e));
 function canLaunch(provider: ServerProvider) {
@@ -183,6 +190,11 @@ const make = Effect.gen(function* () {
               coreTaskRole(c.rootThreadId, parent) !== "manager"
             )
               return yield* err("当前任务经理不可用，请重新派单。");
+            if (cmd.coreRouting) {
+              const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
+              const issue = managerProposalIssue(context, cmd.coreRouting.revision);
+              if (issue) return yield* issue;
+            }
           }
           const provider = (yield* providers.getProviders).find(
             (p) => p.instanceId === choice.instanceId,
@@ -192,6 +204,7 @@ const make = Effect.gen(function* () {
             !provider ||
             !model ||
             !canLaunch(provider) ||
+            projectExcludedModels(conf, r.project_id, choice.instanceId).includes(choice.model) ||
             !coreModelVisible(
               model,
               conf.providerModelPreferences?.[choice.instanceId]?.hiddenModels,
@@ -239,18 +252,43 @@ const make = Effect.gen(function* () {
         return task.payload.id;
       }),
     );
-    if (outcome._tag === "Success")
-      yield* sql`UPDATE core_dispatch SET state='done', task_id=${outcome.success}, command_json='{}', choices_json='[]' WHERE id=${id}`;
-    else yield* failDispatch(r, errorOf(outcome.failure).message);
+    if (outcome._tag === "Failure") {
+      const failure = outcome.failure;
+      // A correction can land after the service check but before the orchestrator's last gate.
+      const cause = failure instanceof Error ? failure.cause : undefined;
+      const stale = isRevisionConflict(failure)
+        ? failure
+        : isRevisionConflict(cause)
+          ? cause
+          : undefined;
+      yield* failDispatch(r, stale?.message ?? errorOf(failure).message);
+      yield* notice(r.thread_id);
+      return stale;
+    }
+    yield* sql`UPDATE core_dispatch SET state='done', task_id=${outcome.success}, command_json='{}', choices_json='[]' WHERE id=${id}`;
     yield* notice(r.thread_id);
   });
-  const decide = Effect.fn("core.decide")(function* (input: CoreDecision) {
+  const decide = Effect.fn("core.decide")(function* (
+    input: CoreDecision,
+    source: "manual" | "timer" = "manual",
+  ) {
     yield* lock
       .withLock(
         input.id,
         Effect.gen(function* () {
           const r = yield* row(input.id);
           if (!r || r.thread_id !== input.threadId) return yield* err("找不到这个派单。");
+          if (input.action === "cancel") {
+            // The deadline makes the timer eligible. Only the decision holding this lock can win.
+            if (r.state === "accepted" || r.state === "done")
+              return yield* err("这张派单已确认，取消未生效。");
+            if (r.state === "failed") return yield* err("这张派单已标记为失败，无需取消。");
+            if (r.state === "pending") {
+              yield* sql`UPDATE core_dispatch SET state='cancelled', command_json='{}', choices_json='[]' WHERE id=${r.id}`;
+              yield* notice(r.thread_id);
+            }
+            return;
+          }
           if (r.state !== "pending") return;
           const now = yield* Clock.currentTimeMillis;
           if (input.action === "shown" && r.deadline === null) {
@@ -266,11 +304,6 @@ const make = Effect.gen(function* () {
           }
           const expired = r.deadline !== null && now >= r.deadline;
           if (!expired && input.action === "shown") return;
-          if (!expired && input.action === "cancel") {
-            yield* sql`UPDATE core_dispatch SET state='cancelled', command_json='{}', choices_json='[]' WHERE id=${r.id}`;
-            yield* notice(r.thread_id);
-            return;
-          }
           const proposal = yield* card(sql, r);
           const pick =
             !expired && input.action === "choose"
@@ -286,7 +319,13 @@ const make = Effect.gen(function* () {
               : proposal.recommendation;
           if (!pick) return yield* err("请选择这次任务可用的模型和思考强度。");
           yield* sql`UPDATE core_dispatch SET state='accepted', picked_json=${yield* Schema.encodeEffect(selectionJson)(pick)} WHERE id=${r.id}`;
-          yield* execute(r.id);
+          const stale = yield* execute(r.id);
+          if (
+            stale &&
+            source === "manual" &&
+            (input.action === "accept" || input.action === "choose")
+          )
+            return yield* err(stale.message);
         }).pipe(Effect.uninterruptible),
       )
       .pipe(Effect.mapError(errorOf));
@@ -297,7 +336,7 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<void> {
     const now = yield* Clock.currentTimeMillis;
     yield* Effect.sleep(Math.max(0, deadline - now)).pipe(
-      Effect.andThen(() => decide({ id: r.id, threadId: r.thread_id, action: "accept" })),
+      Effect.andThen(() => decide({ id: r.id, threadId: r.thread_id, action: "accept" }, "timer")),
       Effect.catchCause(Effect.logError),
       Effect.forkIn(scope),
     );
@@ -343,9 +382,7 @@ const make = Effect.gen(function* () {
             )
               return yield* err("当前任务经理不可用，请重新派单。");
           }
-          const context = isRootDispatch
-            ? yield* taskRouting(cmd.parentThreadId, cmd.parentRunId)
-            : null;
+          const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
           const independent = routing?.independent ?? false;
           if (isRootDispatch) {
             const issue = newCoreTaskIssue(context, {
@@ -354,6 +391,9 @@ const make = Effect.gen(function* () {
               title: cmd.title,
             });
             if (issue) return yield* err(issue);
+          } else {
+            const issue = managerProposalIssue(context);
+            if (issue) return yield* err(issue.message);
           }
           const checkedCommand = context
             ? {
@@ -452,8 +492,10 @@ const make = Effect.gen(function* () {
                 )
                 .map((p) => ({
                   ...p,
-                  models: p.models.filter((m) =>
-                    coreModelVisible(m, s.providerModelPreferences?.[p.instanceId]?.hiddenModels),
+                  models: p.models.filter(
+                    (m) =>
+                      !projectExcludedModels(s, id, p.instanceId).includes(m.slug) &&
+                      coreModelVisible(m, s.providerModelPreferences?.[p.instanceId]?.hiddenModels),
                   ),
                 }))
                 .filter((p) => p.models.length > 0);

@@ -31,7 +31,10 @@ describe("HtmlRenderFrame", () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
+    const expand = screen.getByRole("button", { name: "Open full screen" });
+    const report = screen.getByTitle("Report").element().getBoundingClientRect();
+    expect(expand.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(report.top);
+    await userEvent.click(expand);
     await expect.element(screen.getByRole("dialog")).toBeVisible();
     expect(onFullscreenChange).toHaveBeenLastCalledWith(true);
 

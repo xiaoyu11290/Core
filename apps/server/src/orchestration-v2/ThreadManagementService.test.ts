@@ -164,6 +164,41 @@ it.effect(
   },
 );
 
+it.effect("blocks a model excluded by the project before starting a run", () => {
+  const projectId = ProjectId.make("project:thread-management:chokepoint");
+  const instanceId = ProviderInstanceId.make("codex_work");
+  const dispatched: string[] = [];
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const error = yield* Effect.flip(
+      threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("excluded-model"),
+        threadId: ThreadId.make("thread:thread-management:chokepoint"),
+        messageId: MessageId.make("model-policy"),
+        text: "hello",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "server",
+      }),
+    );
+    expect(error).toMatchObject({ projectId, instanceId, model: "test" });
+    expect(dispatched).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      layerDispatchChokepointTest(
+        ServerSettings.layerTest({
+          providerInstances: { [instanceId]: { driver: "codex", enabled: true } },
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [instanceId]: { excludedModels: ["test"] } } },
+          },
+        }),
+      )(dispatched),
+    ),
+  );
+});
+
 it.effect(
   "a replay of an already-accepted command id dispatches despite the instance now being disabled",
   () => {

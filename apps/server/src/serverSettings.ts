@@ -273,6 +273,7 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+    readonly rescanInstalledAgents: Effect.Effect<void, ServerSettingsError>;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
@@ -336,6 +337,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    rescanInstalledAgents: Effect.void,
     updateSettings: (patch) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -799,18 +801,23 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const discoverLocalAgents = yield* Effect.cached(
-    Effect.gen(function* () {
-      const home = yield* HostProcess.HomeDirectory;
-      const platform = yield* HostProcess.Platform;
-      const env = yield* HostProcess.Environment;
-      const searchPath = yield* Config.String("PATH").pipe(
-        Effect.orElseSucceed(() => env.Path ?? ""),
-      );
-      return yield* Effect.promise(() =>
-        discoverCoreAgents(home, searchPath, platform, undefined, env.APPDATA),
-      );
-    }),
+  const discoveryCache = yield* Cache.makeWith(
+    (_key: "agents") =>
+      Effect.gen(function* () {
+        const home = yield* HostProcess.HomeDirectory;
+        const platform = yield* HostProcess.Platform;
+        const env = yield* HostProcess.Environment;
+        const searchPath = yield* Config.String("PATH").pipe(
+          Effect.orElseSucceed(() => env.Path ?? ""),
+        );
+        return yield* Effect.promise(() =>
+          discoverCoreAgents(home, searchPath, platform, undefined, env.APPDATA),
+        );
+      }),
+    {
+      capacity: 1,
+      timeToLive: (result) => (Exit.isSuccess(result) ? Duration.infinity : Duration.zero),
+    },
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
@@ -856,7 +863,21 @@ const make = Effect.gen(function* () {
       ["darwin", "win32"].includes(yield* HostProcess.Platform) &&
       Option.isNone(parseFailure)
     ) {
-      const result = addNewlyDiscoveredAgents(settings, yield* discoverLocalAgents);
+      const firstSetup =
+        !hasSettingsFile &&
+        (yield* sql<{ present: number }>`
+        SELECT 1 AS present FROM projection_threads LIMIT 1
+      `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.mapError(
+            (cause) => new ServerSettingsError({ settingsPath, operation: "read-file", cause }),
+          ),
+        )).length === 0;
+      const result = addNewlyDiscoveredAgents(
+        settings,
+        yield* Cache.get(discoveryCache, "agents"),
+        firstSetup,
+      );
       discoveryChanged = result !== settings;
       settings = result;
     }
@@ -1409,6 +1430,9 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    rescanInstalledAgents: Cache.invalidate(discoveryCache, "agents").pipe(
+      Effect.andThen(revalidateAndEmit),
+    ),
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(

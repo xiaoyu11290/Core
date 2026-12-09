@@ -12,7 +12,7 @@ import { useI18n } from "../../i18n/WebI18nContext";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
 
-export function CustomAccentColorPanel(props: {
+function CustomAccentColorPanel(props: {
   readonly value: string;
   readonly onPreview?: (value: string) => void;
   readonly onCommit: (value: string) => void;

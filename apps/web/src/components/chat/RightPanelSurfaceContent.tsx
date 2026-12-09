@@ -1,4 +1,6 @@
-import { projectWorkspaceSurface } from "../../rightPanelProjectView";
+import { ProjectChildrenPanel } from "../sidebar/ProjectCoordinator";
+import { ProjectWorkspaceFiles } from "../files/ProjectWorkspaceFiles";
+import { projectWorkspaceSurface, type ProjectWorkspaceView } from "../../rightPanelProjectView";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 
@@ -17,11 +19,10 @@ import type {
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { fileBasename, isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { lazy, Suspense } from "react";
+import { Activity, lazy, Suspense, useState } from "react";
 import SideChatPane from "./SideChatPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
-import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import {
   PersistentThreadTerminalPanel,
@@ -41,18 +42,6 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const ProjectWorkspaceFiles = lazy(() =>
-  import("../files/ProjectWorkspaceFiles").then((module) => ({
-    default: module.ProjectWorkspaceFiles,
-  })),
-);
-const ProjectChildrenPanel = lazy(() =>
-  import("../sidebar/ProjectCoordinator").then((module) => ({
-    default: module.ProjectChildrenPanel,
-  })),
-);
-const ProjectTaskBoard = lazy(() => import("../sidebar/ProjectTaskBoard"));
-
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
   "visible" | "threadRef" | "surface"
@@ -80,7 +69,7 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
-export function RightPanelSurfaceContent(props: {
+interface RightPanelSurfaceContentProps {
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -105,77 +94,100 @@ export function RightPanelSurfaceContent(props: {
     readonly onManageFolders: (() => void) | undefined;
     readonly onReplyToTask?: ((record: ResponseContextRecord) => boolean) | undefined;
   } | null;
-  readonly sideChatParentPanel: SideChatParentPanel;
-}) {
-  const { locale } = useI18n();
-  const { threadRef, visible, onCloseSurface } = props;
+}
+
+const ProjectTaskBoard = lazy(() => import("../sidebar/ProjectTaskBoard"));
+
+export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const surface =
     props.surface?.kind === "files" && props.projectWorkspace
       ? projectWorkspaceSurface("context")
       : props.surface;
-  if (surface === null) return null;
+  const pinned = surface?.kind === "project" && surface.view !== "views" ? surface.view : null;
+  const [visited, setVisited] = useState<ReadonlyArray<Exclude<ProjectWorkspaceView, "views">>>([]);
+  if (pinned && !visited.includes(pinned)) setVisited([...visited, pinned]);
+
+  return (
+    <>
+      {visited.map((view) => (
+        <Activity key={view} mode={pinned === view ? "visible" : "hidden"}>
+          <div data-project-panel={view} className="flex min-h-0 flex-1 flex-col">
+            <ProjectPanel {...props} view={view} visible={props.visible && pinned === view} />
+          </div>
+        </Activity>
+      ))}
+      {surface?.kind === "project" && surface.view === "views" && (
+        <ProjectPanel {...props} view="views" />
+      )}
+      {surface && surface.kind !== "project" && <ToolPanel {...props} surface={surface} />}
+    </>
+  );
+}
+
+function ProjectPanel(props: RightPanelSurfaceContentProps & { view: ProjectWorkspaceView }) {
+  const { locale } = useI18n();
+  const { projectWorkspace, files, threadRef } = props;
+  if (!projectWorkspace || !files.projectId) {
+    return (
+      <p className="m-auto p-4 text-sm text-muted-foreground">
+        {translateWebSource(locale, "Project workspace unavailable")}
+      </p>
+    );
+  }
+  if (props.view === "tasks") {
+    return (
+      <Suspense fallback={null}>
+        <ProjectTaskBoard
+          key={projectWorkspace.rootId}
+          root={scopeThreadRef(props.environmentId, projectWorkspace.rootId)}
+          host={threadRef}
+          projectId={files.projectId}
+          onReply={projectWorkspace.onReplyToTask}
+        />
+      </Suspense>
+    );
+  }
+  if (props.view === "threads") {
+    return (
+      <ProjectChildrenPanel
+        project={{ environmentId: props.environmentId, id: files.projectId }}
+        rootId={projectWorkspace.rootId}
+        centralThreadId={threadRef.threadId}
+      />
+    );
+  }
+  if (!files.workspaceRoot) return null;
+  return (
+    <ProjectWorkspaceFiles
+      view={props.view}
+      threadRef={threadRef}
+      projectId={files.projectId}
+      projectName={files.projectName ?? ""}
+      workspaceRoot={files.workspaceRoot}
+      projectRoot={files.projectRoot}
+      visible={props.visible}
+      workspaceMutationId={props.workspaceMutationId}
+      additionalFolders={[
+        ...(files.projectRoot && files.projectRoot !== files.workspaceRoot
+          ? [files.projectRoot]
+          : []),
+        ...(files.additionalFolders ?? []),
+      ]}
+      onOpenFile={files.onOpenFile}
+      onOpenBrowser={projectWorkspace.onOpenBrowser}
+      onManageFolders={projectWorkspace.onManageFolders}
+    />
+  );
+}
+
+function ToolPanel(
+  props: RightPanelSurfaceContentProps & {
+    surface: Exclude<RightPanelSurface, { kind: "project" }>;
+  },
+) {
+  const { locale } = useI18n();
+  const { threadRef, visible, surface } = props;
   switch (surface.kind) {
-    case "project": {
-      const { projectWorkspace, files } = props;
-      if (!projectWorkspace || !files.projectId) {
-        return (
-          <p className="m-auto p-4 text-sm text-muted-foreground">
-            {translateWebSource(locale, "Project workspace unavailable")}
-          </p>
-        );
-      }
-      const key = scopedThreadKey(threadRef);
-      if (surface.view === "tasks") {
-        return (
-          <Suspense fallback={null}>
-            <ProjectTaskBoard
-              key={key}
-              root={scopeThreadRef(props.environmentId, projectWorkspace.rootId)}
-              host={threadRef}
-              projectId={files.projectId}
-              onReply={projectWorkspace.onReplyToTask}
-            />
-          </Suspense>
-        );
-      }
-      if (surface.view === "threads") {
-        return (
-          <Suspense fallback={null}>
-            <ProjectChildrenPanel
-              key={key}
-              project={{ environmentId: props.environmentId, id: files.projectId }}
-              rootId={projectWorkspace.rootId}
-              centralThreadId={threadRef.threadId}
-            />
-          </Suspense>
-        );
-      }
-      if (!files.workspaceRoot) return null;
-      return (
-        <Suspense fallback={null}>
-          <ProjectWorkspaceFiles
-            key={key}
-            view={surface.view}
-            threadRef={threadRef}
-            projectId={files.projectId}
-            projectName={files.projectName ?? ""}
-            workspaceRoot={files.workspaceRoot}
-            projectRoot={files.projectRoot}
-            visible={visible}
-            workspaceMutationId={props.workspaceMutationId}
-            additionalFolders={[
-              ...(files.projectRoot && files.projectRoot !== files.workspaceRoot
-                ? [files.projectRoot]
-                : []),
-              ...(files.additionalFolders ?? []),
-            ]}
-            onOpenFile={files.onOpenFile}
-            onOpenBrowser={projectWorkspace.onOpenBrowser}
-            onManageFolders={projectWorkspace.onManageFolders}
-          />
-        </Suspense>
-      );
-    }
     case "preview":
       return (
         <Suspense fallback={null}>
@@ -280,8 +292,6 @@ export function RightPanelSurfaceContent(props: {
           environmentId={surface.environmentId ?? threadRef.environmentId}
           threadId={surface.threadId}
           projectDiscussion={surface.projectRootId !== undefined}
-          parentPanel={props.sideChatParentPanel}
-          onClose={() => onCloseSurface(surface)}
         />
       );
     case "device":

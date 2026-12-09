@@ -119,7 +119,9 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
-  const card = (
+  const inlineVisible = Boolean(placement && inlineOpen);
+  const popoverVisible = mode === "popover" && popoverOpen;
+  const renderCard = () => (
     <div
       className={cn(
         "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
@@ -138,7 +140,7 @@ export function ThreadDetailsCard({
   return (
     <Popover
       handle={handle}
-      open={mode === "popover" && popoverOpen}
+      open={popoverVisible}
       onOpenChange={(open, details) => {
         const target =
           details.reason === "focus-out"
@@ -153,7 +155,7 @@ export function ThreadDetailsCard({
         useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
       }}
     >
-      {placement && inlineOpen ? (
+      {inlineVisible && placement ? (
         <aside
           {...detailsArea}
           data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
@@ -171,7 +173,7 @@ export function ThreadDetailsCard({
           data-density={density}
           data-thread-details-panel="inline"
         >
-          {card}
+          {renderCard()}
         </aside>
       ) : null}
       {/* Rendered in both modes: base-ui keeps a popup that unmounts mid-open
@@ -195,9 +197,9 @@ export function ThreadDetailsCard({
         variant="panel"
         padding="none"
       >
-        {mode === "popover" ? (
+        {popoverVisible ? (
           <div data-density={density} data-thread-details-panel="popover">
-            {card}
+            {renderCard()}
           </div>
         ) : null}
       </PopoverPopup>

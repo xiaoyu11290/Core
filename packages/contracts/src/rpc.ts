@@ -263,6 +263,9 @@ import {
   ProjectMcpProbeResult,
   ProjectSkillAssignmentError,
   ProjectSkillAssignmentInput,
+  AgentDataTransferInput,
+  AgentDataTransferResult,
+  AgentResourceError,
   ProjectReadFileError,
   ProjectModifyFolderInput,
   ProjectReadFileInput,
@@ -275,6 +278,7 @@ import {
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
+  ProjectWriteOfficeFileInput,
   ProjectWriteFileResult,
 } from "./project.ts";
 import {
@@ -437,9 +441,11 @@ export const WS_METHODS = {
   projectsReadFile: "projects.readFile",
   projectsProbeMcp: "projects.probeMcp",
   projectsAssignSkill: "projects.assignSkill",
+  agentDataTransfer: "agent.dataTransfer",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsWriteOfficeFile: "projects.writeOfficeFile",
   projectsModifyFolder: "projects.modifyFolder",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
@@ -696,6 +702,7 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     modelCatalogOnly: Schema.optional(Schema.Boolean),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
     reloadSecrets: Schema.optional(Schema.Boolean),
+    discoverAgents: Schema.optionalKey(Schema.Boolean),
     /**
      * Reply without snapshots, or with only the requested instance's cwd snapshot. Snapshots then
      * reach the client only through these replies, so another client's scan shows on its next
@@ -718,7 +725,7 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     machineCatalog: Schema.optional(Schema.Boolean),
   }),
   success: ServerProviderUpdatedPayload,
-  error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError]),
+  error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError, ServerSettingsError]),
 });
 
 const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
@@ -1471,6 +1478,18 @@ const WsProjectsAssignSkillRpc = Rpc.make(WS_METHODS.projectsAssignSkill, {
   payload: ProjectSkillAssignmentInput,
   success: Schema.Void,
   error: Schema.Union([ProjectSkillAssignmentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentDataTransferRpc = Rpc.make(WS_METHODS.agentDataTransfer, {
+  payload: AgentDataTransferInput,
+  success: AgentDataTransferResult,
+  error: Schema.Union([AgentResourceError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsWriteOfficeFileRpc = Rpc.make(WS_METHODS.projectsWriteOfficeFile, {
+  payload: ProjectWriteOfficeFileInput,
+  success: ProjectWriteFileResult,
+  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
 const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
@@ -2328,12 +2347,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsReadFileRpc,
   WsProjectsProbeMcpRpc,
   WsProjectsAssignSkillRpc,
+  WsAgentDataTransferRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsWriteOfficeFileRpc,
   WsProjectsModifyFolderRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

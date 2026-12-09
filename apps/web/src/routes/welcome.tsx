@@ -53,7 +53,11 @@ function WelcomeRouteView() {
       key={environmentId}
       environmentId={environmentId}
       onDone={async (project) => {
-        if (!project || !(await openProject(project))) await navigate({ to: "/", replace: true });
+        if (project) {
+          if (!(await openProject(project))) return false;
+        } else {
+          await navigate({ to: "/", replace: true });
+        }
         setDismissed(true);
       }}
     />

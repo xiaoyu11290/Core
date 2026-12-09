@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { deriveProviderInstanceEntries } from "./providerInstances";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -1895,6 +1896,24 @@ describe("composerDraftStore modelSelection", () => {
         options: state.modelOptions?.[CODEX_INSTANCE] ?? [],
       };
     };
+
+    it("replaces a thread model excluded by its project without carrying its reasoning options", () => {
+      const [entry] = deriveProviderInstanceEntries(providers);
+      const resolve = (excludedModels: string[]) =>
+        deriveEffectiveComposerModelState({
+          draft: null,
+          threadStarted: true,
+          providers,
+          selectedProvider: CODEX_DRIVER,
+          selectedInstanceId: CODEX_INSTANCE,
+          selectedEntry: { ...entry!, excludedModels },
+          threadModelSelection: threadSelection,
+          projectModelSelection: null,
+          settings: DEFAULT_UNIFIED_SETTINGS,
+        });
+      expect(resolve(["gpt-5.3-codex"])).toEqual({ selectedModel: "gpt-5.4", modelOptions: null });
+      expect(resolve(["gpt-5.3-codex", "gpt-5.4"]).selectedModel).toBe("");
+    });
 
     it("applies the seed only until the thread starts, then only an explicit pick wins", () => {
       const store = useComposerDraftStore.getState();

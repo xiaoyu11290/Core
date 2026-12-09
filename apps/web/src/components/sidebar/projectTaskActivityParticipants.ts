@@ -4,6 +4,7 @@ import type {
   CoreTaskActivityEntry,
   CoreTaskActorRole,
   EnvironmentId,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 
 export function activityParticipants(entry: CoreTaskActivityEntry) {
@@ -43,4 +44,19 @@ export function taskWorkerThreads(
     threads.set(key, member);
   }
   return threads;
+}
+
+export function managerActivityAuthorRef(
+  entry: CoreTaskActivityEntry | undefined,
+  member: CoreTaskActivity["members"][number],
+  target: ScopedThreadRef | null,
+) {
+  return target &&
+    entry?.actorRole === "manager" &&
+    entry.actorMemberId === member.id &&
+    member.role === "manager" &&
+    member.threadId === target.threadId &&
+    (!member.environmentId || member.environmentId === target.environmentId)
+    ? target
+    : undefined;
 }

@@ -1,3 +1,4 @@
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
+  isProjectTaskBranch,
   type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -1379,21 +1381,49 @@ export function sortLogicalProjectsForSidebar<
   );
 }
 
-export function sortSidebarV2ProjectGroups<
-  TProject extends LogicalSidebarProject,
-  TThread extends ScopedSidebarThread &
-    Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage">,
->(
+export function sortSidebarV2ProjectGroups<TProject extends LogicalSidebarProject>(
   projects: readonly TProject[],
-  threads: readonly TThread[],
+  threads: readonly SidebarThreadSummary[],
   sortOrder: SidebarProjectSortOrder,
   delegatedUnderParent: ReadonlySet<string>,
+  projectRootIds: ReadonlyMap<string, ThreadId>,
 ): TProject[] {
-  return sortLogicalProjectsForSidebar(
-    projects,
-    filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent),
-    sortOrder,
-  );
+  if (sortOrder === "manual") return [...projects];
+  const visible = filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent);
+  if (sortOrder !== "updated_at" || projectRootIds.size === 0) {
+    return sortLogicalProjectsForSidebar(projects, visible, sortOrder);
+  }
+  // An agent forking a project task isn't a user writing in it. Preserve creation-time
+  // fallback for user-created conversations and older servers without authorship.
+  let byId: Map<string, SidebarThreadSummary> | undefined;
+  const contributing = visible.filter((thread) => {
+    const { lineage, environmentId, projectId } = thread;
+    if (
+      thread.latestUserAuthoredMessageAt !== null ||
+      thread.source.createdBy !== "agent" ||
+      lineage.relationshipToParent !== "fork" ||
+      !lineage.parentThreadId
+    )
+      return true;
+    const rootId = projectRootIds.get(projectKey(thread));
+    if (!rootId || rootId !== lineage.rootThreadId) return true;
+    // The parent is normally hidden from the directory; index all available shells
+    // only if a candidate fork actually needs verification.
+    byId ??= new Map(
+      threads.map((shell) => [
+        threadKey({ environmentId: shell.environmentId, threadId: shell.id }),
+        shell,
+      ]),
+    );
+    const root = byId.get(threadKey({ environmentId, threadId: rootId }));
+    const parent = byId.get(threadKey({ environmentId, threadId: lineage.parentThreadId }));
+    return (
+      root?.projectId !== projectId ||
+      parent?.projectId !== projectId ||
+      !isProjectTaskBranch(rootId, lineage, parent)
+    );
+  });
+  return sortLogicalProjectsForSidebar(projects, contributing, sortOrder);
 }
 
 export function sortScopedProjectsForSidebar<

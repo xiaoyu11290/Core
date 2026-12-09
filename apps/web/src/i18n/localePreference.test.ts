@@ -3,6 +3,8 @@ import { resolvedWebLanguage, synchronizedLocalePatch } from "./localePreference
 
 it("retains old saved choices and gives an explicit new language precedence", () => {
   expect(resolvedWebLanguage({ appLocale: "zh-CN" }, ["en-US"])).toBe("zh");
+  expect(resolvedWebLanguage({ language: "zh-CN" }, ["en-US"])).toBe("zh");
+  expect(resolvedWebLanguage({ language: "zh-TW" }, ["en-US"])).toBe("en");
   expect(resolvedWebLanguage({ appLocale: "en" }, ["zh-CN"])).toBe("en");
   expect(resolvedWebLanguage({ appLocale: "system" }, ["zh-CN"])).toBe("zh");
   expect(resolvedWebLanguage({ language: "fr", appLocale: "zh-CN" }, ["zh-CN"])).toBe("fr");

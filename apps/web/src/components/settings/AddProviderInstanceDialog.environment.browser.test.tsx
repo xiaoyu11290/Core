@@ -1,7 +1,7 @@
 import "~/index.css";
 import * as Cause from "effect/Cause";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
-import { translateWebMessage } from "../../i18n/messages";
+import { translateWebMessage, translateWebSource } from "../../i18n/messages";
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -118,8 +118,9 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const dialog = () => (
+const dialog = (guided = false) => (
   <AddProviderInstanceDialog
+    guided={guided}
     open
     environmentId={remoteEnvironmentId}
     environmentLabel="Remote device"
@@ -169,6 +170,48 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("waits for a choice and keeps optional fields folded when adding a second account", async () => {
+    setup();
+    await using screen = await render(dialog(true));
+    await expect
+      .element(screen.getByRole("radio", { name: "Codex", exact: true }))
+      .not.toBeChecked();
+    await expect
+      .element(screen.getByRole("button", { name: "Configure manually" }))
+      .not.toBeInTheDocument();
+    const registry = screen.getByRole("button", { name: "Download an ACP adapter" });
+    await expect.element(registry).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Show more", exact: true }).click();
+    await expect.element(registry).toHaveAttribute("aria-expanded", "false");
+    await screen.getByRole("radio", { name: "Codex", exact: true }).click();
+    await click("Configure manually");
+    await expect.element(screen.getByRole("button", { name: "Add instance" })).toBeVisible();
+    await expect.element(screen.getByText("Instance ID", { exact: true })).not.toBeVisible();
+    await screen.getByText("Optional configuration", { exact: true }).click();
+    await type("#add-provider-label", "Second account");
+    await click("Add instance");
+    await vi.waitFor(() => expect(settingsHooks.mutate).toHaveBeenCalledOnce());
+  });
+  it("opens the ACP registry directly when browsing from first-run setup", async () => {
+    setup();
+    await using screen = await render(
+      <AddProviderInstanceDialog
+        registryFirst
+        open
+        environmentId={remoteEnvironmentId}
+        environmentLabel="Remote device"
+        onOpenChange={actions.onOpenChange}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Use Kilo Code" })).toBeVisible();
+    expect(radio("Codex")).toBeUndefined();
+    await expect
+      .element(screen.getByRole("button", { name: "Configure manually" }))
+      .not.toBeInTheDocument();
+    await click("Show more");
+    expect(radio("Codex")).toBeDefined();
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+  });
   it("adds local DeepSeek Harness with its native account and API model routes", async () => {
     setup();
     await using _screen = await render(dialog());
@@ -519,9 +562,9 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
     await click("Configure manually");
     const draft = "  Literal $& {provider}  ";
     await type("#add-provider-label", draft);
-    await click("Next");
-    // Read the real derived identity rather than duplicating its normalization algorithm.
+    // Read the derived identity while the user is on its step.
     const instanceId = input("#add-provider-instance-id").value;
+    await click("Next");
     await click("Add instance");
     expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
     expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({
@@ -557,6 +600,7 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
               : "All fibers interrupted without error",
     });
     expect(button("添加实例").disabled).toBe(false);
+    await click(translateWebSource("zh-CN", "Back"));
     expect(input("#add-provider-label").value).toBe(draft);
     expect(actions.onCreated).not.toHaveBeenCalled();
     expect(actions.onOpenChange).not.toHaveBeenCalled();
@@ -609,8 +653,8 @@ it("uses settlement locale for provider creation success", async () => {
   await click("Configure manually");
   const draft = "  Literal $& {provider}  ";
   await type("#add-provider-label", draft);
-  await click("Next");
   const instanceId = input("#add-provider-instance-id").value;
+  await click("Next");
   await click("Add instance");
   expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
   expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith({

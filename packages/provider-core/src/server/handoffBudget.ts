@@ -164,6 +164,7 @@ export function historicalMessage(
   }
   return {
     role: item.type === "user_message" ? "user" : "assistant",
+    ...(item.type === "assistant_message" && item.phase !== undefined ? { phase: item.phase } : {}),
     text,
     threadId: item.threadId,
     runId: item.runId,
@@ -175,7 +176,7 @@ export function historicalMessage(
 }
 
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
-  return `[Historical ${message.role}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
+  return `[Historical ${message.role}; ${message.kind}${message.phase === undefined ? "" : `; phase=${message.phase}`}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
 }
 
 export function historyResponseItems(
@@ -262,7 +263,24 @@ export function selectHistory(input: {
     remaining -= cost;
   };
   tryAdd(messages.findLastIndex((message) => message.role === "user"));
-  tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
+  // Commands, errors and file events also travel as assistant-role history. Reserve
+  // room for the user's last usable answer before spending it on those activities.
+  // Old records have no phase; accept completed assistant messages from that format.
+  const lastAnswer = messages.findLastIndex(
+    (m) =>
+      m.kind === "assistant_message" &&
+      m.role === "assistant" &&
+      m.status === "completed" &&
+      (m.phase === undefined || m.phase === "final_answer") &&
+      m.text.trim() !== "",
+  );
+  const lastSpoken =
+    lastAnswer !== -1
+      ? lastAnswer
+      : messages.findLastIndex(
+          (m) => m.kind === "assistant_message" && m.role === "assistant" && m.text.trim() !== "",
+        );
+  tryAdd(lastSpoken !== -1 ? lastSpoken : messages.findLastIndex((m) => m.role === "assistant"));
   tryAdd(messages.findIndex((message) => message.role === "user"));
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages

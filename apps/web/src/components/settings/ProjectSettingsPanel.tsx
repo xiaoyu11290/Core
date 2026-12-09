@@ -1,6 +1,14 @@
+import { useComposerMenuState } from "../chat/useComposerMenuState";
+import { refreshProjectFaviconUrl } from "../../state/assets";
+import { ProjectFavicon } from "../ProjectFavicon";
+import {
+  canPickExternalProjectFavicon,
+  ProjectFaviconPickerDialog,
+} from "./ProjectFaviconPickerDialog";
+import { ProjectAgentResources } from "./ProjectAgentResources";
+import { defaultProjectIcon, hasDefaultProjectIcon } from "./ProjectFaviconDefaults";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { projectRemovalMessage } from "../../i18n/confirmationMessages";
-import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -14,7 +22,7 @@ import {
   useProjectGroupUpdate,
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
@@ -31,9 +39,7 @@ import {
 } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
-import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -46,17 +52,11 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import {
-  canPickExternalProjectFavicon,
-  ProjectFaviconPickerDialog,
-} from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectFoldersDialog } from "./ProjectFoldersDialog";
-import { ProjectAgentResources } from "./ProjectAgentResources";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import {
-  defaultProjectIcon,
-  hasDefaultProjectIcon,
   projectGroupTitleNeedsUpdate,
   SCRATCH_PROJECT_TITLE,
   scopeProjectSettingsGroup,
@@ -281,8 +281,8 @@ function ProjectDetail({
   const { t, locale } = useI18n();
   const tx = (source: string) => translateWebSource(locale, source);
   const navigate = useNavigate({ from: "/settings" });
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
@@ -290,15 +290,15 @@ function ProjectDetail({
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
-  const filePickerProject =
-    group.memberProjects.find(
-      (member) => environmentById.get(member.environmentId)?.serverConfig != null,
-    ) ?? group.memberProjects[0]!;
   const threads = useThreadShells();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
   const projectNameEditedRef = useRef(false);
+  const filePickerProject =
+    group.memberProjects.find(
+      (member) => environmentById.get(member.environmentId)?.serverConfig != null,
+    ) ?? group.memberProjects[0]!;
 
   const faviconPath = group.faviconPath ?? null;
   const projectIcon = group.projectIcon ?? null;
@@ -327,19 +327,6 @@ function ProjectDetail({
     setIsOrganizing(false);
   };
 
-  const renameGroup = async (nextTitle: string, wasEdited: boolean) => {
-    const title = nextTitle.trim();
-    if (!title) {
-      toastManager.add({
-        type: "warning",
-        title: t("projectSettings.titleEmpty"),
-      });
-      return;
-    }
-    if (!projectGroupTitleNeedsUpdate(group.memberProjects, title, wasEdited)) return;
-    await updateAllMembers({ title }, t("projectSettings.renameFailed"));
-  };
-
   const [faviconPickerOpen, setFaviconPickerOpen] = useComposerMenuState(!canEditGroup);
   const [iconPickerOpen, setIconPickerOpen] = useComposerMenuState(!canEditGroup);
   const [isSavingFavicon, setIsSavingFavicon] = useState(false);
@@ -360,6 +347,19 @@ function ProjectDetail({
     }
     savingFaviconRef.current = false;
     setIsSavingFavicon(false);
+  };
+
+  const renameGroup = async (nextTitle: string, wasEdited: boolean) => {
+    const title = nextTitle.trim();
+    if (!title) {
+      toastManager.add({
+        type: "warning",
+        title: t("projectSettings.titleEmpty"),
+      });
+      return;
+    }
+    if (!projectGroupTitleNeedsUpdate(group.memberProjects, title, wasEdited)) return;
+    await updateAllMembers({ title }, t("projectSettings.renameFailed"));
   };
 
   const [folderEditor, setFolderEditor] = useState<SidebarProjectGroupMember | null>(null);
@@ -685,63 +685,30 @@ function ProjectDetail({
               </div>
             }
           />
-          {canOrganize ? (
-            <>
-              <SettingsRow
-                title={translateWebSource(locale, "Pin")}
-                description={translateWebSource(
-                  locale,
-                  "Pinned projects come first in project pickers.",
-                )}
-                control={
-                  <Switch
-                    checked={group.pinned}
-                    disabled={isOrganizing}
-                    onCheckedChange={(checked) =>
-                      void organize(
-                        { pinned: Boolean(checked) },
-                        tx(checked ? "Failed to pin project" : "Failed to unpin project"),
-                      )
-                    }
-                    aria-label={tx("Pin project")}
+          <SettingsRow
+            title={locale === "zh-CN" ? "项目协作" : "Project collaboration"}
+            description={
+              locale === "zh-CN"
+                ? "这个项目使用的 Agent、模型与派单规则。"
+                : "Agents, models and assignment rules for this project."
+            }
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                render={
+                  <Link
+                    to="/settings/core"
+                    search={(prev) => ({ machine: prev.machine, project: group.projectKey })}
                   />
                 }
-              />
-              <SettingsRow
-                title={translateWebSource(locale, "Archive")}
-                description={
-                  group.archived
-                    ? translateWebSource(
-                        locale,
-                        "Hidden from project pickers. Threads and files are kept.",
-                      )
-                    : translateWebSource(
-                        locale,
-                        "Hides the project from project pickers. Threads and files are kept.",
-                      )
-                }
-                control={
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isOrganizing}
-                    onClick={() =>
-                      void organize(
-                        { archived: !group.archived },
-                        group.archived
-                          ? tx("Failed to unarchive project")
-                          : tx("Failed to archive project"),
-                      )
-                    }
-                  >
-                    {tx(group.archived ? "Unarchive" : "Archive")}
-                  </Button>
-                }
-              />
-            </>
-          ) : null}
+              >
+                {locale === "zh-CN" ? "管理协作" : "Manage collaboration"}
+              </Button>
+            }
+          />
         </SettingsSection>
-        <ProjectDefaultsSettings category="project" />
+        {hasOtherMembers || group.memberProjects.length > 1 ? checkoutChoices : null}
         <SettingsSection title={locale === "zh-CN" ? "项目 Agent 资源" : "Project agent resources"}>
           {group.memberProjects.map((member) => (
             <ProjectAgentResources
@@ -752,49 +719,115 @@ function ProjectDetail({
             />
           ))}
         </SettingsSection>
-        <ProjectActionsSettings />
-        {checkoutChoices}
-        <SettingsSection title={t("projectSettings.section.danger")}>
-          <SettingsRow
-            title={
-              hasOtherMembers
-                ? tx("Remove checkout")
-                : group.memberProjects.length > 1
-                  ? tx("Remove this project everywhere")
-                  : tx("Remove project")
-            }
-            description={
-              hasOtherMembers
-                ? translateWebSource(
-                    locale,
-                    "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
-                  )
-                : group.memberProjects.length > 1
-                  ? locale === "zh-CN"
-                    ? `删除所有设备上的 ${group.memberProjects.length} 个检出条目及其会话，不影响磁盘文件。`
-                    : `Deletes all ${group.memberProjects.length} checkout entries and their threads on every machine. Files on disk are not touched.`
-                  : translateWebSource(
+        <FoldedSettingsSection
+          id="project-management"
+          title={locale === "zh-CN" ? "项目管理" : "Project management"}
+          revealTargets={[
+            "project-defaults",
+            "project-actions",
+            "default-workspace",
+            "default-worktree",
+            "fallback-model",
+          ]}
+        >
+          <div className="grid gap-4 p-2 sm:p-3">
+            <SettingsSection title={locale === "zh-CN" ? "项目整理" : "Organization"}>
+              {canOrganize ? (
+                <>
+                  <SettingsRow
+                    title={translateWebSource(locale, "Pin")}
+                    description={translateWebSource(
                       locale,
-                      "Deletes the project entry and its threads. Files on disk are not touched.",
-                    )
-            }
-            control={
-              <Button
-                size="sm"
-                variant="destructive-outline"
-                disabled={!canEditGroup}
-                onClick={() => void removeMembers(group.memberProjects)}
-              >
-                <Trash2Icon />
-                {hasOtherMembers
-                  ? tx("Remove checkout")
-                  : group.memberProjects.length > 1
-                    ? tx("Remove all entries")
-                    : tx("Remove project")}
-              </Button>
-            }
-          />
-        </SettingsSection>
+                      "Pinned projects come first in project pickers.",
+                    )}
+                    control={
+                      <Switch
+                        checked={group.pinned}
+                        disabled={isOrganizing}
+                        onCheckedChange={(checked) =>
+                          void organize(
+                            { pinned: Boolean(checked) },
+                            tx(checked ? "Failed to pin project" : "Failed to unpin project"),
+                          )
+                        }
+                        aria-label={tx("Pin project")}
+                      />
+                    }
+                  />
+                  <SettingsRow
+                    title={translateWebSource(locale, "Archive")}
+                    description={
+                      group.archived
+                        ? translateWebSource(
+                            locale,
+                            "Hidden from project pickers. Threads and files are kept.",
+                          )
+                        : translateWebSource(
+                            locale,
+                            "Hides the project from project pickers. Threads and files are kept.",
+                          )
+                    }
+                    control={
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isOrganizing}
+                        onClick={() =>
+                          void organize(
+                            { archived: !group.archived },
+                            group.archived
+                              ? tx("Failed to unarchive project")
+                              : tx("Failed to archive project"),
+                          )
+                        }
+                      >
+                        {tx(group.archived ? "Unarchive" : "Archive")}
+                      </Button>
+                    }
+                  />
+                </>
+              ) : null}
+            </SettingsSection>
+            <ProjectDefaultsSettings category="project" />
+            <ProjectActionsSettings />
+            {!hasOtherMembers && group.memberProjects.length === 1 ? checkoutChoices : null}
+            <SettingsSection title={t("projectSettings.section.danger")}>
+              <SettingsRow
+                title={
+                  hasOtherMembers
+                    ? tx("Remove checkout")
+                    : group.memberProjects.length > 1
+                      ? tx("Remove this project everywhere")
+                      : tx("Remove project")
+                }
+                description={
+                  hasOtherMembers
+                    ? t("projectSettings.removeCheckoutDescription")
+                    : group.memberProjects.length > 1
+                      ? t("projectSettings.removeEverywhereDescription", {
+                          count: group.memberProjects.length,
+                        })
+                      : t("projectSettings.removeDescription")
+                }
+                control={
+                  <Button
+                    size="sm"
+                    variant="destructive-outline"
+                    disabled={!canEditGroup}
+                    onClick={() => void removeMembers(group.memberProjects)}
+                  >
+                    <Trash2Icon />
+                    {hasOtherMembers
+                      ? tx("Remove checkout")
+                      : group.memberProjects.length > 1
+                        ? tx("Remove all entries")
+                        : tx("Remove project")}
+                  </Button>
+                }
+              />
+            </SettingsSection>
+          </div>
+        </FoldedSettingsSection>
       </SettingsPageContainer>
 
       {folderEditor && (

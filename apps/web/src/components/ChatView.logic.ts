@@ -77,7 +77,7 @@ import {
   type DraftThreadState,
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
-import { threadHasStarted } from "../lib/chatThreadActions";
+import { hasExplicitComposerModelSelection, threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 import {
@@ -480,6 +480,10 @@ export function resolveComposerProviderSelection(input: {
   candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;
   lockedProvider: ProviderDriverKind | null;
   lockedInstanceId: ProviderInstanceId | null | undefined;
+  sendBinding?: {
+    readonly draft: Parameters<typeof hasExplicitComposerModelSelection>[0];
+    readonly threadStarted: boolean;
+  };
 }) {
   const requestedInstanceId = input.candidateInstanceIds.find(
     (candidate) => candidate != null && candidate !== NO_PROVIDER_MODEL_SELECTION.instanceId,
@@ -517,6 +521,26 @@ export function resolveComposerProviderSelection(input: {
       undefined,
     ) ??
     resolveSelectableProviderInstanceEntry(compatibleEntries, undefined);
+  // A project/sticky default is a preference. A manual pick or an ongoing thread binds
+  // ordinary sends to its account until the user chooses another one in this composer.
+  const boundInstanceId = hasExplicitComposerModelSelection(input.sendBinding?.draft)
+    ? input.sendBinding?.draft?.activeProvider
+    : input.sendBinding?.threadStarted
+      ? input.lockedInstanceId
+      : null;
+  const boundEntry = boundInstanceId
+    ? input.entries.find((entry) => entry.instanceId === boundInstanceId)
+    : undefined;
+  const accountRequiringChoice =
+    boundInstanceId &&
+    boundInstanceId !== NO_PROVIDER_MODEL_SELECTION.instanceId &&
+    selectedProviderEntry?.instanceId !== boundInstanceId
+      ? {
+          instanceId: boundInstanceId,
+          displayName: boundEntry?.displayName ?? boundInstanceId,
+          stillConfigured: boundEntry !== undefined,
+        }
+      : null;
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
     : input.lockedProvider
@@ -528,6 +552,7 @@ export function resolveComposerProviderSelection(input: {
     requestedDriverKind,
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
+    accountRequiringChoice,
   };
 }
 
@@ -1726,6 +1751,10 @@ export function presentThreadShellFromProjection(
       latestRunId: latestRun?.runId ?? null,
       activeRunId: runtime?.activeRunId ?? null,
       status: runtime?.status ?? "idle",
+      lastError: runtime?.lastError ?? null,
+      lastErrorClass: runtime?.lastErrorClass ?? null,
+      lastErrorCode: runtime?.lastErrorCode ?? null,
+      usageLimitResetAt: runtime?.usageLimitResetAt ?? null,
       pendingRuntimeRequest,
       latestVisibleMessage: null,
       latestUserMessageAt:

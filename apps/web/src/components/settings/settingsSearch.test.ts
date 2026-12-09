@@ -58,9 +58,13 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
-  it("links directly to project coordination beside agent connections", () => {
+  it("groups projects beside agent connections and sends coordination searches to their detail page", () => {
     const agents = SETTINGS_NAV_GROUPS.find((group) => group.paths.includes("/settings/providers"));
-    expect(agents?.paths.slice(0, 2)).toEqual(["/settings/providers", "/settings/core"]);
+    expect(agents?.paths.slice(0, 2)).toEqual(["/settings/providers", "/settings/projects"]);
+    expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-worker-policy")?.to).toBe(
+      "/settings/core",
+    );
+    expect(movedSettingsPath("/settings/core", "core-worker-policy")).toBeNull();
   });
 
   it("omits mobile installation from Core settings search", () => {
@@ -426,6 +430,13 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+  });
+
+  it("preserves deep links to the four project resource editors rather than redirecting to Providers", () => {
+    for (const path of ["/settings/skills", "/settings/mcp", "/settings/plugins", "/settings/prompts"] as const) {
+      expect(movedSettingsPath(path, "")).toBeNull();
+      expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)).toContain(path);
+    }
   });
 
   it("leaves current pages alone", () => {

@@ -376,8 +376,9 @@ it.layer(layerTest)("ProjectService", (it) => {
         projectId,
         title: "Folders",
         workspaceRoot: "/work/main",
+        additionalFolders: ["/work/docs", "/work/main", "/work/docs/"],
       });
-      assert.deepEqual(created.additionalFolders, []);
+      assert.deepEqual(created.additionalFolders, ["/work/docs"]);
       const updated = yield* service.update({
         commandId: CommandId.make("command:folders:update"),
         projectId,

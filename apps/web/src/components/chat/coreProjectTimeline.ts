@@ -1,3 +1,5 @@
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
@@ -5,6 +7,7 @@ import type {
   EnvironmentId,
   NodeId,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   RunId,
   ScopedThreadRef,
@@ -24,6 +27,186 @@ export const CoreProjectTimeline = createContext<CoreTimelineMode | null>(null);
 type Item = OrchestrationV2ProjectedTurnItem["item"];
 type Task = Extract<Item, { type: "subagent" }>;
 export const ProjectWorkerTargets = createContext<ReadonlyMap<string, Task>>(new Map());
+
+type ReportSource = Extract<
+  Extract<Item, { type: "notification" }>["source"],
+  { kind: "delegated_task" }
+>;
+export type ProjectReportTarget = {
+  ref: ScopedThreadRef;
+  title?: string | undefined;
+  status?: OrchestrationV2Subagent["status"] | undefined;
+  driver?: OrchestrationV2Subagent["driver"] | undefined;
+  providerInstanceId?: OrchestrationV2Subagent["providerInstanceId"] | undefined;
+  model?: string | undefined;
+};
+export const ProjectReportTargets = createContext<ReadonlyMap<string, ProjectReportTarget> | null>(
+  null,
+);
+export type ProjectReportTask = { id: string; title: string };
+type ProjectReport = {
+  source: ReportSource;
+  targets: ProjectReportTarget[];
+  taskCards?: ProjectReportTask[];
+  userCommentOnly?: boolean;
+};
+type ProjectTaskHistory = {
+  reports: ReadonlyMap<RunId, ProjectReport>;
+  assignments: ReadonlyMap<NodeId, { taskId: string; title: string; continuing: boolean }>;
+};
+export const emptyProjectTaskHistory: ProjectTaskHistory = {
+  reports: new Map(),
+  assignments: new Map(),
+};
+export const ProjectTaskHistoryContext = createContext(emptyProjectTaskHistory);
+
+export function indexProjectAssignments(
+  subagents: OrchestrationV2ThreadProjection["subagents"] | undefined,
+) {
+  const agents = new Map(subagents?.map((agent) => [agent.id, agent]));
+  const discussions = new Set<NodeId>();
+  const firstAssignments = new Map<string, { at: number; runId: RunId | null }>();
+  for (const agent of agents.values()) {
+    if (agent.origin === "app_owned" && isDirectProjectDiscussion(agent)) {
+      discussions.add(agent.id);
+      continue;
+    }
+    if (agent.origin !== "app_owned" || !agent.projectTaskThreadId || !agent.startedAt) continue;
+    const first = firstAssignments.get(agent.projectTaskThreadId);
+    if (!first || agent.startedAt.epochMilliseconds < first.at)
+      firstAssignments.set(agent.projectTaskThreadId, {
+        at: agent.startedAt.epochMilliseconds,
+        runId: agent.runId,
+      });
+  }
+  const assignments = new Map<NodeId, { taskId: string; title: string; continuing: boolean }>();
+  for (const agent of agents.values()) {
+    if (
+      agent.origin !== "app_owned" ||
+      discussions.has(agent.id) ||
+      !agent.projectTaskThreadId ||
+      !agent.projectTaskTitle
+    )
+      continue;
+    const first = firstAssignments.get(agent.projectTaskThreadId);
+    assignments.set(agent.id, {
+      taskId: agent.projectTaskThreadId,
+      title: agent.projectTaskTitle,
+      continuing:
+        !!first &&
+        first.runId !== agent.runId &&
+        (agent.startedAt === null || first.at < agent.startedAt.epochMilliseconds),
+    });
+  }
+  return { agents, assignments, discussions };
+}
+
+export function projectTaskHistory(
+  rows: ReadonlyArray<Pick<OrchestrationV2ProjectedTurnItem, "item">>,
+  messages: OrchestrationV2ThreadProjection["messages"] | undefined,
+  index: ReturnType<typeof indexProjectAssignments>,
+  environmentId: EnvironmentId,
+) {
+  const sources = new Map<RunId, ReportSource>();
+  for (const message of messages ?? []) {
+    if (!message.runId || message.role !== "user") continue;
+    if (message.delegatedCompletion)
+      sources.set(message.runId, {
+        kind: "delegated_task",
+        taskIds: message.delegatedCompletion.taskIds,
+      });
+    else if (
+      message.notification?.source.kind === "delegated_task" &&
+      message.notification.outcome === "completed"
+    )
+      sources.set(message.runId, message.notification.source);
+    else if (message.createdBy === "user") sources.delete(message.runId);
+  }
+  for (const { item } of rows) {
+    if (
+      item.runId &&
+      item.type === "notification" &&
+      item.outcome === "completed" &&
+      item.source.kind === "delegated_task"
+    )
+      sources.set(item.runId, item.source);
+  }
+  const reports = new Map<RunId, ProjectReport>();
+  for (const [run, source] of sources) {
+    const taskCards = new Map<string, ProjectReportTask>();
+    const targets = source.taskIds.flatMap((id): ProjectReportTarget[] => {
+      const agent = index.agents.get(id);
+      if (!agent || agent.origin !== "app_owned") return [];
+      if (agent.projectTaskThreadId) {
+        const id = `task:${agent.projectTaskThreadId}`;
+        const title = agent.projectTaskTitle?.trim() || agent.title?.trim() || "";
+        if (!taskCards.has(id) || agent.projectTaskTitle) taskCards.set(id, { id, title });
+      }
+      const ref = workerTarget(agent, environmentId);
+      return ref
+        ? [
+            {
+              ref,
+              title: agent.remoteChild?.title || agent.title || undefined,
+              status: agent.status,
+              driver: agent.driver,
+              providerInstanceId: agent.modelSelection?.instanceId ?? agent.providerInstanceId,
+              model: agent.executedModel ?? agent.modelSelection?.model ?? agent.model ?? undefined,
+            },
+          ]
+        : [];
+    });
+    const userCommentOnly =
+      source.taskIds.length > 0 &&
+      source.taskIds.every((id) => {
+        const agent = index.agents.get(id);
+        return (
+          agent?.status === "completed" &&
+          (agent.createdBy === "user" ||
+            agent.quote !== undefined ||
+            agent.childConversation === "direct" ||
+            agent.childConversation === "active_exchange")
+        );
+      });
+    reports.set(run, {
+      source,
+      targets,
+      taskCards: [...taskCards.values()],
+      ...(userCommentOnly ? { userCommentOnly: true } : {}),
+    });
+  }
+  return { reports, assignments: index.assignments };
+}
+
+export function projectReportBrief(text: string): string {
+  const blocks = fromMarkdown(text).children;
+  if (
+    text.length <= 320 &&
+    blocks.length <= 2 &&
+    blocks.every((block) => block.type === "paragraph")
+  )
+    return text;
+  const first = blocks[0];
+  const end = first?.position?.end.offset;
+  if (first?.type !== "paragraph" || end === undefined || end > 240) return "";
+  return text.slice(0, end).replace(/，[^，。！？\n]+：$/u, "。");
+}
+
+export function projectReportFooter(text: string, environmentId: EnvironmentId) {
+  const footer = /(?:^|\n[ \t]*\n)(?:详情见|Details in)\s*[:：]?\s*([^\n]+)\s*$/iu.exec(text);
+  if (!footer || !footer[1]) return null;
+  const targets: ProjectReportTarget[] = [];
+  const remainder = replaceThreadLinks(footer[1], (link, label) => {
+    targets.push({
+      ref: { environmentId: link.environmentId ?? environmentId, threadId: link.threadId },
+      title: label,
+    });
+    return "";
+  });
+  return targets.length && /^[\s,，、;；.。]*$/u.test(remainder)
+    ? { body: text.slice(0, footer.index).trimEnd(), targets }
+    : null;
+}
 
 export function projectReportActivity(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | null,
@@ -51,8 +234,41 @@ export function projectReportActivity(
   return queued;
 }
 
+const projectToolLabels: Record<string, readonly [string, string]> = {
+  orchestrator_capabilities: ["Checking available agents", "正在查看可用的 Agent"],
+  t3_thread_list: ["Finding the right worker", "正在查找负责人"],
+  t3_project_memory: ["Reading project context", "正在查看项目记录"],
+  delegate_task: ["Assigning work", "正在派单"],
+  t3_thread_send: ["Contacting the worker", "正在联系负责人"],
+  t3_project_review: ["Reviewing the delivery", "正在核验交付"],
+  html_preview: ["Checking the inline report", "正在检查内联报告"],
+  html_render: ["Displaying the inline report", "正在展示内联报告"],
+};
+
+export function projectRunActivity(
+  rows: ReadonlyArray<Pick<OrchestrationV2ProjectedTurnItem, "item">>,
+  runId: RunId | null | undefined,
+  locale: string,
+) {
+  if (!runId) return;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const item = rows[i]!.item;
+    if (item.runId !== runId) continue;
+    if (item.type === "reasoning") continue;
+    if (item.type === "assistant_message" && item.phase === "commentary" && !item.streaming) {
+      const firstLine = item.text.trim().split(/\r?\n/u, 1)[0];
+      if (firstLine && !firstLine.startsWith("[[core:")) return firstLine;
+    }
+    if (item.type === "dynamic_tool" && (item.status === "running" || item.status === "pending")) {
+      const name = resolveT3McpToolId(item.toolName);
+      if (name) return projectToolLabels[name]?.[locale === "zh-CN" ? 1 : 0];
+    }
+    return;
+  }
+}
+
 export function workerTarget(
-  task: Task,
+  task: Pick<Task, "childThreadId" | "remoteChild">,
   environmentId: EnvironmentId,
 ): ScopedThreadRef | undefined {
   return task.childThreadId ? { environmentId, threadId: task.childThreadId } : task.remoteChild;
@@ -125,6 +341,40 @@ function normalizedCopy(text: string) {
   return text.toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, "");
 }
 
+type Reply = Extract<Item, { type: "assistant_message" }>;
+const previewFreeText = new WeakMap<Reply, string>();
+
+function withoutWorkerPreviews(item: Reply) {
+  const { text } = item;
+  if (!text.includes("![")) return text;
+  const cached = previewFreeText.get(item);
+  if (cached !== undefined) return cached;
+  const pieces: string[] = [];
+  let cursor = 0;
+  const visit = (node: Nodes) => {
+    const preview =
+      node.type === "image" ||
+      node.type === "imageReference" ||
+      ((node.type === "link" || node.type === "linkReference") &&
+        node.children.length === 1 &&
+        (node.children[0]?.type === "image" || node.children[0]?.type === "imageReference"));
+    if (
+      preview &&
+      node.position?.start.offset !== undefined &&
+      node.position.end.offset !== undefined
+    ) {
+      pieces.push(text.slice(cursor, node.position.start.offset));
+      cursor = node.position.end.offset;
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  };
+  visit(fromMarkdown(text));
+  const result = cursor ? pieces.join("") + text.slice(cursor) : text;
+  previewFreeText.set(item, result);
+  return result;
+}
+
 function legacyReportBody(text: string) {
   // Earlier coordinators pasted their acceptance notes, deliverable inventory and screenshots.
   const paragraphs = text.trim().split(/\n\s*\n/u);
@@ -182,43 +432,19 @@ function legacyReportBody(text: string) {
   return summary.join("\n\n").trim() || deliverable || paragraphs[0];
 }
 
-function withoutWorkerPreviews(text: string) {
-  if (!text.includes("![")) return text;
-  const pieces: string[] = [];
-  let cursor = 0;
-  const visit = (node: Nodes) => {
-    const preview =
-      node.type === "image" ||
-      node.type === "imageReference" ||
-      ((node.type === "link" || node.type === "linkReference") &&
-        node.children.length === 1 &&
-        (node.children[0]?.type === "image" || node.children[0]?.type === "imageReference"));
-    if (
-      preview &&
-      node.position?.start.offset !== undefined &&
-      node.position.end.offset !== undefined
-    ) {
-      pieces.push(text.slice(cursor, node.position.start.offset));
-      cursor = node.position.end.offset;
-    } else if ("children" in node) {
-      node.children.forEach(visit);
-    }
-  };
-  visit(fromMarkdown(text));
-  return cursor ? pieces.join("") + text.slice(cursor) : text;
-}
-
 function completionReply(
   text: string,
   targets: ReadonlyArray<{ ref: ScopedThreadRef; title?: string | undefined }>,
   environmentId: EnvironmentId,
   locale: string,
+  useLegacyFormat: boolean,
 ) {
   if (!targets.length) return text;
   targets = [...new Map(targets.map((target) => [scopedThreadKey(target.ref), target])).values()];
   const linked = new Set(threadLinkRefs(text, environmentId).map(scopedThreadKey));
   let body = text;
   if (
+    useLegacyFormat &&
     targets.length === 1 &&
     [...linked].every((key) => key === scopedThreadKey(targets[0]!.ref))
   ) {
@@ -245,6 +471,8 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   activeRunId?: RunId | null,
   environmentId?: EnvironmentId,
   locale = "zh-CN",
+  reports?: ReadonlyMap<RunId, ProjectReport>,
+  discussions?: ReadonlySet<NodeId>,
 ) {
   const tasks = new Map<NodeId, Task>();
   const dispatches = new Map<string, Task>();
@@ -255,6 +483,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   const completions = new Map<RunId, Extract<Item, { type: "notification" }>["source"]>();
   const candidates = new Map<RunId | null, TurnItemId>();
   const replies = new Set<TurnItemId>();
+  const finalAnswers = new Map<RunId | null, TurnItemId>();
   for (const [index, { item }] of rows.entries()) {
     if (item.type === "user_message") {
       if (
@@ -286,10 +515,13 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         break;
       }
     } else if (item.type === "assistant_message") {
+      if (item.phase === "partial_answer") replies.add(item.id);
+      if (item.phase === "final_answer") finalAnswers.set(item.runId, item.id);
       if (item.phase === undefined || item.phase === "final_answer")
         candidates.set(item.runId, item.id);
     } else if (item.type === "subagent" && item.origin === "app_owned") {
       tasks.set(item.subagentId, item);
+      if (discussions?.has(item.subagentId)) continue;
       const target = environmentId && workerTarget(item, environmentId);
       if (
         target &&
@@ -315,6 +547,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           echoed.add(item.id);
       }
       candidates.delete(item.runId);
+      finalAnswers.delete(item.runId);
     } else if (item.type === "notification") {
       if (item.runId && item.outcome === "completed" && item.source.kind === "delegated_task")
         completions.set(item.runId, item.source);
@@ -333,21 +566,37 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
     if (runId === null || runId !== activeRunId) replies.add(id);
   }
 
+  for (const id of finalAnswers.values()) replies.add(id);
+
   return rows.flatMap((row): T[] => {
     const { item } = row;
     switch (item.type) {
       case "assistant_message": {
-        if (item.streaming || !replies.has(item.id)) return [];
-        const receipt = item.runId && completions.get(item.runId);
+        if (!replies.has(item.id)) return [];
+        if (
+          item.streaming &&
+          (item.runId !== activeRunId ||
+            (item.phase !== "final_answer" && item.phase !== "partial_answer") ||
+            quietChildReceipt.startsWith(item.text.trim()))
+        )
+          return [];
+        if (item.phase === "partial_answer") return [row];
+        const report = item.runId ? reports?.get(item.runId) : undefined;
+        const receipt = item.runId && (completions.get(item.runId) ?? report?.source);
         if (!environmentId || !receipt || receipt.kind !== "delegated_task") return [row];
         if (
           item.text.trim() === quietChildReceipt &&
           !item.attachments?.length &&
           receipt.taskIds.length &&
-          receipt.taskIds.every((id) => {
-            const task = tasks.get(id);
-            return task?.status === "completed" && task.childConversation === "active_exchange";
-          })
+          (report?.userCommentOnly ||
+            receipt.taskIds.every((id) => {
+              const task = tasks.get(id);
+              return (
+                task?.status === "completed" &&
+                (task.childConversation === "direct" ||
+                  task.childConversation === "active_exchange")
+              );
+            }))
         )
           return [];
         const targets = receipt.taskIds.flatMap((id) => {
@@ -355,6 +604,10 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           const ref = task && workerTarget(task, environmentId);
           return ref ? [{ ref, title: task?.title ?? undefined }] : [];
         });
+        for (const target of report?.targets ?? []) {
+          if (!targets.some(({ ref }) => scopedThreadKey(ref) === scopedThreadKey(target.ref)))
+            targets.push({ ref: target.ref, title: target.title });
+        }
         if (!targets.length && receipt.childThreadId)
           targets.push({
             ref: { environmentId, threadId: receipt.childThreadId },
@@ -366,15 +619,17 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
             ? locale === "zh-CN"
               ? "执行者已更新任务结果。"
               : "The worker has updated its result."
-            : withoutWorkerPreviews(item.text);
+            : withoutWorkerPreviews(item);
         const attachedPreview = item.attachments?.some((file) => file.type === "image");
         const onlyPreview = !body.trim() && (body !== item.text || attachedPreview);
-        const text = completionReply(
-          onlyPreview ? (locale === "zh-CN" ? "预览图已生成。" : "The preview is ready.") : body,
-          targets,
-          environmentId,
-          locale,
-        );
+        const summary = onlyPreview
+          ? locale === "zh-CN"
+            ? "预览图已生成。"
+            : "The preview is ready."
+          : body;
+        const text = report?.taskCards?.length
+          ? summary
+          : completionReply(summary, targets, environmentId, locale, report === undefined);
         return text === item.text && !attachedPreview
           ? [row]
           : [
@@ -391,7 +646,12 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
             ];
       }
       case "subagent":
-        if (item.origin !== "app_owned" || superseded.has(item.id)) return [];
+        if (
+          item.origin !== "app_owned" ||
+          superseded.has(item.id) ||
+          discussions?.has(item.subagentId)
+        )
+          return [];
         return echoed.has(item.id) ? [{ ...row, item: { ...item, prompt: "" } }] : [row];
       case "dynamic_tool":
         return hasVisibleToolResult(item) ? [row] : [];

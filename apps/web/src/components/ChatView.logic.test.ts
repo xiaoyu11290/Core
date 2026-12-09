@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
@@ -728,6 +729,139 @@ describe("resolveComposerProviderSelection", () => {
       ).toBeUndefined();
     },
   );
+
+  const workId = ProviderInstanceId.make("codex_work");
+  const personalId = ProviderInstanceId.make("codex_personal");
+  const nativeContinuation = { groupKey: "synthetic-shared-native-home" };
+  const picked = (instanceId: ProviderInstanceId, explicit = true) => ({
+    activeProvider: instanceId,
+    modelSelectionExplicit: explicit,
+    modelSelectionByProvider: { [instanceId]: { instanceId, model: "synthetic-gpt" } },
+  });
+  const personal = () => entry("codex", personalId, { continuation: nativeContinuation });
+
+  it.each(["disabled", "removed"] as const)(
+    "requires a deliberate pick when a draft's explicit Codex account is %s",
+    (state) => {
+      const work = entry("codex", workId, { enabled: false, continuation: nativeContinuation });
+      const selection = resolveComposerProviderSelection({
+        entries: state === "disabled" ? [work, personal()] : [personal()],
+        candidateInstanceIds: [workId, personalId],
+        lockedProvider: null,
+        lockedInstanceId: null,
+        sendBinding: { draft: picked(workId), threadStarted: false },
+      });
+      // The alternative remains available in the picker, not authorized for an ordinary send.
+      expect(selection.selectedProviderEntry?.instanceId).toBe(personalId);
+      expect(selection.accountRequiringChoice).toEqual({
+        instanceId: workId,
+        displayName: state === "disabled" ? work.displayName : workId,
+        stillConfigured: state === "disabled",
+      });
+    },
+  );
+
+  it("keeps a restored thread bound to its missing account until the user chooses another", () => {
+    const base = {
+      entries: [personal()],
+      lockedProvider: ProviderDriverKind.make("codex"),
+      lockedInstanceId: workId,
+    };
+    const restored = resolveComposerProviderSelection({
+      ...base,
+      candidateInstanceIds: [workId, personalId],
+      sendBinding: { draft: picked(personalId, false), threadStarted: true },
+    });
+    expect(restored.accountRequiringChoice?.instanceId).toBe(workId);
+
+    const chosen = resolveComposerProviderSelection({
+      ...base,
+      candidateInstanceIds: [personalId, workId],
+      sendBinding: { draft: picked(personalId), threadStarted: true },
+    });
+    expect(chosen.accountRequiringChoice).toBeNull();
+    expect(chosen.selectedProviderEntry?.instanceId).toBe(personalId);
+  });
+
+  it("blocks a removed account after the persisted draft is hydrated into a fresh store", () => {
+    const key = scopedThreadKey({ environmentId, threadId });
+    const saved = JSON.stringify({
+      draftsByThreadKey: {
+        [key]: { ...picked(workId), prompt: "Kept for work", attachments: [] },
+      },
+      stickyActiveProvider: personalId,
+    });
+    const hydrate = useComposerDraftStore.persist.getOptions().merge!;
+    const restored = hydrate(JSON.parse(saved), useComposerDraftStore.getInitialState());
+    const draft = restored.draftsByThreadKey[key];
+    expect(draft?.prompt).toBe("Kept for work");
+    expect(draft?.modelSelectionExplicit).toBe(true);
+    const selection = resolveComposerProviderSelection({
+      entries: [personal()],
+      candidateInstanceIds: [draft?.activeProvider, personalId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+      sendBinding: { draft, threadStarted: false },
+    });
+    expect(selection.accountRequiringChoice?.instanceId).toBe(workId);
+  });
+
+  it("offers no deleted settings target when a historical driver cannot be recovered", () => {
+    const selection = resolveComposerProviderSelection({
+      entries: [personal()],
+      candidateInstanceIds: [workId],
+      lockedProvider: ProviderDriverKind.make("unknown-historic-driver"),
+      lockedInstanceId: workId,
+      sendBinding: { draft: undefined, threadStarted: true },
+    });
+    expect(selection.selectedProviderEntry).toBeUndefined();
+    expect(selection.accountRequiringChoice).toEqual({
+      instanceId: workId,
+      displayName: workId,
+      stillConfigured: false,
+    });
+  });
+
+  it("never offers a removed account as a repair target even when the catalog is empty", () => {
+    const selection = resolveComposerProviderSelection({
+      entries: [],
+      candidateInstanceIds: [workId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+      sendBinding: { draft: picked(workId), threadStarted: false },
+    });
+    expect(selection.selectedProviderEntry).toBeUndefined();
+    expect(selection.accountRequiringChoice?.stillConfigured).toBe(false);
+  });
+
+  it("does not pin an unstarted default or seed, including an authorized quota fallback", () => {
+    for (const preferred of [workId, personalId]) {
+      const selection = resolveComposerProviderSelection({
+        entries: [personal()],
+        candidateInstanceIds: [preferred, personalId],
+        lockedProvider: null,
+        lockedInstanceId: workId,
+        sendBinding: { draft: picked(preferred, false), threadStarted: false },
+      });
+      expect(selection.selectedProviderEntry?.instanceId).toBe(personalId);
+      expect(selection.accountRequiringChoice).toBeNull();
+    }
+  });
+
+  it("keeps the chosen Codex account for its own sign-in flow", () => {
+    const selection = resolveComposerProviderSelection({
+      entries: [
+        personal(),
+        entry("codex", workId, { status: "error", auth: { status: "unauthenticated" } }),
+      ],
+      candidateInstanceIds: [workId, personalId],
+      lockedProvider: null,
+      lockedInstanceId: null,
+      sendBinding: { draft: picked(workId), threadStarted: true },
+    });
+    expect(selection.selectedProviderEntry?.instanceId).toBe(workId);
+    expect(selection.accountRequiringChoice).toBeNull();
+  });
 
   it("keeps a signed-out selection instead of silently switching providers", () => {
     const signedOutEntry = entry("antigravity", "google_work", {

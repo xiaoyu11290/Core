@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -19,13 +20,6 @@ const APP_BUNDLE_ID = isDevelopment
   : "com.t3tools.t3code";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
 const LAUNCHER_VERSION = 20;
-const developmentMacIconPngPath = NodePath.join(
-  repoRoot,
-  "assets",
-  "dev",
-  "blueprint-macos-1024.png",
-);
-const productionMacIconPngPath = NodePath.join(repoRoot, "assets", "prod", "black-macos-1024.png");
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 
@@ -200,25 +194,29 @@ function registerMacLauncherBundle(appBundlePath) {
   }
 }
 
-// Bundle-internal paths are macOS paths whatever host builds them.
-function resolveMacLauncherIconPaths(runtimeDir, development = isDevelopment) {
-  return {
-    sourceIconPath: development ? developmentMacIconPngPath : productionMacIconPngPath,
-    generatedIconPath: NodePath.posix.join(
-      runtimeDir,
-      development ? "icon-dev.icns" : "icon-prod.icns",
-    ),
-  };
+// The development blueprint is intentionally distinct in Finder. Normal launches
+// use the exact same checked-in ICNS as the packaged Core app, not an older export.
+export function macLauncherIcon(
+  runtimeDir,
+  { development = isDevelopment, assetsDir = NodePath.join(repoRoot, "assets") } = {},
+) {
+  const iconPath = development
+    ? ensureDevMacIconIcns(runtimeDir, NodePath.join(assetsDir, "dev", "blueprint-macos-1024.png"))
+    : NodePath.join(assetsDir, "core", "Core.icns");
+  // A checkout or restored artifact can keep an old timestamp for new bytes.
+  // Cache the identity of the art actually copied into the launcher's bundle.
+  const digest = NodeCrypto.createHash("sha256")
+    .update(NodeFS.readFileSync(iconPath))
+    .digest("hex");
+  return { iconPath, digest };
 }
 
-function ensureMacIconIcns(runtimeDir) {
-  const { sourceIconPath, generatedIconPath } = resolveMacLauncherIconPaths(runtimeDir);
+function ensureDevMacIconIcns(runtimeDir, sourceIconPath) {
+  const generatedIconPath = NodePath.join(runtimeDir, "icon-dev.icns");
   NodeFS.mkdirSync(runtimeDir, { recursive: true });
-
   if (!NodeFS.existsSync(sourceIconPath)) {
-    throw new Error(`Desktop macOS icon source is missing at ${sourceIconPath}`);
+    throw new Error(`Desktop macOS development icon source is missing at ${sourceIconPath}`);
   }
-
   const sourceMtimeMs = NodeFS.statSync(sourceIconPath).mtimeMs;
   if (
     NodeFS.existsSync(generatedIconPath) &&
@@ -350,7 +348,7 @@ function buildMacLauncher(electronBinaryPath) {
   const launcherBinaryPath = isDevelopment
     ? developmentPaths.launcherBinaryPath
     : runtimeElectronBinaryPath;
-  const iconPath = ensureMacIconIcns(runtimeDir);
+  const { iconPath, digest: iconDigest } = macLauncherIcon(runtimeDir);
   const metadataPath = NodePath.join(runtimeDir, "metadata.json");
 
   NodeFS.mkdirSync(runtimeDir, { recursive: true });
@@ -359,7 +357,7 @@ function buildMacLauncher(electronBinaryPath) {
     launcherVersion: LAUNCHER_VERSION,
     sourceAppBundlePath,
     sourceAppMtimeMs: NodeFS.statSync(sourceAppBundlePath).mtimeMs,
-    iconMtimeMs: NodeFS.statSync(iconPath).mtimeMs,
+    iconDigest,
     appBundleId: APP_BUNDLE_ID,
     appProtocolSchemes: APP_PROTOCOL_SCHEMES,
   };

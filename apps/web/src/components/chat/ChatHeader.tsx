@@ -10,6 +10,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ModelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
+import { VendorAvatar } from "./VendorAvatar";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -53,6 +55,7 @@ import { GuestShareIndicator } from "./GuestShareControls";
 interface ChatHeaderProps {
   onOpenTasks?: (() => void) | undefined;
   projectRole?: ProjectRole | "other";
+  avatar?: ModelVendorAvatar | undefined;
   workerStatus?: React.ReactNode;
   onReturnToProjectSplit?: (() => void) | undefined;
   onProjectHome?: (() => void) | undefined;
@@ -83,6 +86,7 @@ function resolveRenameCommit(input: {
 export const ChatHeader = memo(function ChatHeader({
   onOpenTasks,
   projectRole,
+  avatar,
   workerStatus,
   onReturnToProjectSplit,
   onProjectHome,
@@ -284,7 +288,7 @@ export const ChatHeader = memo(function ChatHeader({
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
         rightPanelOpen ? "pr-10" : "pr-24",
       )}
-      onContextMenu={handleHeaderContextMenu}
+      onContextMenu={useMainRoleAsTitle ? undefined : handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb
         ariaLabel={residualT("chatResidual.copy1")}
@@ -376,7 +380,15 @@ export const ChatHeader = memo(function ChatHeader({
           </WorkspaceBreadcrumbItem>
         )}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
-          {renamingTitle !== null ? (
+          {useMainRoleAsTitle ? (
+            <h2
+              className="inline-flex min-w-0 items-center gap-1.5"
+              dir={textDirection(displayedTitle)}
+            >
+              {avatar ? <VendorAvatar avatar={avatar} size={26} /> : null}
+              <WorkspaceBreadcrumbText>{displayedTitle}</WorkspaceBreadcrumbText>
+            </h2>
+          ) : renamingTitle !== null ? (
             <input
               autoFocus
               dir="auto"
@@ -413,12 +425,12 @@ export const ChatHeader = memo(function ChatHeader({
                   />
                 }
               >
-                <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                  {useMainRoleAsTitle ? (
-                    <ProjectRoleBadge role="main" projectName={activeProjectName} />
-                  ) : (
-                    <WorkspaceBreadcrumbText>{displayedTitle}</WorkspaceBreadcrumbText>
-                  )}
+                <h2
+                  className="inline-flex min-w-0 items-center gap-1.5"
+                  dir={textDirection(displayedTitle)}
+                >
+                  {avatar && <VendorAvatar avatar={avatar} size={26} />}
+                  <WorkspaceBreadcrumbText>{displayedTitle}</WorkspaceBreadcrumbText>
                 </h2>
                 <ChevronDownIcon
                   aria-hidden

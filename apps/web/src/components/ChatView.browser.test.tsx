@@ -18,6 +18,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import { toastManager } from "~/components/ui/toast";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -56,7 +58,7 @@ const PNG = Uint8Array.from(
 );
 
 /** Accepts every attachment upload without sending its bytes, until disposed. */
-function acceptAttachmentUploads(): Disposable {
+function acceptAttachmentUploads(): Disposable & { count: () => number } {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -71,6 +73,7 @@ function acceptAttachmentUploads(): Disposable {
     queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
   });
   return {
+    count: () => send.mock.calls.length,
     [Symbol.dispose]: () => {
       send.mockRestore();
       status.mockRestore();
@@ -292,12 +295,94 @@ it("an interrupted image-only first send of a new thread says it may not have be
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   await userEvent.keyboard("next draft");
   await expect.element(editor).toHaveTextContent("next draft");
+  const nextFiles = new DataTransfer();
+  nextFiles.items.add(new File([PNG], "newer.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: nextFiles, bubbles: true, cancelable: true }),
+    );
+  await expect.element(page.getByRole("img", { name: "newer.png" })).toBeVisible();
+  using notices = vi.spyOn(toastManager, "add");
   launch.release();
 
   await expect.element(page.getByText("Message may not have been sent")).toBeVisible();
-  await expect.element(editor).toHaveTextContent("next draft");
-  // With no text there is nothing to copy.
+  expect(editor.element().textContent).toContain("next draft");
+  // Saving uses only the original in-memory file and never touches the transport or draft.
+  const sent = launch.calls.length;
+  const uploaded = _uploads.count();
+  using urls = vi.spyOn(URL, "createObjectURL");
+  const downloads: string[] = [];
+  using _download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push(this.download);
+  });
+  await page.getByRole("button", { name: "Save shot.png", exact: true }).click({ timeout: 3_000 });
+  expect(downloads).toEqual(["shot.png"]);
+  const saved = urls.mock.calls.at(-1)?.[0];
+  expect(saved).toBeInstanceOf(File);
+  expect(new Uint8Array(await (saved as File).arrayBuffer())).toEqual(PNG);
+  expect(launch.calls).toHaveLength(sent);
+  expect(_uploads.count()).toBe(uploaded);
+  expect(editor.element().textContent).toContain("next draft");
+  await expect
+    .element(
+      page.getByText("Check the conversation before sending again. Your newer draft was kept."),
+    )
+    .toBeVisible();
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+  await expect.element(page.getByRole("img", { name: "newer.png" })).toBeVisible();
+  // Even a retained action reference must lose access to the File when the originating route unmounts.
+  const recovery = notices.mock.calls
+    .map(([options]) => options)
+    .find((options) => options.data?.additionalActions?.length);
+  const action = recovery?.data?.additionalActions?.[0]?.props.onClick;
+  expect(action).toBeDefined();
+  await router.navigate({ to: "/settings/providers" });
+  await expect
+    .element(page.getByRole("button", { name: "Save shot.png", exact: true }))
+    .not.toBeInTheDocument();
+  action?.({} as Parameters<NonNullable<typeof action>>[0]);
+  expect(downloads).toEqual(["shot.png"]);
+});
+
+it("does not treat a missing transport receipt as a server rejection in an existing chat", async () => {
+  const thread = threadWithHistory("no-receipt", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    appLocale: "en",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  using pending = holdRpc<{ type: string }>(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    Effect.fail(
+      new EnvironmentRpcUnavailableError({
+        environmentId: ENVIRONMENT_ID,
+        message: "synthetic ambiguous outcome",
+      }),
+    ),
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("Check first{Enter}");
+  await vi.waitFor(() => expect(pending.calls.map((c) => c.type)).toContain("message.dispatch"));
+  pending.release();
+  await expect
+    .element(
+      page.getByText("Check the conversation before sending again. Your draft was restored."),
+    )
+    .toBeVisible();
+  await expect.element(editor).toHaveTextContent("Check first");
+  expect(page.getByText("Message not sent", { exact: true }).query()).toBeNull();
+  expect(pending.calls.filter((c) => c.type === "message.dispatch")).toHaveLength(1);
 });
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {
@@ -633,6 +718,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   using _environment = installFakeEnvironment([parent, side, otherSide]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    appLocale: "en",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
@@ -653,7 +739,9 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await userEvent.click(mainEditor);
   await userEvent.keyboard("main draft");
 
-  await userEvent.click(screen.getByRole("button", { name: otherSide.title, exact: true }));
+  const switchView = page.getByRole("button", { name: /^Switch view · / });
+  await switchView.click();
+  await page.getByRole("menuitem", { name: new RegExp(otherSide.title) }).click();
   const otherEditor = screen.getByRole("textbox", {
     name: `Message ${otherSide.title}`,
     exact: true,
@@ -662,7 +750,8 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await userEvent.keyboard("other draft");
   await expect.element(otherEditor).toHaveTextContent("other draft");
 
-  await userEvent.click(screen.getByRole("button", { name: side.title, exact: true }));
+  await switchView.click();
+  await page.getByRole("menuitem", { name: new RegExp(side.title) }).click();
   await expect.element(sideEditor).toHaveFocus();
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });

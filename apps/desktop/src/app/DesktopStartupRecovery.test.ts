@@ -22,6 +22,7 @@ import {
   buildStartupRecoveryHtml,
   listen,
   resolveStartupRecoveryOffer,
+  startupFailureCategory,
   startupRecoveryReleaseUrl,
 } from "./DesktopStartupRecovery.ts";
 import { resolveStartupRecoveryMessages } from "./DesktopStartupRecoveryMessages.ts";
@@ -126,11 +127,37 @@ describe("startup recovery locale", () => {
     expect(html).toContain('<html lang="zh-CN">');
     expect(html).toContain("服务器已启动，但未能及时就绪。");
     expect(html).toContain("下载 0.1.5");
-    expect(html).toContain("复制详情");
+    expect(html).toContain("复制故障摘要");
+    expect(html).toContain("下方本机详情可能包含私人信息");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(html).toContain("/tmp/&lt;logs&gt;");
     expect(html).not.toContain("<script>");
     expect(html).toContain('href="https://startup-recovery.invalid/reinstall"');
+  });
+
+  it("describes the clipboard boundary in English as well as Chinese", () => {
+    const messages = resolveStartupRecoveryMessages("en", []);
+    expect(messages.copy).toBe("Copy failure summary");
+    expect(messages.privateDetails).toContain(
+      "only the Core version, platform, CPU architecture and failure category",
+    );
+  });
+});
+
+describe("startup failure category", () => {
+  it("uses stable categories rather than interpolating backend output", () => {
+    expect(startupFailureCategory({ managedPolicy: true, reason: "fixture/private" })).toBe(
+      "managed-policy",
+    );
+    expect(
+      startupFailureCategory({
+        managedPolicy: false,
+        reason: "The server started but did not become ready in time.",
+      }),
+    ).toBe("readiness-timeout");
+    expect(
+      startupFailureCategory({ managedPolicy: false, reason: "arbitrary fixture message" }),
+    ).toBe("backend-startup");
   });
 });
 
@@ -268,10 +295,19 @@ it.effect.each([
   ).pipe(Effect.provide(DesktopState.layer)),
 );
 
-it.effect("installs the build the update action downloaded, not the one it offered", () =>
+it.effect.each([
+  {
+    test: "installs the build the update action downloaded, not the one it offered",
+    action: "update",
+    locale: "en",
+  },
+  { test: "copies only shareable startup fields in English", action: "copy", locale: "en" },
+  { test: "copies only shareable startup fields in Chinese", action: "copy", locale: "zh-CN" },
+] as const)("$test", ({ action, locale }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const installed = yield* Deferred.make<string>();
+      const copied = yield* Deferred.make<string>();
       const shown = yield* Deferred.make<void>();
       let navigate: ((event: { preventDefault: () => void }, url: string) => void) | undefined;
       const recovery = {
@@ -291,10 +327,14 @@ it.effect("installs the build the update action downloaded, not the one it offer
       yield* listen.pipe(
         Effect.provide(
           Layer.mergeAll(
-            DesktopClientSettings.layerTest(),
+            DesktopClientSettings.layerTest(
+              Option.some({ ...DEFAULT_CLIENT_SETTINGS, appLocale: locale }),
+            ),
             FileSystem.layerNoop({ readFileString: () => Effect.succeed("0.1.3") }),
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               appVersion: "0.1.3",
+              platform: "darwin",
+              processArch: "arm64",
               stateDir: "/task/state",
               logDir: "/task/logs",
               path: { join: (...parts: string[]) => parts.join("/") },
@@ -303,10 +343,9 @@ it.effect("installs the build the update action downloaded, not the one it offer
               systemLocale: Effect.succeed("en-US"),
               on: () => Effect.void,
             } as unknown as ElectronApp.ElectronApp["Service"]),
-            Layer.succeed(
-              ElectronShell.ElectronShell,
-              {} as ElectronShell.ElectronShell["Service"],
-            ),
+            Layer.mock(ElectronShell.ElectronShell)({
+              copyText: (text) => Deferred.succeed(copied, text).pipe(Effect.asVoid),
+            }),
             Layer.succeed(ElectronTheme.ElectronTheme, {
               shouldUseDarkColors: Effect.succeed(false),
             } as ElectronTheme.ElectronTheme["Service"]),
@@ -331,13 +370,21 @@ it.effect("installs the build the update action downloaded, not the one it offer
       );
       yield* SubscriptionRef.set(state.primaryBackendStartup, {
         _tag: "Failing",
-        reason: "Server failed before readiness",
+        reason: "Could not open /Users/fixture/private-project",
         managedPolicy: false,
-        output: "Failure details",
+        output:
+          "fixture-token=NOT_A_CREDENTIAL; https://example.invalid/pair?token=fixture; private fixture conversation",
       });
       yield* Deferred.await(shown);
-      navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/update");
-      expect(yield* Deferred.await(installed)).toBe("0.1.5");
+      navigate!({ preventDefault: () => {} }, `https://startup-recovery.invalid/${action}`);
+      if (action === "update") {
+        expect(yield* Deferred.await(installed)).toBe("0.1.5");
+      } else {
+        const category = locale === "zh-CN" ? "启动故障类别" : "Startup failure category";
+        expect(yield* Deferred.await(copied)).toBe(
+          `Core 0.1.3 (darwin arm64)\n${category}: backend-startup`,
+        );
+      }
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );

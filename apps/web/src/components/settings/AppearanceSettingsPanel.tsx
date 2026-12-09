@@ -1,14 +1,13 @@
+import { PaletteIcon, PanelsTopLeftIcon } from "lucide-react";
 import { chatWidthLabel } from "./settingsFollowupPresentation";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import type { CSSProperties } from "react";
-import { useState } from "react";
 import {
-  DEFAULT_CHAT_ACCENT_COLOR,
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
-  type EffortDisplay,
   type EnvironmentIdentificationMode,
+  UserMessageBackground,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
@@ -21,14 +20,11 @@ import {
   type SidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
-import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
-import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -39,7 +35,6 @@ import {
 import { searchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
-import { CustomAccentColorPanel } from "./ProviderAccentColorPicker";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 
@@ -79,31 +74,14 @@ function environmentIdentificationOptions(
   ];
 }
 
-const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
-  label: "Word",
-  bars: "Bars",
-};
-
 export function AppearanceSettingsPanel() {
-  const { locale } = useI18n();
-  const {
-    appearanceMode,
-    refreshTheme,
-    resolvedTheme,
-    setAppearanceMode,
-    setTheme,
-    setThemeHalf,
-    theme,
-    themeHalves,
-  } = useTheme();
-  const customThemes = useCustomThemes();
-  const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
+  const { locale, t } = useI18n();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const accentSetting = resolvedTheme === "dark" ? "darkChatAccentColor" : "chatAccentColor";
-  const chatAccentColor =
-    settings[accentSetting] ?? (resolvedTheme === "dark" ? "#8ca5d3" : DEFAULT_CHAT_ACCENT_COLOR);
-  const chatAccentLabel = translateWebSource(locale, "Chat accent color");
+  const bubbleOptions = UserMessageBackground.literals.map((value) => ({
+    value,
+    label: t(`appearance.userMessageBackground.${value}`),
+  }));
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
   const environmentIdentificationOptionList =
@@ -150,64 +128,38 @@ export function AppearanceSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection
+        icon={<PaletteIcon />}
         id="appearance"
         title={translateWebSource(locale, "Colors & themes")}
-        variant="plain"
-        hideTitle
       >
         <div id={searchableSetting("theme").id}>
-          <ThemeLibrary
-            appearanceMode={appearanceMode}
-            customThemes={customThemes}
-            initialAppearance={resolvedTheme}
-            refreshTheme={refreshTheme}
-            isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
-            setTheme={setTheme}
-            setThemeHalf={setThemeHalf}
-            theme={theme}
-            themeHalves={themeHalves}
-            onImportOpenChange={setIsImportThemeOpen}
-          />
+          <ThemeLibrary />
         </div>
-      </SettingsSection>
-
-      <SettingsSection id="appearance-interface" title={translateWebSource(locale, "Interface")}>
         <SettingsRow
-          {...searchableSetting("chat-accent-color")}
-          description={translateWebSource(
-            locale,
-            "Set the color of message bubbles, links, and file references for the current appearance.",
-          )}
-          resetAction={
-            settings[accentSetting] ? (
-              <SettingResetButton
-                label={chatAccentLabel}
-                onClick={() => updateSettings({ [accentSetting]: null })}
-              />
-            ) : null
-          }
+          {...searchableSetting("interface-accent-color", locale)}
+          description={t("appearance.interfaceAccent.description")}
           control={
-            <Popover>
-              <PopoverTrigger
-                render={<Button variant="outline" size="compact" aria-label={chatAccentLabel} />}
-              >
-                <span
-                  aria-hidden="true"
-                  className="size-4 rounded-full border border-border"
-                  style={{ backgroundColor: chatAccentColor }}
-                />
-                <span className="font-mono">{chatAccentColor}</span>
-              </PopoverTrigger>
-              <PopoverPopup align="end" padding="none">
-                <CustomAccentColorPanel
-                  value={chatAccentColor}
-                  onCommit={(value) => updateSettings({ [accentSetting]: value.toLowerCase() })}
-                />
-              </PopoverPopup>
-            </Popover>
+            <div className="flex items-center gap-2">
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {settings.interfaceAccentColor?.toUpperCase() ??
+                  t("appearance.interfaceAccent.default")}
+              </span>
+              <ProviderAccentColorPicker
+                layout="inline"
+                displayName={translateWebSource(locale, "Interface")}
+                value={settings.interfaceAccentColor ?? undefined}
+                onCommit={(color) => updateSettings({ interfaceAccentColor: color || null })}
+              />
+            </div>
           }
         />
+      </SettingsSection>
+
+      <SettingsSection
+        icon={<PanelsTopLeftIcon />}
+        id="appearance-interface"
+        title={translateWebSource(locale, "Interface")}
+      >
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={translateWebSource(
@@ -256,6 +208,31 @@ export function AppearanceSettingsPanel() {
                 value={settings.appearanceContrast}
               />
             </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("user-message-background", locale)}
+          description={t("appearance.userMessageBackground.description")}
+          control={
+            <Select
+              items={bubbleOptions}
+              value={settings.userMessageBackground}
+              onValueChange={(userMessageBackground) => {
+                if (userMessageBackground) updateSettings({ userMessageBackground });
+              }}
+            >
+              <SelectTrigger aria-label={t("appearance.userMessageBackground.label")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                {bubbleOptions.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           }
         />
 
@@ -350,62 +327,7 @@ export function AppearanceSettingsPanel() {
           }
         />
         <ThreadDetailsItemsRow />
-        <SettingsRow
-          {...searchableSetting("effort-display")}
-          description={translateWebSource(
-            locale,
-            "Show reasoning effort in the composer as its name, such as High, or as bars.",
-          )}
-          resetAction={
-            settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
-              <SettingResetButton
-                label={translateWebSource(locale, "effort display")}
-                onClick={() =>
-                  updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
-                }
-              />
-            ) : null
-          }
-          control={
-            <div className="w-full sm:w-40">
-              <Select
-                value={settings.effortDisplay}
-                onValueChange={(value) => {
-                  if (value === "bars" || value === "label")
-                    updateSettings({ effortDisplay: value });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full min-w-0"
-                  aria-label={translateWebSource(locale, "Effort display")}
-                >
-                  <SelectValue>
-                    {translateWebSource(locale, EFFORT_DISPLAY_LABELS[settings.effortDisplay])}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="bars">
-                    {translateWebSource(locale, "Bars (default)")}
-                  </SelectItem>
-                  <SelectItem value="label">{translateWebSource(locale, "Word")}</SelectItem>
-                </SelectPopup>
-              </Select>
-            </div>
-          }
-        />
-        <SettingsRow
-          {...searchableSetting("composer-companions")}
-          control={
-            <Switch
-              checked={settings.composerCompanionsEnabled}
-              aria-label={translateWebSource(locale, "Show pixel companions")}
-              onCheckedChange={(checked) =>
-                updateSettings({ composerCompanionsEnabled: Boolean(checked) })
-              }
-            />
-          }
-        />
+
         <SettingsRow
           {...searchableSetting("math-rendering")}
           description={translateWebSource(
@@ -575,6 +497,31 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <TypographySection />
+    </SettingsPageContainer>
+  );
+}
+
+export function CompanionSettings() {
+  const { locale } = useI18n();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsPageContainer>
+      <SettingsSection title={locale === "zh-CN" ? "对话桌宠" : "Chat companions"}>
+        {" "}
+        <SettingsRow
+          {...searchableSetting("composer-companions")}
+          control={
+            <Switch
+              checked={settings.composerCompanionsEnabled}
+              aria-label={translateWebSource(locale, "Show pixel companions")}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerCompanionsEnabled: Boolean(checked) })
+              }
+            />
+          }
+        />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }

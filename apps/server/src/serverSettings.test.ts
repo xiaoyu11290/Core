@@ -34,6 +34,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ServerSettingsModule from "./serverSettings.ts";
@@ -137,6 +139,42 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("detects a CLI installed after startup and respects a previous removal", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = path.join(config.baseDir, ".mimocode", "bin");
+      const id = ProviderInstanceId.make("mimo-code");
+      yield* Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        assert.isUndefined((yield* service.getSettings).providerInstances[id]);
+        yield* fs.makeDirectory(bin, { recursive: true });
+        yield* fs.writeFileString(path.join(bin, "mimo.cmd"), "@exit /b 0");
+        yield* fs.chmod(path.join(bin, "mimo.cmd"), 0o755);
+        yield* service.rescanInstalledAgents;
+        assert.isDefined((yield* service.getSettings).providerInstances[id]);
+        yield* service.updateProviderInstance({ instanceId: id, operation: "remove" });
+        yield* service.rescanInstalledAgents;
+        assert.isUndefined((yield* service.getSettings).providerInstances[id]);
+      }).pipe(
+        Effect.provide(
+          ServerSettingsModule.layer.pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(ManagedPolicy.layerTest()),
+            Layer.provide(SqlitePersistence.layerMemory),
+          ),
+        ),
+        Effect.provideService(ServerConfig.ServerConfig, { ...config, mode: "desktop" }),
+        Effect.provideService(HostProcess.HomeDirectory, config.baseDir),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Environment, { APPDATA: config.baseDir }),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { PATH: bin } }))),
+      );
+    }).pipe(
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "core-agent-rescan-" })),
+    ),
+  );
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

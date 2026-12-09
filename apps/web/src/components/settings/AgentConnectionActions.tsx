@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
@@ -46,6 +47,7 @@ export function AgentConnectionActions({
   const refreshAuth = useAtomRefresh(serverEnvironment.providerAuthState({ environmentId, input }));
   const [operation, setOperation] = useState<"install" | "check" | null>(null);
   const pending = operation !== null;
+  const [openedInstaller, setOpenedInstaller] = useState(false);
   const [session, setSession] = useState<AgentTerminalSession | null>(null);
   if (!config || !recipe || !provider.enabled) return null;
   const check = async () => {
@@ -91,43 +93,67 @@ export function AgentConnectionActions({
       (provider.status !== "ready" || isMiMoCodeCli(instance)));
   if (!missing && !needsLogin && !session) return null;
   const action = missing ? recipe.install : loginCommand;
+  const hasPrimaryAction = Boolean(
+    (missing && (recipe.registryAgent || recipe.installUrl)) || action,
+  );
+  const verifyInstaller = Boolean(missing && recipe.installUrl && openedInstaller);
+  const openInstaller = recipe.installUrl ? (
+    <Button
+      size="sm"
+      variant={verifyInstaller ? "ghost-muted" : "default"}
+      render={<a href={recipe.installUrl} target="_blank" rel="noreferrer" />}
+      onClick={() => setOpenedInstaller(true)}
+    >
+      {tx("Open installer")}
+    </Button>
+  ) : null;
+  const checkButton = (
+    <Button
+      size="sm"
+      variant={
+        verifyInstaller || session ? "default" : hasPrimaryAction ? "ghost-muted" : "outline"
+      }
+      disabled={pending}
+      onClick={async () => {
+        setOperation("check");
+        await check().finally(() => setOperation(null));
+      }}
+    >
+      {tx(operation === "check" ? "Checking…" : "Check connection")}
+    </Button>
+  );
   return (
     <>
       <SettingsRow
         title={tx(missing ? "Agent installation" : "Connection")}
         description={
-          missing
-            ? [
-                tx("Core needs this agent’s CLI or ACP bridge on the selected computer."),
-                recipe.install?.startsWith("npm")
-                  ? tx("This installer requires Node.js and npm.")
-                  : null,
-                recipe.hint ? tx(recipe.hint) : null,
-              ]
-                .filter(Boolean)
-                .join(" ")
-            : tx(
-                recipe.hint ??
-                  "After signing in, check the connection to load your account and models.",
-              )
+          verifyInstaller
+            ? locale === "zh-CN"
+              ? "在所选环境安装完成后，检查连接。"
+              : "Finish the installation on the selected computer, then check the connection."
+            : missing
+              ? [
+                  tx("Core needs this agent’s CLI or ACP bridge on the selected computer."),
+                  recipe.install?.startsWith("npm")
+                    ? tx("This installer requires Node.js and npm.")
+                    : null,
+                  recipe.hint ? tx(recipe.hint) : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : tx(
+                  recipe.hint ??
+                    "After signing in, check the connection to load your account and models.",
+                )
         }
         control={
           <div className="flex flex-wrap gap-2">
-            {missing && recipe.install?.startsWith("npm") ? (
+            {session ? (
+              checkButton
+            ) : missing && recipe.registryAgent ? (
               <Button
                 size="sm"
-                variant="ghost"
-                render={
-                  <a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer" />
-                }
-              >
-                {tx("Get Node.js")}
-              </Button>
-            ) : null}
-            {missing && recipe.registryAgent ? (
-              <Button
-                size="sm"
-                variant="outline"
+                variant="default"
                 disabled={!canManage || pending}
                 onClick={async () => {
                   setOperation("install");
@@ -138,35 +164,45 @@ export function AgentConnectionActions({
               >
                 {tx("Install")}
               </Button>
-            ) : missing && recipe.installUrl ? (
-              <Button
-                size="sm"
-                variant="outline"
-                render={<a href={recipe.installUrl} target="_blank" rel="noreferrer" />}
-              >
-                {tx("Open installer")}
-              </Button>
+            ) : missing && openInstaller ? (
+              verifyInstaller ? (
+                checkButton
+              ) : (
+                openInstaller
+              )
             ) : action ? (
               <Button
                 size="sm"
-                variant="outline"
+                variant="default"
                 disabled={!canUseTerminal || session !== null || pending}
                 onClick={() => open(action)}
               >
                 {tx(missing ? "Install" : "Sign in via CLI")}
               </Button>
             ) : null}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={async () => {
-                setOperation("check");
-                await check().finally(() => setOperation(null));
-              }}
-            >
-              {tx(operation === "check" ? "Checking…" : "Check connection")}
-            </Button>
+            {session ? null : hasPrimaryAction ? (
+              <SettingsDisclosure
+                className="self-center text-xs text-muted-foreground"
+                label={locale === "zh-CN" ? "其他选项" : "Other options"}
+              >
+                <div className="flex flex-wrap justify-end gap-1 py-1">
+                  {missing && recipe.install?.startsWith("npm") ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      render={
+                        <a href="https://nodejs.org/en/download" target="_blank" rel="noreferrer" />
+                      }
+                    >
+                      {tx("Get Node.js")}
+                    </Button>
+                  ) : null}
+                  {verifyInstaller ? openInstaller : checkButton}
+                </div>
+              </SettingsDisclosure>
+            ) : (
+              checkButton
+            )}
           </div>
         }
       />

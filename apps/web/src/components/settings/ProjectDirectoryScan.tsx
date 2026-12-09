@@ -86,7 +86,10 @@ export function ProjectDirectoryScan({
       }),
     ]);
     const paths = new Map<string, string>();
-    const add = (path: string) => paths.set(normalizeProjectPathForComparison(path), path);
+    const add = (path: string) => {
+      if (!findProjectByPath(projects, path)?.isScratch)
+        paths.set(normalizeProjectPathForComparison(path), path);
+    };
     const folders = [
       directory.parentPath,
       ...directory.entries

@@ -35,6 +35,10 @@
       "types": "./src/composerCompanions.ts",
       "default": "./src/composerCompanions.ts"
     },
+    "./model-vendor-avatars": {
+      "types": "./src/modelVendorAvatars.ts",
+      "default": "./src/modelVendorAvatars.ts"
+    },
     "./locales": {
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"

@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  projectExcludedModels,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
@@ -155,6 +156,7 @@ function resolveProjectOverrides(
     // Custom models stay visible even when listed as hidden, as in the clients.
     if (key === "defaultModelSelection" && value !== null) {
       const { instanceId, model } = value as ModelSelection;
+      if (projectExcludedModels(settings, projectId, instanceId).includes(model)) continue;
       const config = settings.providerInstances[instanceId]?.config as
         | { customModels?: unknown }
         | undefined;
@@ -168,6 +170,13 @@ function resolveProjectOverrides(
     }
     effective[key] = value;
     sources[key] = "project";
+  }
+  const defaultModel = effective.defaultModelSelection as ModelSelection | null;
+  if (
+    defaultModel &&
+    projectExcludedModels(settings, projectId, defaultModel.instanceId).includes(defaultModel.model)
+  ) {
+    effective.defaultModelSelection = null;
   }
   const textGeneration = effective.textGenerationModelSelection as ModelSelection;
   if (!resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId)) {

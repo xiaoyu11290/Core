@@ -1,5 +1,7 @@
+import { EnvironmentId, NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { expect, it } from "vite-plus/test";
-import { dispatchSummary, publicDispatchCopy } from "./coreProjectTimeline";
+import { dispatchSummary, projectBriefItems, publicDispatchCopy } from "./coreProjectTimeline";
 
 it("summarizes dispatch goals without exposing templates or losing distinct follow-ups", () => {
   expect(publicDispatchCopy("派单说明：请 [[gemini-4-hydrogen]] 调研矩阵论。")).toEqual({
@@ -32,4 +34,61 @@ it("summarizes dispatch goals without exposing templates or losing distinct foll
     dispatchSummary("Dispatch: Ask [[reviewer]] to compare to baseline.", "Thread review"),
   ).toBe("compare to baseline.");
   expect(dispatchSummary("实现".repeat(50), "修复楼宇遮挡", true)).toBe("修复楼宇遮挡");
+});
+
+it("suppresses quietChildReceipt bubbles for direct child discussions and user comments", () => {
+  const envId = EnvironmentId.make("env-1");
+  const runId = RunId.make("run-1");
+  const subagentId = NodeId.make("sub-1");
+  const childThreadId = ThreadId.make("child-1");
+  const rows = [
+    {
+      item: {
+        id: TurnItemId.make("item-sub"),
+        type: "subagent" as const,
+        runId,
+        subagentId,
+        origin: "app_owned" as const,
+        status: "completed" as const,
+        childConversation: "direct" as const,
+        childThreadId,
+        driver: "gemini" as const,
+        providerInstanceId: "gemini-1" as never,
+        prompt: "",
+        result: "Worker reply",
+        title: "NRAD 论文协作",
+        createdAt: null,
+        updatedAt: null,
+      },
+    },
+    {
+      item: {
+        id: TurnItemId.make("item-notif"),
+        type: "notification" as const,
+        runId,
+        outcome: "completed" as const,
+        source: { kind: "delegated_task" as const, taskIds: [subagentId], childThreadId },
+        createdAt: null,
+        updatedAt: null,
+      },
+    },
+    {
+      item: {
+        id: TurnItemId.make("item-reply"),
+        type: "assistant_message" as const,
+        runId,
+        text: quietChildReceipt,
+        streaming: false,
+        phase: "final_answer" as const,
+        createdAt: null,
+        updatedAt: null,
+      },
+    },
+  ] as unknown as Parameters<typeof projectBriefItems>[0];
+
+  const visible = projectBriefItems(rows, null, envId, "zh-CN");
+  expect(visible.some((row) => row.item.type === "assistant_message")).toBe(false);
+  const direct = projectBriefItems(rows, null, envId, "zh-CN", undefined, new Set([subagentId]));
+  expect(direct.some((row) => row.item.type === "subagent")).toBe(false);
+  expect(visible.some((row) => row.item.type === "subagent")).toBe(true);
 });

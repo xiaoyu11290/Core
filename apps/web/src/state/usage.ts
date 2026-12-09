@@ -65,7 +65,10 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         }),
       );
       const response = AsyncResult.getOrElse(result, () => null);
-      const wrongScope = response !== null && response.projectId !== input.projectId;
+      const wrongScope =
+        response !== null &&
+        (response.projectId !== input.projectId ||
+          response.attributedProjectsOnly !== input.attributedProjectsOnly);
       const summary = wrongScope ? null : response;
       statuses.push({
         environmentId,
@@ -166,6 +169,8 @@ export function useUsage(
 ): UsageView {
   const windowKey = JSON.stringify({
     projectId: input.projectId,
+    attributedProjectsOnly: input.attributedProjectsOnly,
+    pricingMode: input.pricingMode,
     onlyEnvironment,
     sinceDay: input.sinceDay,
     untilDay: input.untilDay,
@@ -177,6 +182,8 @@ export function useUsage(
   const atom = usageByWindowAtom(windowKey);
   const selectionKey = JSON.stringify([
     input.projectId === undefined ? [] : [input.projectId],
+    input.attributedProjectsOnly ?? false,
+    input.pricingMode ?? null,
     onlyEnvironment
       ? [onlyEnvironment]
       : selectedEnvironmentIds && [...selectedEnvironmentIds].sort(),

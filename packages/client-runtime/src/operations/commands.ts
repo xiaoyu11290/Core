@@ -57,6 +57,7 @@ export interface CreateProjectInput extends CommandMetadata {
   readonly title: string;
   readonly workspaceRoot: string;
   readonly createWorkspaceRootIfMissing?: boolean;
+  readonly additionalFolders?: ReadonlyArray<string>;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
 }
@@ -204,6 +205,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
+  readonly holdQueue?: boolean;
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
@@ -391,6 +393,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly title: string;
         readonly workspaceRoot: string;
         readonly createWorkspaceRootIfMissing?: boolean;
+        readonly additionalFolders?: ReadonlyArray<string>;
         readonly defaultModelSelection?: ModelSelection | null;
         readonly scripts?: ReadonlyArray<ProjectScript>;
       }
@@ -423,6 +426,9 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
     projectId: input.projectId,
     title: input.title,
     workspaceRoot: input.workspaceRoot,
+    ...(input.additionalFolders === undefined
+      ? {}
+      : { additionalFolders: input.additionalFolders }),
     ...(input.createWorkspaceRootIfMissing === undefined
       ? {}
       : { createWorkspaceRootIfMissing: input.createWorkspaceRootIfMissing }),
@@ -884,6 +890,40 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     const projection = yield* getProjection(input.threadId);
     const subagent = projection.subagents.find((agent) => agent.id === input.subagentId);
     if (subagent?.origin === "app_owned" && subagent.childThreadId !== null) {
+      if (subagent.projectTaskThreadId) {
+        const child = yield* getProjection(subagent.childThreadId);
+        const birthNode =
+          child.thread.forkedFrom?.type === "node" ? child.thread.forkedFrom.nodeId : null;
+        const owned = child.runs.filter(
+          (run) =>
+            run.delegatedTaskId === subagent.id || (birthNode === subagent.id && run.ordinal === 1),
+        );
+        const commandId = yield* allocateCommandId(input);
+        let receipt = { sequence: 0 };
+        for (const run of owned) {
+          const queued = run.status === "queued";
+          if (!queued && !["preparing", "starting", "running", "waiting"].includes(run.status))
+            continue;
+          const target = {
+            threadId: subagent.childThreadId,
+            runId: run.id,
+            commandId: CommandId.make(`${commandId}:assignment:${run.id}`),
+          };
+          receipt = yield* dispatch(
+            queued
+              ? { ...target, type: "queued-run.cancel" }
+              : { ...target, type: "run.interrupt", holdQueue: false },
+          );
+        }
+        if (receipt.sequence || subagent.runId === null) return receipt;
+        return yield* dispatch({
+          type: "subagent.stop",
+          commandId,
+          threadId: input.threadId,
+          runId: subagent.runId,
+          subagentId: subagent.id,
+        });
+      }
       // The parent ends the task even when its child lost track of it. Older
       // servers reject this for app-owned tasks, so the child stop below still runs.
       if (subagent.runId !== null) {
@@ -967,7 +1007,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     commandId: yield* allocateCommandId(input),
     threadId,
     runId,
-    holdQueue: true,
+    holdQueue: input.holdQueue ?? true,
   });
 });
 

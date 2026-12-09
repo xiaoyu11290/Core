@@ -759,6 +759,92 @@ describe("V2 environment commands", () => {
       }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  it.effect.each(["queued", "running"] as const)(
+    "stops only the %s assignment on a shared project worker",
+    (status) =>
+      Effect.gen(function* () {
+        const childThreadId = ThreadId.make("shared-worker");
+        const subagentId = NodeId.make("selected-assignment");
+        const runId = RunId.make("selected-run");
+        const run = {
+          id: runId,
+          threadId: childThreadId,
+          ordinal: 2,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("request"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status,
+          requestedAt: v2Now,
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+          delegatedTaskId: subagentId,
+        };
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseThreadStop: true,
+          projection: {
+            ...v2Projection,
+            subagents: [
+              {
+                id: subagentId,
+                threadId: v2ThreadId,
+                runId: RunId.make("director-run"),
+                parentNodeId: NodeId.make("root-node"),
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: v2Projection.thread.providerInstanceId,
+                providerThreadId: null,
+                childThreadId,
+                projectTaskThreadId: ThreadId.make("card"),
+                nativeTaskRef: null,
+                prompt: "Revise",
+                title: null,
+                model: null,
+                result: null,
+                status: "running",
+                startedAt: v2Now,
+                completedAt: null,
+                updatedAt: v2Now,
+              },
+            ],
+            runs: [
+              {
+                ...run,
+                id: RunId.make("unrelated"),
+                ordinal: 1,
+                delegatedTaskId: NodeId.make("other"),
+                status: "running",
+              },
+              run,
+            ],
+          },
+        });
+        yield* interruptThreadTurn({
+          threadId: v2ThreadId,
+          subagentId,
+          commandId: CommandId.make("scoped-stop"),
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        expect(commands).toEqual([
+          {
+            commandId: `scoped-stop:assignment:${runId}`,
+            threadId: childThreadId,
+            runId,
+            ...(status === "queued"
+              ? { type: "queued-run.cancel" }
+              : { type: "run.interrupt", holdQueue: false }),
+          },
+        ]);
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("stops a thread without relying on background work in the history window", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];

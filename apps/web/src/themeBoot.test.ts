@@ -1,27 +1,27 @@
+import {
+  SELECTABLE_THEME_PALETTES,
+  EMBER_THEME,
+  IRIS_THEME,
+  OCEAN_THEME,
+} from "@t3tools/shared/themePalettes";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import indexHtml from "../index.html?raw";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
-  ENVIRONMENT_THEMES_STORAGE_KEY,
-  getDefaultThemeColors,
   getThemeColorsForMode,
   invalidateCustomThemes,
   isKnownThemePreference,
-  publishedThemeDefinitions,
   resolveThemeAppearance,
   T3_CHAT_THEME,
-  EMBER_THEME,
   GROVE_THEME,
-  IRIS_THEME,
-  OCEAN_THEME,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   toCanonicalThemeColor,
 } from "./themePalette";
 
 const THEME_STORAGE_KEY = "t3code:theme";
-const DEFAULT_DARK_CHROME = getDefaultThemeColors("dark").chrome;
+const FOREST_THEME = SELECTABLE_THEME_PALETTES.find((theme) => theme.id === "core-forest")!;
 
 const bootScript = (() => {
   const match = indexHtml.match(/<script>([\s\S]*?)<\/script>/);
@@ -168,28 +168,13 @@ describe("index.html boot script", () => {
       },
       prefersDark: false,
     },
-    {
-      name: "Grove follows a dark OS",
-      storage: { [THEME_STORAGE_KEY]: "grove", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+    ...[GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME].map((theme) => ({
+      name: theme.label + " follows a dark OS",
+      storage: { [THEME_STORAGE_KEY]: theme.id, [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
       prefersDark: true,
-    },
+    })),
     {
-      name: "Ocean follows a dark OS",
-      storage: { [THEME_STORAGE_KEY]: "ocean", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
-      prefersDark: true,
-    },
-    {
-      name: "Ember follows a dark OS",
-      storage: { [THEME_STORAGE_KEY]: "ember", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
-      prefersDark: true,
-    },
-    {
-      name: "Iris follows a dark OS",
-      storage: { [THEME_STORAGE_KEY]: "iris", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
-      prefersDark: true,
-    },
-    {
-      name: "a legacy t3-grove preference resolves through the alias",
+      name: "a retired t3-grove alias follows the OS",
       storage: { [THEME_STORAGE_KEY]: "t3-grove", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
       prefersDark: true,
     },
@@ -199,7 +184,7 @@ describe("index.html boot script", () => {
       prefersDark: true,
     },
     {
-      name: "a dual-mode custom theme follows the OS",
+      name: "a retired dual-mode custom theme falls back to Core",
       storage: {
         [THEME_STORAGE_KEY]: "aurora",
         [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true",
@@ -208,7 +193,7 @@ describe("index.html boot script", () => {
       prefersDark: true,
     },
     {
-      name: "a dark-only custom theme stays dark on a light OS",
+      name: "a retired dark-only custom theme falls back to Core on a light OS",
       storage: {
         [THEME_STORAGE_KEY]: "charcoal",
         [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true",
@@ -256,61 +241,26 @@ describe("index.html boot script", () => {
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
   });
 
-  it("accepts exponent-form OKLCH before the runtime mounts", () => {
-    const colors = {
-      canvas: "oklch(9.5e-1 1e-2 2.8e2)",
-      chrome: "oklch(9.4e-1 1e-2 2.8e2)",
-      text: "oklch(2e-1 0 0 / 9e-1)",
-      accent: "oklch(6.2e-1 0.2 2.8e2)",
-    };
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "scientific",
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([
-          {
-            id: "scientific",
-            label: "Scientific",
-            appearance: "light",
-            colors,
-          },
-        ]),
-      },
-      prefersDark: false,
-    });
-
-    expect(boot.bootVariables["--boot-background"]).toBe(colors.canvas);
-    expect(boot.bootVariables["--boot-foreground"]).toBe(colors.text);
-    expect(boot.bootVariables["--boot-accent"]).toBe(colors.accent);
-    expect(boot.backgroundColor).toBe(colors.chrome);
-    expect(boot.metaContent).toBe(colors.chrome);
-  });
-
-  it("paints a published theme from its stored copy before the server connects", () => {
-    const [published] = publishedThemeDefinitions([
-      {
-        id: "nightfall",
-        name: "Nightfall",
-        appearance: "dark",
-        canvas: "#1a1b26",
-        accent: "#7aa2f7",
-      },
-    ]);
-    if (!published) throw new Error("expected the published theme");
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "nightfall",
-        [ENVIRONMENT_THEMES_STORAGE_KEY]: JSON.stringify([published]),
-      },
-      prefersDark: true,
-    });
-
-    expect(boot.themeId).toBe("nightfall");
-    expect(boot.bootVariables["--boot-background"]).toBe(published.colors.canvas);
-    expect(boot.backgroundColor).toBe(published.colors.chrome);
-  });
+  it.each(["grove", "t3-ocean", "aurora", "constructor"])(
+    "opens a retired palette %s in Core with the chosen appearance",
+    (id) => {
+      const boot = runBootScript({
+        storage: {
+          [THEME_STORAGE_KEY]: id,
+          [THEME_APPEARANCE_MODE_STORAGE_KEY]: "dark",
+          [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([AURORA_DUAL]),
+          "t3code:theme-halves:v1": JSON.stringify({ dark: id }),
+        },
+        prefersDark: false,
+      });
+      expect(boot.themeId).toBeUndefined();
+      expect(boot.isDark).toBe(true);
+      expect(boot.backgroundColor).toBe("#111114");
+    },
+  );
 
   it("keeps every built-in boot splash in sync with the real palettes", () => {
-    for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
+    for (const theme of SELECTABLE_THEME_PALETTES) {
       expect(theme.appearance).toBe("light");
       for (const mode of ["light", "dark"] as const) {
         const colors = getThemeColorsForMode(theme, mode);
@@ -322,7 +272,7 @@ describe("index.html boot script", () => {
           },
           prefersDark: mode === "dark",
         });
-        expect(boot.themeId).toBe(theme.id);
+        expect(boot.themeId).toBe(theme === FOREST_THEME && mode === "dark" ? undefined : theme.id);
         expect(boot.isDark).toBe(mode === "dark");
         expect(boot.bootVariables["--boot-background"]).toBe(colors!.canvas);
         expect(boot.bootVariables["--boot-foreground"]).toBe(colors!.text);
@@ -333,18 +283,38 @@ describe("index.html boot script", () => {
     }
   });
 
+  it.each([undefined, "system", "light", "dark", "core-forest"])(
+    "paints the adaptive Core theme before hydration for saved preference %s",
+    (theme) => {
+      for (const [appearance, prefersDark] of [
+        ["light", false],
+        ["dark", true],
+      ] as const) {
+        const storage = {
+          ...(theme ? { [THEME_STORAGE_KEY]: theme } : {}),
+          [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
+        };
+        const boot = runBootScript({ storage, prefersDark });
+        const colors = getThemeColorsForMode(FOREST_THEME, appearance)!;
+        expect(boot.themeId).toBe(prefersDark ? undefined : FOREST_THEME.id);
+        expect(boot.bootVariables["--boot-accent"]).toBe(colors.accent);
+        expect(boot.backgroundColor).toBe(colors.chrome);
+      }
+    },
+  );
+
   it("applies the matching half of an automatic mix to the splash", () => {
     const storage = {
       [THEME_STORAGE_KEY]: "t3-chat",
       [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-      "t3code:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
+      "t3code:theme-halves:v1": JSON.stringify({ dark: FOREST_THEME.id }),
     };
 
     const dark = runBootScript({ storage, prefersDark: true });
     expect(dark.isDark).toBe(true);
-    expect(dark.themeId).toBe(GROVE_THEME.id);
+    expect(dark.themeId).toBeUndefined();
     expect(dark.bootVariables["--boot-background"]).toBe(
-      getThemeColorsForMode(GROVE_THEME, "dark")!.canvas,
+      getThemeColorsForMode(FOREST_THEME, "dark")!.canvas,
     );
 
     const light = runBootScript({ storage, prefersDark: false });
@@ -360,47 +330,23 @@ describe("index.html boot script", () => {
       storage: {
         [THEME_STORAGE_KEY]: "gone-theme",
         [THEME_APPEARANCE_MODE_STORAGE_KEY]: "system",
-        "t3code:theme-halves:v1": JSON.stringify({ dark: GROVE_THEME.id }),
+        "t3code:theme-halves:v1": JSON.stringify({ dark: FOREST_THEME.id }),
       },
       prefersDark: true,
     });
     expect(boot.isDark).toBe(true);
-    expect(boot.themeId).toBe(GROVE_THEME.id);
+    expect(boot.themeId).toBeUndefined();
     expect(boot.themeSelected).toBe("true");
     expect(boot.bootVariables["--boot-background"]).toBe(
-      getThemeColorsForMode(GROVE_THEME, "dark")!.canvas,
+      getThemeColorsForMode(FOREST_THEME, "dark")!.canvas,
     );
-  });
-
-  it("uses runtime defaults for malformed custom roles", () => {
-    const boot = runBootScript({
-      storage: {
-        [THEME_STORAGE_KEY]: "partial",
-        [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true",
-        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([
-          {
-            id: "partial",
-            label: "Partial",
-            appearance: "dark",
-            colors: { canvas: "not-a-color", text: "#fffaff", accent: "nope" },
-          },
-        ]),
-      },
-      prefersDark: true,
-    });
-
-    expect(boot.themeId).toBe("partial");
-    expect(boot.bootVariables["--boot-background"]).toBe(getDefaultThemeColors("dark").canvas);
-    expect(boot.bootVariables["--boot-foreground"]).toBe("#fffaff");
-    expect(boot.bootVariables["--boot-accent"]).toBe(getDefaultThemeColors("dark").accent);
-    expect(boot.backgroundColor).toBe(DEFAULT_DARK_CHROME);
-    expect(boot.metaContent).toBe(DEFAULT_DARK_CHROME);
   });
 
   it("follows the OS appearance when storage is unavailable", () => {
     const light = runBootScript({ storageThrows: true, prefersDark: false });
     expect(light.isDark).toBe(false);
-    expect(light.themeId).toBeUndefined();
+    expect(light.themeId).toBe(FOREST_THEME.id);
+    expect(light.bootVariables["--boot-accent"]).toBe(FOREST_THEME.colors.accent);
 
     const dark = runBootScript({ storageThrows: true, prefersDark: true });
     expect(dark.isDark).toBe(true);

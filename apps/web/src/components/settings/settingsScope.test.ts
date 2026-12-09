@@ -8,6 +8,8 @@ import type {
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, validateSettingsScopeSearch } from "./settingsScope";
 
+import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
+
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");
 const environments = [
@@ -76,6 +78,23 @@ describe("settings scope search", () => {
 });
 
 describe("settings scope resolution", () => {
+  it("opens environment-wide pages for the machine that owns a project link", () => {
+    const connected = environments.map((environment) => ({
+      ...environment,
+      connection: { phase: "connected" as const },
+    }));
+    for (const [project, machine] of [
+      ["other", serverId],
+      ["missing", laptopId],
+    ] as const) {
+      const search = { project };
+      const scope = resolveSettingsScope(search, groups, environments);
+      expect(selectSingleEnvironmentScope(search, scope, connected, laptopId, true)).toEqual({
+        machine,
+      });
+    }
+  });
+
   it("keeps all physical members in a project aggregate, including several on one environment", () => {
     expect(resolveSettingsScope({ project: "t3code" }, groups, environments)).toMatchObject({
       kind: "project",

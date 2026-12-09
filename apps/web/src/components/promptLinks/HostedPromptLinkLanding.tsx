@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
+import { browserClientOs } from "~/connection/clientMetadata";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { useEnvironments } from "~/state/environments";
@@ -115,7 +116,9 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
       : null;
   if (appPath === null || continuedHref === href) return null;
   const canContinue = isReady && environments.length > 0;
-  if (opener === "browser") {
+  const os = browserClientOs(navigator);
+  const phoneBrowser = os === "iOS" || os === "Android";
+  if (phoneBrowser || opener === "browser") {
     if (canContinue) return null;
     if (!isReady) return <></>;
   }
@@ -123,7 +126,8 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
     <HostedPromptLinkLanding
       appPath={appPath}
       canContinue={canContinue}
-      openInAppRemembered={opener === "app"}
+      phoneBrowser={phoneBrowser}
+      openInAppRemembered={!phoneBrowser && opener === "app"}
       onChoose={(choice, remember) => {
         if (remember) setOpener(choice);
         if (choice === "browser") setContinuedHref(href);
@@ -135,11 +139,13 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
 function HostedPromptLinkLanding({
   appPath,
   canContinue,
+  phoneBrowser,
   openInAppRemembered,
   onChoose,
 }: {
   readonly appPath: string;
   readonly canContinue: boolean;
+  readonly phoneBrowser: boolean;
   readonly openInAppRemembered: boolean;
   readonly onChoose: (choice: "app" | "browser", remember: boolean) => void;
 }) {
@@ -147,7 +153,6 @@ function HostedPromptLinkLanding({
   const summary = summarize(appPath, locale);
   const [remember, setRemember] = useState(false);
   const deepLink = promptLinkDeepLink(appPath);
-  const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects window.location to the app deep link once when the user chose to always open in the app
@@ -195,25 +200,37 @@ function HostedPromptLinkLanding({
       {details.length > 0 ? (
         <p className="mt-3 text-xs text-muted-foreground">{details.join(" · ")}</p>
       ) : null}
-      <div className="mt-6 flex flex-wrap gap-2">
-        <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
-          {onPhone
-            ? translateWebSource(locale, "Open in app")
-            : translateWebSource(locale, "Open in desktop app")}
-        </Button>
-        {canContinue ? (
-          <Button variant="outline" onClick={() => onChoose("browser", remember)}>
-            {translateWebSource(locale, "Continue here")}
-          </Button>
-        ) : null}
-        <Button variant="ghost" render={<a href={DESKTOP_DOWNLOAD_URL} />}>
-          {translateWebSource(locale, "Get Core")}
-        </Button>
-      </div>
-      <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-        <Checkbox checked={remember} onCheckedChange={(checked) => setRemember(checked === true)} />
-        {translateWebSource(locale, "Remember my choice")}
-      </label>
+      {phoneBrowser ? (
+        <p className="mt-6 text-sm text-muted-foreground">
+          {translateWebSource(
+            locale,
+            "Open the pairing link from your Core host in this browser, then reopen this link.",
+          )}
+        </p>
+      ) : (
+        <>
+          <div className="mt-6 flex flex-wrap gap-2">
+            <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
+              {translateWebSource(locale, "Open in desktop app")}
+            </Button>
+            {canContinue ? (
+              <Button variant="outline" onClick={() => onChoose("browser", remember)}>
+                {translateWebSource(locale, "Continue here")}
+              </Button>
+            ) : null}
+            <Button variant="ghost" render={<a href={DESKTOP_DOWNLOAD_URL} />}>
+              {translateWebSource(locale, "Get Core")}
+            </Button>
+          </div>
+          <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+            <Checkbox
+              checked={remember}
+              onCheckedChange={(checked) => setRemember(checked === true)}
+            />
+            {translateWebSource(locale, "Remember my choice")}
+          </label>
+        </>
+      )}
     </StandalonePage>
   );
 }

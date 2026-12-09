@@ -1,14 +1,17 @@
 import { translateWebSource } from "~/i18n/messages";
 import { useI18n } from "../i18n/WebI18nContext";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { Outlet, createFileRoute, redirect, useLocation, useSearch } from "@tanstack/react-router";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
-import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+import { useBackFromSettings } from "../components/sidebar/mainAppLocation";
+import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
+import { SettingsSectionTabs } from "../components/settings/SettingsSectionTabs";
+import { SettingsPageHeading } from "../components/settings/SettingsPageHeading";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
   SettingsScopeProvider,
@@ -16,7 +19,10 @@ import {
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
-import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
+import {
+  SETTINGS_DEVICE_ONLY_PATHS,
+  SettingsScopeSentence,
+} from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import {
   retainSettingsScope,
@@ -139,30 +145,53 @@ function SettingsContentLayout() {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
 
+  const back = useBackFromSettings();
+  const titlebarHeight = useNativeTitlebarHeight();
   return (
-    <AppRouteModal backdrop="flat" label={translateWebSource(locale, "Settings")}>
-      <div className="relative flex min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:mask-none">
-        <SettingsSidebarNav pathname={location.pathname} />
-        <div {...contentArea} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+    <section
+      data-settings-page=""
+      style={{ "--settings-native-inset": titlebarHeight + "px" } as CSSProperties}
+      aria-label={translateWebSource(locale, "Settings")}
+      className="relative flex h-dvh min-h-0 w-full min-w-0 overflow-hidden bg-sidebar"
+    >
+      {titlebarHeight > 0 && (
+        <div
+          aria-hidden="true"
+          style={{ height: titlebarHeight }}
+          className="pointer-events-none absolute inset-x-0 top-0 [-webkit-app-region:drag]"
+        />
+      )}
+      <div className="relative z-10 flex min-h-0 shrink-0 flex-col [-webkit-app-region:no-drag] max-md:pt-(--settings-native-inset)">
+        <SettingsSidebarNav pathname={location.pathname} onBack={back} />
+      </div>
+      <main
+        {...contentArea}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:my-1 md:me-1 md:rounded-2xl md:border md:border-border/75"
+      >
+        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-6">
+          <div className="text-xs text-muted-foreground">
             <SettingsBreadcrumb pathname={location.pathname} />
-            <div className="ms-auto flex shrink-0 items-center gap-1">
+          </div>
+          <div className="flex min-h-[var(--workspace-topbar-height)] flex-wrap items-center gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
+            <SettingsPageHeading pathname={location.pathname} />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <SettingsScopeSentence />
               {location.pathname === "/settings/general" ? (
                 <RestoreDeviceDefaultsButton
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
               ) : null}
-              <AppRouteModalClose />
             </div>
-          </header>
-          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-            <SettingsScopeBoundary pathname={location.pathname}>
-              <Outlet />
-            </SettingsScopeBoundary>
           </div>
+          <SettingsSectionTabs pathname={location.pathname} />
+        </header>
+        <div key={`${contentScopeKey}:${restoreSignal}`} className="flex min-h-0 flex-1 flex-col">
+          <SettingsScopeBoundary pathname={location.pathname}>
+            <Outlet />
+          </SettingsScopeBoundary>
         </div>
-      </div>
-    </AppRouteModal>
+      </main>
+    </section>
   );
 }
 
@@ -170,11 +199,21 @@ function SettingsRouteLayout() {
   const rawSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const { view } = useSearch({ strict: false });
+  const viewingMemoryFiles = pathname === "/settings/memory" && view === "documents";
+  const environmentWide =
+    viewingMemoryFiles ||
+    (pathname === "/settings/core" && view === "defaults") ||
+    pathname === "/settings/models" ||
+    pathname === "/settings/providers";
   return (
     <SettingsScopeProvider
       search={rawSearch}
+      environmentWide={environmentWide}
       singleEnvironment={
+        viewingMemoryFiles ||
         pathname === "/settings/core" ||
+        pathname === "/settings/models" ||
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
         SETTINGS_RESOURCE_PATHS.has(pathname)
@@ -185,7 +224,11 @@ function SettingsRouteLayout() {
         void navigate({
           to: pathname,
           search: () => ({
-            project: next.project,
+            ...(view ? { view } : {}),
+            project:
+              environmentWide && next.machine === rawSearch.machine
+                ? rawSearch.project
+                : next.project,
             machine: next.machine,
             checkout: next.checkout,
           }),

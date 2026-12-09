@@ -2,7 +2,7 @@ import { converter } from "culori/fn";
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
-import { getStandardPaintedThemeColors } from "./themePalette";
+import { applyThemePalette, getStandardPaintedThemeColors } from "./themePalette";
 
 const toRgb = converter("rgb");
 
@@ -76,4 +76,30 @@ describe("standard painted theme colors", () => {
       root.classList.remove("dark");
     }
   });
+});
+
+it("paints Core light's neutral chrome and blue conversation accents", () => {
+  const root = document.documentElement;
+  const previousTheme = root.dataset.themeId ?? "system";
+  const wasDark = root.classList.contains("dark");
+  root.classList.remove("dark");
+  try {
+    applyThemePalette("core-forest", "light");
+    for (const [token, rgb] of [
+      ["--background", [255, 255, 255]],
+      ["--app-chrome-background", [247, 248, 249]],
+      ["--toolbar-background", [255, 255, 255]],
+      ["--sidebar", [247, 248, 249]],
+      ["--sidebar-row-selected", [235, 238, 239]],
+      ["--foreground", [26, 28, 31]],
+      ["--message-surface", [232, 243, 254]],
+      ["--message-action", [44, 103, 197]],
+    ] as const) {
+      expect(paintedChannels(token).map(Math.round), token).toEqual(rgb);
+    }
+    expect(getComputedStyle(root).getPropertyValue("--surface-grain").trim()).toBe("none");
+  } finally {
+    root.classList.toggle("dark", wasDark);
+    applyThemePalette(previousTheme, wasDark ? "dark" : "light");
+  }
 });

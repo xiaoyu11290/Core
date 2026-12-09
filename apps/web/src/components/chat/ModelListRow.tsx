@@ -33,6 +33,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
+  accountMarker?: string | undefined;
   providerAccentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
@@ -123,11 +124,6 @@ export const ModelListRow = memo(function ModelListRow(props: {
       )}
     >
       {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
-      {accountUsage && !hasOnlineOnlyBalance ? (
-        <span className="max-w-32 shrink-0 truncate text-2xs tabular-nums text-muted-foreground">
-          {formatProviderAccountUsage(accountUsage, locale)}
-        </span>
-      ) : null}
       <ProviderInstanceIcon
         instanceId={props.instanceId}
         driverKind={props.driverKind}
@@ -157,6 +153,19 @@ export const ModelListRow = memo(function ModelListRow(props: {
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
+        {props.accountMarker ? (
+          <span
+            aria-hidden="true"
+            className="shrink-0 font-mono text-2xs text-muted-foreground"
+          >
+            {props.accountMarker}
+          </span>
+        ) : null}
+        {accountUsage && !hasOnlineOnlyBalance ? (
+          <span className="max-w-32 shrink-0 truncate text-2xs tabular-nums text-muted-foreground">
+            {formatProviderAccountUsage(accountUsage, locale)}
+          </span>
+        ) : null}
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {accountUsage?.kind === "credits" || modelMultiplier !== undefined ? (
           <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">

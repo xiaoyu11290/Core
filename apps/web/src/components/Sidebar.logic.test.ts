@@ -1,5 +1,5 @@
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { isThreadWorking as isSidebarThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { deriveActiveWorkStartedAt } from "../session-logic.ts";
@@ -789,6 +789,83 @@ describe("sortScopedProjectsForSidebar", () => {
 });
 
 describe("sortSidebarV2ProjectGroups", () => {
+  it("does not count an agent-created task fork as a human message before someone writes in it", () => {
+    const stamp = (minute: number) => `2026-03-09T10:0${minute}:00.000Z`;
+    const groups = ["A", "B"].map((name) => {
+      const project = makeProject({ id: ProjectId.make(name), title: name });
+      return {
+        ...project,
+        projectKey: name,
+        memberProjectRefs: [{ environmentId: project.environmentId, projectId: project.id }],
+      };
+    });
+    const [a, b] = [ProjectId.make("A"), ProjectId.make("B")] as const;
+    const root = makeThread({
+      id: ThreadId.make("custom-root"),
+      projectId: a,
+      createdAt: stamp(1),
+      latestUserAuthoredMessageAt: stamp(1),
+    });
+    const second = makeThread({
+      id: ThreadId.make("other-root"),
+      projectId: b,
+      createdAt: stamp(3),
+      latestUserAuthoredMessageAt: stamp(3),
+    });
+    const task = makeThread({
+      id: ThreadId.make("task"),
+      projectId: a,
+      createdAt: stamp(4),
+      lineage: { parentThreadId: root.id, rootThreadId: root.id, relationshipToParent: "subagent" },
+    });
+    const seed = makeThread({
+      id: ThreadId.make("branch"),
+      projectId: a,
+      createdAt: stamp(5),
+      updatedAt: stamp(6),
+      latestUserMessageAt: stamp(6),
+      latestUserAuthoredMessageAt: null,
+      lineage: { parentThreadId: task.id, rootThreadId: root.id, relationshipToParent: "fork" },
+    });
+    const fork = {
+      ...seed,
+      source: { ...seed.source, createdBy: "agent" as const, creationSource: "mcp" as const },
+    };
+    const roots = new Map([[projectKey(root), root.id]]);
+    const order = (
+      rows: readonly Thread[],
+      sort: "updated_at" | "manual" | "created_at" = "updated_at",
+      bindings = roots,
+    ) =>
+      sortSidebarV2ProjectGroups(groups, rows, sort, new Set(), bindings).map(
+        (group) => group.projectKey,
+      );
+    expect(order([root, second, task])).toEqual(["B", "A"]);
+    expect(order([root, second, task, fork])).toEqual(["B", "A"]);
+    expect(order([root, second, task, { ...fork, latestUserAuthoredMessageAt: stamp(6) }])).toEqual(
+      ["A", "B"],
+    );
+    expect(
+      order([root, second, task, { ...fork, source: { ...fork.source, createdBy: "user" } }]),
+    ).toEqual(["A", "B"]);
+    // A visible fork off the coordinator itself is an ordinary conversation, not a task branch.
+    const visibleFork = { ...fork, lineage: { ...fork.lineage, parentThreadId: root.id } };
+    expect(order([root, second, task, visibleFork])).toEqual(["A", "B"]);
+    expect(order([{ ...root, latestUserAuthoredMessageAt: stamp(6) }, second, task, fork])).toEqual(
+      ["A", "B"],
+    );
+    const { latestUserAuthoredMessageAt: _authored, ...legacy } = fork;
+    expect(order([root, second, task, legacy])).toEqual(["A", "B"]);
+    expect(order([root, second, task, fork], "created_at")).toEqual(["A", "B"]);
+    expect(order([root, second, task, fork], "manual")).toEqual(["A", "B"]);
+    expect(order([root, second, task, fork], "updated_at", new Map())).toEqual(["A", "B"]);
+    const remote = EnvironmentId.make("remote");
+    expect(order([root, second, { ...task, environmentId: remote }, fork])).toEqual(["A", "B"]);
+    expect(order([root, second, { ...task, projectId: b }, fork])).toEqual(["A", "B"]);
+    expect(order([{ ...root, environmentId: remote }, second, task, fork])).toEqual(["A", "B"]);
+    expect(order([{ ...root, projectId: b }, second, task, fork])).toEqual(["A", "B"]);
+  });
+
   it("does not let a hidden subagent thread reorder projects", () => {
     const olderProjectId = ProjectId.make("project-older");
     const newerProjectId = ProjectId.make("project-newer");
@@ -829,7 +906,7 @@ describe("sortSidebarV2ProjectGroups", () => {
     ];
 
     expect(
-      sortSidebarV2ProjectGroups(projects, threads, "updated_at", new Set()).map(
+      sortSidebarV2ProjectGroups(projects, threads, "updated_at", new Set(), new Map()).map(
         (project) => project.projectKey,
       ),
     ).toEqual(["logical-newer", "logical-older"]);

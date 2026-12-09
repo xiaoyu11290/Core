@@ -7,7 +7,6 @@ import { render } from "../../../test/render";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
 import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
-import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
@@ -189,7 +188,7 @@ it("opens on the checked permission when composer.mode marked the trigger", asyn
   await expect.element(page.getByRole("menuitemradio", { name: "Full access" })).not.toHaveFocus();
 });
 
-// Mirrors ComposerControlsBar: the chip shows only while the mode differs from the default.
+// A compact toolbar can remove its chip when a selection returns to the default.
 function PermissionsChip() {
   const [mode, setMode] = useState<RuntimeMode>("approval-required");
   return (
@@ -251,10 +250,9 @@ it.each([
 function ContextPermissions() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
   return (
-    <ComposerContextPermissions
-      environmentId={null}
+    <ComposerFooterModeControls
       runtimeMode={mode}
-      supportedRuntimeModes={["approval-required", "full-access"]}
+      runtimeModeOptions={options.filter((option) => option.mode !== "auto")}
       onRuntimeModeChange={setMode}
     />
   );
@@ -264,7 +262,7 @@ it.each([
   ["en", "Permissions: Full access", "Full access", "Supervised", "Auto"],
   ["zh-CN", "权限: 完全访问", "完全访问", "监督模式", "自动"],
 ] as const)(
-  "opens permissions directly from the context strip and applies a supported mode in %s",
+  "opens permissions directly from the toolbar and applies a supported mode in %s",
   async (locale, initialLabel, fullAccessLabel, supervisedLabel, autoLabel) => {
     await using screen = await render(
       <WebI18nContext

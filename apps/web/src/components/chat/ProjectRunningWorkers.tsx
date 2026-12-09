@@ -100,9 +100,10 @@ function RunningWorker({ host, worker }: { host: ScopedThreadRef; worker: Worker
           onClick={() => {
             if (!stop || stopping) return;
             setStopping(true);
-            void interrupt({ environmentId: stopEnvironment, input: stop }).finally(() =>
-              setStopping(false),
-            );
+            void interrupt({
+              environmentId: stopEnvironment,
+              input: { ...stop, holdQueue: false },
+            }).finally(() => setStopping(false));
           }}
         >
           <SquareIcon aria-hidden fill="currentColor" className="size-2" />

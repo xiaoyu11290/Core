@@ -1,6 +1,8 @@
 import type { AnyRouter } from "@tanstack/react-router";
+import { isSettingsPage } from "../components/sidebar/mainAppLocation";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
+import { resolveThreadRouteTarget } from "../threadRoutes";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 const FOCUS_BOUNDARY_SELECTOR =
@@ -243,7 +245,7 @@ export function createWorkspaceFocusController(doc: Document) {
     // Inline listboxes (such as Settings search) belong to their workspace area, while
     // portalled listboxes and menus can also supply a boundary without a popup data-slot.
     const activePopup = doc.activeElement?.closest<HTMLElement>('[role="menu"], [role="listbox"]');
-    // Settings opens as a route modal with its own areas; navigation stays inside it.
+    // A route dialog such as Usage owns its own workspace areas.
     const appModal = Array.from(doc.querySelectorAll<HTMLElement>("[data-app-modal]")).find(
       isWorkspaceElementVisible,
     );
@@ -401,8 +403,23 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
     }
   });
   const stopRoute = router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-    if (toLocation.pathname === "/pull-requests" && fromLocation?.pathname !== "/pull-requests")
+    if (isSettingsPage(toLocation.pathname)) {
+      if (!toLocation.hash && !isSettingsPage(fromLocation?.pathname ?? ""))
+        requestWorkspaceFocus({ area: "settings", selector: "h1" });
+    } else if (
+      toLocation.pathname === "/pull-requests" &&
+      fromLocation?.pathname !== "/pull-requests"
+    )
       requestWorkspaceFocus({ area: "pull-requests" });
+    else if (
+      isSettingsPage(fromLocation?.pathname ?? "") &&
+      resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {})
+    ) {
+      // Returning on touch should show the conversation without raising the software keyboard.
+      requestWorkspaceFocus({
+        area: window.matchMedia("(pointer: coarse)").matches ? "conversation" : "composer",
+      });
+    }
   });
   return () => {
     stopPanels();

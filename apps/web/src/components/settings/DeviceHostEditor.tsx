@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
 import { useState } from "react";
@@ -146,13 +147,11 @@ function DeviceHostEditorForm({
             placeholder={translateWebSource(locale, "user@host or SSH alias")}
           />
         </label>
-        <details
+        <SettingsDisclosure
           open={host.port !== undefined || host.identityFile !== undefined || undefined}
           className="text-sm"
+          label={translateWebSource(locale, "SSH options")}
         >
-          <summary className="cursor-pointer text-muted-foreground">
-            {translateWebSource(locale, "SSH options")}
-          </summary>
           <div className="mt-3 grid grid-cols-[minmax(0,1fr)_7rem] gap-3">
             <label className="block space-y-1.5">
               <span>{translateWebSource(locale, "Identity file")}</span>
@@ -191,7 +190,7 @@ function DeviceHostEditorForm({
           <p className="mt-2 text-xs text-muted-foreground">
             {translateWebSource(locale, "Optional. Resolved separately on each environment.")}
           </p>
-        </details>
+        </SettingsDisclosure>
         <Collapsible
           open={checksOpen}
           onOpenChange={(open) => setExpandedChecks({ key: connectionKey, open })}
@@ -274,14 +273,14 @@ function DeviceHostEditorForm({
                       </div>
                     ) : null}
                     {result.status === "failed" ? (
-                      <details className="mt-1.5 text-muted-foreground">
-                        <summary className="cursor-pointer">
-                          {translateWebSource(locale, "Show error")}
-                        </summary>
+                      <SettingsDisclosure
+                        className="mt-1.5 text-muted-foreground"
+                        label={translateWebSource(locale, "Show error")}
+                      >
                         <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words">
                           {result.error}
                         </p>
-                      </details>
+                      </SettingsDisclosure>
                     ) : null}
                   </li>
                 );

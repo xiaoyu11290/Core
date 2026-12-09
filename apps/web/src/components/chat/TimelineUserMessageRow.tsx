@@ -9,6 +9,7 @@ import {
   remarkEnableOrderedListNumbers,
 } from "@t3tools/shared/markdownPipeline";
 import { findRevealRef } from "./markdownFindContext";
+import { CoreProjectTimeline } from "./coreProjectTimeline";
 import {
   type EnvironmentId,
   type MessageId,
@@ -148,7 +149,7 @@ function UserFileCard({
   return (
     <div
       data-markdown-copy={copyMarkdown}
-      className="flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground"
+      className="hover-feedback flex w-64 max-w-full items-center gap-1 rounded-2xl border border-border bg-card py-2 ps-2 pe-1 text-foreground hover:bg-accent/40"
     >
       {file.downloadable === false ? (
         <>
@@ -467,6 +468,7 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
 }
 
 function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const projectMain = use(CoreProjectTimeline) === "brief";
   const { t: residualT } = useI18n();
   const { locale: incrementalLocale } = useI18n();
   const ctx = use(TimelineRowCtx);
@@ -540,13 +542,32 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
+  const standaloneFiles =
+    !folded && userMessage.attribution !== "guest" && otherUserFiles.length > 0;
+  const showAttachmentsOutside = !folded && userMessage.attribution !== "guest";
+  const outsideAttachmentIds = new Set(
+    showAttachmentsOutside
+      ? [...otherUserFiles, ...regularImages, ...userVideos].map((attachment) => attachment.id)
+      : [],
+  );
+  const visibleMessageText =
+    outsideAttachmentIds.size > 0
+      ? replaceComposerContextReferences(resolvedContext.text, (reference) => {
+          const attachment = attachmentReferences.find(
+            (item) => item.contextId === reference.contextId,
+          );
+          return attachment && outsideAttachmentIds.has(attachment.attachmentId)
+            ? ""
+            : reference.source;
+        }).trim()
+      : resolvedContext.text;
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
-    resolvedContext.text.trim() === "" &&
+    visibleMessageText.trim() === "" &&
     userAudio.length === 0 &&
-    unchippedFiles.length === 0 &&
+    otherUserFiles.length === 0 &&
     unknownAttachments.length === 0 &&
     regularImages.length + userVideos.length > 0;
   // Media sent with words sits above the bubble as its own shape, like a chat app.
@@ -558,12 +579,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const standaloneMedia = mediaOnly || mediaAboveText;
   // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
   const loneImage = standaloneMedia && userVideos.length === 0 && regularImages.length === 1;
-  // Several images share one rounded shape, split by hairlines.
-  const collage =
-    standaloneMedia &&
-    userVideos.length === 0 &&
-    regularImages.length > 1 &&
-    regularImages.every((image) => image.source?.kind !== "snap-shot");
   // Corners that touch the bubble or a neighbouring message tighten, like the bubble's.
   const mediaCornerClassName = cn(
     row.groupedWithPrevious && "rounded-tr-md",
@@ -571,19 +586,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   // Files sent without words show as cards, not as a bubble around a name chip.
   const fileCardsOnly =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    otherUserFiles.length > 0 &&
-    regularImages.length + userVideos.length + userAudio.length + unknownAttachments.length === 0 &&
-    replaceComposerContextReferences(resolvedContext.text, (reference) =>
-      attachmentReferences.some(
-        (attached) =>
-          attached.contextId === reference.contextId &&
-          otherUserFiles.some((file) => file.id === attached.attachmentId),
-      )
-        ? ""
-        : reference.label,
-    ).trim() === "";
+    standaloneFiles &&
+    visibleMessageText === "" &&
+    userAudio.length + unknownAttachments.length === 0;
   const audioOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
@@ -723,101 +728,84 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
             : loneImage
               ? "max-w-full"
-              : collage
-                ? cn(
-                    MEDIA_EDGE_CLASS_NAME,
-                    "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
-                    mediaCornerClassName,
-                    regularImages.length === 2
-                      ? "auto-rows-[12rem] grid-cols-2"
-                      : regularImages.length === 3
-                        ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
-                        : "auto-rows-[6rem] grid-cols-2",
-                  )
-                : regularImages.length + userVideos.length === 1
-                  ? "w-80 max-w-full"
-                  : "w-80 max-w-full grid-cols-2 gap-2",
+              : regularImages.length + userVideos.length === 1
+                ? "w-80 max-w-full"
+                : "w-80 max-w-full grid-cols-2 gap-2",
         )}
       >
-        {regularImages.map((image, index) => (
-          <div
-            key={image.id}
-            className={cn(
-              "bg-background/70",
-              image.source?.kind === "snap-shot" && image.previewUrl
-                ? cn(
-                    "col-span-2",
-                    standaloneMedia
-                      ? cn(
-                          MEDIA_EDGE_CLASS_NAME,
-                          "min-h-16 justify-self-end overflow-hidden rounded-2xl",
-                          loneImage && mediaCornerClassName,
-                        )
-                      : SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
-                  )
-                : loneImage
-                  ? cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", mediaCornerClassName)
-                  : collage
-                    ? cn(
-                        "overflow-hidden bg-background",
-                        regularImages.length === 3 && index === 0 && "row-span-2",
-                        regularImages.length > 3 &&
-                          regularImages.length % 2 === 1 &&
-                          index === regularImages.length - 1 &&
-                          "col-span-2",
-                      )
+        {regularImages.map((image) => {
+          const expand = () => {
+            const preview = buildExpandedImagePreview(regularImages, image.id);
+            if (preview) onImageExpand(preview);
+          };
+          return (
+            <div
+              key={image.id}
+              className={cn(
+                "bg-background/70",
+                image.source?.kind === "snap-shot" && image.previewUrl
+                  ? cn(
+                      "col-span-2",
+                      standaloneMedia
+                        ? cn(
+                            MEDIA_EDGE_CLASS_NAME,
+                            "min-h-16 justify-self-end overflow-hidden rounded-2xl",
+                            loneImage && mediaCornerClassName,
+                          )
+                        : SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
+                    )
+                  : loneImage
+                    ? cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", mediaCornerClassName)
                     : standaloneMedia
                       ? cn(MEDIA_EDGE_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-2xl")
                       : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
-            )}
-          >
-            {image.previewUrl ? (
-              <button
-                type="button"
-                className="block h-full w-full cursor-zoom-in"
-                aria-label={residualT("chatResidual.preview", {
-                  name: image.name,
-                })}
-                onClick={() => {
-                  const preview = buildExpandedImagePreview(regularImages, image.id);
-                  if (!preview) return;
-                  ctx.onImageExpand(preview);
-                }}
-              >
-                {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
-                <AttachmentImage
-                  name={image.name}
-                  mimeType={image.mimeType}
-                  src={image.previewUrl}
-                  alt={image.name}
-                  decoding="async"
-                  loading="lazy"
+              )}
+            >
+              {image.previewUrl ? (
+                <button
+                  type="button"
+                  className="block h-full w-full cursor-zoom-in"
+                  aria-label={residualT("chatResidual.preview", {
+                    name: image.name,
+                  })}
+                  onClick={expand}
+                >
+                  {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
+                  <AttachmentImage
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    src={image.previewUrl}
+                    alt={image.name}
+                    decoding="async"
+                    loading="lazy"
+                    className={cn(
+                      "block transform-gpu",
+                      standaloneMedia && image.source?.kind === "snap-shot"
+                        ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
+                        : loneImage
+                          ? "h-auto max-h-64 w-auto max-w-full object-contain"
+                          : standaloneMedia
+                            ? "size-full object-contain"
+                            : "size-full object-cover",
+                    )}
+                  />
+                </button>
+              ) : (
+                <div
                   className={cn(
-                    "block transform-gpu",
-                    standaloneMedia && image.source?.kind === "snap-shot"
-                      ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
-                      : loneImage
-                        ? "h-48 w-auto min-w-24 max-w-full object-cover"
-                        : "size-full object-cover",
+                    "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
+                    loneImage && "h-48 w-64 max-w-full",
                   )}
-                />
-              </button>
-            ) : (
-              <div
-                className={cn(
-                  "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
-                  loneImage && "h-48 w-64 max-w-full",
-                  collage && "h-full",
-                )}
-              >
-                {image.name}
-              </div>
-            )}
-            {image.previewUrl && image.source?.kind === "snap-shot" ? (
-              <SnapShotAttachmentDetails source={image.source} />
-            ) : null}
-          </div>
-        ))}
+                >
+                  {image.name}
+                </div>
+              )}
+              {image.previewUrl && image.source?.kind === "snap-shot" ? (
+                <SnapShotAttachmentDetails source={image.source} />
+              ) : null}
+            </div>
+          );
+        })}
         {userVideos.map((file) => (
           <UserVideoAttachment
             key={file.id}
@@ -833,7 +821,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
 
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
-  const floatActions = row.groupedWithNext === true && !coarsePointer;
+  const floatActions =
+    !coarsePointer &&
+    (row.groupedWithNext === true || (projectMain && userMessage.attribution === null));
   const messageActions = (
     <div
       className={cn(
@@ -922,11 +912,26 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           unread={row.projectedItem?.item.status === "pending"}
         />
       ) : null}
-      {mediaAboveText ? (
-        <div className="flex max-w-[80%] justify-end">
-          {/* The heading leads the media so screen readers reach it before the images. */}
+      {mediaAboveText || (standaloneFiles && !fileCardsOnly) ? (
+        <div
+          className="flex max-w-[80%] flex-col items-end gap-1"
+          data-message-attachments=""
+          onCopyCapture={onBodyCopyCapture}
+        >
           <MessageAuthorHeading>{residualT("chatResidual.copy52")}</MessageAuthorHeading>
-          {mediaBlock}
+          {standaloneFiles &&
+            !fileCardsOnly &&
+            otherUserFiles.map((file) => (
+              <UserFileCard
+                key={file.id}
+                file={file}
+                copyMarkdown={
+                  attachmentReferences.find((reference) => reference.attachmentId === file.id)
+                    ?.source
+                }
+              />
+            ))}
+          {mediaAboveText && mediaBlock}
         </div>
       ) : null}
       <div
@@ -944,7 +949,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         data-user-message-bubble=""
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
-        {mediaAboveText ? null : (
+        {mediaAboveText || (standaloneFiles && !fileCardsOnly) ? null : (
           <MessageAuthorHeading>
             {folded
               ? senderLabel
@@ -1010,74 +1015,75 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 ))}
               </div>
             ) : null}
-            {!fileCardsOnly && (unchippedFiles.length > 0 || unknownAttachments.length > 0) ? (
+            {(!standaloneFiles && unchippedFiles.length > 0) || unknownAttachments.length > 0 ? (
               <div className="mb-2 flex flex-col gap-1">
-                {unchippedFiles.map((file) => {
-                  const pastedText = file.source?._tag === "pasted-text";
-                  const label = userMessageFileLabel(file);
-                  const fileIdentity = (
-                    <>
-                      <PierreEntryIcon
-                        pathValue={file.name}
-                        kind="file"
-                        theme={ctx.resolvedTheme}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate">{label}</span>
-                        {file.downloadable === false || pastedText ? (
-                          <span className="block text-xs text-muted-foreground tabular-nums">
-                            {file.downloadable === false
-                              ? translateWebSource(incrementalLocale, "Sending…")
-                              : formatBytes(file.sizeBytes)}
-                          </span>
-                        ) : null}
-                      </span>
-                    </>
-                  );
-                  if (file.downloadable !== false) {
-                    return (
-                      <div key={file.id} className="flex min-w-0 items-center gap-1">
-                        <button
-                          type="button"
-                          aria-label={residualT("chatResidual.preview", {
-                            name: label,
-                          })}
-                          onClick={() => ctx.onFileOpen(file)}
-                          className="focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
-                        >
-                          {fileIdentity}
-                          <EyeIcon className="size-4 shrink-0" />
-                        </button>
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button
-                                size="icon-xs"
-                                variant="ghost-muted"
-                                aria-label={residualT("chatResidual.download", {
-                                  name: label,
-                                })}
-                                onClick={() => ctx.onFileDownload(file)}
-                              />
-                            }
+                {!standaloneFiles &&
+                  unchippedFiles.map((file) => {
+                    const pastedText = file.source?._tag === "pasted-text";
+                    const label = userMessageFileLabel(file);
+                    const fileIdentity = (
+                      <>
+                        <PierreEntryIcon
+                          pathValue={file.name}
+                          kind="file"
+                          theme={ctx.resolvedTheme}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{label}</span>
+                          {file.downloadable === false || pastedText ? (
+                            <span className="block text-xs text-muted-foreground tabular-nums">
+                              {file.downloadable === false
+                                ? translateWebSource(incrementalLocale, "Sending…")
+                                : formatBytes(file.sizeBytes)}
+                            </span>
+                          ) : null}
+                        </span>
+                      </>
+                    );
+                    if (file.downloadable !== false) {
+                      return (
+                        <div key={file.id} className="flex min-w-0 items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={residualT("chatResidual.preview", {
+                              name: label,
+                            })}
+                            onClick={() => ctx.onFileOpen(file)}
+                            className="focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
                           >
-                            <DownloadIcon />
-                          </TooltipTrigger>
-                          <TooltipPopup side="top">
-                            {residualT("chatResidual.copy46")}
-                            {label}
-                          </TooltipPopup>
-                        </Tooltip>
+                            {fileIdentity}
+                            <EyeIcon className="size-4 shrink-0" />
+                          </button>
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost-muted"
+                                  aria-label={residualT("chatResidual.download", {
+                                    name: label,
+                                  })}
+                                  onClick={() => ctx.onFileDownload(file)}
+                                />
+                              }
+                            >
+                              <DownloadIcon />
+                            </TooltipTrigger>
+                            <TooltipPopup side="top">
+                              {residualT("chatResidual.copy46")}
+                              {label}
+                            </TooltipPopup>
+                          </Tooltip>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={file.id} className="flex min-w-0 items-center gap-2 py-1 text-sm">
+                        {fileIdentity}
                       </div>
                     );
-                  }
-
-                  return (
-                    <div key={file.id} className="flex min-w-0 items-center gap-2 py-1 text-sm">
-                      {fileIdentity}
-                    </div>
-                  );
-                })}
+                  })}
                 {unknownAttachments.map((attachment) => (
                   <div key={attachment.id} className="flex min-w-0 items-center gap-2 py-1 text-sm">
                     <PierreEntryIcon
@@ -1093,7 +1099,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
                 <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
+                  text={visibleMessageText}
                   renderContextReference={renderContextReference}
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}

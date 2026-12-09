@@ -104,7 +104,7 @@ const ProjectRememberTool = Tool.make("t3_project_remember", {
 
 const ProjectChildStateTool = Tool.make("t3_project_child_state", {
   description:
-    "Project director only. Set an idle worker to plan or execute, set its ongoing goal (supply objective), pause_goal, resume_goal or clear_goal. sleeping and resting only affect its place in the project list. Send a follow-up to start work.",
+    "Project director only. Set an idle worker to sleeping or resting in the project list. Workers always execute in default mode. Send a follow-up to start work.",
   parameters: Schema.Struct({
     threadId: ThreadId,
     state: ProjectChildState,

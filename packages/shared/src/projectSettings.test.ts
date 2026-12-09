@@ -34,6 +34,24 @@ describe("resolveSendEnvMode", () => {
 });
 
 describe("resolveProjectSettings", () => {
+  it("keeps a model removed from one project out of that project's defaults", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const model = createModelSelection(instanceId, "gpt-5.5");
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultModelSelection: model,
+          providerInstances: { [instanceId]: { excludedModels: [model.model] } },
+        },
+        [otherProjectId]: { defaultModelSelection: model },
+      },
+    });
+    expect(resolveProjectSettings(settings, projectId).settings.defaultModelSelection).toBeNull();
+    expect(resolveProjectSettings(settings, otherProjectId).settings.defaultModelSelection).toEqual(
+      model,
+    );
+  });
+
   it("ignores an override left undefined by a forward-compatible decode", () => {
     const resolved = resolveProjectSettings(
       {

@@ -47,6 +47,13 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -156,19 +163,30 @@ function SourceSelect(props: {
 }) {
   const { locale } = useI18n();
   if (props.sources.length < 2) return null;
+  const items = props.sources.map((value) => ({ value, label: folderName(value, props.sources) }));
   return (
-    <select
-      aria-label={translateWebSource(locale, "Source folders")}
+    <Select
+      items={items}
       value={props.source}
-      className="h-7 max-w-40 min-w-0 truncate rounded-md border border-border/65 bg-background px-1.5 text-xs text-muted-foreground focus-visible:outline-ring"
-      onChange={(event) => props.onChange(event.currentTarget.value)}
+      onValueChange={(value) => {
+        if (value !== null) props.onChange(value);
+      }}
     >
-      {props.sources.map((source) => (
-        <option key={source} value={source}>
-          {folderName(source, props.sources)}
-        </option>
-      ))}
-    </select>
+      <SelectTrigger
+        size="compact"
+        className="w-auto max-w-40 min-w-0"
+        aria-label={translateWebSource(locale, "Source folders")}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectPopup align="start">
+        {items.map(({ value, label }) => (
+          <SelectItem key={value} value={value}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 

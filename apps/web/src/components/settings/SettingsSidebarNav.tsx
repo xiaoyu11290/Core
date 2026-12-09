@@ -8,7 +8,14 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  UserRoundIcon,
+  BellIcon,
+  PawPrintIcon,
+  ImportIcon,
+  BoxesIcon,
+  FolderSearchIcon,
   ArchiveIcon,
+  ArrowLeftIcon,
   FlaskConicalIcon,
   BotIcon,
   BookOpenIcon,
@@ -38,16 +45,16 @@ import {
   XIcon,
 } from "lucide-react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { ScrollArea } from "../ui/scroll-area";
 import {
-  SidebarContent,
   SidebarFooter,
-  SidebarGroup,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -95,6 +102,14 @@ const T3ConnectSidebarAvatar = lazy(() =>
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
+  "/settings/profile": UserRoundIcon,
+  "/settings/attention": BellIcon,
+  "/settings/companions": PawPrintIcon,
+  "/settings/import": ImportIcon,
+  "/settings/models": BoxesIcon,
+  "/settings/memory": BookOpenIcon,
+  "/settings/workspace-index": FolderSearchIcon,
+  "/settings/code-safety": ShieldCheckIcon,
   "/settings/core": GitBranchIcon,
   "/settings/general": Settings2Icon,
   "/settings/diagnostics": WrenchIcon,
@@ -127,6 +142,12 @@ const SETTINGS_SECTION_ICONS: Readonly<
 
 // Detail pages without a nav entry highlight the page that links to them.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
+  "/settings/models": "/settings/providers",
+  "/settings/core": "/settings/projects",
+  "/settings/workspace-index": "/settings/projects",
+  "/settings/chat": "/settings/general",
+  "/settings/threads": "/settings/general",
+  "/settings/diffs": "/settings/source-control",
   "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/about",
 };
@@ -136,12 +157,12 @@ function scrollResultIntoView(row: HTMLElement | null) {
   row?.scrollIntoView({ block: "nearest" });
 }
 
-function SettingsSectionIcon({ to }: { to: SettingsPath }) {
-  const Icon = SETTINGS_SECTION_ICONS[to];
+export function SettingsSectionIcon({ to }: { to: string }) {
+  const Icon = SETTINGS_SECTION_ICONS[to as SettingsPath] ?? Settings2Icon;
   return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
-export function SettingsSidebarNav({ pathname }: { pathname: string }) {
+export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onBack: () => void }) {
   const { locale, t } = useI18n();
   const gt = useGT();
   const upstreamMessages = useMessages();
@@ -160,29 +181,37 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   );
   const navigate = useNavigate();
   const currentHash = useLocation({ select: (location) => location.hash });
-  const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  const { view } = useSearch({ strict: false });
+  const activePath =
+    pathname === "/settings/core" && view === "defaults"
+      ? "/settings/providers"
+      : (SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const compactSearchTriggerRef = useRef<HTMLButtonElement>(null);
+  const returnToSearchTrigger = useRef(false);
+  const isCompact = useMediaQuery("max-md");
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const searchableItems = useAvailableSettingsSearchItems();
-  const localizedSearchableItems = searchableItems.map((item) => ({
-    ...item,
-    title: translateSettingsSearchTitle(locale, item),
-    searchTerms: [
-      ...(item.searchTerms ?? []),
-      item.title,
-      SETTINGS_SECTION_LABELS[item.to],
-      translateWebSource(locale, SETTINGS_SECTION_LABELS[item.to]),
-    ],
-  }));
-  const results = searchSettings(
-    query,
-    localizedSearchableItems,
-    (message) => m(message) ?? message,
-  );
   const isSearching = query.trim().length > 0;
+  const results = isSearching
+    ? searchSettings(
+        query,
+        searchableItems.map((item) => ({
+          ...item,
+          title: translateSettingsSearchTitle(locale, item),
+          searchTerms: [
+            ...(item.searchTerms ?? []),
+            item.title,
+            SETTINGS_SECTION_LABELS[item.to],
+            translateWebSource(locale, SETTINGS_SECTION_LABELS[item.to]),
+          ],
+        })),
+        (message) => m(message) ?? message,
+      )
+    : [];
   const hasResults = results.length > 0;
   const maxResultIndex = Math.max(results.length - 1, 0);
   // Persist the clamp so a shrink-then-recover of results keeps the clamped highlight.
@@ -233,13 +262,18 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input DOM node after the compact search opens
   useEffect(() => {
     if (compactSearchOpen) searchInputRef.current?.focus();
+    else if (returnToSearchTrigger.current) {
+      returnToSearchTrigger.current = false;
+      compactSearchTriggerRef.current?.focus();
+    }
   }, [compactSearchOpen]);
 
   const handleSectionClick = (to: SettingsPath) => {
+    setCompactSearchOpen(false);
     void navigate({
       to,
       hash: "",
-      replace: true,
+      replace: pathname === to,
       hashScrollIntoView: false,
     });
   };
@@ -247,6 +281,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const clearSearch = () => {
     setQuery("");
     setActiveResultIndex(0);
+  };
+  const closeCompactSearch = () => {
+    clearSearch();
+    returnToSearchTrigger.current = true;
+    setCompactSearchOpen(false);
   };
   const handleSearchResultClick = (item: SettingsSearchItem) => {
     clearSearch();
@@ -260,7 +299,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     void navigate({
       to: item.to,
       hash: targetId,
-      replace: true,
+      replace: pathname === item.to,
       hashScrollIntoView: false,
       state: { settingsTargetHighlight: true },
     });
@@ -268,10 +307,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape" && isSearching) {
+    if (event.key === "Escape" && (isSearching || (isCompact && compactSearchOpen))) {
       event.preventDefault();
       event.stopPropagation();
-      clearSearch();
+      if (isSearching) clearSearch();
+      else closeCompactSearch();
       return;
     }
     if (results.length === 0) return;
@@ -297,177 +337,222 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       {...navArea}
       role="navigation"
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
+        "flex h-full min-h-0 w-56 flex-col text-sidebar-foreground max-md:w-14 xl:w-63",
         compactSearchOpen &&
-          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
+          "max-md:fixed max-md:inset-0 max-md:z-10 max-md:w-full max-md:bg-sidebar max-md:pt-(--settings-native-inset)",
       )}
     >
-      <SidebarContent className="overflow-x-hidden">
-        <SidebarGroup>
-          <div className="flex flex-col gap-2">
-            <div
-              className={cn(
-                "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                !compactSearchOpen && "max-md:hidden",
-              )}
+      <div
+        className={cn(
+          "flex shrink-0 flex-col gap-1 px-3 pb-3",
+          !compactSearchOpen && "max-md:items-center max-md:gap-2 max-md:px-2",
+        )}
+      >
+        <div className="flex items-center gap-2 md:mt-[var(--workspace-topbar-height)] md:mb-1">
+          <Button
+            aria-label={t("settings.backToApp")}
+            title={t("settings.backToApp")}
+            size="icon-sm"
+            variant="ghost-muted"
+            onClick={onBack}
+          >
+            <ArrowLeftIcon />
+          </Button>
+          <span className="flex items-center gap-1.5 text-base font-semibold tracking-tight text-foreground max-md:hidden">
+            <img src="/favicon-32x32.png" className="size-5" alt="" /> Core
+          </span>
+        </div>
+        <div
+          className={cn(
+            "flex min-h-8 items-center gap-2 rounded-lg border border-sidebar-border bg-background px-2.5 text-sm text-sidebar-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/30",
+            !compactSearchOpen && "max-md:hidden",
+          )}
+        >
+          <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
+          {/* Native search inputs clear on Escape even during IME composition. */}
+          <SidebarInput
+            ref={searchInputRef}
+            nativeInput
+            type="text"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.currentTarget.value);
+              setActiveResultIndex(0);
+            }}
+            onKeyDown={handleSearchKeyDown}
+            onFocus={() => setCompactSearchOpen(true)}
+            onBlur={() => {
+              if (!isCompact && !isSearching) setCompactSearchOpen(false);
+            }}
+            placeholder={t("settings.search.placeholder")}
+            aria-label={t("settings.search.label")}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={isSearching && hasResults}
+            aria-controls={isSearching && hasResults ? "settings-search-results" : undefined}
+            aria-activedescendant={
+              isSearching && results[activeResultIndex]
+                ? `settings-search-result-${results[activeResultIndex].id}`
+                : undefined
+            }
+            className="min-w-0 flex-1"
+          />
+          {isSearching ? (
+            <Button
+              type="button"
+              size="icon-micro"
+              variant="ghost-muted"
+              className="shrink-0"
+              aria-label={t("settings.search.clear")}
+              onClick={() => {
+                clearSearch();
+                searchInputRef.current?.focus();
+              }}
             >
-              <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
-              {/* Native search inputs clear on Escape even during IME composition. */}
-              <SidebarInput
-                ref={searchInputRef}
-                nativeInput
-                type="text"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.currentTarget.value);
-                  setActiveResultIndex(0);
-                }}
-                onKeyDown={handleSearchKeyDown}
-                onFocus={() => setCompactSearchOpen(true)}
-                onBlur={() => {
-                  if (!isSearching) setCompactSearchOpen(false);
-                }}
-                placeholder={t("settings.search.placeholder")}
-                aria-label={t("settings.search.label")}
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded={isSearching && hasResults}
-                aria-controls={isSearching && hasResults ? "settings-search-results" : undefined}
-                aria-activedescendant={
-                  isSearching && results[activeResultIndex]
-                    ? `settings-search-result-${results[activeResultIndex].id}`
-                    : undefined
-                }
-                className="min-w-0 flex-1"
-              />
-              {isSearching ? (
-                <Button
-                  type="button"
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  className="shrink-0"
-                  aria-label={t("settings.search.clear")}
-                  onClick={() => {
-                    clearSearch();
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  <XIcon className="size-3" />
-                </Button>
-              ) : (
-                <Kbd>/</Kbd>
-              )}
-            </div>
-            {isSearching && results.length === 0 ? (
-              <p
-                role="status"
-                className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
-              >
-                {t("settings.search.empty")}
-              </p>
-            ) : null}
-            {isSearching ? (
-              <SidebarMenu
-                id={hasResults ? "settings-search-results" : undefined}
-                role={hasResults ? "listbox" : undefined}
-                aria-label={hasResults ? t("settings.search.results") : undefined}
-              >
-                {results.map((item, index) => (
-                  <SidebarMenuItem
-                    key={item.id}
-                    role="presentation"
-                    ref={index === activeResultIndex ? scrollResultIntoView : undefined}
-                  >
-                    <SidebarMenuButton
-                      id={`settings-search-result-${item.id}`}
-                      role="option"
-                      aria-selected={index === activeResultIndex}
-                      tabIndex={-1}
-                      size="sm"
-                      isActive={index === activeResultIndex}
-                      className="h-auto min-h-10 items-start"
-                      onMouseMove={() => setActiveResultIndex(index)}
-                      onClick={() => handleSearchResultClick(item)}
-                    >
-                      <SettingsSectionIcon to={item.to} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-sidebar-foreground">
-                          {m(item.title)}
-                        </span>
-                        <span className="block truncate text-2xs text-sidebar-muted-foreground/75">
-                          {m(SETTINGS_SECTION_LABELS[item.to])}
-                        </span>
-                      </span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            ) : (
-              <div className="flex flex-col gap-4">
-                {compactSearchOpen ? null : (
-                  <SidebarMenu className="md:hidden">
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        aria-label={t("settings.search.label")}
-                        onClick={() => setCompactSearchOpen(true)}
-                      >
-                        <SearchIcon />
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  </SidebarMenu>
-                )}
-                <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
-                  {SETTINGS_NAV_GROUPS.map((group, index) => (
-                    <div
-                      key={group.heading}
-                      className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
-                    >
-                      <h3
-                        id={`settings-nav-group-${index}`}
-                        className={cn(
-                          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          !compactSearchOpen && "max-md:sr-only",
-                        )}
-                      >
-                        {m(group.heading)}
-                      </h3>
-                      {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
-                      <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
-                        <SidebarMenu>
-                          {group.paths.map((to) => {
-                            const Icon = SETTINGS_SECTION_ICONS[to];
-                            const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                            return (
-                              <SidebarMenuItem key={to}>
-                                <SidebarMenuButton
-                                  data-settings-section={to}
-                                  aria-current={isActive ? "page" : undefined}
-                                  isActive={isActive}
-                                  onClick={() => handleSectionClick(to)}
-                                >
-                                  <Icon />
-                                  <span
-                                    className={cn(
-                                      "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
-                                    )}
-                                  >
-                                    {m(SETTINGS_SECTION_LABELS[to])}
-                                  </span>
-                                </SidebarMenuButton>
-                              </SidebarMenuItem>
-                            );
-                          })}
-                        </SidebarMenu>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+              <XIcon className="size-3" />
+            </Button>
+          ) : (
+            <span className="max-md:hidden">
+              <Kbd>/</Kbd>
+            </span>
+          )}
+          {isCompact && compactSearchOpen && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={t("settings.search.close")}
+              onClick={closeCompactSearch}
+            >
+              {t("common.close")}
+            </Button>
+          )}
+        </div>
+        {!compactSearchOpen && (
+          <div className="md:hidden">
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t("settings.search.label")}
+              ref={compactSearchTriggerRef}
+              onClick={() => setCompactSearchOpen(true)}
+            >
+              <SearchIcon />
+            </Button>
           </div>
-        </SidebarGroup>
-      </SidebarContent>
+        )}
+      </div>
+      <ScrollArea
+        className="h-auto min-h-0 flex-1"
+        scrollFade
+        scrollFadePadding={false}
+        viewportTabIndex={-1}
+      >
+        <div className="px-2 pb-3">
+          {isSearching && results.length === 0 ? (
+            <p
+              role="status"
+              className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+            >
+              {t("settings.search.empty")}
+            </p>
+          ) : null}
+          {isSearching ? (
+            <SidebarMenu
+              id={hasResults ? "settings-search-results" : undefined}
+              role={hasResults ? "listbox" : undefined}
+              aria-label={hasResults ? t("settings.search.results") : undefined}
+            >
+              {results.map((item, index) => (
+                <SidebarMenuItem
+                  key={item.id}
+                  role="presentation"
+                  ref={index === activeResultIndex ? scrollResultIntoView : undefined}
+                >
+                  <SidebarMenuButton
+                    id={`settings-search-result-${item.id}`}
+                    role="option"
+                    aria-selected={index === activeResultIndex}
+                    tabIndex={-1}
+                    size="sm"
+                    isActive={index === activeResultIndex}
+                    className="h-auto min-h-10 items-start"
+                    onMouseMove={() => setActiveResultIndex(index)}
+                    onClick={() => handleSearchResultClick(item)}
+                  >
+                    <SettingsSectionIcon to={item.to} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-sidebar-foreground">
+                        {m(item.title)}
+                      </span>
+                      <span className="block truncate text-2xs text-sidebar-muted-foreground/75">
+                        {m(SETTINGS_SECTION_LABELS[item.to])}
+                      </span>
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+                {SETTINGS_NAV_GROUPS.map((group, index) => (
+                  <div
+                    key={group.heading}
+                    className={cn(
+                      "flex flex-col gap-1",
+                      !compactSearchOpen &&
+                        "max-md:border-t max-md:border-sidebar-border/70 max-md:pt-2 max-md:first:border-t-0 max-md:first:pt-0",
+                    )}
+                  >
+                    <h3
+                      id={`settings-nav-group-${index}`}
+                      className={cn(
+                        "px-2 py-0.5 text-2xs font-semibold text-sidebar-muted-foreground/85",
+                        !compactSearchOpen && "max-md:sr-only",
+                      )}
+                    >
+                      {m(group.heading)}
+                    </h3>
+                    {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
+                    <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
+                      <ul className="grid gap-0.5">
+                        {group.paths.map((to) => {
+                          const Icon = SETTINGS_SECTION_ICONS[to];
+                          const isActive = activePath === to || activePath.startsWith(`${to}/`);
+                          return (
+                            <li key={to}>
+                              <button
+                                type="button"
+                                data-settings-section={to}
+                                aria-current={isActive ? "page" : undefined}
+                                className={cn(
+                                  "flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                                  isActive &&
+                                    "bg-sidebar-foreground/10 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/10",
+                                  !compactSearchOpen &&
+                                    "max-md:h-9 max-md:justify-center max-md:px-0",
+                                )}
+                                onClick={() => handleSectionClick(to)}
+                              >
+                                <Icon aria-hidden className="size-3.5 shrink-0" />
+                                <span
+                                  className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
+                                >
+                                  {m(SETTINGS_SECTION_LABELS[to])}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </ScrollArea>
       <SidebarFooter className="max-md:hidden">
         <Suspense fallback={null}>
           <T3ConnectSidebarSignIn />

@@ -1,9 +1,7 @@
+import { CORE_ADAPTIVE_THEME, SELECTABLE_THEME_PALETTES } from "@t3tools/shared/themePalettes";
 import { MoonIcon, SunIcon } from "lucide-react";
 import type { CSSProperties } from "react";
-import {
-  STANDARD_THEME_PREVIEW_COLORS as SHARED_STANDARD_THEME_PREVIEW_COLORS,
-  THEME_PREVIEW_RENDER_SPECS,
-} from "@t3tools/shared/themePreview";
+import { THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared/themePreview";
 import { cn } from "../../lib/utils";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -41,20 +39,8 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
   ThemeAppearance,
   Readonly<Record<ThemePreviewRole, string>>
 > = {
-  light: {
-    sidebar: "#fafafa",
-    surface: "#ffffff",
-    accentSurface: "#f4f4f5",
-    messageSurface: getStandardPaintedThemeColors("light").messageSurface,
-    ...SHARED_STANDARD_THEME_PREVIEW_COLORS.light,
-  },
-  dark: {
-    sidebar: "#0f0f10",
-    surface: "#121212",
-    accentSurface: "#27272a",
-    messageSurface: getStandardPaintedThemeColors("dark").messageSurface,
-    ...SHARED_STANDARD_THEME_PREVIEW_COLORS.dark,
-  },
+  light: CORE_ADAPTIVE_THEME.colors,
+  dark: getStandardPaintedThemeColors("dark"),
 };
 
 export const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [
@@ -68,6 +54,15 @@ export const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [
   },
 ];
 
+export function selectableThemeCards(locale: string) {
+  return [
+    { ...STANDARD_THEME_CARDS[0]!, id: null },
+    ...SELECTABLE_THEME_PALETTES.filter((theme) => theme.id !== CORE_ADAPTIVE_THEME.id).map(
+      (theme) => getThemeCardDefinition(theme, locale),
+    ),
+  ];
+}
+
 export function previewColorsOf(
   card: ThemeCardDefinition,
   mode: ThemeAppearance,
@@ -75,10 +70,13 @@ export function previewColorsOf(
   return card.previews.find((preview) => preview.mode === mode)?.colors ?? null;
 }
 
-export function getThemeCardDefinition(theme: ThemeDefinition): ThemeCardDefinition {
+export function getThemeCardDefinition(
+  theme: ThemeDefinition,
+  locale?: string,
+): ThemeCardDefinition {
   return {
     id: theme.id,
-    label: theme.label,
+    label: locale === "zh-CN" && theme.id === "core-parchment" ? "羊皮纸" : theme.label,
     previews: getThemeModes(theme).map((mode) => {
       const colors = getThemeColorsForMode(theme, mode) ?? theme.colors;
       return {

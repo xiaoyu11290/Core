@@ -35,7 +35,11 @@ it("lets the project owner wait for the worker model or continue its failed run 
     ...threadWithHistory("quota-child", 1),
     quotaStop: { parentThreadId: main.id, resetAt },
   };
-  using _env = installFakeEnvironment([main, child], {
+  const sibling = {
+    ...threadWithHistory("quota-second-child", 1),
+    quotaStop: { parentThreadId: main.id, resetAt },
+  };
+  using _env = installFakeEnvironment([main, child, sibling], {
     acceptCommands: true,
     projectRoots: { [PROJECT_ID]: main.id },
   });
@@ -48,7 +52,16 @@ it("lets the project owner wait for the worker model or continue its failed run 
   );
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
-  const wait = screen.getByRole("button", { name: "Wait for original model" });
+  const workerNotice = screen.getByText(`${child.title} · Usage limit reached`, { exact: true });
+  await expect.element(workerNotice).toBeInTheDocument();
+  await expect
+    .element(screen.getByText(`${sibling.title} · Usage limit reached`, { exact: true }))
+    .toBeInTheDocument();
+  const card = page.elementLocator(
+    workerNotice.element().closest<HTMLElement>("[data-quota-card]")!,
+  );
+  expect(workerNotice.element().closest("[data-composer-banner-stack]")).toBeNull();
+  const wait = card.getByRole("button", { name: "Wait for original model" });
   await expect.element(wait).toBeVisible();
   expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
   await wait.click();
@@ -65,7 +78,7 @@ it("lets the project owner wait for the worker model or continue its failed run 
       }),
     ),
   );
-  await screen.getByText("Continue with another model", { exact: true }).click();
+  await card.getByText("Continue with another model", { exact: true }).click();
   await page.getByRole("option", { name: /GPT-5.5/i }).click();
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(

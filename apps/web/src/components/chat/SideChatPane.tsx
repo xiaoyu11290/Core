@@ -16,16 +16,15 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CornerUpLeftIcon, Trash2Icon } from "lucide-react";
+import { useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
-import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
-import { hostRightPanel, useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import {
   useQuietThreadProjection,
   useQuietThreadShell,
@@ -35,19 +34,15 @@ import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatView from "../ChatView";
-import { Button } from "../ui/button";
+import { MenuItem, MenuSeparator } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BackgroundThreadContext } from "./backgroundThread";
 
-/** A side chat tab: its title, Bring back, Delete and Close, over the side chat's own chat. */
 export default function SideChatPane(props: {
   readonly parentRef: ScopedThreadRef;
   readonly environmentId?: ScopedThreadRef["environmentId"];
   readonly threadId: ThreadId;
   readonly projectDiscussion?: boolean;
-  readonly parentPanel: SideChatParentPanel;
-  readonly onClose: () => void;
 }) {
   const { locale: incrementalLocale, t } = useI18n();
   const { parentRef, threadId } = props;
@@ -67,12 +62,6 @@ export default function SideChatPane(props: {
       config.rootThreadId === parentRef.threadId &&
       parent?.projectId === shell?.projectId
     );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ordinary side chats borrow the host panel while project workers own their workspace
-  useEffect(
-    () =>
-      projectPane ? undefined : hostRightPanel(scopeThreadRef(environmentId, threadId), parentRef),
-    [projectPane, environmentId, threadId, parentRef],
-  );
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -157,63 +146,6 @@ export default function SideChatPane(props: {
 
   return (
     <div data-side-chat-pane={threadId} className="flex h-full min-h-0 flex-col">
-      {projectPane &&
-        shell?.interactionMode === "plan" &&
-        (threadShell?.hasActionableProposedPlan ??
-          projection?.plans.some(
-            (plan) => plan.kind === "proposed_plan" && plan.status === "active",
-          )) &&
-        !threadRuntimeIsActive(threadShell?.runtime) &&
-        !shell.archivedAt && (
-          <div className="flex justify-end border-b border-border px-2 py-1">
-            <FinishWorkerPlanButton threadRef={threadRef} />
-          </div>
-        )}
-      {!projectPane && (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">
-            {shell?.title ?? translateWebSource(incrementalLocale, "Side chat")}
-          </span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  aria-disabled={bringBackBlockedReason !== null || bringingBack || undefined}
-                  onClick={() => void bringBack()}
-                >
-                  {translateWebSource(incrementalLocale, "Bring back")}
-                </Button>
-              }
-            />
-            <TooltipPopup side="bottom">
-              {bringBackBlockedReason ??
-                translateWebSource(
-                  incrementalLocale,
-                  "Adds this side chat to the main thread's next message.",
-                )}
-            </TooltipPopup>
-          </Tooltip>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={translateWebSource(incrementalLocale, "Delete side chat")}
-            disabled={!canOperate || shell === null || deleting}
-            onClick={() => void deleteSideChat()}
-          >
-            <Trash2Icon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={translateWebSource(incrementalLocale, "Close side chat")}
-            onClick={props.onClose}
-          >
-            <XIcon />
-          </Button>
-        </div>
-      )}
       {status === "deleted" || shell === null ? (
         status === "deleted" ? (
           <p className="p-3 text-xs text-muted-foreground">
@@ -227,7 +159,38 @@ export default function SideChatPane(props: {
               environmentId={environmentId}
               threadId={threadId}
               routeKind="server"
-              embedded={projectPane ? "project" : props.parentPanel}
+              embedded
+              discussionActions={
+                projectPane ? (
+                  shell.interactionMode === "plan" &&
+                  (threadShell?.hasActionableProposedPlan ??
+                    projection?.plans.some(
+                      (plan) => plan.kind === "proposed_plan" && plan.status === "active",
+                    )) &&
+                  !threadRuntimeIsActive(threadShell?.runtime) &&
+                  !shell.archivedAt && <FinishWorkerPlanButton threadRef={threadRef} menuItem />
+                ) : (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem
+                      disabled={bringBackBlockedReason !== null || bringingBack}
+                      title={bringBackBlockedReason ?? undefined}
+                      onClick={() => void bringBack()}
+                    >
+                      <CornerUpLeftIcon />
+                      {translateWebSource(incrementalLocale, "Bring back")}
+                    </MenuItem>
+                    <MenuItem
+                      variant="destructive"
+                      disabled={!canOperate || deleting}
+                      onClick={() => void deleteSideChat()}
+                    >
+                      <Trash2Icon />
+                      {translateWebSource(incrementalLocale, "Delete side chat")}
+                    </MenuItem>
+                  </>
+                )
+              }
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>

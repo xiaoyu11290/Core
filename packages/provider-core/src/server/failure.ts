@@ -1,3 +1,8 @@
+import {
+  contextHandoffFailureMessage,
+  isContextHandoffFailureCode,
+  type ContextHandoffFailureCode,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import type {
   NodeId,
   OrchestrationV2ProviderFailure,
@@ -19,10 +24,21 @@ import * as Schema from "effect/Schema";
 
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
-  {},
+  { reason: Schema.optional(Schema.Literal("unreadable_summary")) },
 ) {
+  // Only a locally raised guard owns these presentation codes, not a serialized lookalike.
+  static ownedCode(value: unknown): ContextHandoffFailureCode | undefined {
+    return typeof value === "object" && value !== null && #handoffCode in value
+      ? value.#handoffCode
+      : undefined;
+  }
+  get #handoffCode(): ContextHandoffFailureCode {
+    return this.reason === "unreadable_summary"
+      ? "core_handoff_summary_unavailable"
+      : "core_handoff_context_limit";
+  }
   override get message() {
-    return "The request leaves too little context for a provider handoff. Shorten the request or use a larger-context model; the current request has not been truncated.";
+    return contextHandoffFailureMessage(this.#handoffCode);
   }
 }
 
@@ -88,6 +104,7 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
 function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
+  readonly handoffCode?: ContextHandoffFailureCode;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -108,8 +125,17 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
-        case "ContextHandoffBudgetError":
-          return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
+        case "ContextHandoffBudgetError": {
+          const handoffCode = ContextHandoffBudgetError.ownedCode(cause);
+          if (handoffCode !== undefined) {
+            return {
+              known: contextHandoffFailureMessage(handoffCode),
+              category: categoryMessage(),
+              handoffCode,
+            };
+          }
+          break;
+        }
         case "ContextHandoffBackgroundWorkError":
           return {
             known: new ContextHandoffBackgroundWorkError().message,
@@ -291,8 +317,17 @@ export function makeProviderFailure(input: {
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
-  const code =
+  const suppliedCode =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
+
+  // Reserve Core's public handoff codes for guards we actually raised. An upstream
+  // error can supply both a code and matching prose; neither grants it ownership.
+  const code =
+    curated.handoffCode && message === curated.known
+      ? curated.handoffCode
+      : isContextHandoffFailureCode(suppliedCode)
+        ? null
+        : suppliedCode;
 
   return {
     class: input.class ?? "unknown",
