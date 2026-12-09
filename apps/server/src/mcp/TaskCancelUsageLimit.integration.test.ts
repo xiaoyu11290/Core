@@ -49,15 +49,21 @@ const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "claude-test" };
 
-// A delegated child that fails on a usage limit is armed to continue at the reset.
-// Once its parent cancels the task, nothing is waiting for that continuation.
+// Global auto-resume does not authorize restarting a delegated worker. Its user
+// can explicitly wait for this run's original model, unless its parent cancels.
 it.effect.each([
-  { cancel: "after its limit", cancelStatus: "failed", resumed: false },
-  { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
-  { cancel: "never", cancelStatus: null, resumed: true },
+  { cancel: "after its limit", waitForOriginal: true, cancelStatus: "failed", resumed: false },
+  {
+    cancel: "as its limit lands",
+    waitForOriginal: false,
+    cancelStatus: "cancel_requested",
+    resumed: false,
+  },
+  { cancel: "never", waitForOriginal: false, cancelStatus: null, resumed: false },
+  { cancel: "never", waitForOriginal: true, cancelStatus: null, resumed: true },
 ] as const)(
-  "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
-  ({ cancel, cancelStatus, resumed }) =>
+  "worker reset: cancel=$cancel, wait for original=$waitForOriginal, resumed=$resumed",
+  ({ cancel, waitForOriginal, cancelStatus, resumed }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("task-cancel-usage-limit");
       // Set while the provider's usage-limit result is already on its way.
@@ -289,6 +295,7 @@ it.effect.each([
         });
 
         const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
         const childFailed = yield* watch(
           (event) =>
             event.type === "run.updated" &&
@@ -315,7 +322,7 @@ it.effect.each([
                 message: "Claude usage limit reached.",
                 code: null,
                 retryable: null,
-                resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                resetAt,
               },
               threadDisposition: "reusable",
             },
@@ -333,8 +340,26 @@ it.effect.each([
         yield* Fiber.join(childFailed);
         yield* worker.drain();
 
-        // The sweep runs every few seconds, so it arms the child before a parent reacts.
+        // The automatic sweep must not arm delegated work by itself.
         yield* sweep;
+        assert.isNotTrue(
+          (yield* orchestrator.getThreadProjection(childThreadId)).thread.limitRecovery?.autoResume,
+        );
+        if (waitForOriginal) {
+          // Same command as the project card's “Wait for original model” button.
+          yield* (yield* ThreadManagementService.ThreadManagementService).dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("wait-for-original-model"),
+            threadId: childThreadId,
+            limitRecovery: { runId: child.turn.runId, resetAt, autoResume: true },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          assert.isTrue(
+            (yield* orchestrator.getThreadProjection(childThreadId)).thread.limitRecovery
+              ?.autoResume,
+          );
+        }
         if (cancel === "after its limit") cancelled = yield* cancelTask;
         assert.equal(cancelled, cancelStatus);
 
