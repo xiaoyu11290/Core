@@ -1,3 +1,4 @@
+import { validateSettingsRouteSearch } from "./settingsScopeNavigation";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron, isSecretsFeatureEnabled } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -30,10 +31,6 @@ export type SettingsPath =
   | "/settings/code-safety"
   | "/settings/core"
   | "/settings/projects"
-  | "/settings/mcp"
-  | "/settings/skills"
-  | "/settings/plugins"
-  | "/settings/prompts"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -121,10 +118,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/core": msg("Project coordination"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
-  "/settings/mcp": msg("MCP"),
-  "/settings/skills": msg("Skills"),
-  "/settings/plugins": msg("Plugins"),
-  "/settings/prompts": msg("Prompts"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -162,16 +155,11 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       "/settings/appearance",
       "/settings/voice",
       "/settings/companions",
-      "/settings/import",
     ],
   },
   {
     heading: msg("Agents"),
     paths: ["/settings/providers", "/settings/projects", "/settings/memory"],
-  },
-  {
-    heading: msg("Agent resources"),
-    paths: ["/settings/mcp", "/settings/skills", "/settings/plugins", "/settings/prompts"],
   },
   {
     heading: msg("Development"),
@@ -185,6 +173,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     heading: msg("System"),
     paths: [
       "/settings/archived",
+      "/settings/import",
       ...(isSecretsFeatureEnabled ? ["/settings/secrets" as const] : []),
       "/settings/maintenance",
       "/settings/labs",
@@ -192,13 +181,6 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     ],
   },
 ];
-
-export const SETTINGS_RESOURCE_PATHS: ReadonlySet<string> = new Set([
-  "/settings/mcp",
-  "/settings/skills",
-  "/settings/plugins",
-  "/settings/prompts",
-]);
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -284,30 +266,6 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
 
   {
-    id: "project-resource-mcp",
-    title: "MCP",
-    to: "/settings/mcp",
-    searchTerms: ["项目 MCP", "服务", "server"],
-  },
-  {
-    id: "project-resource-skills",
-    title: "Skills",
-    to: "/settings/skills",
-    searchTerms: ["项目技能", "skill", "启用"],
-  },
-  {
-    id: "project-resource-plugins",
-    title: "Plugins",
-    to: "/settings/plugins",
-    searchTerms: ["项目插件", "plugin", "市场"],
-  },
-  {
-    id: "project-resource-prompts",
-    title: "Prompts",
-    to: "/settings/prompts",
-    searchTerms: ["项目提示词", "prompt", "预设"],
-  },
-  {
     id: "core-worker-policy",
     title: "子对话模型选择",
     to: "/settings/core",
@@ -322,7 +280,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "core-default-model-notes",
     title: "Default model notes",
-    to: "/settings/core",
+    to: "/settings/models",
     searchTerms: ["default notes shared model guidance 默认模型备注 全局备注 通用模型备注"],
   },
   {
@@ -1577,10 +1535,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/core": null,
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
-  "/settings/mcp": null,
-  "/settings/skills": null,
-  "/settings/plugins": null,
-  "/settings/prompts": null,
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,
@@ -1604,6 +1558,12 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/archived": "project-defaults",
 };
 
+const RETIRED_RESOURCE_PATHS = new Set([
+  "/settings/mcp",
+  "/settings/skills",
+  "/settings/plugins",
+  "/settings/prompts",
+]);
 const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
   "/settings/integrations": "/settings/browser",
   "/settings/storage": "/settings/maintenance",
@@ -1625,8 +1585,38 @@ const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
   about: "/settings/about",
 };
 
+/** Keep the location axes, not a stale view or a resource editor's old hash. */
+export function legacySettingsRedirect(
+  pathname: string,
+  hash: string,
+  rawSearch: Record<string, unknown>,
+) {
+  const scope = validateSettingsRouteSearch(rawSearch);
+  if (RETIRED_RESOURCE_PATHS.has(pathname)) {
+    return { to: "/settings/providers", search: scope, hash: "", replace: true } as const;
+  }
+  if (
+    pathname === "/settings/core" &&
+    (rawSearch.view === "defaults" || hash === "core-default-model-notes")
+  ) {
+    return {
+      to: "/settings/models",
+      search: {
+        ...scope,
+        ...(typeof rawSearch.instanceId === "string" && rawSearch.instanceId.trim()
+          ? { instanceId: rawSearch.instanceId }
+          : {}),
+      },
+      hash: "core-default-model-notes",
+      replace: true,
+    } as const;
+  }
+  return null;
+}
+
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
 export function movedSettingsPath(pathname: string, hash: string): SettingsPath | null {
+  if (RETIRED_RESOURCE_PATHS.has(pathname)) return "/settings/providers";
   if (!SPLIT_SETTINGS_PATHS.has(pathname)) return null;
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;
   const anchored = hash

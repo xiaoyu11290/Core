@@ -135,6 +135,23 @@ it("saves the worker confirmation time for the selected project", async () => {
   });
 });
 
+it("reveals only shared assignment controls when landing from settings search", async () => {
+  projectScope.mockReturnValue(false);
+  await using screen = await render(<CoreSettings modelsOnly />, {
+    router: "/#core-default-model-notes",
+  });
+  const preferences = screen.getByRole("button", { name: "Assignment preferences" });
+  await expect.element(preferences).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .element(screen.getByRole("button", { name: "Default note for Sol", exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Project note for Sol", exact: true }))
+    .not.toBeInTheDocument();
+  await preferences.click();
+  await expect.element(preferences).toHaveAttribute("aria-expanded", "false");
+});
+
 it("saves advertised reasoning levels at the selected scope", async () => {
   update.mockReset().mockResolvedValue({ _tag: "Success" });
   projectScope.mockReturnValue(false);
@@ -143,7 +160,7 @@ it("saves advertised reasoning levels at the selected scope", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Default note for Sol" }))
     .not.toBeInTheDocument();
-  await screen.rerender(<CoreSettings defaultNotesOnly />);
+  await screen.getByRole("button", { name: "Assignment preferences" }).click();
   await screen.getByRole("button", { name: "Default note for Sol", exact: true }).click();
   await expect.element(screen.getByRole("textbox", { name: /Sol/ })).toHaveValue("");
   await expect.element(screen.getByText(/Built-in guidance · .*Interactive 3D/)).toBeVisible();
@@ -286,7 +303,9 @@ it("finds an effective routing note without opening editors and restores inherit
 it("searches only environment notes in default notes and never exposes notes in the ordinary model list", async () => {
   using _noteFixture = vi.spyOn(noteSettings, "read").mockReturnValue(routingFixture());
   projectScope.mockReturnValue(false);
-  await using screen = await render(<CoreSettings defaultNotesOnly />);
+  await using screen = await render(<CoreSettings modelsOnly />);
+  const preferences = screen.getByRole("button", { name: "Assignment preferences" });
+  await preferences.click();
   const search = screen.getByRole("textbox", { name: /Find models/i });
   await search.fill("receipts");
   await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();
@@ -295,7 +314,7 @@ it("searches only environment notes in default notes and never exposes notes in 
     .toBeVisible();
   await search.fill("accessibility");
   await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
-  await screen.rerender(<CoreSettings modelsOnly />);
+  await preferences.click();
   await expect
     .element(screen.getByText("Reconcile receipts for finance", { exact: true }))
     .not.toBeInTheDocument();

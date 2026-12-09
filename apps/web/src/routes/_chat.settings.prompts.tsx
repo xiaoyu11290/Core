@@ -1,6 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ProjectResourceMatrix } from "../components/settings/ProjectResourceMatrix";
 
-export const Route = createFileRoute("/_chat/settings/prompts")({
-  component: () => <ProjectResourceMatrix category="Prompts" />,
-});
+// The parent redirects saved resource URLs without discarding the selected environment.
+export const Route = createFileRoute("/_chat/settings/prompts")({});

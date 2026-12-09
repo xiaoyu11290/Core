@@ -7,32 +7,11 @@ delegation.
 
 You can install an ACP adapter even if Core also offers a built-in connection for the same agent. The adapter is saved as a separate connection.
 
-Open **Settings → Agent connections → Agent applications** to see installation status and available
-updates on the selected machine. **Manage connection** opens authentication and model settings for
-that agent. Use **Add provider** to find other supported agents or add a local ACP command.
-
-## Manage resources for a project
-
-Open **Settings → Agent resources**, then choose **MCP**, **Skills**, **Plugins**, or **Prompts**.
-Select the configuration source above the table. Use **By project** to focus on one checkout, or
-**Compare** to pick up to four checkouts to see side by side. Review the destination file before
-saving, especially if it is shared through Git. Open a new agent session for changes that your
-agent reads only at startup.
-
-In **Skills**, check a project column to enable an existing skill. Choose **Show skills from other
-projects** to add skills from another checkout on the same environment. Unchecking stores the skill
-in that project and checking it again restores it. For a symbolic link, these actions move the link
-and preserve the shared files it points to.
-
-Under **Prompts**, save alternatives as presets, then enable one for the selected agent. Core adds
-the active text to that agent’s project instructions and keeps the rest of the instructions intact.
-
-MCP lets an agent use external tools. **Check connection** attempts an MCP handshake from the project
-environment over stdio or Streamable HTTP. The agent still handles its own sign-in. **Import** merges
-new entries from a matching agent config and keeps existing entries with the same name.
-
-Use **Plugins** to manage Codex project marketplace entries, Claude Code plugin settings, and
-OpenCode project plugin entries. Codex reads project plugin settings from trusted projects.
+Open **Settings → Agents and models → Connections** to manage accounts on the selected machine.
+Choose **Add agent** to connect another account or choose **Other or custom agent** for an ACP adapter.
+Expand **Advanced connection settings** for installation status and available updates; **Manage
+connection** opens that agent’s details. Manage project-specific skills, prompts and tools in
+the agent’s own configuration. Core does not remove those files when settings change.
 
 T3 Code prefers the current ACP v2 preview protocol and uses its richer messages, usage, plans,
 configuration, compaction, and agent-terminal updates when the agent supports them. It also
@@ -45,8 +24,8 @@ provider instance's environment overrides to use ACP v1.
 
 ## Add an agent
 
-1. Open **Settings → Agent connections**.
-2. Select **Add provider → Download an ACP adapter**.
+1. Open **Settings → Agents and models → Connections**.
+2. Select **Add agent → Other or custom agent → Download an ACP adapter**.
 3. Search the ACP Registry for the agent and select **Install** on its result.
 4. Confirm the name and instance ID, then complete the agent's sign-in step.
 
@@ -63,7 +42,7 @@ For **MiMo Code**, select **Sign in via CLI**, press Enter in the setup terminal
 
 ## Add a local command
 
-In **Settings → Agent connections → Add provider**, select **Show more → Local ACP command**. Enter the executable
+In **Settings → Agents and models → Connections → Add agent → Other or custom agent**, select **Show more → Local ACP command**. Enter the executable
 name or path on the selected environment, add one literal argument per row, and choose a display
 name. For DeepSeek Harness, use `dsh` with arguments `--profile` and `acp`.
 
@@ -86,7 +65,7 @@ but keeps package installs. To use an existing local binary, set **Executable ov
 
 ## Signing in
 
-Open the agent's account section in **Settings → Agent connections** on web or desktop. Choose
+Open the agent's account section in **Settings → Agents and models → Connections** on web or desktop. Choose
 **Sign in** and, if the agent offers several methods, select one. For an installed, configured
 provider, mobile also offers **Settings → Providers**.
 

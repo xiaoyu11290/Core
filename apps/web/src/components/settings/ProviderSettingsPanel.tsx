@@ -609,8 +609,7 @@ export function EnvironmentProviderSettings({
   const acceptAcpRegistryUrlAuth = useAtomCommand(serverEnvironment.acceptAcpRegistryUrlAuth, {
     reportFailure: false,
   });
-  const [installationFilter, setInstallationFilter] = useState("all");
-  const [providerView, setProviderView] = useState<"connections" | "applications">("connections");
+  const [showChoices, setShowChoices] = useState(false);
   const [scanFailed, setScanFailed] = useState(false);
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [addingCodexAccount, setAddingCodexAccount] = useState(false);
@@ -841,11 +840,10 @@ export function EnvironmentProviderSettings({
     if (provider?.installed) return "installed";
     return provider?.enabled ? "missing" : "unknown";
   };
-  const filterLabels =
+  const installationLabels =
     translationLocale === "zh-CN"
-      ? { all: "全部 Agent", installed: "已安装", missing: "未检测到安装", unknown: "未确认" }
+      ? { installed: "已安装", missing: "未检测到安装", unknown: "未确认" }
       : {
-          all: "All agents",
           installed: "Installed",
           missing: "Installation not detected",
           unknown: "Unverified",
@@ -872,10 +870,6 @@ export function EnvironmentProviderSettings({
     isManagedDriverAllowed(managedPolicy, codexDriver) &&
     !managedInstanceLocks(managedPolicy, codexDriver, t)?.configKeys.has("setupMode");
   const selectedRow = rows.find((row) => row.instanceId === selectedInstanceId);
-  const availablePreview = available
-    .slice(0, 3)
-    .map((row) => providerInstanceName(row.explicitInstance ?? { driver: row.driver }))
-    .join(zh ? "、" : ", ");
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,
@@ -1093,286 +1087,148 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
-        <ToggleGroup
-          aria-label={translationLocale === "zh-CN" ? "Agent 接入视图" : "Agent connection views"}
-          variant="segmented"
-          value={[providerView]}
-          onValueChange={([value]) => {
-            if (value === "connections" || value === "applications") setProviderView(value);
-          }}
-        >
-          <Toggle value="connections">
-            {translationLocale === "zh-CN" ? "连接与模型" : "Connections and models"}
-          </Toggle>
-          <Toggle value="applications">
-            {translationLocale === "zh-CN" ? "Agent 应用" : "Agent applications"}
-          </Toggle>
-        </ToggleGroup>
-        {providerView === "connections" && (
-          <>
-            {selectedRow ? (
-              <div data-provider-detail={selectedRow.instanceId} className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
+        {selectedRow ? (
+          <div data-provider-detail={selectedRow.instanceId} className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <Button variant="ghost-muted" size="sm" onClick={() => setSelectedInstanceId(null)}>
+                <ArrowLeftIcon />
+                {zh ? "全部 Agent" : "All agents"}
+              </Button>
+            </div>
+            {selectedRow && !readOnly && canWriteSettings && rows.length > 1 && (
+              <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
+                <span>{translateWebSource(translationLocale, "List order")}</span>
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  aria-label={translateWebSource(translationLocale, "Move up")}
+                  disabled={selectedRow === rows[0]}
+                  onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
+                >
+                  <ArrowUpIcon />
+                </Button>
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  aria-label={translateWebSource(translationLocale, "Move down")}
+                  disabled={selectedRow === rows.at(-1)}
+                  onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
+                >
+                  <ArrowDownIcon />
+                </Button>
+              </div>
+            )}
+            {renderProviderInstance(selectedRow, "editor")}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {targetInstanceMissing && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t("providers.instance.missing")}
+              </p>
+            )}
+            <section aria-labelledby="agent-connected-title">
+              <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
+                <h2 id="agent-connected-title" className="text-sm font-semibold">
+                  {zh ? "已接入" : "Connected agents"}{" "}
+                  <span className="font-normal text-muted-foreground">{connected.length}</span>
+                </h2>
+                <div className="flex items-center gap-2">
+                  <span className="hidden text-xs text-muted-foreground sm:inline" role="status">
+                    {scanFailed ? (
+                      zh ? (
+                        "检测失败，请重试"
+                      ) : (
+                        "Check failed. Try again."
+                      )
+                    ) : (
+                      <ProviderLastChecked environmentId={environmentId} />
+                    )}
+                  </span>
                   <Button
                     variant="ghost-muted"
-                    size="sm"
-                    onClick={() => setSelectedInstanceId(null)}
+                    size="icon-sm"
+                    aria-label={zh ? "检测 Agent" : "Detect agents"}
+                    title={zh ? "检测 Agent" : "Detect agents"}
+                    disabled={isRefreshingProviders || !canRefreshProviders}
+                    aria-busy={isRefreshingProviders}
+                    onClick={refreshProviders}
                   >
-                    <ArrowLeftIcon />
-                    {zh ? "全部 Agent" : "All agents"}
+                    <RefreshIcon refreshing={isRefreshingProviders} />
                   </Button>
-                </div>
-                {selectedRow && !readOnly && canWriteSettings && rows.length > 1 && (
-                  <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
-                    <span>{translateWebSource(translationLocale, "List order")}</span>
+                  {(available.length > 0 || canAddProvider) && (
                     <Button
-                      variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={translateWebSource(translationLocale, "Move up")}
-                      disabled={selectedRow === rows[0]}
-                      onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
+                      size="sm"
+                      variant="outline"
+                      aria-expanded={showChoices}
+                      aria-controls="agent-connection-choices"
+                      onClick={() => setShowChoices(!showChoices)}
                     >
-                      <ArrowUpIcon />
-                    </Button>
-                    <Button
-                      variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={translateWebSource(translationLocale, "Move down")}
-                      disabled={selectedRow === rows.at(-1)}
-                      onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
-                    >
-                      <ArrowDownIcon />
-                    </Button>
-                  </div>
-                )}
-                {renderProviderInstance(selectedRow, "editor")}
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {targetInstanceMissing && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {t("providers.instance.missing")}
-                  </p>
-                )}
-                <section aria-labelledby="agent-connected-title">
-                  <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
-                    <h2 id="agent-connected-title" className="text-sm font-semibold">
-                      {zh ? "已接入" : "Connected agents"}{" "}
-                      <span className="font-normal text-muted-foreground">{connected.length}</span>
-                    </h2>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="hidden text-xs text-muted-foreground sm:inline"
-                        role="status"
-                      >
-                        {scanFailed ? (
-                          zh ? (
-                            "检测失败，请重试"
-                          ) : (
-                            "Check failed. Try again."
-                          )
-                        ) : (
-                          <ProviderLastChecked environmentId={environmentId} />
-                        )}
-                      </span>
-                      {canAddCodexAccount && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setAddingCodexAccount(true)}
-                        >
-                          <PlusIcon />
-                          {translateWebSource(translationLocale, "Add ChatGPT account")}
-                        </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={isRefreshingProviders || !canRefreshProviders}
-                        aria-busy={isRefreshingProviders}
-                        onClick={refreshProviders}
-                      >
-                        <RefreshIcon refreshing={isRefreshingProviders} />
-                        {isRefreshingProviders
-                          ? zh
-                            ? "正在检测"
-                            : "Checking"
-                          : zh
-                            ? "检测 Agent"
-                            : "Detect agents"}
-                      </Button>
-                    </div>
-                  </div>
-                  <SettingsGroup>
-                    {connected.length ? (
-                      connected.map((row) => renderProviderInstance(row, "list"))
-                    ) : (
-                      <p className="px-4 py-4 text-sm text-muted-foreground">
-                        {zh
-                          ? "接入第一个 Agent 后，就可以在项目里开始对话。"
-                          : "Connect your first agent to start a chat in a project."}
-                      </p>
-                    )}
-                  </SettingsGroup>
-                </section>
-                {unfinished.length > 0 && (
-                  <section aria-labelledby="agent-incomplete-title">
-                    <h2 id="agent-incomplete-title" className="mb-2 text-sm font-semibold">
-                      {zh ? "待接入" : "Available to connect"}
-                    </h2>
-                    <SettingsGroup>
-                      {unfinished.map((row) => renderProviderInstance(row, "list"))}
-                    </SettingsGroup>
-                  </section>
-                )}
-                {(available.length > 0 || canAddProvider) && (
-                  <FoldedSettingsSection
-                    id="agent-connection-choices"
-                    title={
-                      readOnly
+                      <PlusIcon />
+                      {readOnly
                         ? zh
-                          ? "可接入的 Agent"
+                          ? "可用 Agent"
                           : "Available agents"
                         : zh
                           ? "添加 Agent"
-                          : "Add agent"
-                    }
-                    summary={availablePreview || null}
-                  >
-                    <div className="grid divide-y divide-border/50 @min-[38rem]/providers:grid-cols-2">
-                      {available.map((row) => renderProviderInstance(row, "list"))}
-                    </div>
-                    {canAddProvider && canManageProviders && (
-                      <div className="border-t border-border/50 p-2">
-                        <Button
-                          variant="ghost-muted"
-                          size="sm"
-                          onClick={() => setIsAddInstanceDialogOpen(true)}
-                        >
-                          <PlusIcon />
-                          {zh
-                            ? "更多 AI、其他账户与自定义接入"
-                            : "More AI, additional accounts and custom agents"}
-                        </Button>
-                      </div>
-                    )}
-                  </FoldedSettingsSection>
-                )}
-              </div>
-            )}
-          </>
-        )}
-        {providerView === "applications" && (
-          <div>
-            <label className="mb-3 inline-flex items-center gap-2 text-sm">
-              {zh ? "按安装状态筛选" : "Filter by installation status"}
-              <select
-                className="rounded border bg-background p-1"
-                value={installationFilter}
-                onChange={(e) => setInstallationFilter(e.target.value)}
-              >
-                {Object.entries(filterLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {(["installed", "missing", "unknown"] as const).map((status) => {
-              const members = rows.filter((row) => installationState(row) === status);
-              if (
-                !members.length ||
-                (installationFilter !== "all" && installationFilter !== status)
-              )
-                return null;
-              const zh = translationLocale === "zh-CN";
-              return (
-                <div key={status} className="mb-4">
-                  <h3 className="mb-2 px-1 text-sm font-medium text-muted-foreground">
-                    {filterLabels[status]} · {members.length}
-                  </h3>
-                  <SettingsGroup>
-                    {members.map((row) => {
-                      const provider = reported.get(row.instanceId);
-                      const instance = row.explicitInstance ?? { driver: row.driver };
-                      const path =
-                        providerConfigString(instance.config, "commandPath") ??
-                        configuredBinaryPath(instance.config);
-                      const version = provider?.installedVersion ?? provider?.version;
-                      const candidate =
-                        provider && isProviderSettingsUpdateCandidate(provider) ? provider : null;
-                      const updating =
-                        updatingProviderInstanceIds.has(row.instanceId) ||
-                        (provider && isProviderUpdateActive(provider));
-                      const nextVersion = candidate?.versionAdvisory.latestVersion;
-                      return (
-                        <SettingsRow
-                          key={row.instanceId}
-                          title={providerInstanceName(instance)}
-                          description={
-                            <span className="flex flex-wrap gap-x-2">
-                              <span>
-                                {row.driver === "acpRegistry"
-                                  ? "ACP"
-                                  : zh
-                                    ? "原生接入"
-                                    : "Native integration"}
-                              </span>
-                              {version && <span className="font-mono">{version}</span>}
-                              {nextVersion && nextVersion !== version && (
-                                <span>
-                                  {zh ? "可更新至" : "Update available"} {nextVersion}
-                                </span>
-                              )}
-                              {path && <code className="break-all">{path}</code>}
-                            </span>
-                          }
-                          control={
-                            <div className="flex flex-wrap justify-end gap-2">
-                              {candidate && canManageProviders && !readOnly && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={Boolean(updating)}
-                                  onClick={() => void runProviderUpdate(candidate)}
-                                >
-                                  {updating
-                                    ? zh
-                                      ? "正在升级"
-                                      : "Updating"
-                                    : zh
-                                      ? "升级"
-                                      : "Update"}
-                                </Button>
-                              )}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                  setInstallationFilter("all");
-                                  setSelectedInstanceId(row.instanceId);
-                                  setProviderView("connections");
-                                }}
-                              >
-                                {status === "installed" || readOnly
-                                  ? zh
-                                    ? "管理连接"
-                                    : "Manage connection"
-                                  : zh
-                                    ? "查看接入选项"
-                                    : "View setup options"}
-                              </Button>
-                            </div>
-                          }
-                        />
-                      );
-                    })}
-                  </SettingsGroup>
+                          : "Add agent"}
+                    </Button>
+                  )}
                 </div>
-              );
-            })}
-            {!rows.length && (
-              <p className="p-4 text-sm text-muted-foreground">{t("providers.models.empty")}</p>
+              </div>
+              {showChoices && (
+                <div
+                  id="agent-connection-choices"
+                  className="mb-3 rounded-lg border border-border/60 p-2"
+                >
+                  <div className="flex flex-wrap gap-2">
+                    {canAddCodexAccount && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setAddingCodexAccount(true)}
+                      >
+                        <PlusIcon />
+                        {translateWebSource(translationLocale, "Add ChatGPT account")}
+                      </Button>
+                    )}
+                    {canAddProvider && canManageProviders && (
+                      <Button
+                        variant="ghost-muted"
+                        size="sm"
+                        onClick={() => setIsAddInstanceDialogOpen(true)}
+                      >
+                        <PlusIcon />
+                        {zh ? "其他或自定义 Agent" : "Other or custom agent"}
+                      </Button>
+                    )}
+                  </div>
+                  <div className="grid divide-y divide-border/50 @min-[38rem]/providers:grid-cols-2">
+                    {available.map((row) => renderProviderInstance(row, "list"))}
+                  </div>
+                </div>
+              )}
+              <SettingsGroup>
+                {connected.length ? (
+                  connected.map((row) => renderProviderInstance(row, "list"))
+                ) : (
+                  <p className="px-4 py-4 text-sm text-muted-foreground">
+                    {zh
+                      ? "接入第一个 Agent 后，就可以在项目里开始对话。"
+                      : "Connect your first agent to start a chat in a project."}
+                  </p>
+                )}
+              </SettingsGroup>
+            </section>
+            {unfinished.length > 0 && (
+              <section aria-labelledby="agent-incomplete-title">
+                <h2 id="agent-incomplete-title" className="mb-2 text-sm font-semibold">
+                  {zh ? "待接入" : "Available to connect"}
+                </h2>
+                <SettingsGroup>
+                  {unfinished.map((row) => renderProviderInstance(row, "list"))}
+                </SettingsGroup>
+              </section>
             )}
           </div>
         )}
@@ -1385,6 +1241,100 @@ export function EnvironmentProviderSettings({
         revealTargets={environmentOptionTargets}
       >
         <div className="space-y-5 px-3 py-4 sm:px-4">
+          {!selectedRow && (
+            <div aria-label={zh ? "Agent 应用" : "Agent applications"}>
+              {(["installed", "missing", "unknown"] as const).map((status) => {
+                const members = rows.filter((row) => installationState(row) === status);
+                if (!members.length) return null;
+                const zh = translationLocale === "zh-CN";
+                return (
+                  <div key={status} className="mb-4">
+                    <h3 className="mb-2 px-1 text-sm font-medium text-muted-foreground">
+                      {installationLabels[status]} · {members.length}
+                    </h3>
+                    <SettingsGroup>
+                      {members.map((row) => {
+                        const provider = reported.get(row.instanceId);
+                        const instance = row.explicitInstance ?? { driver: row.driver };
+                        const path =
+                          providerConfigString(instance.config, "commandPath") ??
+                          configuredBinaryPath(instance.config);
+                        const version = provider?.installedVersion ?? provider?.version;
+                        const candidate =
+                          provider && isProviderSettingsUpdateCandidate(provider) ? provider : null;
+                        const updating =
+                          updatingProviderInstanceIds.has(row.instanceId) ||
+                          (provider && isProviderUpdateActive(provider));
+                        const nextVersion = candidate?.versionAdvisory.latestVersion;
+                        return (
+                          <SettingsRow
+                            key={row.instanceId}
+                            title={providerInstanceName(instance)}
+                            description={
+                              <span className="flex flex-wrap gap-x-2">
+                                <span>
+                                  {row.driver === "acpRegistry"
+                                    ? "ACP"
+                                    : zh
+                                      ? "原生接入"
+                                      : "Native integration"}
+                                </span>
+                                {version && <span className="font-mono">{version}</span>}
+                                {nextVersion && nextVersion !== version && (
+                                  <span>
+                                    {zh ? "可更新至" : "Update available"} {nextVersion}
+                                  </span>
+                                )}
+                                {path && <code className="break-all">{path}</code>}
+                              </span>
+                            }
+                            control={
+                              <div className="flex flex-wrap justify-end gap-2">
+                                {candidate && canManageProviders && !readOnly && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={Boolean(updating)}
+                                    onClick={() => void runProviderUpdate(candidate)}
+                                  >
+                                    {updating
+                                      ? zh
+                                        ? "正在升级"
+                                        : "Updating"
+                                      : zh
+                                        ? "升级"
+                                        : "Update"}
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setSelectedInstanceId(row.instanceId);
+                                  }}
+                                >
+                                  {status === "installed" || readOnly
+                                    ? zh
+                                      ? "管理连接"
+                                      : "Manage connection"
+                                    : zh
+                                      ? "查看接入选项"
+                                      : "View setup options"}
+                                </Button>
+                              </div>
+                            }
+                          />
+                        );
+                      })}
+                    </SettingsGroup>
+                  </div>
+                );
+              })}
+              {!rows.length && (
+                <p className="p-4 text-sm text-muted-foreground">{t("providers.models.empty")}</p>
+              )}
+            </div>
+          )}
           <ProviderUpdatesAction />
           <SettingsSection title="Advanced">
             <SettingsRow

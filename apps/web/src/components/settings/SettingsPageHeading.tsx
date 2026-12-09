@@ -1,5 +1,4 @@
 import { msg, useMessages } from "gt-react";
-import { useSearch } from "@tanstack/react-router";
 
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
@@ -25,15 +24,12 @@ function settingsPageLabel(pathname: string): string | null {
 
 export function SettingsPageHeading({ pathname }: { pathname: string }) {
   const { locale } = useI18n();
-  const { view } = useSearch({ strict: false });
   const upstreamMessages = useMessages();
   const m = (message: Parameters<typeof upstreamMessages>[0]) => {
     const text = upstreamMessages(message);
     return text == null ? text : translateWebSource(locale, text);
   };
-  const sectionPath =
-    pathname === "/settings/core" && view === "defaults" ? "/settings/providers" : pathname;
-  const sectionLabel = settingsPageLabel(sectionPath);
+  const sectionLabel = settingsPageLabel(pathname);
 
   return (
     <h1
@@ -46,9 +42,9 @@ export function SettingsPageHeading({ pathname }: { pathname: string }) {
       >
         <SettingsSectionIcon
           to={
-            sectionPath === "/settings/core" || sectionPath === "/settings/workspace-index"
+            pathname === "/settings/core" || pathname === "/settings/workspace-index"
               ? "/settings/projects"
-              : sectionPath
+              : pathname
           }
         />
       </span>

@@ -77,7 +77,6 @@ export function SettingsScopeSentence() {
   const { view } = useSearch({ strict: false });
   const machineOnly =
     (pathname === "/settings/memory" && view === "documents") ||
-    (pathname === "/settings/core" && view === "defaults") ||
     [
       "/settings/import",
       "/settings/models",

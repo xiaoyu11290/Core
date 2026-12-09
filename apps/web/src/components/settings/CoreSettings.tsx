@@ -48,7 +48,13 @@ import { Textarea } from "../ui/textarea";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { CoreWorkProfileSelect } from "../CoreWorkProfileSelect";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+  useSettingsSearchTarget,
+  useSettingsSearchTargetId,
+} from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 
 function Choice({
@@ -129,7 +135,6 @@ function RefreshModelList({
 
 function CollaborationSettings({
   modelsOnly = false,
-  defaultNotesOnly = false,
   target,
   title,
   initialProvider,
@@ -138,7 +143,6 @@ function CollaborationSettings({
   title: string;
   initialProvider?: string | undefined;
   modelsOnly?: boolean;
-  defaultNotesOnly?: boolean;
 }) {
   const gt = useGT();
   const policies = [
@@ -159,6 +163,16 @@ function CollaborationSettings({
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ProviderInstanceId | null>(null);
+  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const targetId = useSettingsSearchTargetId();
+  const guidanceRef = useSettingsSearchTarget<HTMLElement>("core-default-model-notes");
+  const revealGuidance = modelsOnly && targetId === "core-default-model-notes";
+  const [lastReveal, setLastReveal] = useState(false);
+  if (lastReveal !== revealGuidance) {
+    setLastReveal(revealGuidance);
+    if (revealGuidance) setGuidanceOpen(true);
+  }
+  const showNotes = !modelsOnly || guidanceOpen;
   const capabilities = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities,
@@ -222,7 +236,7 @@ function CollaborationSettings({
         (model) =>
           (!editingProjectNotes || coreModelVisible(model, hidden)) &&
           ([name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle) ||
-            (!modelsOnly &&
+            (showNotes &&
               routingNote(provider.instanceId, model.slug)
                 .effective.toLowerCase()
                 .includes(needle))),
@@ -293,15 +307,9 @@ function CollaborationSettings({
   const defaultPolicyLabel = policies.find((item) => item.value === defaultPolicy)!.label;
   return (
     <>
-      {(modelsOnly || editingProjectNotes || defaultNotesOnly) && (
+      {(modelsOnly || editingProjectNotes) && (
         <SettingsSection
-          id={
-            modelsOnly
-              ? "core-enabled-models"
-              : defaultNotesOnly
-                ? "core-default-model-notes"
-                : "core-model-notes"
-          }
+          id={modelsOnly ? "core-enabled-models" : "core-model-notes"}
           title={title}
           icon={modelsOnly ? <BoxesIcon /> : <NotebookPenIcon />}
           headerAction={
@@ -309,25 +317,44 @@ function CollaborationSettings({
           }
         >
           <div className="space-y-3 px-4 py-3">
-            {defaultNotesOnly && (
-              <CoreWorkProfileSelect
-                value={settings.coreWorkProfile ?? "general"}
-                disabled={disabled}
-                onChange={(coreWorkProfile) => void save({ coreWorkProfile })}
-              />
+            {modelsOnly && (
+              <section id="core-default-model-notes" ref={guidanceRef} tabIndex={-1}>
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  aria-expanded={guidanceOpen}
+                  aria-controls="default-assignment-options"
+                  onClick={() => {
+                    setGuidanceOpen(!guidanceOpen);
+                    setEditing(null);
+                  }}
+                >
+                  <NotebookPenIcon aria-hidden />
+                  {zh ? "分工偏好" : "Assignment preferences"}
+                </Button>
+                {guidanceOpen && (
+                  <div id="default-assignment-options" className="mt-2 max-w-sm">
+                    <CoreWorkProfileSelect
+                      value={settings.coreWorkProfile ?? "general"}
+                      disabled={disabled}
+                      onChange={(coreWorkProfile) => void save({ coreWorkProfile })}
+                    />
+                  </div>
+                )}
+              </section>
             )}
             <p className="text-sm text-muted-foreground">
-              {modelsOnly
+              {editingProjectNotes
                 ? zh
-                  ? "勾选后，模型会出现在对话的模型选择器中。"
-                  : "Selected models appear in the chat model picker."
-                : editingProjectNotes
+                  ? "勾选项目可用的模型，星标设为默认。项目备注优先于环境备注。"
+                  : "Choose models for this project and star a default. Project notes override shared notes."
+                : guidanceOpen
                   ? zh
-                    ? "勾选可用模型，点星标设为默认。主对话和任务经理参考备注分工；项目备注优先，留空则沿用默认备注。"
-                    : "Choose available models and star a default. The project lead and task managers use notes when assigning work. An empty project note inherits the default."
+                    ? "点铅笔设置模型的分工备注和建议推理强度，项目可以覆盖。"
+                    : "Use the pencil to set shared assignment notes and suggested effort. Projects can override them."
                   : zh
-                    ? "主对话和任务经理参考备注分工。这些默认备注适用于此环境的所有项目，也可在项目内覆盖。"
-                    : "The project lead and task managers use these notes when assigning work. Defaults apply to all projects in this environment unless a project overrides them."}
+                    ? "勾选要在对话中使用的模型。"
+                    : "Choose which models appear in chat."}
             </p>
             <Input
               aria-label={
@@ -637,7 +664,7 @@ function CollaborationSettings({
                     {models.map((model) => {
                       const key = JSON.stringify([projectId, id, model.slug]);
                       const label = displayModel(model);
-                      const note = modelsOnly ? undefined : routingNote(id, model.slug);
+                      const note = showNotes ? routingNote(id, model.slug) : undefined;
                       const checked = projectId
                         ? !excluded.includes(model.slug)
                         : coreModelVisible(model, hidden);
@@ -650,34 +677,30 @@ function CollaborationSettings({
                       return (
                         <li key={model.slug} data-model-slug={model.slug}>
                           <div className="flex min-h-10 items-center gap-3 px-3 sm:px-4">
-                            {!defaultNotesOnly && (
-                              <Checkbox
-                                aria-label={zh ? `启用模型 ${label}` : `Enable model ${label}`}
-                                checked={checked}
-                                disabled={
-                                  disabled ||
-                                  !enabled ||
-                                  (projectId
-                                    ? !capabilities?.projectModelExclusions
-                                    : model.isCustom)
-                                }
-                                onCheckedChange={(on) => {
-                                  if (projectId)
-                                    updateAgent(
-                                      id,
-                                      on
-                                        ? excluded.filter((slug) => slug !== model.slug)
-                                        : [...excluded, model.slug],
-                                    );
-                                  else
-                                    void manageModels({
-                                      setModelsHidden: [
-                                        { provider: id, model: model.slug, hidden: !on },
-                                      ],
-                                    });
-                                }}
-                              />
-                            )}
+                            <Checkbox
+                              aria-label={zh ? `启用模型 ${label}` : `Enable model ${label}`}
+                              checked={checked}
+                              disabled={
+                                disabled ||
+                                !enabled ||
+                                (projectId ? !capabilities?.projectModelExclusions : model.isCustom)
+                              }
+                              onCheckedChange={(on) => {
+                                if (projectId)
+                                  updateAgent(
+                                    id,
+                                    on
+                                      ? excluded.filter((slug) => slug !== model.slug)
+                                      : [...excluded, model.slug],
+                                  );
+                                else
+                                  void manageModels({
+                                    setModelsHidden: [
+                                      { provider: id, model: model.slug, hidden: !on },
+                                    ],
+                                  });
+                              }}
+                            />
                             <div className="min-w-0 flex-1 py-2">
                               <span className="block truncate text-sm">{label}</span>
                               {note?.effective && (
@@ -698,9 +721,9 @@ function CollaborationSettings({
                                 </p>
                               )}
                             </div>
-                            {!modelsOnly && (
+                            {showNotes && (
                               <Button
-                                size="xs"
+                                size="icon-xs"
                                 variant="ghost-muted"
                                 aria-label={
                                   editingProjectNotes
@@ -715,13 +738,6 @@ function CollaborationSettings({
                                 onClick={() => setEditing(editing === key ? null : key)}
                               >
                                 <PencilIcon aria-hidden />
-                                {editingProjectNotes
-                                  ? zh
-                                    ? "项目备注"
-                                    : "Project note"
-                                  : zh
-                                    ? "默认备注"
-                                    : "Default note"}
                               </Button>
                             )}
                             {editingProjectNotes && (
@@ -755,7 +771,7 @@ function CollaborationSettings({
                               </Tooltip>
                             )}
                           </div>
-                          {!modelsOnly && editing === key && (
+                          {showNotes && editing === key && (
                             <div className="border-t border-border/50 bg-muted/15 px-4 py-3">
                               {renderNote(model)}
                             </div>
@@ -770,7 +786,7 @@ function CollaborationSettings({
           </div>
         </SettingsSection>
       )}
-      {!modelsOnly && !defaultNotesOnly && (
+      {!modelsOnly && (
         <FoldedSettingsSection
           id="core-assignment"
           revealTargets={["core-worker-policy", "core-confirmation", "core-instructions"]}
@@ -902,18 +918,16 @@ function CollaborationSettings({
 export function CoreSettings({
   initialProvider,
   modelsOnly = false,
-  defaultNotesOnly = false,
 }: {
   initialProvider?: string | undefined;
   modelsOnly?: boolean;
-  defaultNotesOnly?: boolean;
 }) {
   const gt = useGT();
   const { locale } = useI18n();
   const { targets, scope, environment } = useSettingsScope();
   const selectedTarget = targets[0];
   const target =
-    (modelsOnly || defaultNotesOnly) && selectedTarget?.projectId
+    modelsOnly && selectedTarget?.projectId
       ? environment?.serverConfig
         ? { ...selectedTarget, projectId: null, settings: environment.serverConfig.settings }
         : undefined
@@ -921,14 +935,14 @@ export function CoreSettings({
   const selected = scope.kind === "checkout" || scope.kind === "project" ? scope.group : null;
   return (
     <SettingsPageContainer>
-      {!modelsOnly && !defaultNotesOnly && !selected && (
+      {!modelsOnly && !selected && (
         <SettingsScopeNotice inline target="project">
           {locale === "zh-CN"
             ? "选择项目，设置它可用的 Agent 和模型。"
             : "Choose a project to set its agents and models."}
         </SettingsScopeNotice>
       )}
-      {!modelsOnly && !defaultNotesOnly && scope.kind === "project" && scope.members.length > 1 ? (
+      {!modelsOnly && scope.kind === "project" && scope.members.length > 1 ? (
         <SettingsScopeNotice inline target="checkout">
           {gt("Choose a project directory.")}
         </SettingsScopeNotice>
@@ -939,23 +953,17 @@ export function CoreSettings({
             target.projectId,
             initialProvider,
             modelsOnly,
-            defaultNotesOnly,
           ])}
           modelsOnly={modelsOnly}
-          defaultNotesOnly={defaultNotesOnly}
           initialProvider={initialProvider}
           title={
-            defaultNotesOnly
+            selected && !modelsOnly
               ? locale === "zh-CN"
-                ? "默认模型备注"
-                : "Default model notes"
-              : selected && !modelsOnly
-                ? locale === "zh-CN"
-                  ? `${selected.displayName}的 Agent 与模型`
-                  : `Agents and models for ${selected.displayName}`
-                : locale === "zh-CN"
-                  ? "可用模型"
-                  : "Available models"
+                ? `${selected.displayName}的 Agent 与模型`
+                : `Agents and models for ${selected.displayName}`
+              : locale === "zh-CN"
+                ? "可用模型"
+                : "Available models"
           }
           target={target}
         />

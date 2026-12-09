@@ -33,8 +33,8 @@ import {
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
+  legacySettingsRedirect,
   movedSettingsPath,
-  SETTINGS_RESOURCE_PATHS,
 } from "../components/settings/settingsSearch";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
@@ -105,11 +105,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
-  if (
-    SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
-    pathname === "/settings/projects" ||
-    SETTINGS_RESOURCE_PATHS.has(pathname)
-  ) {
+  if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname === "/settings/projects") {
     return children;
   }
   if (scope.kind === "unavailable")
@@ -209,10 +205,7 @@ function SettingsRouteLayout() {
   const { view } = useSearch({ strict: false });
   const viewingMemoryFiles = pathname === "/settings/memory" && view === "documents";
   const environmentWide =
-    viewingMemoryFiles ||
-    (pathname === "/settings/core" && view === "defaults") ||
-    pathname === "/settings/models" ||
-    pathname === "/settings/providers";
+    viewingMemoryFiles || pathname === "/settings/models" || pathname === "/settings/providers";
   return (
     <SettingsScopeProvider
       search={rawSearch}
@@ -222,8 +215,7 @@ function SettingsRouteLayout() {
         pathname === "/settings/core" ||
         pathname === "/settings/models" ||
         pathname === "/settings/providers" ||
-        pathname === "/settings/secrets" ||
-        SETTINGS_RESOURCE_PATHS.has(pathname)
+        pathname === "/settings/secrets"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {
@@ -256,6 +248,8 @@ export const Route = createFileRoute("/_chat/settings")({
     if (location.pathname === "/settings") {
       throw redirect({ to: "/settings/general", replace: true });
     }
+    const legacy = legacySettingsRedirect(location.pathname, location.hash, location.search);
+    if (legacy) throw redirect(legacy);
     const moved = movedSettingsPath(location.pathname, location.hash);
     if (moved) throw redirect({ to: moved, search: true, hash: true, replace: true });
   },

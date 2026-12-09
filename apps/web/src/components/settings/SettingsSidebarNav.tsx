@@ -33,9 +33,6 @@ import {
   KeyRoundIcon,
   MicIcon,
   PaletteIcon,
-  PlugIcon,
-  PuzzleIcon,
-  ScrollTextIcon,
   SearchIcon,
   ServerIcon,
   Settings2Icon,
@@ -45,7 +42,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
-import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
@@ -118,10 +115,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/chat": MessageSquareTextIcon,
   "/settings/diffs": FileDiffIcon,
   "/settings/projects": PanelsTopLeftIcon,
-  "/settings/mcp": PlugIcon,
-  "/settings/skills": ScrollTextIcon,
-  "/settings/plugins": PuzzleIcon,
-  "/settings/prompts": BookOpenIcon,
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
@@ -181,11 +174,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
   );
   const navigate = useNavigate();
   const currentHash = useLocation({ select: (location) => location.hash });
-  const { view } = useSearch({ strict: false });
-  const activePath =
-    pathname === "/settings/core" && view === "defaults"
-      ? "/settings/providers"
-      : (SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname);
+  const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchTriggerRef = useRef<HTMLButtonElement>(null);
   const returnToSearchTrigger = useRef(false);

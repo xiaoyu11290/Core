@@ -8,6 +8,12 @@ import {
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  getSettingsSearchTargetScope,
+  legacySettingsRedirect,
+  SETTINGS_NAV_GROUPS,
+  SETTINGS_SEARCH_ITEMS,
+} from "./settingsSearch";
 import { resolveSettingsScope } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -27,11 +33,16 @@ function createSettingsRouter(initialEntry = "/settings/general") {
     validateSearch: validateSettingsRouteSearch,
     search: { middlewares: [retainSettingsScope] },
     beforeLoad: ({ location }) => {
+      const legacy = legacySettingsRedirect(location.pathname, location.hash, location.search);
+      if (legacy) throw redirect(legacy);
       if (location.pathname === "/settings") {
         throw redirect({ to: "/settings/general", replace: true });
       }
     },
   });
+  const legacyAndModelRoutes = (
+    ["mcp", "skills", "plugins", "prompts", "core", "models", "import"] as const
+  ).map((path) => createRoute({ getParentRoute: () => settings, path }));
   const general = createRoute({ getParentRoute: () => settings, path: "general" });
   const projects = createRoute({ getParentRoute: () => settings, path: "projects" });
   const integrations = createRoute({ getParentRoute: () => settings, path: "integrations" });
@@ -67,6 +78,7 @@ function createSettingsRouter(initialEntry = "/settings/general") {
   return createRouter({
     routeTree: root.addChildren([
       settings.addChildren([
+        ...legacyAndModelRoutes,
         general,
         projects,
         integrations,
@@ -81,6 +93,52 @@ function createSettingsRouter(initialEntry = "/settings/general") {
 }
 
 describe("settings scope navigation", () => {
+  it.each(["mcp", "skills", "plugins", "prompts"])(
+    "opens a saved %s URL at Connections without leaving the selected checkout",
+    async (old) => {
+      const router = createSettingsRouter(
+        `/settings/${old}?${new URLSearchParams({ ...checkoutSearch, view: "compare" })}#core-worker-policy`,
+      );
+      await router.load();
+      expect(router.state.redirect).toBeDefined();
+      await router.navigate(router.state.redirect!.options);
+      expect(router.state.location.pathname).toBe("/settings/providers");
+      expect(router.state.location.search).toEqual(checkoutSearch);
+      expect(router.state.location.hash).toBe("");
+    },
+  );
+
+  it.each(["&view=defaults", "#core-default-model-notes"])(
+    "keeps the account and environment when reopening old assignment links (%s)",
+    async (legacy) => {
+      const router = createSettingsRouter(
+        `/settings/core?${new URLSearchParams({ ...checkoutSearch, instanceId: "codex-work" })}${legacy}`,
+      );
+      await router.load();
+      expect(router.state.redirect).toBeDefined();
+      await router.navigate(router.state.redirect!.options);
+      expect(router.state.location.pathname).toBe("/settings/models");
+      expect(router.state.location.search).toEqual({ ...checkoutSearch, instanceId: "codex-work" });
+      expect(router.state.location.hash).toBe("core-default-model-notes");
+    },
+  );
+
+  it("keeps import beside maintenance, and project and environment assignment targets distinct", () => {
+    expect(
+      SETTINGS_NAV_GROUPS.find((group) => group.paths.includes("/settings/maintenance"))?.paths,
+    ).toContain("/settings/import");
+    expect(
+      SETTINGS_NAV_GROUPS.find((group) => group.paths.includes("/settings/general"))?.paths,
+    ).not.toContain("/settings/import");
+    expect(
+      SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-default-model-notes"),
+    ).toMatchObject({ to: "/settings/models" });
+    expect(getSettingsSearchTargetScope("core-default-model-notes")?.scope).toBe("environment");
+    expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-worker-policy")).toMatchObject({
+      to: "/settings/core",
+    });
+  });
+
   it("clears a checkout when selecting all environments and all projects", async () => {
     const router = createSettingsRouter();
     await router.navigate({ to: "/settings/general", search: checkoutSearch, hash: "old-setting" });

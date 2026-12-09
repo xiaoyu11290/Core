@@ -515,7 +515,15 @@ describe("EnvironmentProviderSettings provider list", () => {
     await setup();
     await setProviders([provider()]);
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("button", { name: "Agent applications" }));
+    await expect
+      .element(page.getByRole("heading", { name: "Installed · 1" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Agent applications" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(
+      page.getByRole("button", { name: "Advanced connection settings", exact: true }),
+    );
     await expect.element(page.getByRole("heading", { name: "Installed · 1" })).toBeVisible();
     await expect.element(page.getByText("Update available 1.1.0")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Manage connection" }));
@@ -534,6 +542,7 @@ describe("EnvironmentProviderSettings provider list", () => {
     await expect
       .element(page.getByRole("switch", { name: "Enable Codex" }))
       .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Add agent", exact: true }));
     await userEvent.click(page.getByRole("button", { name: "Add ChatGPT account" }));
     await expect.element(page.getByRole("dialog", { name: "Add ChatGPT account" })).toBeVisible();
     await userEvent.keyboard("{Escape}");

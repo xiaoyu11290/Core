@@ -432,10 +432,15 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
   });
 
-  it("preserves deep links to the four project resource editors rather than redirecting to Providers", () => {
-    for (const path of ["/settings/skills", "/settings/mcp", "/settings/plugins", "/settings/prompts"] as const) {
-      expect(movedSettingsPath(path, "")).toBeNull();
-      expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)).toContain(path);
+  it("retires the four resource editors without losing their old addresses", () => {
+    for (const path of [
+      "/settings/skills",
+      "/settings/mcp",
+      "/settings/plugins",
+      "/settings/prompts",
+    ] as const) {
+      expect(movedSettingsPath(path, "")).toBe("/settings/providers");
+      expect(SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)).not.toContain(path);
     }
   });
 

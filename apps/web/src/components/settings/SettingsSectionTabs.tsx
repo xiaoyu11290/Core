@@ -8,8 +8,7 @@ const projectTabs = [
 ] as const;
 const agentTabs = [
   ["/settings/providers", "接入", "Connections"],
-  ["/settings/models", "模型", "Models"],
-  ["/settings/core", "默认分工", "Default assignments", "defaults"],
+  ["/settings/models", "模型与分工", "Models & assignments"],
 ] as const;
 
 const memoryTabs = [
@@ -20,7 +19,7 @@ type SectionTab = readonly [
   to: (typeof projectTabs | typeof agentTabs | typeof memoryTabs)[number][0],
   zh: string,
   en: string,
-  view?: "documents" | "defaults",
+  view?: "documents",
 ];
 
 export function SettingsSectionTabs({ pathname }: { pathname: string }) {
@@ -29,7 +28,7 @@ export function SettingsSectionTabs({ pathname }: { pathname: string }) {
   const tabs: readonly SectionTab[] | null =
     pathname === "/settings/memory"
       ? memoryTabs
-      : agentTabs.some(([path, , , view]) => path === pathname && view === selectedView)
+      : agentTabs.some(([path]) => path === pathname)
         ? agentTabs
         : projectTabs.some(([path]) => path === pathname)
           ? projectTabs
