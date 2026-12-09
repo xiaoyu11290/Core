@@ -1,5 +1,5 @@
 import type { QueryPersistence } from "./queryPersistence.ts";
-import { createCommandPermissions } from "./commandPermissions.ts";
+import { createCommandPermissions, rpcPermissionGuardForRegistry } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
@@ -777,7 +777,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                           AsyncResult.value,
                         ),
                       )
-                      .pipe(pendingOnceSessionReplaced(session.value)),
+                      .pipe(
+                        Effect.provideService(
+                          RpcPermissionGuard,
+                          rpcPermissionGuardForRegistry(runtime, get.registry),
+                        ),
+                        pendingOnceSessionReplaced(session.value),
+                      ),
                   )
                 : Effect.never;
             case "connecting":
@@ -885,9 +891,14 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
   const live = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
     return runtime
-      .atom(
+      .atom((get) =>
         Stream.suspend(() =>
-          followStreamInEnvironment(target.environmentId, options.subscribe(target.input)),
+          followStreamInEnvironment(target.environmentId, options.subscribe(target.input)).pipe(
+            Stream.provideService(
+              RpcPermissionGuard,
+              rpcPermissionGuardForRegistry(runtime, get.registry),
+            ),
+          ),
         ).pipe(options.completeWhen ? Stream.takeUntil(options.completeWhen) : (stream) => stream),
       )
       .pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(label(key)));
@@ -1104,10 +1115,7 @@ export function createEnvironmentRpcCommand<
             options.execute?.(input, registry, environmentId) ?? requestGuarded(options.tag, input)
           );
         }),
-        Effect.provideService(RpcPermissionGuard, {
-          authorize: (id, method, payload) =>
-            createCommandPermissions(runtime, method).authorize(registry, id, payload),
-        }),
+        Effect.provideService(RpcPermissionGuard, rpcPermissionGuardForRegistry(runtime, registry)),
         Effect.tap(
           (result) => options.onSuccess?.(target, registry, result, started) ?? Effect.void,
         ),
