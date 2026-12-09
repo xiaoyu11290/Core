@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { fileWorkspaceWidth, fileWorkspaceVisibility } from "./fileWorkspaceLayout";
+import { fileWorkspaceWidth, visibleWorkspacePanes } from "./fileWorkspaceLayout";
 
 describe("usable file workspace geometry", () => {
   it.each([
@@ -21,35 +21,27 @@ describe("usable file workspace geometry", () => {
   ] as const)(
     "automatically preserves the owner at %s (side thread: %s)",
     (width, child, visibility) => {
-      const result = fileWorkspaceVisibility(width, child, "auto");
+      const result = visibleWorkspacePanes(width, child, child ? "discussion" : "main", false);
       expect([result.main, result.discussion, result.file]).toEqual(visibility);
     },
   );
-  it.each(["discussion", "discussion-file", "main-discussion"] as const)(
-    "restores the main-owned layout when the discussion disappears from %s",
-    (focus) => {
-      expect(fileWorkspaceVisibility("split", false, focus)).toEqual({
-        main: true,
-        discussion: false,
-        file: true,
-      });
-    },
-  );
-  it.each(["compact", "split", "wide"] as const)("can restore any open surface at %s", (width) => {
-    expect(fileWorkspaceVisibility(width, true, "main")).toEqual({
-      main: true,
-      discussion: false,
-      file: false,
-    });
-    expect(fileWorkspaceVisibility(width, true, "discussion")).toEqual({
+  it("keeps manual folds distinct from panes hidden only by width", () => {
+    const folded = { hidden: ["main"], priority: ["discussion"] } as const;
+    expect(visibleWorkspacePanes("compact", true, "main", false, folded)).toEqual({
       main: false,
       discussion: true,
       file: false,
     });
-    expect(fileWorkspaceVisibility(width, true, "file")).toEqual({
+    expect(visibleWorkspacePanes("wide", true, "main", false, folded)).toEqual({
       main: false,
-      discussion: false,
+      discussion: true,
       file: true,
     });
+    expect(
+      visibleWorkspacePanes("wide", false, "main", false, {
+        hidden: ["file"],
+        priority: ["discussion"],
+      }),
+    ).toEqual({ main: true, discussion: false, file: false });
   });
 });

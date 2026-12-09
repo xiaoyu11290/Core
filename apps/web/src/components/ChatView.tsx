@@ -198,7 +198,7 @@ import {
   fileWorkspaceWidth,
   useFileWorkspaceLayout,
 } from "./chat/fileWorkspaceLayout";
-import { FileWorkspaceLayoutControl } from "./chat/FileWorkspaceLayoutControl";
+import { WorkspacePaneEdges } from "./chat/WorkspacePaneEdges";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
@@ -3631,7 +3631,6 @@ export default function ChatView(props: ChatViewProps) {
       }
       onToggleMaximized={fullWidthWorker ? openWorkerFullWidth : toggleRightPanelMaximizedStable}
     >
-      {fileLayout && <FileWorkspaceLayoutControl {...fileLayout} />}
       {panelToggleControls}
     </WorkspaceTitlebarControls>
   );
@@ -3682,10 +3681,8 @@ export default function ChatView(props: ChatViewProps) {
             activateRightPanelSurfaceStable(surface);
           }}
           onClose={closeRightPanelSurfaceStable}
-          onBack={() =>
-            fileLayout
-              ? fileLayout.backToDiscussion()
-              : useRightPanelStore.getState().close(activeThreadRef)
+          onBack={
+            fileLayout ? undefined : () => useRightPanelStore.getState().close(activeThreadRef)
           }
           onFiles={activeProject && canReadProject ? addFilesSurfaceStable : undefined}
           onBrowser={browserAvailable && canOperatePreview ? openBrowserPanel : undefined}
@@ -3744,6 +3741,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        data-workspace-motion-pane={embedded ? "discussion" : "main"}
         data-chat-column-thread-key={activeThreadKey ?? undefined}
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
@@ -4622,11 +4620,12 @@ export default function ChatView(props: ChatViewProps) {
             sideChatAvailable={sideChat.available}
             sideChatDisabledReason={sideChatDisabledReason}
           >
-            <FileWorkspaceContext value={fileLayout}>{rightPanelContent}</FileWorkspaceContext>
+            {rightPanelContent}
           </ChatRightPanel>
         </div>
       ) : null}
 
+      {!embedded && fileLayout && <WorkspacePaneEdges />}
       <RevertConfirmHost
         threadKey={routeThreadKey}
         checkpoints={serverProjection?.checkpoints}
@@ -4656,7 +4655,7 @@ export default function ChatView(props: ChatViewProps) {
         value={activeProviderStatus?.workspaceSnapshots?.find((s) => s.cwd === gitCwd)?.plugins}
       >
         <ProjectPermissionContext value={projectPermissionScope}>
-          {content}
+          <FileWorkspaceContext value={fileLayout}>{content}</FileWorkspaceContext>
         </ProjectPermissionContext>
       </PluginCatalogContext>
     </FileMetadataThreadProvider>

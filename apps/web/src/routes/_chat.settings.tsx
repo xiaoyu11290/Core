@@ -2,9 +2,10 @@ import { translateWebSource } from "~/i18n/messages";
 import { useI18n } from "../i18n/WebI18nContext";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation, useSearch } from "@tanstack/react-router";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { useSurfaceArrival } from "../panelAnimations";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { useBackFromSettings } from "../components/sidebar/mainAppLocation";
@@ -145,6 +146,8 @@ function SettingsContentLayout() {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
 
+  const contentFrame = useRef<HTMLDivElement>(null);
+  useSurfaceArrival(location.pathname, contentFrame);
   const back = useBackFromSettings();
   const titlebarHeight = useNativeTitlebarHeight();
   return (
@@ -185,7 +188,11 @@ function SettingsContentLayout() {
           </div>
           <SettingsSectionTabs pathname={location.pathname} />
         </header>
-        <div key={`${contentScopeKey}:${restoreSignal}`} className="flex min-h-0 flex-1 flex-col">
+        <div
+          ref={contentFrame}
+          key={`${contentScopeKey}:${restoreSignal}`}
+          className="flex min-h-0 flex-1 flex-col"
+        >
           <SettingsScopeBoundary pathname={location.pathname}>
             <Outlet />
           </SettingsScopeBoundary>

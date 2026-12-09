@@ -1609,7 +1609,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        data-right-panel-surface-content
+        data-workspace-motion-pane={
+          !props.hasCompanionDiscussion &&
+          (focusedSurface?.kind === "file" || focusedSurface?.kind === "preview")
+            ? "file"
+            : undefined
+        }
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             onAddBrowser={props.onAddBrowser}

@@ -13,6 +13,9 @@ import {
 import {
   ArrowDownToLineIcon,
   ArrowLeftIcon,
+  ArrowRightIcon,
+  CornerDownRightIcon,
+  SendIcon,
   FileCheck2Icon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -285,11 +288,13 @@ function Participant({
   role,
   entry,
   host,
+  assignmentLink = false,
 }: {
   member: Member | undefined;
   role: CoreTaskActorRole | undefined | null;
-  entry?: CoreTaskActivityEntry;
+  entry?: CoreTaskActivityEntry | undefined;
   host: ScopedThreadRef;
+  assignmentLink?: boolean;
 }) {
   const { t } = useI18n();
   const env = useEnvironment(member?.environmentId ?? null);
@@ -315,7 +320,9 @@ function Participant({
           model={member.model ?? undefined}
           managerAvatar={managerActivityAuthorRef(entry, member, target)}
           status={member.status}
-          showStatus={false}
+          showStatus={assignmentLink}
+          appearance={assignmentLink ? "plain" : "chip"}
+          size={assignmentLink ? "compact" : "default"}
         />
       </>
     );
@@ -430,6 +437,44 @@ function ActivityBody({
   );
 }
 
+/** The actual brief, not a second headline inferred from a stage title. */
+function AssignmentBrief({
+  text,
+  cwd,
+  thread,
+}: {
+  text: string;
+  cwd: string | undefined;
+  thread: ScopedThreadRef | undefined;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const full = text.trim();
+  if (!full) return null;
+  const preview = truncateMarkdownPreview(full.split("\n", 1)[0]!, 160);
+  return (
+    <>
+      <ActivityBody
+        text={expanded ? full : preview}
+        collapsible={false}
+        thread={thread}
+        cwd={cwd}
+      />
+      {preview !== full && (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          {t(expanded ? "projectActivity.less" : "projectActivity.brief")}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function ActivityTimelineRow({
   kind,
   children,
@@ -459,6 +504,7 @@ function ActivityCard({
   host,
   cwd,
   formatTime,
+  mainRequest,
   legacyReceipt,
   deliveryTarget,
 }: {
@@ -467,11 +513,11 @@ function ActivityCard({
   host: ScopedThreadRef;
   cwd: string | undefined;
   formatTime: (at: string | null) => string;
+  mainRequest: boolean;
   legacyReceipt?: CoreTaskActivityEntry;
   deliveryTarget?: Ref<HTMLElement>;
 }) {
-  const { t, locale } = useI18n();
-  const [briefOpen, setBriefOpen] = useState(false);
+  const { t } = useI18n();
   const { kind } = entry;
   const assignment = entry.memberId ? members.get(entry.memberId) : undefined;
   const handoff = kind === "dispatch" || kind === "received";
@@ -479,18 +525,31 @@ function ActivityCard({
   const revised = delivery && entry.sourceId && entry.sourceId !== entry.memberId;
   const participants = activityParticipants(entry);
   const receipt = legacyReceipt && activityParticipants(legacyReceipt);
-  const actorId = participants.actorId;
-  const actorRole = participants.actorRole ?? (delivery ? (assignment?.role ?? "worker") : null);
+  const dispatch = kind === "dispatch";
+  const instruction = dispatch && entry.id.startsWith("instruction/");
+  const legacyParent = dispatch && !entry.actorRole ? entry.parentMemberId : null;
+  const actorId = participants.actorId ?? legacyParent;
+  const actorRole = legacyParent
+    ? "manager"
+    : (participants.actorRole ?? (delivery ? (assignment?.role ?? "worker") : null));
   const recipientId =
     participants.recipientId ?? (delivery ? (receipt?.actorId ?? entry.parentMemberId) : null);
+  // A member used only to group the stage is not evidence that anyone sent it feedback.
+  const directedUpdate =
+    entry.recipientRole === "worker" ||
+    entry.recipientRole === "manager" ||
+    !!entry.recipientMemberId;
+  const userReply =
+    (kind === "managerUpdate" || kind === "summary") &&
+    (entry.userFacing ||
+      entry.id.startsWith("sent/") ||
+      (kind === "summary" && entry.recipientRole === "user"));
   const stageSummary =
-    kind === "managerUpdate" &&
-    actorRole === "boss" &&
-    !entry.userFacing &&
-    !entry.id.startsWith("sent/");
+    kind === "managerUpdate" && actorRole === "boss" && !directedUpdate && !userReply;
   const recipientRole = stageSummary
     ? null
     : (participants.recipientRole ??
+      (userReply ? "user" : mainRequest ? "boss" : null) ??
       (delivery ? (receipt?.actorRole ?? (entry.parentMemberId ? "manager" : "boss")) : null));
   const actor = actorId ? members.get(actorId) : undefined;
   const recipient = recipientId ? members.get(recipientId) : undefined;
@@ -522,69 +581,87 @@ function ActivityCard({
         : entry.text;
   const receivedAt = entry.receivedAt ?? legacyReceipt?.at;
   const laterReceipt = receivedAt && receivedAt !== entry.at ? receivedAt : null;
-  const chinese = locale === "zh-CN";
+  const action = instruction
+    ? t("projectActivity.instruction")
+    : delivery
+      ? t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")
+      : stageSummary
+        ? t("projectActivity.stageSummary")
+        : userReply
+          ? t(kind === "summary" ? "projectActivity.finalReply" : "projectActivity.progressReply")
+          : t(`projectActivity.${kind}`);
+  // "received" is authored by the receiver, while memberId identifies the assignment that reported.
+  const received = kind === "received";
+  const from = received ? assignment : actor;
+  const fromRole = received ? assignment?.role : actorRole;
+  const to = received ? actor : recipient;
+  const toRole = received ? actorRole : recipientRole;
+  const hasFrom = Boolean(from || (fromRole && fromRole !== "unknown"));
+  const hasTo = Boolean(to || (toRole && toRole !== "unknown"));
+  const bodyCwd =
+    bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId ? undefined : cwd;
+  const bodyThread = bodyMember ? target : host;
   return (
     <ActivityTimelineRow kind={kind} data-task-event={kind} data-task-event-id={entry.id}>
       <article
         ref={deliveryTarget}
         tabIndex={delivery && text ? -1 : undefined}
-        aria-label={
-          delivery && text
-            ? t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")
-            : undefined
-        }
-        data-task-journal-entry={text ? "" : undefined}
-        className={text ? "min-w-0" : "min-w-0 px-1 py-1.5"}
+        aria-label={action}
+        data-task-journal-entry={text || dispatch ? "" : undefined}
+        data-task-handoff={dispatch ? (instruction ? "instruction" : "assignment") : undefined}
+        className={text || dispatch ? "min-w-0" : "min-w-0 px-1 py-1.5"}
       >
-        <header className="flex items-start justify-between gap-2 text-xs leading-5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-            {delivery && text && (
-              <FileCheck2Icon aria-hidden className="size-3.5 shrink-0 text-success" />
-            )}
-            <Participant member={actor} role={actorRole} entry={entry} host={host} />
-            <span
-              className={
-                kind === "summary" ? "font-semibold text-foreground" : "text-muted-foreground"
-              }
-            >
-              {delivery
-                ? t(revised ? "projectActivity.updatedDeliveryTo" : "projectActivity.deliveryTo")
-                : stageSummary
-                  ? t("projectActivity.stageSummary")
-                  : t(`projectActivity.${kind}`)}
+        <header className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 text-xs leading-5">
+          <div className="min-w-0 flex-1 basis-36">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              {dispatch &&
+                (instruction ? (
+                  <CornerDownRightIcon aria-hidden className="size-3.5" />
+                ) : (
+                  <SendIcon aria-hidden className="size-3.5" />
+                ))}
+              {delivery && text && (
+                <FileCheck2Icon aria-hidden className="size-3.5 shrink-0 text-success" />
+              )}
+              {action}
             </span>
-            {(recipient || (recipientRole && recipientRole !== "unknown")) && (
-              <>
-                {!handoff && !delivery && (
-                  <span aria-hidden className="text-muted-foreground">
-                    →
+            {(hasFrom || hasTo) && (
+              <div
+                data-task-participants
+                className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground"
+              >
+                {hasFrom && (
+                  <span
+                    data-task-sender
+                    className="inline-flex min-w-0 max-w-full items-center gap-1"
+                  >
+                    <span className="sr-only">{t("projectActivity.from")}</span>
+                    <Participant
+                      member={from}
+                      role={fromRole}
+                      entry={received ? undefined : entry}
+                      host={host}
+                    />
                   </span>
                 )}
-                <Participant member={recipient} role={recipientRole} host={host} />
-                {delivery && chinese && (
-                  <span className="text-muted-foreground">
-                    {t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")}
+                {hasFrom && hasTo && <ArrowRightIcon aria-hidden className="size-3 shrink-0" />}
+                {hasTo && (
+                  <span
+                    data-task-recipient
+                    className="inline-flex min-w-0 max-w-full items-center gap-1"
+                  >
+                    <span className="sr-only">{t("projectActivity.to")}</span>
+                    <Participant
+                      member={to}
+                      role={toRole}
+                      host={host}
+                      assignmentLink={dispatch && !instruction}
+                    />
                   </span>
                 )}
-              </>
-            )}
-            {recipient?.model && kind === "dispatch" && (
-              <span className="max-w-full truncate text-2xs text-muted-foreground">
-                {recipient.model}
-              </span>
+              </div>
             )}
           </div>
-          {kind === "dispatch" && text && (
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-expanded={briefOpen}
-              aria-label={t("projectActivity.brief")}
-              onClick={() => setBriefOpen(!briefOpen)}
-            >
-              {briefOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
-            </Button>
-          )}
           <div className="shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
             <time
               dateTime={entry.at ?? undefined}
@@ -602,22 +679,29 @@ function ActivityCard({
             )}
           </div>
         </header>
-        {text &&
-          (kind !== "dispatch" || briefOpen) &&
+        {dispatch && !instruction && to && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
+            <span>
+              {t("projectActivity.assignmentStatus", { status: t(`projectTasks.${to.status}`) })}
+            </span>
+            {to.model && <span className="max-w-full truncate">{to.model}</span>}
+          </div>
+        )}
+        {dispatch ? (
+          <AssignmentBrief text={text} thread={bodyThread} cwd={bodyCwd} />
+        ) : (
+          text &&
           (childDelivery ? (
             <ChildDeliveryBody text={text} target={target} host={host} />
           ) : (
             <ActivityBody
               text={text}
               collapsible={kind !== "request"}
-              cwd={
-                bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId
-                  ? undefined
-                  : cwd
-              }
-              thread={bodyMember ? target : host}
+              cwd={bodyCwd}
+              thread={bodyThread}
             />
-          ))}
+          ))
+        )}
       </article>
     </ActivityTimelineRow>
   );
@@ -708,6 +792,11 @@ export function ProjectTaskActivityView({
       host={host}
       cwd={project?.workspaceRoot}
       formatTime={formatTime}
+      mainRequest={
+        entry.kind === "request" &&
+        entry.sourceThreadId != null &&
+        entry.sourceThreadId === activity?.rootThreadId
+      }
       {...(entry.id === latestDeliveryId ? { deliveryTarget } : {})}
       {...(legacyReceipt ? { legacyReceipt } : {})}
     />
@@ -718,7 +807,15 @@ export function ProjectTaskActivityView({
     const receipt = delivery?.sourceId
       ? entries.find((entry) => entry.kind === "received")
       : undefined;
-    const link = assignee && (
+    // A dispatch already has a navigable recipient. Keep the standalone link only
+    // for older/paged rounds with no dispatch addressing this execution chat.
+    const linkedByDispatch =
+      assignee &&
+      entries.some(
+        (entry) =>
+          entry.kind === "dispatch" && activityParticipants(entry).recipientId === assignee.id,
+      );
+    const link = assignee && !linkedByDispatch && (
       <ExecutionChatLink key="execution-chat" member={assignee} host={host} />
     );
     const anchor = dispatch ?? entries[0];

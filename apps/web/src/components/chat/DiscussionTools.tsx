@@ -37,7 +37,7 @@ export function DiscussionTools(props: {
   titleOf: (surface: RightPanelSurface) => string;
   onActivate: (surface: RightPanelSurface) => void;
   onClose: (surface: RightPanelSurface) => void;
-  onBack: () => void;
+  onBack: (() => void) | undefined;
   newTools: ReactNode;
   discussionActions: ReactNode;
 }) {
@@ -64,14 +64,14 @@ export function DiscussionTools(props: {
       data-discussion-tool-controls
       className="flex shrink-0 items-center [-webkit-app-region:no-drag]"
     >
-      {active && (
+      {active && props.onBack && (
         <Button
           size="xs"
           variant="ghost-muted"
           aria-label={back}
           title={back}
           onClick={() => {
-            props.onBack();
+            props.onBack?.();
             trigger.current?.focus({ preventScroll: true });
           }}
         >

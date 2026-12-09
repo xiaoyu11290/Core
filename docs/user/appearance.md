@@ -23,14 +23,14 @@ of the selected theme.
 
 ## Workspace panels
 
-With a discussion open, a file or preview can sit beside either conversation. When you open it from
-the main chat, comments go back to the main chat. Use the side chat to open a document for that
-discussion. Use **Panel layout** to focus one pane or select two panes side by side. Choose
-**Automatic split** to restore the adaptive layout.
+Open a discussion or file to bring it into view. A wide workspace can show the main chat, side chat,
+and file together. In a narrower workspace, Core prioritizes what you opened and the conversation
+it belongs to. Opening a file from a conversation keeps its comments attached to that conversation.
 
-If you select a discussion while a file is active, a narrow workspace brings that discussion into
-view without closing the file. If there's room for two panes, it shows both. Widening the window
-restores space for the other panes without losing drafts.
+Drag a divider to give a pane more room. You can also focus a divider and resize with the arrow keys.
+The divider controls let you collapse either adjacent pane. Use its tab at the workspace edge to
+bring it back. Collapsing a pane doesn't close its tab or discard drafts. If the workspace hides a
+pane because it runs out of room, widening the window can show it again.
 
 ## Composer context
 
@@ -54,10 +54,10 @@ preference is saved separately on each device.
 
 ## Motion
 
-The main sidebar, right panel, and terminal drawer open and close immediately by default. Move the
-**Panel animations** slider above 0 ms to add motion, up to 400 ms, unless reduced motion is enabled
-in your operating system. Moving between threads always snaps to the selected thread's panel state
-without replaying its transitions.
+**Panel animations** in Appearance adjusts transitions for the sidebar, workspace panels, terminal
+drawer, and opening or closing Settings. Switching conversations can fade in the newly selected
+content without replaying the old pane layout. Set the slider to **0 ms** to turn off these
+transitions. Core also respects the operating system’s reduced-motion setting.
 
 ## Custom themes
 

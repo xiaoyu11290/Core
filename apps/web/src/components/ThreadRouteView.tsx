@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import { Navigate, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useSurfaceArrival } from "../panelAnimations";
 import { useRightPanelStore } from "../rightPanelStore";
 import { environmentServerConfigsAtom } from "../state/server";
 import ChatView from "./ChatView";
@@ -317,8 +318,21 @@ export function ThreadRouteView({
     );
   }
 
+  // A draft keeps the same underlying thread ID through promotion. The route
+  // can briefly render a redirect/loading shell; do not animate an empty shell.
+  const frame = useRef<HTMLElement>(null);
+  const visibleRef = serverThreadRef ?? draftSession ?? draftRedirect;
+  useSurfaceArrival(
+    !background && view && !redirect && !splitHost && !unboundProject && visibleRef
+      ? scopedThreadKey(visibleRef)
+      : null,
+    frame,
+    "[data-chat-pane-body]",
+  );
+
   return (
     <SidebarInset
+      ref={frame}
       data-chat-frame=""
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}

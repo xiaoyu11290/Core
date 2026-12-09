@@ -69,7 +69,24 @@ export function safeMarkdownCopyPath(value: string): string | null {
     : null;
 }
 
-/** Browser textareas normalize line endings. Apply only the changed fragment against the original. */
+/** The editor indexes its text with LF offsets even when the file has CRLF. */
+function rawMarkdownOffset(source: string, normalizedOffset: number): number {
+  if (!source.includes("\r")) return normalizedOffset;
+  let offset = 0;
+  for (let i = 0; i < normalizedOffset && offset < source.length; i++) {
+    if (source[offset] === "\r" && source[offset + 1] === "\n") offset++;
+    offset++;
+  }
+  return offset;
+}
+
+export function markdownEditorSelection(source: string, start: number, end: number) {
+  const from = rawMarkdownOffset(source, start);
+  const to = rawMarkdownOffset(source, end);
+  return markdownSelection(source, source.slice(from, to), from);
+}
+
+/** Preserve untouched (including mixed) line endings when the editor normalizes its model. */
 export function replaceMarkdownText(before: string, value: string): string {
   if (!before.includes("\r")) return value;
   const normalized = before.replace(/\r\n|\r/g, "\n");
@@ -84,18 +101,10 @@ export function replaceMarkdownText(before: string, value: string): string {
     normalized[normalized.length - 1 - suffix] === value[value.length - 1 - suffix]
   )
     suffix++;
-  const offset = (n: number) => {
-    let raw = 0;
-    for (let i = 0; i < n; i++) {
-      if (before[raw] === "\r" && before[raw + 1] === "\n") raw++;
-      raw++;
-    }
-    return raw;
-  };
   const ending = before.match(/\r\n|\r|\n/)?.[0] ?? "\n";
   return (
-    before.slice(0, offset(left)) +
+    before.slice(0, rawMarkdownOffset(before, left)) +
     value.slice(left, value.length - suffix).replaceAll("\n", ending) +
-    before.slice(offset(normalized.length - suffix))
+    before.slice(rawMarkdownOffset(before, normalized.length - suffix))
   );
 }
