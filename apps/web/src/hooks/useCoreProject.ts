@@ -33,8 +33,6 @@ export function useCoreProject(
     const host = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
     const saved = host?.settings.projectCoordinators?.[projectId];
 
-    const fallback =
-      host && resolveProjectDefaultProviderModelSelection(host.providers, host.settings, projectId);
     const root = saved?.enabled && saved.rootThreadId;
     const shell = root
       ? appAtomRegistry.get(
@@ -47,6 +45,10 @@ export function useCoreProject(
       root &&
       ((shell?.projectId === projectId && !shell.archivedAt && !shell.deletedAt) ||
         (!shell && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)));
+    const fallback =
+      !useSaved &&
+      host &&
+      resolveProjectDefaultProviderModelSelection(host.providers, host.settings, projectId);
     const result = useSaved
       ? null
       : await open({ environmentId, input: { projectId, ...(fallback ? { fallback } : {}) } });

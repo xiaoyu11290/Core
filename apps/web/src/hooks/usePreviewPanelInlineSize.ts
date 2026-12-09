@@ -3,7 +3,7 @@ import { useState } from "react";
 import { type ResizableWidthHandlers, useResizableWidth } from "./useResizableWidth";
 import { observeResize } from "../lib/observeResize";
 
-export interface PreviewPanelInlineSize {
+interface PreviewPanelInlineSize {
   readonly width: number;
   readonly minWidth: number;
   readonly maxWidth: number;
@@ -20,16 +20,16 @@ const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
 const SIBLING_COLUMN_MIN_WIDTH = 360;
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
 
+export interface PreviewPanelWidthOptions {
+  readonly minWidth?: number | undefined;
+  readonly widthStorageKey?: string | undefined;
+  readonly defaultWidth?: number | undefined;
+  readonly container?: HTMLElement | null | undefined;
+}
+
 export function usePreviewPanelInlineSize(
-  options: {
-    readonly enabled?: boolean | undefined;
-    readonly minWidth?: number | undefined;
-    readonly widthStorageKey?: string | undefined;
-    readonly defaultWidth?: number | undefined;
-    readonly container?: HTMLElement | null | undefined;
-  } = {},
+  options: PreviewPanelWidthOptions = {},
 ): PreviewPanelInlineSize {
-  const enabled = options.enabled ?? true;
   const container = options.container;
   const [maxWidth, setMaxWidth] = useState(() =>
     getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
@@ -42,7 +42,7 @@ export function usePreviewPanelInlineSize(
     edge: "left",
   });
   const observeRow = (host: HTMLElement) => {
-    const row = container ?? (enabled ? host.parentElement : null) ?? null;
+    const row = container ?? host.parentElement;
     // Ref callbacks run before paint, so the width is clamped without an over-wide
     // flash on mount. Only the derived cap is stored: the row resizes every frame
     // of a sidebar drag, but an unchanged cap skips re-rendering the owner.

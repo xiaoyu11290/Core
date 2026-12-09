@@ -1249,7 +1249,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const [directoryLimits, setDirectoryLimits] = useState<Record<string, number>>({});
   const expandedProjects = useUiStateStore((state) => state.projectExpandedById);
-  const directory = [
+  const orderedDirectory = [
     ...conversationProjects,
     ...projectGroups
       .filter((g) => g.isScratch && !g.archived)
@@ -1292,19 +1292,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ...allRows.filter((thread) => thread.pinnedAt == null),
       ];
     }
+    return { ...entry, orderKey, config, projectThreads, allRows, mainThread, rootId, rootKey };
+  });
+  const directory = orderedDirectory.map((entry) => {
+    const { member, allRows } = entry;
     const limit = directoryLimits[member.physicalProjectKey] ?? taskPageSize;
     const rows = allRows.slice(0, limit);
-    const activeIndex = allRows.findIndex((thread) => threadShellKey(thread) === routeRowThreadKey);
-    if (activeIndex >= limit) rows.push(allRows[activeIndex]!);
+    if (routeRowThreadKey && allRows.length > limit) {
+      const active = allRows.find(
+        (thread, index) => index >= limit && threadShellKey(thread) === routeRowThreadKey,
+      );
+      if (active) rows.push(active);
+    }
     return {
       ...entry,
-      orderKey,
-      config,
-      projectThreads,
-      allRows,
-      mainThread,
-      rootId,
-      rootKey,
       rows,
       moreCount: Math.min(taskPageSize, allRows.length - rows.length),
       limit,

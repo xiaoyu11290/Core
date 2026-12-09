@@ -144,6 +144,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
 
   // Expand up to 2 delegation hops: Boss (root) -> Task Manager -> Execution Workers.
   // For legacy 2-tier tasks (managerThreadId IS NULL), worker_work is empty and child runs stay scoped per assignment.
+  // Drive history lookups from the selected runs so SQLite seeks their items instead of scanning other chats.
   const rows = yield* sql<
     Omit<CoreTaskActivityEntry, "actorRole" | "parentMemberId" | "receivedAt" | "userFacing"> & {
       actorRole: CoreTaskActorRole;
@@ -266,7 +267,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       )
     ), completion_receipts AS (
       SELECT s.subagent_id AS member, s.parent_member, s.parent_role, s.status, m.message_id, m.thread_id, m.created_at
-      FROM related x JOIN orchestration_v2_projection_messages m
+      FROM related x CROSS JOIN orchestration_v2_projection_messages m
         ON m.run_id=x.run_id AND m.thread_id=x.thread_id AND m.role='user'
       JOIN json_each(m.payload_json,'$.delegatedCompletion.taskIds') ids
       JOIN assignments s ON s.subagent_id=ids.value AND s.thread_id=x.thread_id AND s.parent_role=x.actor_role
@@ -275,7 +276,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       WHERE status='completed' GROUP BY member
     ), completion_wakes AS (
       SELECT m.run_id, COUNT(DISTINCT ids.value) AS count, MIN(ids.value) AS member
-      FROM related x JOIN orchestration_v2_projection_messages m
+      FROM related x CROSS JOIN orchestration_v2_projection_messages m
         ON x.actor_role='boss' AND m.run_id=x.run_id AND m.thread_id=x.thread_id AND m.role='user'
       JOIN json_each(m.payload_json,'$.delegatedCompletion.taskIds') ids
       GROUP BY m.run_id
@@ -320,7 +321,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
           THEN json_extract(i.payload_json,'$.questionAnswer.answers') END AS item_answers,
         COALESCE(req.created_at,json_extract(i.payload_json,'$.startedAt')) AS asked
       FROM related x
-      JOIN orchestration_v2_projection_turn_items i ON i.run_id=x.run_id AND i.thread_id=x.thread_id AND i.type='user_input_request'
+      CROSS JOIN orchestration_v2_projection_turn_items i ON i.run_id=x.run_id AND i.thread_id=x.thread_id AND i.type='user_input_request'
       LEFT JOIN orchestration_v2_projection_runtime_requests req ON req.runtime_request_id=json_extract(i.payload_json,'$.requestId')
         AND req.thread_id=x.thread_id AND req.kind='user_input'
       WHERE json_extract(req.payload_json,'$.delegatedQuestion') IS NULL
@@ -368,7 +369,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       FROM questions q JOIN json_each(q.answers) a ON a.key=q.qid WHERE q.answered IS NOT NULL
     ), events(id, at, rank, kind, actorRole, memberId, parentMemberId, text,sourceThreadId,sourceId) AS (
       SELECT 'input/'||m.message_id, m.created_at, 0, 'request', 'user', x.member, x.parent_member, json_extract(m.payload_json,'$.text'), m.thread_id, m.message_id
-        FROM related x JOIN orchestration_v2_projection_messages m ON m.run_id=x.run_id AND m.thread_id=x.thread_id
+        FROM related x CROSS JOIN orchestration_v2_projection_messages m ON m.run_id=x.run_id AND m.thread_id=x.thread_id
         WHERE m.role='user' AND COALESCE(json_extract(m.payload_json,'$.createdBy'),'user')='user'
           AND json_type(m.payload_json,'$.notification') IS NULL AND json_type(m.payload_json,'$.idleCompaction') IS NULL
           AND json_type(m.payload_json,'$.delegatedCompletion') IS NULL AND json_type(m.payload_json,'$.senderThreadId') IS NOT 'text'
@@ -418,7 +419,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
             HAVING COUNT(*)=1
           )
         END, NULL, json_extract(i.payload_json,'$.text'), i.thread_id, i.turn_item_id
-        FROM related x JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
+        FROM related x CROSS JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
         LEFT JOIN completion_wakes wake ON wake.run_id=i.run_id
         WHERE x.actor_role='boss' AND x.run_id NOT IN (SELECT value FROM json_each(${sharedRuns}))
           AND i.type='assistant_message' AND i.status='completed'
@@ -427,7 +428,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       UNION ALL
       SELECT 'error/'||i.turn_item_id, i.updated_at, 7, 'failed', 'boss', NULL, NULL,
         json_extract(i.payload_json,'$.failure.message'), i.thread_id, i.turn_item_id
-        FROM related x JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
+        FROM related x CROSS JOIN orchestration_v2_projection_turn_items i ON i.thread_id=x.thread_id AND i.run_id=x.run_id
         WHERE x.actor_role='boss' AND x.run_id NOT IN (SELECT value FROM json_each(${sharedRuns}))
           AND i.type='error' AND length(trim(json_extract(i.payload_json,'$.failure.message')))>0
       UNION ALL

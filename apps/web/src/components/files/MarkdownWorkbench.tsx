@@ -235,15 +235,15 @@ export function MarkdownWorkbench({
       <div
         className={
           onEdit
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden @lg:flex-row"
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden @4xl:flex-row"
             : "flex min-h-0 flex-1 overflow-hidden"
         }
       >
         {onEdit && (
           <textarea
             aria-label={zh ? "Markdown 源码" : "Markdown source"}
-            spellCheck={false}
-            className="min-h-0 min-w-0 flex-1 resize-none overflow-auto border-b bg-background p-3 font-mono text-sm outline-none @lg:border-r @lg:border-b-0"
+            spellCheck
+            className="mx-auto min-h-0 w-full min-w-0 max-w-[72ch] flex-1 resize-none overflow-auto bg-background px-[clamp(1rem,5cqi,3rem)] py-6 font-sans text-base leading-[1.85] text-foreground caret-primary outline-none selection:bg-accent"
             value={contents}
             onChange={(e) => onEdit(replaceMarkdownText(contents, e.target.value))}
             onSelect={(e) => {
@@ -268,14 +268,16 @@ export function MarkdownWorkbench({
             }}
           />
         )}
-        <div
-          ref={rendered}
-          className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
-          onPointerUp={readSelection}
-          onKeyUp={readSelection}
-        >
-          {children}
-        </div>
+        {children && (
+          <div
+            ref={rendered}
+            className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+            onPointerUp={readSelection}
+            onKeyUp={readSelection}
+          >
+            {children}
+          </div>
+        )}
       </div>
     </div>
   );

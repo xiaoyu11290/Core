@@ -2,7 +2,7 @@ import { translateWebSource } from "~/i18n/messages";
 import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useI18n } from "../../i18n/WebI18nContext";
@@ -138,10 +138,12 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarUtilityItem({
   icon,
   label,
+  to,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  to: "/settings/general" | "/usage";
   onClick: () => void;
 }) {
   return (
@@ -149,7 +151,12 @@ function SidebarUtilityItem({
       <Tooltip>
         <TooltipTrigger
           render={
-            <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+            <SidebarMenuButton
+              render={<Link to={to} />}
+              aria-label={label}
+              onClick={onClick}
+              size="icon"
+            >
               {icon}
             </SidebarMenuButton>
           }
@@ -162,7 +169,6 @@ function SidebarUtilityItem({
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const { t } = useI18n();
-  const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebar();
   const isOnUtilityPage = useLocation({
@@ -173,18 +179,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
   };
-  const handleSettingsClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/settings/general" });
-  };
-
-  const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void navigate({ to: "/usage" });
-  };
-
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -204,12 +198,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label={t("sidebar.settings")}
-            onClick={handleSettingsClick}
+            to="/settings/general"
+            onClick={closeMobileSidebar}
           />
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label={t("sidebar.usage")}
-            onClick={handleUsageClick}
+            to="/usage"
+            onClick={closeMobileSidebar}
           />
         </>
       )}

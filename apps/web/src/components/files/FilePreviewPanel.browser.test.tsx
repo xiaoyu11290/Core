@@ -472,7 +472,12 @@ describe("Markdown workbench", () => {
       byteLength: source.length,
     };
     await using screen = await render(filePreview("conflict.md"));
+    await screen.getByRole("button", { name: "Write", exact: true }).click();
+    const renderedParagraph = screen.getByRole("paragraph").filter({ hasText: source });
+    expect(renderedParagraph.query()).toBeNull();
     await screen.getByRole("button", { name: "Split edit" }).click();
+    await expect.element(renderedParagraph).toBeVisible();
+    await screen.getByRole("button", { name: "Write", exact: true }).click();
     const editor = screen.getByRole("textbox", { name: "Markdown source" });
     state.writeFile.mockResolvedValueOnce(
       AsyncResult.failure(Cause.fail({ failure: "changed_since_read" })),

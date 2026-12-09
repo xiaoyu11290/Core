@@ -1249,7 +1249,7 @@ function RenderedMarkdownSurface({
   readOnly,
   composerDraftTarget,
   pending,
-  split,
+  editMode,
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
@@ -1262,7 +1262,7 @@ function RenderedMarkdownSurface({
 > & {
   threadRef: ScopedThreadRef;
   pending: boolean;
-  split: boolean;
+  editMode: "write" | "split" | null;
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
@@ -1277,7 +1277,7 @@ function RenderedMarkdownSurface({
       pending={pending}
       readOnly={readOnly}
       onEdit={
-        !split || readOnly
+        !editMode || readOnly
           ? undefined
           : (nextContents) => {
               if (nextContents === contents) return;
@@ -1286,32 +1286,34 @@ function RenderedMarkdownSurface({
             }
       }
     >
-      <ScrollArea className="min-h-0 min-w-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-        <FileMarkdownPreview
-          text={contents}
-          cwd={cwd}
-          relativePath={relativePath}
-          threadRef={threadRef}
-          workspaceMutationId={workspaceMutationId}
-          onTaskListChange={
-            readOnly
-              ? undefined
-              : ({ markerOffset, checked }) => {
-                  const currentContents =
-                    getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
-                    contents;
-                  const nextContents = setMarkdownTaskChecked(
-                    currentContents,
-                    markerOffset,
-                    checked,
-                  );
-                  if (nextContents === currentContents) return;
-                  setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-                  changeFileSaveSession(saveTarget, nextContents, currentContents);
-                }
-          }
-        />
-      </ScrollArea>
+      {editMode !== "write" && (
+        <ScrollArea className="min-h-0 min-w-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+          <FileMarkdownPreview
+            text={contents}
+            cwd={cwd}
+            relativePath={relativePath}
+            threadRef={threadRef}
+            workspaceMutationId={workspaceMutationId}
+            onTaskListChange={
+              readOnly
+                ? undefined
+                : ({ markerOffset, checked }) => {
+                    const currentContents =
+                      getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)
+                        ?.contents ?? contents;
+                    const nextContents = setMarkdownTaskChecked(
+                      currentContents,
+                      markerOffset,
+                      checked,
+                    );
+                    if (nextContents === currentContents) return;
+                    setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+                    changeFileSaveSession(saveTarget, nextContents, currentContents);
+                  }
+            }
+          />
+        </ScrollArea>
+      )}
     </MarkdownWorkbench>
   );
 }
@@ -1427,11 +1429,14 @@ export default function FilePreviewPanel({
     explorerOpen,
     attachmentOpen: attachment !== undefined,
   });
-  const [splitMarkdownPath, setSplitMarkdownPath] = useState<string | null>(null);
+  const [markdownEditor, setMarkdownEditor] = useState<{
+    path: string;
+    mode: "write" | "split";
+  } | null>(null);
   const [creatingMarkdown, setCreatingMarkdown] = useState(false);
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
-    false,
+    true,
     Schema.Boolean,
   );
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
@@ -1461,14 +1466,17 @@ export default function FilePreviewPanel({
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
-  const splitMarkdown =
+  const markdownEditMode =
     isMarkdown &&
-    previewPath === splitMarkdownPath &&
+    markdownEditor?.path === previewPath &&
     !isHostFile &&
     !file.data?.truncated &&
     canWriteFiles &&
-    revealHandled;
-  const renderMarkdown = isMarkdown && (renderMarkdownPreferred || splitMarkdown) && revealHandled;
+    revealHandled
+      ? markdownEditor.mode
+      : null;
+  const renderMarkdown =
+    isMarkdown && (renderMarkdownPreferred || markdownEditMode !== null) && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
@@ -1543,7 +1551,7 @@ export default function FilePreviewPanel({
   const rendered = isMermaid
     ? renderMermaid
     : isMarkdown
-      ? renderMarkdown
+      ? renderMarkdown && markdownEditMode !== "write"
       : tableDelimiter
         ? renderTable
         : renderBrowserFile;
@@ -1707,7 +1715,7 @@ export default function FilePreviewPanel({
               label={translateWebSource(locale, renderedToggleLabel(renderedMode, rendered))}
               pressed={rendered}
               onPress={() => {
-                if (renderedMode === "markdown") setSplitMarkdownPath(null);
+                if (renderedMode === "markdown") setMarkdownEditor(null);
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
@@ -1726,20 +1734,31 @@ export default function FilePreviewPanel({
               )}
             </FileSurfaceAction>
           ) : null}
-          {isMarkdown && canWriteFiles && !isHostFile && !file.data?.truncated && (
-            <button
-              type="button"
-              aria-pressed={splitMarkdown}
-              className="shrink-0 rounded px-2 text-xs hover:bg-muted"
-              onClick={() => {
-                setSplitMarkdownPath(splitMarkdown ? null : previewPath);
-                if (previewPath)
+          {isMarkdown &&
+            previewPath &&
+            canWriteFiles &&
+            !isHostFile &&
+            !file.data?.truncated &&
+            (["write", "split"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={markdownEditMode === mode}
+                className="shrink-0 rounded px-2 py-1 text-xs hover:bg-muted aria-pressed:bg-muted"
+                onClick={() => {
+                  setMarkdownEditor(markdownEditMode === mode ? null : { path: previewPath, mode });
                   setHandledReveal({ path: previewPath, requestId: revealRequestId });
-              }}
-            >
-              {locale.startsWith("zh") ? "并排编辑" : "Split edit"}
-            </button>
-          )}
+                }}
+              >
+                {mode === "write"
+                  ? locale.startsWith("zh")
+                    ? "写作"
+                    : "Write"
+                  : locale.startsWith("zh")
+                    ? "并排编辑"
+                    : "Split edit"}
+              </button>
+            ))}
           {canWriteFiles && !isHostFile && cwd && (
             <button
               type="button"
@@ -1796,7 +1815,7 @@ export default function FilePreviewPanel({
           onCancel={() => setCreatingMarkdown(false)}
           onDone={(path) => {
             setCreatingMarkdown(false);
-            setSplitMarkdownPath(path);
+            setMarkdownEditor({ path, mode: "write" });
             onOpenFile(path);
           }}
         />
@@ -2004,7 +2023,7 @@ export default function FilePreviewPanel({
               <RenderedMarkdownSurface
                 composerDraftTarget={composerDraftTarget}
                 pending={selectedFilePending}
-                split={splitMarkdown}
+                editMode={markdownEditMode}
                 key={relativePath}
                 environmentId={environmentId}
                 cwd={cwd}

@@ -202,7 +202,7 @@ import { FileWorkspaceLayoutControl } from "./chat/FileWorkspaceLayoutControl";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
-  selectActiveRightPanel,
+  getActiveRightPanelSurface,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -1119,16 +1119,12 @@ export default function ChatView(props: ChatViewProps) {
   if (anchorRunSettled) {
     setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
   }
-  const activeRightPanelKind = useRightPanelStore((state) =>
-    selectActiveRightPanel(state.byThreadKey, activeThreadRef),
-  );
-  const diffOpen = activeRightPanelKind === "diff";
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const activeRightPanelSurface = useRightPanelStore((state) =>
-    selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
-  );
+  const activeRightPanelSurface = getActiveRightPanelSurface(rightPanelState);
+  const activeRightPanelKind = activeRightPanelSurface?.kind ?? null;
+  const diffOpen = activeRightPanelKind === "diff";
   const fileLayout = useFileWorkspaceLayout(
     activeThreadRef,
     activeRightPanelSurface,
@@ -3661,13 +3657,15 @@ export default function ChatView(props: ChatViewProps) {
             )
           }
           onActivate={(surface) => {
-            if (fileLayout && (surface.kind === "file" || surface.kind === "preview")) fileLayout.setFocus("auto");
+            if (fileLayout && !fileLayout.panes.file && (surface.kind === "file" || surface.kind === "preview")) {
+              fileLayout.setFocus(fileLayout.panes.main && fileLayout.panes.discussion ? "auto" : fileLayout.panes.main ? "main-file" : "discussion-file");
+            }
             activateRightPanelSurfaceStable(surface);
           }}
           onClose={closeRightPanelSurfaceStable}
           onBack={() =>
             fileLayout
-              ? fileLayout.setFocus("discussion")
+              ? fileLayout.setFocus(fileLayout.panes.main ? "main-discussion" : "discussion")
               : useRightPanelStore.getState().close(activeThreadRef)
           }
           onFiles={activeProject && canReadProject ? addFilesSurfaceStable : undefined}
@@ -3723,6 +3721,7 @@ export default function ChatView(props: ChatViewProps) {
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          rightPanelMaximized && fileLayout && "[content-visibility:hidden]",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column

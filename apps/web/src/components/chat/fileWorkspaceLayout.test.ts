@@ -25,6 +25,16 @@ describe("usable file workspace geometry", () => {
       expect([result.main, result.discussion, result.file]).toEqual(visibility);
     },
   );
+  it.each(["discussion", "discussion-file", "main-discussion"] as const)(
+    "restores the main-owned layout when the discussion disappears from %s",
+    (focus) => {
+      expect(fileWorkspaceVisibility("split", false, focus)).toEqual({
+        main: true,
+        discussion: false,
+        file: true,
+      });
+    },
+  );
   it.each(["compact", "split", "wide"] as const)("can restore any open surface at %s", (width) => {
     expect(fileWorkspaceVisibility(width, true, "main")).toEqual({
       main: true,

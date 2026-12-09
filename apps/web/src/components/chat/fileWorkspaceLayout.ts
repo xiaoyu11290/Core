@@ -13,7 +13,14 @@ export const FILE_SPLIT_MIN = 840;
 export const FILE_TRIPLE_MIN = 1280;
 export const FILE_DISCUSSION_GROUP_MIN = FILE_SPLIT_MIN + 2; // nested borders
 export type FileWorkspaceWidth = "compact" | "split" | "wide";
-export type FileWorkspaceFocus = "auto" | "main" | "discussion" | "file";
+export type FileWorkspaceFocus =
+  | "auto"
+  | "main"
+  | "discussion"
+  | "file"
+  | "main-discussion"
+  | "main-file"
+  | "discussion-file";
 export function fileWorkspaceWidth(px: number): FileWorkspaceWidth {
   return px >= FILE_TRIPLE_MIN ? "wide" : px >= FILE_SPLIT_MIN ? "split" : "compact";
 }
@@ -22,6 +29,12 @@ export function fileWorkspaceVisibility(
   child: boolean,
   focus: FileWorkspaceFocus,
 ) {
+  if (!child && (focus === "discussion" || focus.includes("-") && focus !== "main-file")) focus = "auto";
+  if (focus === "main-discussion")
+    return { main: width !== "compact", discussion: child, file: false };
+  if (focus === "main-file") return { main: width !== "compact", discussion: false, file: true };
+  if (focus === "discussion-file")
+    return { main: false, discussion: child && width !== "compact", file: true };
   return {
     main:
       focus === "main" || (focus === "auto" && (child ? width === "wide" : width !== "compact")),
@@ -59,27 +72,31 @@ export function useFileWorkspaceLayout(
     selectActiveRightPanelSurface(state.byThreadKey, childRef),
   );
   const file = childRef ? childSurface : surface;
-  const key =
+  const ownerKey =
     !embedded && ref && (file?.kind === "file" || file?.kind === "preview")
-      ? JSON.stringify([
-          scopedThreadKey(childRef ?? ref),
-          file.id,
-          file.kind === "file" ? file.revealRequestId : null,
-        ])
+      ? scopedThreadKey(childRef ?? ref)
       : null;
+  const requestKey =
+    file?.kind === "file" ? JSON.stringify([file.id, file.revealRequestId]) : file?.id;
   const [override, setOverride] = useState<{
-    key: string | null;
-    focus: FileWorkspaceFocus | null;
-  }>({ key, focus: null });
-  if (override.key !== key) setOverride({ key, focus: null });
+    ownerKey: string;
+    requestKey: string | undefined;
+    focus: FileWorkspaceFocus;
+  } | null>(null);
   if (embedded) return inherited;
-  if (!key || !ref) return null;
+  if (!ownerKey) return null;
   const child = childRef !== null;
-  const focus = (override.key === key && override.focus) || (maximized ? "file" : "auto");
-  const setFocus = (focus: FileWorkspaceFocus) => setOverride({ key, focus });
+  const keepLayout =
+    override?.ownerKey === ownerKey &&
+    (override.requestKey === requestKey ||
+      override.focus === "main-file" ||
+      override.focus === "discussion-file" ||
+      override.focus === "file");
+  const focus = keepLayout ? override.focus : maximized ? "file" : "auto";
+  const setFocus = (focus: FileWorkspaceFocus) => setOverride({ ownerKey, requestKey, focus });
   const panes = fileWorkspaceVisibility(width, child, focus);
   return {
-    ownerKey: scopedThreadKey(childRef ?? ref),
+    ownerKey,
     preview: file?.kind === "preview",
     width,
     child,
@@ -87,8 +104,10 @@ export function useFileWorkspaceLayout(
     setFocus,
     panes,
     togglePanel: (fromDiscussion) => {
-      if (child && fromDiscussion) setFocus(panes.file ? "discussion" : "auto");
-      else setFocus((child ? panes.file || panes.discussion : panes.file) ? "main" : "auto");
+      if (child && fromDiscussion) {
+        if (panes.file) setFocus(panes.main ? "main-discussion" : "discussion");
+        else setFocus(panes.main ? "auto" : "discussion-file");
+      } else setFocus((child ? panes.file || panes.discussion : panes.file) ? "main" : "auto");
     },
     toggleMaximized: () => setFocus(focus === "file" ? "auto" : "file"),
   };
@@ -104,7 +123,10 @@ export function useFocusFileReviewComposer(): () => void {
     }
     const owner = layout.child ? "discussion" : "main";
     // Prefer the normal split whenever the owner and the file can fit.
-    if (!layout.panes[owner]) layout.setFocus(layout.width === "compact" ? owner : "auto");
+    if (!layout.panes[owner])
+      layout.setFocus(
+        layout.width === "compact" ? owner : layout.child ? "discussion-file" : "main-file",
+      );
     const column = document.querySelector<HTMLElement>(
       `[data-chat-column-thread-key="${CSS.escape(layout.ownerKey)}"]`,
     );

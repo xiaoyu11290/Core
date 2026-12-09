@@ -45,7 +45,6 @@ export function usePanelPresence<T>(
   scopeKey: string | null,
   durationMs: PanelAnimationDurationMs,
 ): { present: boolean; value: T | null } {
-  const [present, setPresent] = useState(open);
   const [retained, setRetained] = useState<{ scopeKey: string | null; value: T | null } | null>(
     open ? { scopeKey, value } : null,
   );
@@ -53,17 +52,15 @@ export function usePanelPresence<T>(
     setRetained({ scopeKey, value });
   }
 
-  if (open && !present) setPresent(true);
-  if (!open && !animated && present) setPresent(false);
+  const closing = !open && animated && retained !== null && retained.scopeKey === scopeKey;
+  if (!open && !closing && retained !== null) setRetained(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then unmount it; the timer is cleared on reopen or unmount.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the exit snapshot after the animation and cancel the timer when the panel reopens
   useEffect(() => {
-    if (open || !animated) return;
-    const timeout = window.setTimeout(() => setPresent(false), durationMs);
+    if (!closing) return;
+    const timeout = window.setTimeout(() => setRetained(null), durationMs);
     return () => window.clearTimeout(timeout);
-  }, [animated, durationMs, open]);
+  }, [closing, durationMs]);
 
-  const retainedValue = retained?.scopeKey === scopeKey ? retained.value : null;
-  const visible = open || (animated && present && retained?.scopeKey === scopeKey);
-  return { present: visible, value: open ? value : visible ? retainedValue : null };
+  return { present: open || closing, value: open ? value : closing ? retained.value : null };
 }

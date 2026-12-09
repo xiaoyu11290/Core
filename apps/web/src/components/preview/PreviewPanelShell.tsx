@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import {
-  type PreviewPanelInlineSize,
+  type PreviewPanelWidthOptions,
   usePreviewPanelInlineSize,
 } from "~/hooks/usePreviewPanelInlineSize";
 import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
@@ -25,31 +25,11 @@ interface PreviewPanelShellProps {
   workspaceLabel?: string;
   mode: PreviewPanelMode;
   maximized?: boolean;
-  inlineSize?: PreviewPanelInlineSize;
+  widthOptions?: PreviewPanelWidthOptions | undefined;
   open?: boolean;
-  /** Use a distinct key per surface to keep remembered widths independent. */
-  widthStorageKey?: string;
-  defaultWidth?: number;
   onMouseDown?: MouseEventHandler<HTMLDivElement>;
   onMouseUp?: MouseEventHandler<HTMLDivElement>;
   children: ReactNode;
-}
-
-export function PreviewPanelShell(props: PreviewPanelShellProps) {
-  if (props.inlineSize) {
-    return <PreviewPanelShellFrame {...props} inlineSize={props.inlineSize} />;
-  }
-
-  return <ResizablePreviewPanelShell {...props} />;
-}
-
-function ResizablePreviewPanelShell(props: PreviewPanelShellProps) {
-  const inlineSize = usePreviewPanelInlineSize({
-    enabled: props.mode === "inline" && !props.maximized,
-    widthStorageKey: props.widthStorageKey,
-    defaultWidth: props.defaultWidth,
-  });
-  return <PreviewPanelShellFrame {...props} inlineSize={inlineSize} />;
 }
 
 // Prefers the element focus entered the panel from, falling back to the panel toggle.
@@ -65,9 +45,7 @@ function returnFocus(host: HTMLElement, origin: HTMLElement | null) {
   return toggle !== null && ownerDocument.activeElement === toggle;
 }
 
-function PreviewPanelShellFrame(
-  props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
-) {
+export function PreviewPanelShell(props: PreviewPanelShellProps) {
   const panelArea = workspaceAreaProps("panel", 4, props.workspaceLabel ?? "Workspace panel");
   const isInline = props.mode === "inline";
   const collapsible = isInline && props.open !== undefined;
@@ -77,7 +55,7 @@ function PreviewPanelShellFrame(
   const returnedFocus = useRef(false);
   const focusOrigin = useRef<HTMLElement | null>(null);
   const lastBlurred = useRef<EventTarget | null>(null);
-  const { width, handlers, observeRow } = props.inlineSize;
+  const { width, handlers, observeRow } = usePreviewPanelInlineSize(props.widthOptions);
   // Width animates only for an open or close. Any other width change disables
   // the transition in the same commit that changes the width, so the browser
   // never starts one; the next open or close re-enables it in its own commit,
@@ -103,10 +81,10 @@ function PreviewPanelShellFrame(
   const suppressWidthTransition = collapsible && !widthTransition.enabled;
   const attachHost = (host: HTMLDivElement) => {
     hostRef.current = host;
-    const stopObservingRow = observeRow(host);
+    const stopObservingRow = isInline && !maximized && open ? observeRow(host) : undefined;
     return () => {
       hostRef.current = null;
-      stopObservingRow();
+      stopObservingRow?.();
     };
   };
   // React focus events, unlike a listener added in attachHost, also see content that focuses

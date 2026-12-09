@@ -1,8 +1,7 @@
-import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
 
-type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
+type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "widthOptions" | "maximized"> & {
   readonly groupMinWidth?: number | undefined;
   readonly sheet: boolean;
   readonly maximized: boolean;
@@ -12,11 +11,6 @@ type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "ma
   readonly onCloseSheet: () => void;
 };
 
-/**
- * The right panel, inline beside the chat column or as a sheet on narrow
- * layouts. Its width follows a resize drag every frame, so the width state
- * lives here rather than in ChatView.
- */
 export function ChatRightPanel(props: ChatRightPanelProps) {
   const {
     sheet,
@@ -29,13 +23,19 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     layoutControls,
     ...tabs
   } = props;
-  const inlineSize = usePreviewPanelInlineSize({
-    container: workspaceLayoutElement,
-    widthStorageKey,
-    minWidth: groupMinWidth,
-  });
   if (!sheet) {
-    return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+    return (
+      <RightPanelTabs
+        {...tabs}
+        mode="inline"
+        maximized={maximized}
+        widthOptions={{
+          container: workspaceLayoutElement,
+          widthStorageKey,
+          minWidth: groupMinWidth,
+        }}
+      />
+    );
   }
   return (
     <RightPanelSheet
@@ -43,12 +43,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
       open={tabs.open === true}
       onClose={onCloseSheet}
     >
-      <RightPanelTabs
-        {...tabs}
-        mode="sheet"
-        inlineSize={inlineSize}
-        layoutControls={layoutControls}
-      />
+      <RightPanelTabs {...tabs} mode="sheet" layoutControls={layoutControls} />
     </RightPanelSheet>
   );
 }

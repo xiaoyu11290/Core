@@ -21,6 +21,10 @@ Android uses **Material You Layout** by default unless you have turned it off in
 It changes shapes, spacing, and controls independently
 of the selected theme.
 
+## Workspace panels
+
+When a side chat opens a file or preview, use **Panel layout** to focus one pane or select two panes side by side. Choose **Automatic split** to restore the adaptive layout. Narrow windows show one pane; widening the window restores your selection without losing drafts.
+
 ## Composer context
 
 Git-backed projects show branch and worktree controls below the composer while you create a thread.
