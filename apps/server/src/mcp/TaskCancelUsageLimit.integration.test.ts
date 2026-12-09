@@ -352,8 +352,6 @@ it.effect.each([
             commandId: CommandId.make("wait-for-original-model"),
             threadId: childThreadId,
             limitRecovery: { runId: child.turn.runId, resetAt, autoResume: true },
-            createdBy: "user",
-            creationSource: "web",
           });
           assert.isTrue(
             (yield* orchestrator.getThreadProjection(childThreadId)).thread.limitRecovery
