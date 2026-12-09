@@ -1,5 +1,13 @@
-import { MessageId, ThreadId, type OrchestrationV2Subagent, type RunId } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  MessageId,
+  ThreadId,
+  type OrchestrationV2Subagent,
+  type RunId,
+} from "@t3tools/contracts";
+import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 export interface CoreTaskOwner {
@@ -12,7 +20,105 @@ export interface CoreTaskRouting {
   readonly revision: MessageId;
   readonly steering: boolean;
   readonly continuingDispatch?: true;
+  readonly pendingTaskInput?: true;
   readonly owners: ReadonlyArray<CoreTaskOwner>;
+}
+
+export function coreTaskLabelMentioned(text: string, label: string | null | undefined) {
+  const name = label?.normalize("NFKC").trim().toLowerCase();
+  if (!name || name.length < 2) return false;
+  const message = text.normalize("NFKC").toLowerCase();
+  if (!/^[\w .-]+$/u.test(name)) return message.includes(name);
+  const pattern = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^\\w])${pattern}(?:$|[^\\w])`, "u").test(message);
+}
+
+export function resolveCoreChildFollowup(
+  assignments: ReadonlyArray<OrchestrationV2Subagent>,
+  childId: ThreadId,
+  text: string,
+  taskId?: ThreadId,
+  stageTitle?: string,
+) {
+  type Assignment = OrchestrationV2Subagent;
+  const tasks = new Map<ThreadId, Assignment[]>();
+  const mentions = (label: string | null | undefined) => coreTaskLabelMentioned(text, label);
+
+  for (const assignment of assignments) {
+    if (
+      assignment.origin !== "app_owned" ||
+      assignment.childThreadId !== childId ||
+      assignment.remoteChild ||
+      assignment.createdBy === "user" ||
+      assignment.status === "cancelled"
+    )
+      continue;
+    const key = assignment.projectTaskThreadId ?? childId;
+    if (taskId && key !== taskId) continue;
+    const rounds = tasks.get(key) ?? [];
+    rounds.push(assignment);
+    tasks.set(key, rounds);
+  }
+  let choices = [...tasks];
+  if (!taskId && choices.length > 1) {
+    const mentionedStages = new Set<string>();
+    const matches = choices.map((entry) => {
+      const titles = new Set<string>();
+      for (const round of entry[1]) {
+        if (round.stageTitle && mentions(round.stageTitle)) {
+          const title = round.stageTitle.normalize("NFKC").trim().toLowerCase();
+          titles.add(title);
+          mentionedStages.add(title);
+        }
+      }
+      return { entry, named: entry[1].some((round) => mentions(round.projectTaskTitle)), titles };
+    });
+    const named = matches.filter((match) => match.named);
+    const selected = named.length === 1 ? named[0] : undefined;
+    // A named task resolves shared stage names, but not a stage belonging only to another task.
+    if (selected && selected.titles.size === mentionedStages.size) choices = [selected.entry];
+    else {
+      const matched = matches.filter((match) => match.named || match.titles.size > 0);
+      if (matched.length) choices = matched.map((match) => match.entry);
+    }
+  }
+  if (choices.length !== 1) {
+    return {
+      assignment: undefined,
+      taskId: undefined,
+      choices: choices.map(
+        ([id, rounds]) =>
+          rounds.find((round) => round.projectTaskTitle)?.projectTaskTitle ??
+          rounds.find((round) => round.stageTitle)?.stageTitle ??
+          id,
+      ),
+    };
+  }
+  const [selectedTask, rounds] = choices[0]!;
+  const stages = stageTitle
+    ? rounds.filter((round) => round.stageTitle === stageTitle)
+    : rounds.filter((round) => mentions(round.stageTitle));
+  const active = rounds.filter((round) => isOrchestrationV2WorkActive(round.status));
+  const candidates = stages.length > 0 ? stages : active.length > 0 ? active : rounds;
+  const stageNames = new Set(candidates.map((round) => round.stageTitle).filter(Boolean));
+  if (!stageTitle && (stages.length > 0 || active.length > 0) && stageNames.size > 1) {
+    return {
+      assignment: undefined,
+      taskId: undefined,
+      choices: [...stageNames].filter((stage): stage is string => stage !== undefined),
+    };
+  }
+  return {
+    assignment: candidates.toSorted(
+      (a, b) =>
+        (b.startedAt?.epochMilliseconds ?? b.updatedAt.epochMilliseconds) -
+          (a.startedAt?.epochMilliseconds ?? a.updatedAt.epochMilliseconds) ||
+        b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds ||
+        b.id.localeCompare(a.id),
+    )[0],
+    taskId: selectedTask,
+    choices: [],
+  };
 }
 
 // A restart-style steer replaces the run's userMessageId. The first input still identifies
@@ -27,11 +133,13 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
     readonly revision: string;
     readonly quota_choice: number;
     readonly continuing_dispatch: number | null;
+    readonly pending_task_input: number;
     readonly child_thread_id: string | null;
     readonly title: string | null;
   }>`
     WITH current_request AS (
-      SELECT r.ordinal, json_extract(r.payload_json, '$.userMessageId') AS initial_message_id
+      SELECT r.ordinal, json_extract(r.payload_json, '$.userMessageId') AS initial_message_id,
+        nullif(json_extract(r.payload_json, '$.projectTaskThreadId'), '') AS task_id
       FROM orchestration_v2_projection_runs r
       WHERE r.thread_id = ${threadId} AND r.run_id = ${runId}
     ), direct_inputs AS (
@@ -93,6 +201,21 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
     )
     SELECT (SELECT COUNT(*) FROM direct_inputs) + EXISTS (SELECT 1 FROM reported_tasks) > 1 AS steering,
       latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title,
+      CASE WHEN current_request.task_id IS NULL THEN 0 ELSE EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs q
+        JOIN orchestration_v2_projection_messages m ON m.message_id = json_extract(q.payload_json, '$.userMessageId')
+        WHERE q.thread_id = ${threadId} AND q.status = 'queued' AND q.ordinal > current_request.ordinal
+          AND json_extract(q.payload_json, '$.projectTaskThreadId') = current_request.task_id
+          AND coalesce(json_extract(q.payload_json, '$.queueHeld'), 0) = 0
+          AND m.thread_id = q.thread_id AND m.run_id = q.run_id AND m.role = 'user'
+          AND json_extract(m.payload_json, '$.createdBy') = 'user'
+          AND json_type(m.payload_json, '$.notification') IS NULL
+          AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
+          AND json_type(m.payload_json, '$.scheduledTaskId') IS NULL
+          AND json_type(q.payload_json, '$.manualContinuationOfRunId') IS NULL
+          AND json_type(q.payload_json, '$.restartContinuationOfRunId') IS NULL
+          AND json_type(q.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
+      ) END AS pending_task_input,
       owners.priority = 2 AND (
         SELECT s.status <> 'cancelled' AND json_extract(s.payload_json, '$.continueDispatch')
         FROM orchestration_v2_projection_subagents s
@@ -122,6 +245,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   return {
     revision: MessageId.make(current.revision),
     steering: current.steering === 1,
+    ...(current.pending_task_input === 1 ? { pendingTaskInput: true as const } : {}),
     ...(current.continuing_dispatch === 1 ? { continuingDispatch: true as const } : {}),
     owners: rows.flatMap((row) =>
       row.child_thread_id && row.title
@@ -149,7 +273,31 @@ export function coreTaskRoutingBrief(context: CoreTaskRouting | null): string {
   const owners = describeOwners(context.owners);
   return context.steering
     ? `这是用户对当前工作的引导。把更新交回 ${owners}，用 t3_thread_send 保留原上下文。`
-    : `本轮或上轮的负责人：${owners}。对该成果的讲解、答疑和修订，使用 t3_thread_send 续办，由对应负责人直接向用户讲解；使用旧成果制作另一份成品时，按用户的模型备注选负责人，附上原文件。新成品或同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`;
+    : `本轮或上轮的负责人：${owners}。已核实的答案由主对话直接回复。需要查证或修订时，找到对应任务和负责人，用 t3_thread_send 续办。使用旧成果制作另一份成品时，按用户的模型备注选负责人，附上原文件。新成品或同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`;
+}
+
+export class CoreProposalRevisionConflict extends Schema.TaggedError<CoreProposalRevisionConflict>()(
+  "CoreProposalRevisionConflict",
+  { pending: Schema.Boolean },
+) {
+  override get message() {
+    return this.pending
+      ? "这个任务有新的用户消息正在排队，旧派单未执行。请先处理新消息，再重新分派。"
+      : "派单等待期间收到更新的要求，旧派单未执行。请依据最新消息重新分派。";
+  }
+}
+
+function coreProposalRevisionIssue(
+  context: CoreTaskRouting | null,
+  revision: MessageId | undefined,
+) {
+  if (revision !== undefined && revision !== context?.revision)
+    return new CoreProposalRevisionConflict({ pending: false });
+}
+
+export function managerProposalIssue(context: CoreTaskRouting | null, revision?: MessageId) {
+  if (context?.pendingTaskInput) return new CoreProposalRevisionConflict({ pending: true });
+  return coreProposalRevisionIssue(context, revision);
 }
 
 export function newCoreTaskIssue(
@@ -161,8 +309,8 @@ export function newCoreTaskIssue(
     readonly revision?: MessageId;
   },
 ): string | undefined {
-  if (options.revision !== undefined && options.revision !== context?.revision)
-    return "派单等待期间收到更新的要求。请依据最新消息重新分派。";
+  const stale = coreProposalRevisionIssue(context, options.revision);
+  if (stale) return stale.message;
   if (!context?.owners.length) return;
   if (context.owners.some((owner) => owner.waitingForQuotaChoice))
     return "子任务已达到额度上限，正在等待用户选择恢复方式。";
@@ -194,7 +342,10 @@ export function latestCoreTaskForOwner(
   return tasks
     .filter(
       (task) =>
-        task.origin === "app_owned" && task.childThreadId === owner && task.status !== "cancelled",
+        task.origin === "app_owned" &&
+        task.childThreadId === owner &&
+        task.status !== "cancelled" &&
+        !isDirectProjectDiscussion(task),
     )
     .toSorted(
       (left, right) =>

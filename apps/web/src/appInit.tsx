@@ -37,7 +37,6 @@ import {
   useComposerDraftStore,
 } from "./composerDraftStore";
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
-import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
@@ -93,6 +92,18 @@ function startClientAppearance(): void {
     }
     if (previous?.chatWidth !== settings.chatWidth) {
       root.dataset.chatWidth = settings.chatWidth;
+    }
+    if (previous?.userMessageBackground !== settings.userMessageBackground) {
+      root.dataset.userMessageBackground = settings.userMessageBackground;
+    }
+    if (previous?.interfaceAccentColor !== settings.interfaceAccentColor) {
+      if (settings.interfaceAccentColor) {
+        root.style.setProperty("--custom-interface-accent", settings.interfaceAccentColor);
+        root.dataset.interfaceAccent = "";
+      } else {
+        root.style.removeProperty("--custom-interface-accent");
+        delete root.dataset.interfaceAccent;
+      }
     }
     const chatAccent =
       getRenderedAppearance() === "dark" ? settings.darkChatAccentColor : settings.chatAccentColor;
@@ -292,7 +303,6 @@ export function startAppServices(): AppRouter {
   startI18n();
   startDocumentTitle(router);
   startHostEnvironmentLookup();
-  startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();

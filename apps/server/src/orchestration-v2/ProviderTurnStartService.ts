@@ -1,9 +1,12 @@
-import { CHAT_CHART_HINT } from "@t3tools/shared/chatChart";
+import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
+import { CHAT_CHART_HINT, requestsInlineVisual } from "@t3tools/shared/chatChart";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import { codexPluginInputs } from "@t3tools/shared/codexPluginMentions";
 import {
   prepareProjectIndex,
+  workerNoteDirectory,
+  workerReportInScope,
   projectTurnText,
   type ProjectMemoryReceipt,
 } from "./projectCoordinator.ts";
@@ -20,7 +23,10 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
+  coreTaskRole,
   isProjectWorker,
+  usesCoreChildMode,
+  isCoreProjectModeCommand,
   isProjectTaskBranch,
   parseGoalCommand,
   RunId,
@@ -67,6 +73,7 @@ import {
 import { deliverContextHandoffs, withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { continuationChangedModel, unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -206,10 +213,14 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const managedMcp = Option.getOrUndefined(yield* Effect.serviceOption(McpProviderSessions));
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const coordinatorSettings = yield* ServerSettings.ServerSettingsService;
-    const acceptedProjectIndexes = new Map<string, ProjectMemoryReceipt>();
+    const acceptedProjectIndexes = new Map<
+      string,
+      { memory?: ProjectMemoryReceipt; directory?: string; taskScope: string | null }
+    >();
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
 
@@ -742,12 +753,32 @@ export const layer: Layer.Layer<
           : undefined;
       const coreProjectMain =
         coordinator?.enabled === true && coordinator.rootThreadId === projection.thread.id;
+      const projectTaskRole = coreTaskRole(coordinator?.rootThreadId, projection.thread);
+      const executionChild = usesCoreChildMode(
+        projection.thread.lineage,
+        coordinator?.rootThreadId,
+      );
+      if (executionChild && isCoreProjectModeCommand(providerMessage.text)) {
+        const message = "请在项目主对话中使用 Plan 或 Goal。";
+        yield* settleStartFailure({
+          signal: "project-worker-mode",
+          title: message,
+          error: new Error(message),
+        });
+        return;
+      }
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
           thread:
             coordinator && boundRoot
-              ? { ...projection.thread, runtimeMode: boundRoot.runtimeMode }
-              : projection.thread,
+              ? {
+                  ...projection.thread,
+                  runtimeMode: boundRoot.runtimeMode,
+                  interactionMode: executionChild ? "default" : projection.thread.interactionMode,
+                }
+              : executionChild
+                ? { ...projection.thread, interactionMode: "default" }
+                : projection.thread,
           modelSelection: run.modelSelection,
         })
         .pipe(Effect.result);
@@ -764,7 +795,9 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = coreProjectMain
         ? { ...resolvedPolicy.success, coreProjectMain: true }
-        : resolvedPolicy.success;
+        : projectTaskRole
+          ? { ...resolvedPolicy.success, coreTaskRole: projectTaskRole }
+          : resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -956,7 +989,7 @@ export const layer: Layer.Layer<
         if (currentGoalControl) return goal + "\nWork toward this goal.";
         return goal + "\n\nCurrent request:\n" + providerMessage.text;
       };
-      const managedGoal = projection.thread.managedGoal;
+      const managedGoal = executionChild ? null : projection.thread.managedGoal;
       const managedText =
         managedGoal === undefined
           ? undefined
@@ -1007,24 +1040,37 @@ export const layer: Layer.Layer<
       const workerBranch = isProjectTaskBranch(coordinator?.rootThreadId, lineage, forkParent);
       const rootId = coordinator?.enabled ? coordinator.rootThreadId : undefined;
       const projectWorker =
-        !!rootId && (workerBranch || isProjectWorker(rootId, projection.thread));
+        !!rootId &&
+        (workerBranch ||
+          projectTaskRole !== undefined ||
+          isProjectWorker(rootId, projection.thread));
       const showIndex =
         !!rootId &&
+        coordinator?.memoryAutoRecall !== false &&
         (coreProjectMain || projectWorker) &&
         !providerMessage.notification &&
         !providerMessage.delegatedCompletion &&
         !isCoreSlashCommand(requestText);
+      const showTaskHistory =
+        !!rootId &&
+        coreProjectMain &&
+        providerMessage.createdBy === "user" &&
+        !providerMessage.notification &&
+        !isCoreSlashCommand(requestText);
       const owner = forkParent && workerBranch ? forkParent.id : projection.thread.id;
-      const reports = showIndex
-        ? (yield* projectionStore.getThreadRecords(rootId, ["subagents"], {
-            completedAppOwnedReportsOnly: true,
-            ...(coreProjectMain ? {} : { subagentChildThreadIds: [owner] }),
-          })).subagents
-        : [];
-      const memory = coreProjectMain ? [...projection.subagents, ...reports] : reports;
+      const reports =
+        (showIndex || showTaskHistory) && rootId
+          ? (yield* projectionStore.getThreadRecords(rootId, ["subagents"], {
+              completedAppOwnedReportsOnly: true,
+              ...(coreProjectMain ? {} : { subagentChildThreadIds: [owner] }),
+            })).subagents
+          : [];
+      const memory = coreProjectMain
+        ? [...projection.subagents, ...reports]
+        : reports.filter((report) => workerReportInScope(report, owner, run));
       const reusableChildThreads =
         coreProjectMain &&
-        showIndex &&
+        (showIndex || showTaskHistory) &&
         memory.some(
           (task) =>
             task.origin === "app_owned" &&
@@ -1045,6 +1091,16 @@ export const layer: Layer.Layer<
                 .map((thread) => thread.id),
             )
           : undefined;
+      const discussion =
+        projectWorker &&
+        lineage.parentThreadId &&
+        run.delegatedTaskId &&
+        providerMessage.createdBy === "user" &&
+        !providerMessage.notification
+          ? (yield* projectionStore.getThreadRecords(lineage.parentThreadId, ["subagents"], {
+              subagentIds: [run.delegatedTaskId],
+            })).subagents.find(isDirectProjectDiscussion)
+          : undefined;
       const routingBrief =
         coreProjectMain && showIndex
           ? coreTaskRoutingBrief(
@@ -1063,18 +1119,50 @@ export const layer: Layer.Layer<
             ])
           : undefined;
       const wantsVisual =
-        !isCoreSlashCommand(providerMessage.text) &&
-        /图表|画图|柱状图|架构图|流程图|交互.{0,4}(图|界面|UI)|数据.{0,4}(对比|可视化)|速度对比|\b(chart|diagram|visuali[sz]e|interactive comparison)\b/iu.test(
-          providerMessage.text,
-        );
+        !isCoreSlashCommand(providerMessage.text) && requestsInlineVisual(providerMessage.text);
+      const reviewingDelivery =
+        projectReport &&
+        (providerMessage.delegatedCompletion !== undefined ||
+          providerMessage.notification?.outcome === "completed" ||
+          providerMessage.notification?.outcome === "failed" ||
+          providerMessage.notification?.outcome === "cancelled");
+      const showsWorkerNotes =
+        !!coordinator?.enabled &&
+        (coreProjectMain || projectTaskRole === "manager") &&
+        !workerBranch &&
+        !isCoreSlashCommand(requestText) &&
+        !reviewingDelivery;
+      const mcpForRouting =
+        showsWorkerNotes && managedMcp ? yield* managedMcp.read(input.threadId) : undefined;
+      const canSearchNotes =
+        mcpForRouting?.threadId === input.threadId &&
+        mcpForRouting.providerInstanceId === run.providerInstanceId &&
+        mcpForRouting.capabilities?.has("orchestration") === true;
+      const directory = showsWorkerNotes
+        ? workerNoteDirectory(
+            configuration.success.coreModelUsageNotes,
+            coordinator?.modelUsageNotes,
+            providerMessage.text,
+            canSearchNotes,
+          )
+        : undefined;
+      const taskScope =
+        projectWorker && !coreProjectMain
+          ? (run.projectTaskThreadId ?? run.delegatedTaskId ?? null)
+          : null;
+      const acceptedBrief = (key: string | undefined) => {
+        const receipt = key ? acceptedProjectIndexes.get(key) : undefined;
+        return receipt?.taskScope === taskScope ? receipt : undefined;
+      };
       const prepareBrief = (key: string | undefined) => {
+        const previousDirectory = acceptedBrief(key)?.directory;
         const index =
           coordinator && showIndex
             ? prepareProjectIndex(
                 coordinator,
                 memory,
                 requestText,
-                key ? acceptedProjectIndexes.get(key) : undefined,
+                acceptedBrief(key)?.memory,
                 reusableChildThreads,
               )
             : undefined;
@@ -1093,6 +1181,15 @@ export const layer: Layer.Layer<
             },
             reusableChildThreads,
             configuration.success.coreModelUsageNotes,
+            reviewingDelivery,
+            discussion,
+            directory === undefined
+              ? undefined
+              : {
+                  directory,
+                  accepted: directory === previousDirectory,
+                  replaced: !!previousDirectory && directory !== previousDirectory,
+                },
           ),
           index,
         };
@@ -1132,6 +1229,73 @@ export const layer: Layer.Layer<
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
+      // This prefix is inline (not native history); count the same text we actually send.
+      const fixedPrefix = (compact: boolean) =>
+        [!compact && !goalCommand ? sideChatHandoff?.summaryText : undefined, restartNote]
+          .filter(Boolean)
+          .join("\n\n");
+      // A bare thread ID or a legacy summary ID is not proof the exact text remains readable.
+      // Only link Core's own read tool in the registered recipient thread and provider instance.
+      const legacyItemFor = (destination: OrchestrationV2ProviderThread) => {
+        const readTool = Effect.gen(function* () {
+          if (
+            session.driver !== "codex" ||
+            !managedMcp ||
+            !session.mcpApps ||
+            !destination.nativeThreadRef
+          )
+            return false;
+          const scope = yield* managedMcp.read(input.threadId);
+          if (
+            !scope ||
+            scope.threadId !== input.threadId ||
+            scope.providerInstanceId !== run.providerInstanceId ||
+            !scope.capabilities?.has("orchestration")
+          )
+            return false;
+          const tools = yield* session.mcpApps.listTools({
+            providerThread: destination,
+            server: "t3-code",
+          });
+          return tools.some((tool) => tool.name === "t3_thread_read");
+        }).pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.map(Option.getOrElse(() => false)),
+          Effect.orElseSucceed(() => false),
+        );
+        return Effect.gen(function* () {
+          const canRead = yield* Effect.cached(readTool);
+          return (record: OrchestrationV2ContextHandoff) =>
+            Effect.gen(function* () {
+              if (
+                destination.appThreadId !== input.threadId ||
+                destination.providerInstanceId !== run.providerInstanceId ||
+                record.threadId !== input.threadId ||
+                record.toProviderThreadId !== destination.id
+              )
+                return undefined;
+              const id = idAllocator.derive.runSignalTurnItem({
+                runId: record.targetRunId,
+                signal: `context-handoff:${record.id}`,
+              });
+              const page = yield* projectionStore.getTimelinePage(input.threadId, {
+                view: "activity",
+                itemId: id,
+                limit: 1,
+              });
+              const row = page.items[0];
+              return row?.sourceThreadId === input.threadId &&
+                row.item.id === id &&
+                row.item.type === "handoff" &&
+                row.item.contextHandoffId === record.id &&
+                row.item.toProviderThreadId === destination.id &&
+                row.item.summary === record.summaryText &&
+                (yield* canRead)
+                ? id
+                : undefined;
+            }).pipe(Effect.orElseSucceed(() => undefined));
+        });
+      };
       const handoffContextForThread = (loadedProviderThread: OrchestrationV2ProviderThread) => {
         const measuredContext = latestNativeContextUsage(projection, providerThread);
         const previousSelection =
@@ -1274,7 +1438,10 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: withInlineContext(
+                fixedPrefix(isCompactionCommandMessage(providerMessage)),
+                userText,
+              ),
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -1604,6 +1771,7 @@ export const layer: Layer.Layer<
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
             budget: context.budget,
+            resolveLegacyItem: yield* legacyItemFor({ ...resumed.success, id: providerThread.id }),
             deferInline: isCompactionCommandMessage(providerMessage) || goalCommand,
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
@@ -1619,6 +1787,7 @@ export const layer: Layer.Layer<
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
             budget: freshContext.budget,
+            resolveLegacyItem: yield* legacyItemFor(freshThread),
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -2008,10 +2177,20 @@ export const layer: Layer.Layer<
                 session.startTurn(input).pipe(
                   Effect.tap(() =>
                     Effect.sync(() => {
-                      if (!receiptKey || !brief.index || !input.message.text.endsWith(brief.text))
+                      if (
+                        !receiptKey ||
+                        (!brief.index && directory === undefined) ||
+                        !input.message.text.endsWith(brief.text)
+                      )
                         return;
+                      const old = acceptedBrief(receiptKey);
                       acceptedProjectIndexes.delete(receiptKey);
-                      acceptedProjectIndexes.set(receiptKey, brief.index.receipt);
+                      acceptedProjectIndexes.set(receiptKey, {
+                        ...old,
+                        taskScope,
+                        ...(brief.index ? { memory: brief.index.receipt } : {}),
+                        ...(directory === undefined ? {} : { directory }),
+                      });
                       if (acceptedProjectIndexes.size > 128)
                         acceptedProjectIndexes.delete(acceptedProjectIndexes.keys().next().value!);
                     }),
@@ -2037,6 +2216,7 @@ export const layer: Layer.Layer<
             deferInline: compact || goalCommand,
             providerThread: runningProviderThread,
             budget,
+            resolveLegacyItem: yield* legacyItemFor(runningProviderThread),
             alreadyDeliveredItemIds: deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}
@@ -2056,7 +2236,7 @@ export const layer: Layer.Layer<
             sideChatHandoff === undefined || compact || goalCommand
               ? ""
               : sideChatHandoff.summaryText;
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, fixedPrefix(compact)]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

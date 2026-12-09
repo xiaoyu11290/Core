@@ -29,7 +29,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   size?: "sm" | "xs";
   hidden?: boolean;
-  /** How the permissions chip shows: hidden while the thread matches the user's default. */
+  /** The responsive toolbar chooses a label, an icon or the model picker's menu. */
   accessDisplay?: "label" | "icon" | "hidden";
   /** Draw the icon in the label color, not muted (the mode differs from the user's default). */
   emphasized?: boolean;
@@ -83,7 +83,11 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
           />
           <span
             data-composer-control-label
-            className={accessDisplay === "icon" ? "sr-only" : undefined}
+            className={
+              accessDisplay === "icon" || props.runtimeMode === "full-access"
+                ? "sr-only"
+                : undefined
+            }
           >
             {tx(runtimeModeOption.label)}
           </span>

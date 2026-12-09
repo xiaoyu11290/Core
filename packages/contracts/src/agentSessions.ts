@@ -43,6 +43,9 @@ export const AgentSessionProjectCandidate = Schema.Struct({
   projectId: Schema.optional(ProjectId),
   verifiedProject: Schema.optional(Schema.Boolean),
   sources: Schema.Array(AgentSessionSource),
+  sourceCounts: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ source: AgentSessionSource, count: NonNegativeInt })),
+  ),
   threadCount: NonNegativeInt,
   lastActiveAt: Schema.NullOr(IsoDateTime),
   alreadyImported: Schema.Boolean,
@@ -58,6 +61,7 @@ export const AgentSessionScanResult = Schema.Struct({
 export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 
 export const AgentSessionImportInput = Schema.Struct({
+  source: Schema.optionalKey(AgentSessionSource),
   projectId: ProjectId,
   projectHistory: Schema.optional(Schema.Boolean),
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),

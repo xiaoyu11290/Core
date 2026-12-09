@@ -1,0 +1,888 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  AuthOrchestrationOperateScope,
+  isOrchestrationV2WorkActive,
+  type CoreTaskActivity,
+  type CoreTaskActorRole,
+  type CoreTaskActivityEntry,
+  type ProjectId,
+  type RunId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
+  ArrowDownToLineIcon,
+  ArrowLeftIcon,
+  FileCheck2Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PauseIcon,
+  Trash2Icon,
+  UserRoundIcon,
+} from "lucide-react";
+import { Fragment, useRef, useState, type ComponentProps, type Ref } from "react";
+import { useI18n } from "../../i18n/WebI18nContext";
+import { useEnvironment } from "../../state/environments";
+import { useProject, useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentScope } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import ChatMarkdown from "../ChatMarkdown";
+import { CoreMark } from "../CoreMark";
+import { ProjectWorkerLink, WorkerStatusRing } from "../chat/ProjectWorkerLink";
+import { dispatchSummary } from "../chat/coreProjectTimeline";
+import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
+
+import {
+  activityParticipants,
+  managerActivityAuthorRef,
+  taskWorkerThreads,
+} from "./projectTaskActivityParticipants";
+import { DispatchBranches } from "./DispatchBranches";
+import "./projectTaskActivity.css";
+
+type Member = CoreTaskActivity["members"][number];
+type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
+type RoundSection = { dispatch: Dispatch; entries: CoreTaskActivityEntry[]; entry?: never };
+type ActivitySection = { entry: CoreTaskActivityEntry; dispatch?: never } | RoundSection;
+
+function activitySections(activity: CoreTaskActivity) {
+  const dispatches = new Map(activity.dispatches?.map((dispatch) => [dispatch.memberId, dispatch]));
+  const members = new Map(activity.members.map((member) => [member.id, member]));
+  const legacyComments = new Map(activity.comments?.map((comment) => [comment.memberId, comment]));
+  const rounds = new Map<Member["id"], CoreTaskActivityEntry[]>();
+  const sections: ActivitySection[] = [];
+  let latestDeliveryId: string | undefined;
+  for (const entry of activity.entries) {
+    const id = entry.memberId;
+    const comment = id && legacyComments.get(id);
+    if (
+      entry.id.startsWith("comment/") ||
+      (comment && (comment.quotedMemberId !== id || entry.kind === "request"))
+    )
+      continue;
+    if (entry.kind === "delivery" && subagentCardDetail(entry.text)) latestDeliveryId = entry.id;
+    if (!id || ["request", "summary", "question", "answer"].includes(entry.kind)) {
+      sections.push({ entry });
+      continue;
+    }
+    const existing = rounds.get(id);
+    if (existing) {
+      existing.push(entry);
+      continue;
+    }
+    const member = members.get(id);
+    const dispatch =
+      dispatches.get(id) ??
+      (member || entry.kind === "dispatch"
+        ? {
+            memberId: id,
+            at: entry.at,
+            text: entry.kind === "dispatch" ? entry.text : (member?.title ?? ""),
+          }
+        : null);
+    if (!dispatch) {
+      sections.push({ entry });
+      continue;
+    }
+    const entries = [entry];
+    rounds.set(id, entries);
+    sections.push({ dispatch, entries });
+  }
+  type StageSection = RoundSection & { rounds: RoundSection[] };
+  const stages = new Map<string, StageSection>();
+  const timeline: Array<StageSection | Extract<ActivitySection, { entry: CoreTaskActivityEntry }>> =
+    [];
+  for (const section of sections) {
+    if (!section.dispatch) {
+      timeline.push(section);
+      continue;
+    }
+    const member = members.get(section.dispatch.memberId);
+    const key = member?.stageTitle
+      ? "title/" + member.stageTitle
+      : "round/" + (member?.stageAssignmentId ?? section.dispatch.memberId);
+    const stage = stages.get(key);
+    if (stage) stage.rounds.push(section);
+    else {
+      const first = { ...section, rounds: [section] };
+      stages.set(key, first);
+      timeline.push(first);
+    }
+  }
+  const representative = new Map(
+    [...stages.values()].flatMap((stage) =>
+      stage.rounds.map((round) => [round.dispatch.memberId, stage.dispatch.memberId] as const),
+    ),
+  );
+  for (const stage of stages.values()) {
+    const files = new Map<Member["id"], Set<string>>();
+    for (const round of stage.rounds) {
+      for (const source of round.dispatch.sources ?? []) {
+        const id = representative.get(source.memberId) ?? source.memberId;
+        if (id === stage.dispatch.memberId) continue;
+        const paths = files.get(id) ?? new Set<string>();
+        for (const path of source.files) paths.add(path);
+        files.set(id, paths);
+      }
+    }
+    stage.dispatch = {
+      ...stage.dispatch,
+      sources: Array.from(files, ([memberId, paths]) => ({ memberId, files: [...paths] })),
+    };
+  }
+  return { sections: timeline, latestDeliveryId };
+}
+
+const assignmentPromptTitle = /^(?:act as the\b|\[\[)/iu;
+
+function memberTitle(member: Member, fallback: string, shellTitle?: string) {
+  return (
+    [shellTitle, member.threadTitle, member.title]
+      .find((title) => title?.trim() && !assignmentPromptTitle.test(title.trim()))
+      ?.trim() ?? fallback
+  );
+}
+
+function dispatchBody(text: string, name: string) {
+  const label = name.replace(/[\\`*_{}[\]<>]/gu, "\\$&");
+  return text.replace(/\[\[worker\]\]/giu, () => label);
+}
+
+function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
+  const { t } = useI18n();
+  const env = useEnvironment(member.environmentId);
+  const target =
+    member.threadId && (!member.environmentId || env)
+      ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
+      : null;
+  const shell = useQuietThreadShell(target);
+  const runId = member.activeRunId;
+  const canOperate = useEnvironmentScope(
+    target?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const interrupt = useOrchestrationCommand(threadEnvironment.interruptTurn);
+  const [pauseRequestedFor, setPauseRequestedFor] = useState<RunId | null>(null);
+  const name = memberTitle(member, t("projectTasks.worker"), shell?.title);
+  const label = t("chatResidual.pauseTask", { name });
+  const pause = async () => {
+    if (!target || !runId || !canOperate || runId === pauseRequestedFor) return;
+    setPauseRequestedFor(runId);
+    const result = await interrupt({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, runId, holdQueue: false },
+    });
+    if (result._tag === "Failure") {
+      setPauseRequestedFor((id) => (id === runId ? null : id));
+      toastManager.add({ type: "error", title: t("projectActivity.pauseFailed", { name }) });
+    }
+  };
+  return (
+    <li className="inline-flex max-w-full items-center gap-0.5 rounded-md border border-border/65 px-1.5">
+      <ProjectWorkerLink
+        target={target}
+        host={host}
+        title={
+          target && member.status === "failed"
+            ? t("projectActivity.failedWorkerLink", { name })
+            : name
+        }
+        status={member.status}
+        shell={runId === shell?.source.activeRunId ? shell : null}
+        driver={member.driver}
+        providerInstanceId={member.instanceId}
+        model={member.model ?? undefined}
+        managerAvatar={member.role === "manager" ? (target ?? undefined) : undefined}
+      />
+      {isOrchestrationV2WorkActive(member.status) && (
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={label}
+          title={label}
+          disabled={!canOperate || !runId || runId === pauseRequestedFor}
+          onClick={() => void pause()}
+        >
+          <PauseIcon />
+        </Button>
+      )}
+    </li>
+  );
+}
+
+const roleLabels = {
+  boss: "projectActivity.manager",
+  manager: "projectActivity.taskManager",
+  worker: "projectActivity.executionAgent",
+  agent: "projectTasks.worker",
+  user: "projectActivity.user",
+} as const;
+
+function Participant({
+  member,
+  role,
+  entry,
+  host,
+}: {
+  member: Member | undefined;
+  role: CoreTaskActorRole | undefined | null;
+  entry?: CoreTaskActivityEntry;
+  host: ScopedThreadRef;
+}) {
+  const { t } = useI18n();
+  const env = useEnvironment(member?.environmentId ?? null);
+  const target =
+    member?.threadId && (!member.environmentId || env)
+      ? scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId)
+      : null;
+  if (member)
+    return (
+      <>
+        {(role === "manager" || role === "worker") && (
+          <span className="text-muted-foreground">{t(roleLabels[role])}</span>
+        )}
+        <ProjectWorkerLink
+          host={host}
+          target={target}
+          title={memberTitle(
+            member,
+            t(role && role !== "unknown" ? roleLabels[role] : "projectTasks.worker"),
+          )}
+          driver={member.driver}
+          providerInstanceId={member.instanceId}
+          model={member.model ?? undefined}
+          managerAvatar={managerActivityAuthorRef(entry, member, target)}
+          status={member.status}
+          showStatus={false}
+        />
+      </>
+    );
+  if (!role || role === "unknown") return null;
+  return (
+    <span className="inline-flex items-center gap-1.5 font-medium">
+      {role === "user" && <UserRoundIcon aria-hidden className="size-3.5" />}
+      {role === "boss" && <CoreMark aria-hidden className="size-3.5" />}
+      {t(roleLabels[role])}
+    </span>
+  );
+}
+
+/** Truncate markdown text without cutting through a link, inline code span, or bold marker. */
+function truncateMarkdownPreview(text: string, limit = 420): string {
+  if (text.length <= limit) return text;
+  let cut = limit;
+  // Avoid cutting inside `[label](destination)` links (which otherwise exposes raw paths).
+  const linkPattern = /!?\[[^\]\n]*\]\([^)\n]*\)/gu;
+  for (const match of text.matchAll(linkPattern)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (start < cut && cut < end) {
+      cut = start;
+      break;
+    }
+  }
+  // Avoid cutting inside inline code or unclosed `**` spans.
+  const slice = text.slice(0, cut);
+  const backticks = (slice.match(/`/gu) ?? []).length;
+  if (backticks % 2 === 1) {
+    const lastTick = slice.lastIndexOf("`");
+    if (lastTick > 0) cut = lastTick;
+  }
+  const bolds = (text.slice(0, cut).match(/\*\*/gu) ?? []).length;
+  if (bolds % 2 === 1) {
+    const lastBold = text.slice(0, cut).lastIndexOf("**");
+    if (lastBold > 0) cut = lastBold;
+  }
+  // If an unmatched `[` remains near the cut (e.g. truncated link start), back up before it.
+  const afterTrim = text.slice(0, cut);
+  const openBracket = afterTrim.lastIndexOf("[");
+  if (openBracket > 0 && afterTrim.indexOf("]", openBracket) === -1) {
+    cut = openBracket;
+  }
+  const trimmed = text.slice(0, Math.max(1, cut)).trimEnd();
+  return trimmed + "…";
+}
+
+/** Receipts do not store a historical cwd; use only the producer's currently known checkout. */
+function ChildDeliveryBody({
+  text,
+  target,
+  host,
+}: {
+  text: string;
+  target: ScopedThreadRef | undefined;
+  host: ScopedThreadRef;
+}) {
+  // Other environments keep their existing unbased relative-link handling.
+  const local = target?.environmentId === host.environmentId ? target : null;
+  const shell = useQuietThreadShell(local);
+  const project = useProject(
+    local && shell && !shell.deletedAt
+      ? scopeProjectRef(local.environmentId, shell.projectId)
+      : null,
+  );
+  return (
+    <ActivityBody
+      text={text}
+      thread={target}
+      cwd={shell && project ? (shell.worktreePath ?? project.workspaceRoot) : undefined}
+    />
+  );
+}
+
+function ActivityBody({
+  text,
+  cwd,
+  thread,
+  collapsible = true,
+}: {
+  text: string;
+  cwd: string | undefined;
+  thread: ScopedThreadRef | undefined;
+  collapsible?: boolean;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const long = collapsible && text.length > 420;
+  return (
+    <div className="mt-1.5 min-w-0 text-sm leading-relaxed break-words">
+      <ChatMarkdown
+        text={long && !expanded ? truncateMarkdownPreview(text, 420) : text}
+        cwd={cwd}
+        threadRef={thread}
+        environmentId={thread?.environmentId}
+        parseRawHtml={false}
+        renderInsights={false}
+      />
+      {long && (
+        <Button
+          variant="ghost-muted"
+          size="xs"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t(expanded ? "projectActivity.less" : "projectActivity.full")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ActivityTimelineRow({
+  kind,
+  children,
+  ...props
+}: Omit<ComponentProps<"li">, "className"> & { kind?: CoreTaskActivityEntry["kind"] }) {
+  const markerBorder =
+    kind === "summary" || kind === "delivery"
+      ? "border-success"
+      : kind === "failed"
+        ? "border-destructive"
+        : "border-muted-foreground/65";
+  return (
+    <li {...props} className="relative ms-2 min-w-0 border-s border-border pb-2 ps-4">
+      <span
+        aria-hidden
+        data-task-timeline-marker
+        className={`pointer-events-none absolute -start-1 top-4 size-[7px] rounded-full border bg-background ${markerBorder}`}
+      />
+      {children}
+    </li>
+  );
+}
+
+function ActivityCard({
+  entry,
+  members,
+  host,
+  cwd,
+  formatTime,
+  legacyReceipt,
+  deliveryTarget,
+}: {
+  entry: CoreTaskActivityEntry;
+  members: ReadonlyMap<Member["id"], Member>;
+  host: ScopedThreadRef;
+  cwd: string | undefined;
+  formatTime: (at: string | null) => string;
+  legacyReceipt?: CoreTaskActivityEntry;
+  deliveryTarget?: Ref<HTMLElement>;
+}) {
+  const { t, locale } = useI18n();
+  const { kind } = entry;
+  const assignment = entry.memberId ? members.get(entry.memberId) : undefined;
+  const handoff = kind === "dispatch" || kind === "received";
+  const delivery = kind === "delivery";
+  const revised = delivery && entry.sourceId && entry.sourceId !== entry.memberId;
+  const participants = activityParticipants(entry);
+  const receipt = legacyReceipt && activityParticipants(legacyReceipt);
+  const actorId = participants.actorId;
+  const actorRole = participants.actorRole ?? (delivery ? (assignment?.role ?? "worker") : null);
+  const recipientId =
+    participants.recipientId ?? (delivery ? (receipt?.actorId ?? entry.parentMemberId) : null);
+  const stageSummary =
+    kind === "managerUpdate" &&
+    actorRole === "boss" &&
+    !entry.userFacing &&
+    !entry.id.startsWith("sent/");
+  const recipientRole = stageSummary
+    ? null
+    : (participants.recipientRole ??
+      (delivery ? (receipt?.actorRole ?? (entry.parentMemberId ? "manager" : "boss")) : null));
+  const actor = actorId ? members.get(actorId) : undefined;
+  const recipient = recipientId ? members.get(recipientId) : undefined;
+  const childDelivery = delivery && actorRole !== "boss" && actorRole !== "user";
+  const bodyMember = childDelivery
+    ? actorId
+      ? actor
+      : assignment
+    : actorRole === "boss" && !handoff
+      ? undefined
+      : (assignment ?? actor ?? recipient);
+  const env = useEnvironment(bodyMember?.environmentId ?? null);
+  const target =
+    bodyMember?.threadId && (!bodyMember.environmentId || env)
+      ? scopeThreadRef(bodyMember.environmentId ?? host.environmentId, bodyMember.threadId)
+      : undefined;
+  const outcome = kind === "failed" || kind === "interrupted" || kind === "cancelled" || delivery;
+  const worker = recipient ?? assignment;
+  const text =
+    kind === "dispatch"
+      ? dispatchBody(
+          entry.text,
+          worker
+            ? memberTitle(worker, t("projectTasks.worker"))
+            : t("projectActivity.executionAgent"),
+        )
+      : outcome && !subagentCardDetail(entry.text)
+        ? ""
+        : entry.text;
+  const receivedAt = entry.receivedAt ?? legacyReceipt?.at;
+  const laterReceipt = receivedAt && receivedAt !== entry.at ? receivedAt : null;
+  const chinese = locale === "zh-CN";
+  return (
+    <ActivityTimelineRow kind={kind} data-task-event={kind} data-task-event-id={entry.id}>
+      <article
+        ref={deliveryTarget}
+        tabIndex={delivery && text ? -1 : undefined}
+        aria-label={
+          delivery && text
+            ? t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")
+            : undefined
+        }
+        data-task-journal-entry={text ? "" : undefined}
+        className={text ? "min-w-0" : "min-w-0 px-1 py-1.5"}
+      >
+        <header className="flex items-start justify-between gap-2 text-xs leading-5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+            {delivery && text && (
+              <FileCheck2Icon aria-hidden className="size-3.5 shrink-0 text-success" />
+            )}
+            <Participant member={actor} role={actorRole} entry={entry} host={host} />
+            <span
+              className={
+                kind === "summary" ? "font-semibold text-foreground" : "text-muted-foreground"
+              }
+            >
+              {delivery
+                ? t(revised ? "projectActivity.updatedDeliveryTo" : "projectActivity.deliveryTo")
+                : stageSummary
+                  ? t("projectActivity.stageSummary")
+                  : t(`projectActivity.${kind}`)}
+            </span>
+            {(recipient || (recipientRole && recipientRole !== "unknown")) && (
+              <>
+                {!handoff && !delivery && (
+                  <span aria-hidden className="text-muted-foreground">
+                    →
+                  </span>
+                )}
+                <Participant member={recipient} role={recipientRole} host={host} />
+                {delivery && chinese && (
+                  <span className="text-muted-foreground">
+                    {t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")}
+                  </span>
+                )}
+              </>
+            )}
+            {recipient?.model && kind === "dispatch" && (
+              <span className="max-w-full truncate text-2xs text-muted-foreground">
+                {recipient.model}
+              </span>
+            )}
+          </div>
+          <div className="shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
+            <time
+              dateTime={entry.at ?? undefined}
+              data-task-event-id={!laterReceipt ? legacyReceipt?.id : undefined}
+            >
+              {formatTime(entry.at)}
+            </time>
+            {laterReceipt && (
+              <div>
+                {t("projectActivity.receiptTime")}{" "}
+                <time dateTime={laterReceipt} data-task-event-id={legacyReceipt?.id}>
+                  {formatTime(laterReceipt)}
+                </time>
+              </div>
+            )}
+          </div>
+        </header>
+        {text &&
+          (childDelivery ? (
+            <ChildDeliveryBody text={text} target={target} host={host} />
+          ) : (
+            <ActivityBody
+              text={text}
+              collapsible={kind !== "request"}
+              cwd={
+                bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId
+                  ? undefined
+                  : cwd
+              }
+              thread={bodyMember ? target : host}
+            />
+          ))}
+      </article>
+    </ActivityTimelineRow>
+  );
+}
+
+function ExecutionChatLink({ member, host }: { member: Member; host: ScopedThreadRef }) {
+  const { t } = useI18n();
+  const env = useEnvironment(member.environmentId);
+  if (!member.threadId || (member.environmentId && !env)) return null;
+  const target = scopeThreadRef(member.environmentId ?? host.environmentId, member.threadId);
+  return (
+    <ActivityTimelineRow>
+      <ProjectWorkerLink
+        host={host}
+        target={target}
+        title={memberTitle(member, t("projectTasks.worker"))}
+        status={member.status}
+        driver={member.driver}
+        providerInstanceId={member.instanceId}
+        model={member.model ?? undefined}
+        managerAvatar={member.role === "manager" ? target : undefined}
+        appearance="plain"
+        size="compact"
+      />
+    </ActivityTimelineRow>
+  );
+}
+
+export function ProjectTaskActivityView({
+  activity,
+  host,
+  projectId,
+  offset,
+  onPage,
+  onBack,
+  onDelete,
+}: {
+  activity: CoreTaskActivity | null;
+  host: ScopedThreadRef;
+  projectId: ProjectId;
+  offset: number;
+  onPage: (offset: number) => void;
+  onBack: () => void;
+  onDelete?: () => Promise<unknown>;
+}) {
+  const { t, locale } = useI18n();
+  const [deleting, setDeleting] = useState(false);
+  const deliveryTarget = useRef<HTMLElement>(null);
+  const project = useProject(scopeProjectRef(host.environmentId, projectId));
+  const day = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" });
+  const clock = new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const byId = new Map(activity?.members.map((m) => [m.id, m]));
+  const { sections, latestDeliveryId } = activity
+    ? activitySections(activity)
+    : { sections: [], latestDeliveryId: undefined };
+  const revealDelivery = () => {
+    const target = deliveryTarget.current;
+    if (!target) return;
+    const stage = target.closest<HTMLDetailsElement>("details[data-round]");
+    if (stage) stage.open = true;
+    target.focus();
+  };
+  const rounds = sections.flatMap((section) => (section.dispatch ? [section.dispatch] : []));
+  const sourceNames = (dispatch: Dispatch | undefined) => [
+    ...new Set(
+      dispatch?.sources?.flatMap(({ memberId }) => {
+        const source = byId.get(memberId);
+        return source ? [source.stageTitle || memberTitle(source, t("projectTasks.worker"))] : [];
+      }),
+    ),
+  ];
+  const formatTime = (at: string | null) =>
+    at ? clock.format(new Date(at)) : t("projectActivity.unknownTime");
+  const sectionTime = (section: ActivitySection) =>
+    section.dispatch ? (section.entries[0]?.at ?? section.dispatch.at) : section.entry.at;
+  const renderEntry = (entry: CoreTaskActivityEntry, legacyReceipt?: CoreTaskActivityEntry) => (
+    <ActivityCard
+      key={entry.id}
+      entry={entry}
+      members={byId}
+      host={host}
+      cwd={project?.workspaceRoot}
+      formatTime={formatTime}
+      {...(entry.id === latestDeliveryId ? { deliveryTarget } : {})}
+      {...(legacyReceipt ? { legacyReceipt } : {})}
+    />
+  );
+  const renderRoundEntries = (entries: CoreTaskActivityEntry[], assignee: Member | undefined) => {
+    const dispatch = entries.find((entry) => entry.kind === "dispatch");
+    const delivery = entries.find((entry) => entry.kind === "delivery");
+    const receipt = delivery && entries.find((entry) => entry.kind === "received");
+    const link = assignee && (
+      <ExecutionChatLink key="execution-chat" member={assignee} host={host} />
+    );
+    const anchor = dispatch ?? entries[0];
+    return entries.flatMap((entry) => {
+      const card =
+        entry === receipt ? null : renderEntry(entry, entry === delivery ? receipt : undefined);
+      if (entry !== anchor || !link) return [card];
+      return dispatch ? [card, link] : [link, card];
+    });
+  };
+  const workers = taskWorkerThreads(activity?.members ?? [], host.environmentId);
+  return (
+    <section
+      aria-label={t("projectActivity.title")}
+      data-task-journal
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <div
+        data-task-journal-scroll
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <Button size="xs" variant="ghost-muted" onClick={onBack}>
+            <ArrowLeftIcon />
+            {t("projectActivity.back")}
+          </Button>
+          {onDelete && (
+            <Button
+              size="icon-xs"
+              variant="ghost-destructive"
+              disabled={deleting}
+              aria-label={t("projectTasks.delete")}
+              title={t("projectTasks.delete")}
+              onClick={() => {
+                if (deleting) return;
+                setDeleting(true);
+                void onDelete().finally(() => setDeleting(false));
+              }}
+            >
+              <Trash2Icon />
+            </Button>
+          )}
+        </div>
+        {activity ? (
+          <>
+            <header className="mb-4 mt-3 border-b border-border/65 pb-3">
+              {(activity.number !== null ||
+                (activity.rootThreadId && activity.rootThreadId !== host.threadId)) && (
+                <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  {activity.number !== null && (
+                    <span className="font-medium tabular-nums">#{activity.number}</span>
+                  )}
+                  {activity.rootThreadId && activity.rootThreadId !== host.threadId && (
+                    <ProjectWorkerLink
+                      target={scopeThreadRef(host.environmentId, activity.rootThreadId)}
+                      host={host}
+                      title={locale === "zh-CN" ? "原对话" : "Original chat"}
+                      status="completed"
+                      showStatus={false}
+                      appearance="plain"
+                      size="compact"
+                    />
+                  )}
+                </div>
+              )}
+              <h3 className="text-base font-semibold leading-snug break-words">
+                {activity.title || t("projectTasks.untitled")}
+              </h3>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                {workers.size > 0 ? (
+                  <>
+                    <span>{t("projectActivity.workerThreads")}</span>
+                    <ul
+                      aria-label={t("projectActivity.workerThreads")}
+                      className="flex min-w-0 flex-wrap gap-1"
+                    >
+                      {Array.from(workers, ([key, member]) => (
+                        <TaskWorker key={key} member={member} host={host} />
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <span>{t("projectActivity.noWorkerThreads")}</span>
+                )}
+              </div>
+            </header>
+            <div className="mb-1 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <h4 className="text-xs font-semibold text-foreground">
+                {t("projectActivity.title")}
+              </h4>
+              {latestDeliveryId && (
+                <Button size="xs" variant="ghost-muted" onClick={revealDelivery}>
+                  <ArrowDownToLineIcon />
+                  {t("projectActivity.jumpToDelivery")}
+                </Button>
+              )}
+            </div>
+            <DispatchBranches rounds={rounds}>
+              <ol aria-label={t("projectActivity.title")}>
+                {sections.map((section, index) => {
+                  const dispatch = section.dispatch;
+                  const entry = section.dispatch ? null : section.entry;
+                  const at = sectionTime(section);
+                  const previous = sections[index - 1];
+                  const previousAt = previous && sectionTime(previous);
+                  const date = at ? day.format(new Date(at)) : null;
+                  const newDay = date && (!previousAt || date !== day.format(new Date(previousAt)));
+                  const assignee = dispatch && byId.get(dispatch.memberId);
+                  const assignees = section.dispatch
+                    ? section.rounds.flatMap((round) => {
+                        const member = byId.get(round.dispatch.memberId);
+                        return member ? [member] : [];
+                      })
+                    : [];
+                  const stageStatus =
+                    assignees.find((member) => isOrchestrationV2WorkActive(member.status))
+                      ?.status ?? assignees.at(-1)?.status;
+                  const linkedThreads = new Set<string>();
+                  const name = assignee ? memberTitle(assignee, t("projectTasks.worker")) : "";
+                  const assignmentTitle = assignee?.title.trim();
+                  const distinctTitle =
+                    !!assignmentTitle &&
+                    assignmentTitle !== name &&
+                    !assignmentPromptTitle.test(assignmentTitle) &&
+                    activity.members.filter((member) => member.title.trim() === assignmentTitle)
+                      .length === 1;
+                  const sources = sourceNames(dispatch);
+                  return (
+                    <Fragment key={dispatch ? `round/${dispatch.memberId}` : section.entry?.id}>
+                      {newDay && (
+                        <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
+                          {date}
+                        </li>
+                      )}
+                      {section.dispatch ? (
+                        <ActivityTimelineRow>
+                          <details
+                            data-round={section.dispatch.memberId}
+                            className="group/round min-w-0 rounded-lg border border-border/65 bg-card"
+                          >
+                            <summary className="flex min-w-0 cursor-pointer list-none items-start gap-2 rounded-lg px-2.5 py-2.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                              <ChevronRightIcon
+                                aria-hidden
+                                data-task-journal-chevron
+                                className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open/round:rotate-90"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="line-clamp-2 text-sm font-semibold break-words">
+                                  {assignee?.stageTitle ||
+                                    dispatchSummary(
+                                      section.dispatch.text,
+                                      (distinctTitle ? assignmentTitle : name) ||
+                                        t("projectActivity.brief"),
+                                      distinctTitle,
+                                    )}
+                                </span>
+                                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                                  {stageStatus && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <WorkerStatusRing
+                                        state={stageStatus}
+                                        label={t(`projectTasks.${stageStatus}`)}
+                                      />
+                                      <span aria-hidden>{t(`projectTasks.${stageStatus}`)}</span>
+                                    </span>
+                                  )}
+                                  {at && <time dateTime={at}>{formatTime(at)}</time>}
+                                </span>
+                              </span>
+                            </summary>
+                            <ol className="min-w-0 px-2.5 pb-1">
+                              {sources.length > 0 && (
+                                <li className="mb-1 text-2xs text-muted-foreground">
+                                  {t("projectActivity.branchFrom", {
+                                    names: sources.join(locale === "zh-CN" ? "、" : ", "),
+                                  })}
+                                </li>
+                              )}
+                              {section.rounds.map((round) => {
+                                const member = byId.get(round.dispatch.memberId);
+                                const key =
+                                  member?.threadId &&
+                                  JSON.stringify([member.environmentId, member.threadId]);
+                                const showLink = key && !linkedThreads.has(key);
+                                if (key) linkedThreads.add(key);
+                                return (
+                                  <Fragment key={round.dispatch.memberId}>
+                                    {renderRoundEntries(
+                                      round.entries,
+                                      showLink ? member : undefined,
+                                    )}
+                                  </Fragment>
+                                );
+                              })}
+                            </ol>
+                          </details>
+                        </ActivityTimelineRow>
+                      ) : entry ? (
+                        renderEntry(entry)
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
+              </ol>
+            </DispatchBranches>
+            {!sections.length && (
+              <p className="p-2 text-xs text-muted-foreground">{t("projectActivity.noHistory")}</p>
+            )}
+            {(offset > 0 || offset + activity.entries.length < activity.total) && (
+              <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
+                {activity.entries.length > 0 &&
+                  t("projectActivity.range", {
+                    first: offset + 1,
+                    last: offset + activity.entries.length,
+                    total: activity.total,
+                  })}
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("projectActivity.earlier")}
+                  disabled={!offset}
+                  onClick={() => onPage(Math.max(0, offset - 24))}
+                >
+                  <ChevronLeftIcon />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("projectActivity.later")}
+                  disabled={offset + activity.entries.length >= activity.total}
+                  onClick={() => onPage(offset + 24)}
+                >
+                  <ChevronRightIcon />
+                </Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="p-2 text-sm text-muted-foreground">{t("projectActivity.noTask")}</p>
+        )}
+      </div>
+    </section>
+  );
+}

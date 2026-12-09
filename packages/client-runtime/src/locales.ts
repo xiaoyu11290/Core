@@ -35,7 +35,8 @@ export function resolveLocale(
   supported: ReadonlyArray<string>,
   fallback: string,
 ): string {
-  if (supported.includes(language)) return language;
+  const saved = matchSupportedLocale(language, supported);
+  if (saved) return saved;
   for (const tag of systemLocales) {
     const match = matchSupportedLocale(tag, supported);
     if (match) return match;

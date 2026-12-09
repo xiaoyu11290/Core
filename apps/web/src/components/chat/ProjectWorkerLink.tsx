@@ -1,3 +1,6 @@
+import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
+import { VendorAvatar } from "./VendorAvatar";
+import { ManagerAvatar } from "./ManagerAvatar";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
@@ -6,7 +9,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   CircleIcon,
@@ -17,6 +20,7 @@ import {
   CircleMinusIcon,
   CirclePauseIcon,
   CircleXIcon,
+  MessageSquareIcon,
 } from "lucide-react";
 import { useModelPresentation } from "./modelPresentation";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -93,8 +97,12 @@ export function ProjectWorkerLink({
   driver,
   providerInstanceId,
   model,
+  managerAvatar,
   copyMarkdown,
   dispatchSummary,
+  showStatus = true,
+  appearance = "chip",
+  size = "default",
 }: {
   target: ScopedThreadRef | null;
   host?: ScopedThreadRef;
@@ -104,10 +112,15 @@ export function ProjectWorkerLink({
   driver?: ProviderDriverKind | undefined;
   providerInstanceId?: OrchestrationV2Subagent["providerInstanceId"] | undefined;
   model?: string | undefined;
+  managerAvatar?: ScopedThreadRef | undefined;
   copyMarkdown?: string;
   dispatchSummary?: string | null;
+  showStatus?: boolean;
+  appearance?: "chip" | "plain";
+  size?: "compact" | "default" | undefined;
 }) {
   const { locale } = useI18n();
+  const compact = appearance === "plain" && size === "compact";
   const waitingForUser =
     shell?.hasPendingUserInput ||
     shell?.hasPendingApprovals ||
@@ -127,31 +140,15 @@ export function ProjectWorkerLink({
   );
   const kind =
     presentation?.driverKind ?? driver ?? (instanceId && ProviderDriverKind.make(instanceId));
-  const chip = (
-    <ContextChip
-      kind="thread"
-      className="max-w-full align-baseline no-underline"
-      data-markdown-copy={copyMarkdown}
-      render={
-        target ? (
-          <Link
-            to="/$environmentId/$threadId"
-            params={target}
-            onClick={
-              host
-                ? (event) =>
-                    openWorkerOnClick(event, () =>
-                      useRightPanelStore
-                        .getState()
-                        .openSideChat(host, target.threadId, host.threadId, target.environmentId),
-                    )
-                : undefined
-            }
-          />
-        ) : undefined
-      }
-    >
-      {kind && (
+  const providerIcon =
+    instanceId && modelName ? (
+      <VendorAvatar
+        avatar={modelVendorAvatar({ instanceId, model: modelName }, undefined)}
+        size={compact ? 14 : 16}
+        decorative
+      />
+    ) : (
+      kind && (
         <span aria-hidden="true">
           <ProviderInstanceIcon
             driverKind={kind}
@@ -163,9 +160,87 @@ export function ProjectWorkerLink({
             iconClassName="size-[1em] text-muted-foreground"
           />
         </span>
-      )}
+      )
+    );
+  const legacyManager =
+    managerAvatar ?? (shell?.lineage.coreTaskRole === "manager" ? target : null);
+  const fallbackIcon =
+    providerIcon ??
+    (appearance === "plain" && <MessageSquareIcon className="size-4 text-muted-foreground" />);
+  const icon = legacyManager ? (
+    <ManagerAvatar manager={legacyManager} fallback={fallbackIcon} />
+  ) : (
+    fallbackIcon
+  );
+  const onOpen =
+    target && host
+      ? (event: MouseEvent<HTMLAnchorElement>) =>
+          openWorkerOnClick(event, () =>
+            useRightPanelStore
+              .getState()
+              .openSideChat(host, target.threadId, host.threadId, target.environmentId),
+          )
+      : undefined;
+  if (appearance === "plain") {
+    const content: ReactNode = (
+      <>
+        <span
+          aria-hidden="true"
+          data-testid="project-worker-link-icon"
+          className={`inline-flex shrink-0 items-center justify-center ${compact ? "size-3.5" : "size-4"}`}
+        >
+          {icon}
+        </span>
+        <span className="min-w-0 truncate">{title}</span>
+        {showStatus && (
+          <span className="inline-flex shrink-0">
+            <WorkerStatusRing state={state} label={label} />
+          </span>
+        )}
+      </>
+    );
+    const className =
+      "project-chat-thread-link font-semibold text-foreground focus-visible:outline-ring";
+    const link = target ? (
+      <Link
+        to="/$environmentId/$threadId"
+        params={target}
+        onClick={onOpen}
+        data-markdown-copy={copyMarkdown}
+        data-size={size}
+        className={className}
+      >
+        {content}
+      </Link>
+    ) : (
+      <span className={className} data-size={size}>
+        {content}
+      </span>
+    );
+    return (
+      <Tooltip>
+        <TooltipTrigger render={link} />
+        <TooltipPopup>
+          <div>{title}</div>
+          {[presentation?.label ?? modelName, showStatus && label].filter(Boolean).join(" · ")}
+        </TooltipPopup>
+      </Tooltip>
+    );
+  }
+  const chip = (
+    <ContextChip
+      kind="thread"
+      className="max-w-full align-baseline no-underline"
+      data-markdown-copy={copyMarkdown}
+      render={
+        target ? (
+          <Link to="/$environmentId/$threadId" params={target} onClick={onOpen} />
+        ) : undefined
+      }
+    >
+      {icon}
       <WorkerLinkLabel title={title} enabled={target !== null} />
-      <WorkerStatusRing state={state} label={label} />
+      {showStatus && <WorkerStatusRing state={state} label={label} />}
     </ContextChip>
   );
   return (

@@ -78,6 +78,86 @@ describe("billable native turn usage", () => {
     expect(completeCodexTurnTokenUsage(state, "missing", false).usageStatus).toBe("unavailable");
   });
 
+  it("keeps a stale other-turn replay from rewinding the active baseline", () => {
+    const state = makeCodexTurnTokenUsageState();
+    state.activeTurnId = "next";
+    accumulateCodexTurnTokenUsage(state, "previous", update(breakdown(100, 50, 20)));
+    accumulateCodexTurnTokenUsage(
+      state,
+      "next",
+      update(breakdown(110, 55, 24), breakdown(10, 5, 4)),
+    );
+    accumulateCodexTurnTokenUsage(state, "previous", update(breakdown(100, 50, 20)));
+    accumulateCodexTurnTokenUsage(
+      state,
+      "next",
+      update(breakdown(120, 60, 28), breakdown(10, 5, 4)),
+    );
+    expect(completeCodexTurnTokenUsage(state, "next", true)).toMatchObject({
+      inputTokens: 20,
+      cachedInputTokens: 10,
+      outputTokens: 8,
+    });
+  });
+
+  it("advances a genuinely newer late snapshot without charging its delta to either independent native state", () => {
+    // The adapter owns a separate state map per adapter context, keyed by native thread.
+    const [a, b] = [makeCodexTurnTokenUsageState(), makeCodexTurnTokenUsageState()] as const;
+    for (const s of [a, b]) s.activeTurnId = "same-turn-id";
+    const add = (state: typeof a, turn: string, total: number, last: number) =>
+      accumulateCodexTurnTokenUsage(
+        state,
+        turn,
+        update(breakdown(total, 0, 0), breakdown(last, 0, 0)),
+      );
+    add(a, "older", 100, 10);
+    add(a, "same-turn-id", 110, 10);
+    add(b, "same-turn-id", 8, 8);
+    add(a, "older", 115, 5);
+    add(a, "same-turn-id", 120, 5);
+    expect(completeCodexTurnTokenUsage(a, "same-turn-id", false)).toMatchObject({
+      usageStatus: "partial",
+      inputTokens: 15,
+    });
+    expect(completeCodexTurnTokenUsage(b, "same-turn-id", true)).toMatchObject({
+      usageStatus: "complete",
+      inputTokens: 8,
+    });
+  });
+
+  it("does not rewind during an idle gap on a confirmed replay from a retired turn", () => {
+    const state = makeCodexTurnTokenUsageState();
+    const event = (id: string, total: number, last: number) =>
+      accumulateCodexTurnTokenUsage(
+        state,
+        id,
+        update(breakdown(total, 0, 0), breakdown(last, 0, 0)),
+      );
+    for (const [id, total, last] of [
+      ["1", 100, 100],
+      ["2", 110, 10],
+    ] as const) {
+      state.activeTurnId = id;
+      event(id, total, last);
+      completeCodexTurnTokenUsage(state, id, true);
+    }
+    event("1", 100, 100);
+    state.activeTurnId = "3";
+    event("3", 120, 10);
+    expect(completeCodexTurnTokenUsage(state, "3", true).inputTokens).toBe(10);
+    // A genuinely newer total from a retired turn still advances the idle baseline.
+    event("2", 125, 5);
+    state.activeTurnId = "4";
+    event("4", 135, 10);
+    expect(completeCodexTurnTokenUsage(state, "4", true).inputTokens).toBe(10);
+    // A previously unseen reset is not proof of replay. Its baseline matters
+    // if the next notification covers multiple responses and last is only one.
+    event("reset-turn", 4, 4);
+    state.activeTurnId = "5";
+    event("5", 16, 3);
+    expect(completeCodexTurnTokenUsage(state, "5", true).inputTokens).toBe(12);
+  });
+
   it("counts Claude cached input inside total input and bounds thinking output", () => {
     expect(
       normalizeClaudeTurnTokenUsage(

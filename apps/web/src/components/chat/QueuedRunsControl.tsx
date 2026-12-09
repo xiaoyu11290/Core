@@ -101,6 +101,7 @@ export function QueuedRunsControl({
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
+  const resumeOrderId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
@@ -133,6 +134,7 @@ export function QueuedRunsControl({
       message,
       runId: run.id,
       messageId: run.userMessageId,
+      held: run.queueHeld === true,
       freshContext: run.freshContext === true,
       serverIndex,
       text,
@@ -154,6 +156,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
+      held: false,
       freshContext: false,
       serverIndex: null,
       text: message.text,
@@ -235,6 +238,12 @@ export function QueuedRunsControl({
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
+  const pausedCount = items.filter((item) => item.held).length;
+  const allPaused = pausedCount === items.length;
+  const resumingQueue = workflow?.isHeld === true && workflow.canSendNow;
+  // Starting a selected run releases the rest, including queued background notifications.
+  const choosingFirst =
+    resumingQueue && (projection?.runs.filter((run) => run.status === "queued").length ?? 0) > 1;
 
   return (
     <section
@@ -242,12 +251,20 @@ export function QueuedRunsControl({
         count: items.length,
       })}
       data-thread-queue="true"
-      // Anchors the sr-only live region; unanchored, it escapes the timeline scroller and makes the chat column scroll.
-      className="relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-4"
+      className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-4"
     >
-      <span className="sr-only" aria-live="polite">
-        {t("queue.queuedCount", { count: items.length })}
-      </span>
+      <p aria-live="polite" className="self-end pe-1 text-xs text-muted-foreground">
+        {t(allPaused ? "queue.pausedCount" : "queue.queuedCount", { count: items.length })}
+        {pausedCount > 0 && !allPaused
+          ? ` · ${t("queue.pausedCount", { count: pausedCount })}`
+          : ""}{" "}
+        · {t("queue.awaitingAgent")}
+      </p>
+      {choosingFirst ? (
+        <p id={resumeOrderId} className="self-end pe-1 text-end text-xs text-muted-foreground">
+          {t("queue.resumeOrder")}
+        </p>
+      ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
@@ -278,6 +295,7 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
+                {item.held && !allPaused ? <span className="px-1">{t("queue.paused")}</span> : null}
                 {canSendRun(item.freshContext) && !isEditing ? (
                   <>
                     <Tooltip>
@@ -285,6 +303,7 @@ export function QueuedRunsControl({
                         <Button
                           size="xs"
                           variant="ghost-muted"
+                          aria-describedby={choosingFirst ? resumeOrderId : undefined}
                           disabled={item.runId === null || busyRunId !== null}
                           onClick={() => {
                             if (item.runId !== null) {
@@ -293,7 +312,9 @@ export function QueuedRunsControl({
                           }}
                         >
                           <ArrowUpIcon />
-                          {translateWebSource(locale, "Send now")}
+                          {resumingQueue
+                            ? t(choosingFirst ? "queue.resumeWithMessage" : "queue.resume")
+                            : translateWebSource(locale, "Send now")}
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>

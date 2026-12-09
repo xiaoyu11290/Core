@@ -878,6 +878,7 @@ export const make = Effect.gen(function* () {
     const retentionCutoffMs = startedAtMs - CACHE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
     const awaitRefresh = input.awaitRefresh === true;
+    const cachedPricing = input.pricingMode === "cached";
     const collect = Effect.gen(function* () {
       const resolved = yield* resolveTranscriptDirs(settings, retentionCutoffMs, awaitRefresh).pipe(
         Effect.provideContext(readerContext),
@@ -893,7 +894,11 @@ export const make = Effect.gen(function* () {
         );
       const [, scanned] = yield* Effect.all(
         [
-          fromMemory ? loadSavedRates : provisional ? ensureRates(false) : Effect.void,
+          fromMemory || cachedPricing
+            ? loadSavedRates
+            : provisional
+              ? ensureRates(false)
+              : Effect.void,
           collectDirs(
             resolved,
             windowStartMs,
@@ -908,7 +913,7 @@ export const make = Effect.gen(function* () {
       return { scannedDirs: scanned, fromMemory };
     });
     const [{ scannedDirs, fromMemory }] = yield* Effect.all(
-      [collect, provisional ? Effect.void : ensureRates(false)],
+      [collect, provisional || cachedPricing ? Effect.void : ensureRates(false)],
       { concurrency: 2 },
     );
 
@@ -980,20 +985,21 @@ export const make = Effect.gen(function* () {
       cacheDirty = true;
     }
 
-    // The models priced below, as UsageAggregator resolves them: an alias replaces rateModel.
-    const rateModels = new Set<string>();
-    for (const files of filesByDir) {
-      for (const file of files) {
-        for (const record of file.records) {
-          const alias = modelAliases.get(record.model);
-          const model = alias ?? record.model;
-          if (priceOverrides.has(model.trim())) continue;
-          rateModels.add(alias === undefined ? (record.rateModel ?? model) : model);
+    if (!fromMemory && !cachedPricing) {
+      // Match UsageAggregator's lookup: an alias replaces rateModel.
+      const rateModels = new Set<string>();
+      for (const files of filesByDir) {
+        for (const file of files) {
+          for (const record of file.records) {
+            const alias = modelAliases.get(record.model);
+            const model = alias ?? record.model;
+            if (priceOverrides.has(model.trim())) continue;
+            rateModels.add(alias === undefined ? (record.rateModel ?? model) : model);
+          }
         }
       }
+      yield* refreshForUnlistedModels(rateModels);
     }
-    // A saved answer prices with saved rates and the full scan after it refetches.
-    if (!fromMemory) yield* refreshForUnlistedModels(rateModels);
 
     const summaryPricing = pricing();
 
@@ -1015,7 +1021,7 @@ export const make = Effect.gen(function* () {
       Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 + MTIME_SLACK_MS;
     let resolvedAny = false;
     for (const { reader } of transcriptReaders) {
-      if (reader.resolveServiceTiers === undefined || fromMemory) continue;
+      if (reader.resolveServiceTiers === undefined || fromMemory || cachedPricing) continue;
       const pending = new Set<UsageRecord>();
       for (const [index, files] of filesByDir.entries()) {
         if (scannedDirs[index]?.provider !== reader.provider) continue;
@@ -1055,7 +1061,7 @@ export const make = Effect.gen(function* () {
     }
     const crossFileSessions = sharedSessions(filesByDir.flat());
     const projectFor =
-      input.projectId === undefined
+      input.projectId === undefined && !input.attributedProjectsOnly
         ? undefined
         : yield* Option.match(sql, {
             onNone: () =>
@@ -1151,7 +1157,8 @@ export const make = Effect.gen(function* () {
             const key = ownershipKey(record);
             const owner =
               key !== null && ownership.has(key) ? ownership.get(key) : projectFor(record);
-            if (owner !== input.projectId) continue;
+            if (input.attributedProjectsOnly && owner == null) continue;
+            if (input.projectId !== undefined && owner !== input.projectId) continue;
           }
           if (aggregator.add(usageRecord, dir)) {
             counted = true;
@@ -1216,6 +1223,7 @@ export const make = Effect.gen(function* () {
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
       ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+      ...(input.attributedProjectsOnly ? { attributedProjectsOnly: true as const } : {}),
       buckets: aggregated.buckets,
       sources,
       pricing: summaryPricing,
@@ -1256,6 +1264,8 @@ export const make = Effect.gen(function* () {
       provisional,
       input.modelFilter ?? null,
       input.projectId === undefined ? [] : [input.projectId],
+      input.attributedProjectsOnly ?? false,
+      input.pricingMode ?? null,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (

@@ -193,7 +193,7 @@ describe("resolveCitationPhase", () => {
     expect(
       phase({
         entries: [sent],
-        rows: [{ kind: "sent-message", id: messageId, createdAt: at, text: "Draft" }],
+        rows: [{ kind: "sent-message", id: messageId, createdAt: at, runId: null, text: "Draft" }],
       }),
     ).toEqual({ _tag: "ready", rowId: messageId });
   });

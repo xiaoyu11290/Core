@@ -1,3 +1,8 @@
+import * as NodeURL from "node:url";
+import * as NodeStream from "@effect/platform-node/NodeStream";
+import * as Stream from "effect/Stream";
+import * as NodeZlib from "node:zlib";
+import { isPackableClientAsset } from "@t3tools/shared/packedClientAsset";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -223,22 +228,50 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
     return new Response(null, { status: 404 });
   }
-  const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
+  const statFile = (file: string) => fileSystem.stat(file).pipe(Effect.orElseSucceed(() => null));
   let filePath = assetPath;
-  if (stat?.type !== "File") {
-    const wantsHtml = request.headers.get("accept")?.includes("text/html") ?? false;
-    if (path.extname(assetPath) !== "" && !wantsHtml) {
-      return new Response(null, { status: 404 });
-    }
-    filePath = path.join(root, "index.html");
+  let info = yield* statFile(filePath);
+  let packed = false;
+  if (!info && isPackableClientAsset(path.relative(root, assetPath).replaceAll("\\", "/"))) {
+    info = yield* statFile(assetPath + ".gz");
+    packed = info?.type === "File";
   }
-  const contents = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
-  if (contents === null) return new Response(null, { status: 404 });
-  return new Response(request.method === "HEAD" ? null : new Uint8Array(contents), {
-    headers: {
-      "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
-    },
-  });
+  if (info?.type !== "File") {
+    const wantsHtml = request.headers.get("accept")?.includes("text/html") ?? false;
+    if (path.extname(assetPath) !== "" && !wantsHtml) return new Response(null, { status: 404 });
+    filePath = path.join(root, "index.html");
+    info = yield* statFile(filePath);
+    if (info?.type !== "File") return new Response(null, { status: 404 });
+  }
+  const headers = {
+    "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
+    ...(packed ? {} : { "content-length": String(info.size) }),
+  };
+  if (request.method === "HEAD") return new Response(null, { headers });
+  if (packed) {
+    const compressed = yield* fileSystem
+      .readFile(filePath + ".gz")
+      .pipe(Effect.orElseSucceed(() => null));
+    if (!compressed) return new Response(null, { status: 404 });
+    const decoded = Stream.make(compressed).pipe(
+      NodeStream.pipeThroughDuplex({
+        evaluate: () => NodeZlib.createGunzip({ chunkSize: 512 * 1024 }),
+      }),
+    );
+    return new Response(Stream.toReadableStream(decoded), { headers });
+  }
+  if (info.size >= 131_072n) {
+    // Chromium streams ASAR entries without materializing large files on the Electron main heap.
+    const source = yield* netFetch(NodeURL.pathToFileURL(filePath).href, {
+      signal: request.signal,
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (!source?.ok || !source.body) return new Response(null, { status: 404 });
+    return new Response(source.body, { headers });
+  }
+  const bytes = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
+  return bytes === null
+    ? new Response(null, { status: 404 })
+    : new Response(new Uint8Array(bytes), { headers });
 });
 
 /** @public */

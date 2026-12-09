@@ -3,8 +3,6 @@ import { useI18n } from "../../i18n/WebI18nContext";
 import { EnvironmentId } from "@t3tools/contracts";
 import { LayersIcon } from "lucide-react";
 
-import { useEnvironments } from "../../state/environments";
-import { ProjectDirectoryScan } from "./ProjectDirectoryScan";
 import { Button } from "../ui/button";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -98,7 +96,7 @@ function NewProjectSettings() {
 export function ProjectsSettings() {
   const { locale } = useI18n();
   const translate = (source: string) => translateWebSource(locale, source);
-  const { environments } = useEnvironments();
+
   const { search: value, scope, selectScope } = useSettingsScope();
   const unavailable =
     scope.kind === "unavailable" ? (
@@ -138,20 +136,10 @@ export function ProjectsSettings() {
       ) : (
         <SettingsPageContainer>
           <NewProjectSettings />
-          <SettingsSection title={locale === "zh-CN" ? "扫描项目" : "Scan projects"}>
-            {environments
-              .filter((env) => !value.machine || env.environmentId === value.machine)
-              .map((env) => (
-                <ProjectDirectoryScan
-                  key={env.environmentId}
-                  environmentId={env.environmentId}
-                  label={env.label}
-                  base={env.serverConfig?.settings.addProjectBaseDirectory ?? ""}
-                />
-              ))}
-          </SettingsSection>
           <SettingsScopeNotice inline target="project">
-            {translate("Choose a project to manage its name, icon, checkouts and actions.")}
+            {locale === "zh-CN"
+              ? "选择项目，管理它的文件夹和设置。"
+              : "Choose a project to manage its folders and settings."}
           </SettingsScopeNotice>
         </SettingsPageContainer>
       )}

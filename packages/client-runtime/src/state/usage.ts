@@ -14,7 +14,9 @@ export function usageSummaryInput(
   input: UsageSummaryInput,
   modelFilter: UsageModelFilter | undefined,
 ): UsageSummaryInput {
-  return modelFilter === undefined ? input : { ...input, modelFilter };
+  return modelFilter === undefined || input.attributedProjectsOnly
+    ? input
+    : { ...input, modelFilter };
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();

@@ -60,7 +60,9 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
+import type { ProviderInstanceEntry } from "./providerInstances";
 import {
+  getAppModelOptionsForInstance,
   readInstanceCustomModels,
   resolveAppModelSelection,
   resolveAppModelSelectionForInstance,
@@ -1279,6 +1281,7 @@ export function deriveEffectiveComposerModelState(input: {
   providers: ReadonlyArray<ServerProvider>;
   selectedProvider: ProviderDriverKind;
   selectedInstanceId?: ProviderInstanceId | null | undefined;
+  selectedEntry?: ProviderInstanceEntry | null | undefined;
   /** The instance the draft, thread or project asked for; differs from the selection on fallback. */
   requestedInstanceId?: ProviderInstanceId | null | undefined;
   threadModelSelection: ModelSelection | null | undefined;
@@ -1341,6 +1344,13 @@ export function deriveEffectiveComposerModelState(input: {
         activeSelection.model,
       ))
     : baseModel;
+  if (input.selectedEntry?.excludedModels?.includes(selectedModel)) {
+    const options = getAppModelOptionsForInstance(input.settings, input.selectedEntry);
+    return {
+      selectedModel: options.find((model) => model.isDefault)?.slug ?? options[0]?.slug ?? "",
+      modelOptions: null,
+    };
+  }
   // Base options belong to the base model, so a draft pick of another model gets none of them.
   const draftPicksOtherModel =
     !!activeSelection?.model &&

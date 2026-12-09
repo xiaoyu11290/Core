@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   toast: vi.fn(),
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   providerAuthQuery: null as unknown,
+  config: null as unknown as Atom.Writable<unknown>,
   providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
   canManageProviders: true,
@@ -79,7 +80,8 @@ vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
-  const config = Atom.make(null);
+  const config = Atom.make<unknown>(null).pipe(Atom.keepAlive);
+  state.config = config;
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
   const commandLabels = {
@@ -242,6 +244,7 @@ const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
 function panel(options?: {
   readonly readOnly?: boolean;
   readonly targetInstanceId?: ProviderInstanceId;
+  readonly modelCatalog?: boolean;
 }) {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -249,6 +252,7 @@ function panel(options?: {
         <EnvironmentProviderSettings
           environmentId={environmentId}
           environmentLabel="Remote device"
+          modelCatalog={options?.modelCatalog ?? false}
           {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
           {...(options?.targetInstanceId === undefined
             ? {}
@@ -266,6 +270,7 @@ async function setup() {
   state.canWriteSettings = true;
   state.searchTargetId = null;
   state.providerAuth = null;
+  appAtomRegistry.set(state.config, null);
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
@@ -305,6 +310,7 @@ describe("EnvironmentProviderSettings routing", () => {
       },
     };
     await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("button", { name: "Select Work" }));
     await userEvent.click(page.getByRole("switch", { name: "Enable Work" }).first());
 
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(
@@ -334,7 +340,7 @@ describe("EnvironmentProviderSettings routing", () => {
       state.mutateProviderInstance.mockImplementation(
         () => new Promise((resolve) => replies.push(() => resolve(AsyncResult.success({})))),
       );
-      await using screen = await render(panel({ targetInstanceId: customId }));
+      await using screen = await render(panel({ targetInstanceId: customId, modelCatalog: true }));
       const rename = async (slug: string, name: string) => {
         await userEvent.click(screen.getByRole("button", { name: `Edit ${slug}`, exact: true }));
         await userEvent.fill(
@@ -365,7 +371,7 @@ describe("EnvironmentProviderSettings routing", () => {
       // The first save's echo lands after both replied, ahead of the second's.
       await act(() => replies.forEach((reply) => reply()));
       state.settings = stored([{ ...first, name: "Entered A" }, second]);
-      await screen.rerender(panel({ targetInstanceId: customId }));
+      await screen.rerender(panel({ targetInstanceId: customId, modelCatalog: true }));
       await rename("model-a", "Again A");
       expect(state.mutateProviderInstance.mock.calls[2]?.[0].instance.config.customModels).toEqual([
         { ...first, name: "Again A" },
@@ -390,7 +396,7 @@ describe("EnvironmentProviderSettings routing", () => {
     state.mutateProviderInstance
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Save failed"))))
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Still offline"))));
-    await using screen = await render(panel({ targetInstanceId: customId }));
+    await using screen = await render(panel({ targetInstanceId: customId, modelCatalog: true }));
     await screen.getByRole("button", { name: "Edit model-a", exact: true }).click();
     const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
     await userEvent.fill(displayName, "Entered A");
@@ -501,30 +507,90 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings provider list", () => {
-  it("shows installed versions and returns to the existing selected connection editor", async () => {
+  it("lists ready agents separately and opens their details without another selector", async () => {
     await setup();
-    await setProviders([provider()]);
+    const diagnostic = "Current CODEX_HOME: /fixture/profiles/managed-account";
+    await setProviders([{ ...provider(), auth: { status: "authenticated", label: diagnostic } }]);
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("button", { name: "Agent applications" }));
-    await expect.element(page.getByRole("heading", { name: "Installed · 1" })).toBeVisible();
-    await expect.element(page.getByText("Update available 1.1.0")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Manage connection" }));
+    await expect.element(page.getByRole("heading", { name: "Connected agents 1" })).toBeVisible();
     await expect
-      .element(page.getByRole("button", { name: "Select Codex" }))
-      .toHaveAttribute("aria-pressed", "true");
+      .element(page.getByRole("switch", { name: "Enable Codex" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Add ChatGPT account" }));
+    await expect.element(page.getByRole("dialog", { name: "Add ChatGPT account" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    const row = page.getByRole("button", { name: "Select Codex" });
+    await expect.element(row).toHaveAccessibleDescription("Available");
+    await expect.element(page.getByText(diagnostic, { exact: false })).not.toBeInTheDocument();
+    const profiles = page.getByRole("button", { name: "CC Switch profiles", exact: true });
+    await expect.element(profiles).not.toBeInTheDocument();
+    const more = page.getByRole("button", { name: "Advanced connection settings", exact: true });
+    await userEvent.click(more);
+    await expect.element(profiles).not.toBeInTheDocument();
+    await userEvent.click(more);
+    await userEvent.click(row);
+    await expect.element(page.getByText(diagnostic, { exact: false })).toBeVisible();
+    await expect.element(page.getByRole("switch", { name: "Enable Codex" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Select Claude" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "All agents" }));
+    await expect.element(page.getByRole("button", { name: "Select Codex" })).toBeVisible();
+  });
+
+  it("makes checking the connection the next action after opening an external installer", async () => {
+    await setup();
+    const id = ProviderInstanceId.make("kiro");
+    const driver = ProviderDriverKind.make("kiro");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [id]: { driver, enabled: true } },
+    };
+    appAtomRegistry.set(state.config, {
+      settings: state.settings,
+      environment: { platform: { os: "darwin" }, capabilities: {} },
+    });
+    await setProviders([
+      {
+        ...provider(),
+        instanceId: id,
+        driver,
+        installed: false,
+        status: "error",
+        auth: { status: "unknown" },
+      },
+    ]);
+    await using screen = await render(panel({ targetInstanceId: id }));
+    const installer = screen.getByRole("link", { name: "Open installer", exact: true });
+    await expect
+      .element(installer)
+      .toHaveAttribute("href", "https://kiro.dev/docs/cli/installation/");
+    installer
+      .element()
+      .addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await userEvent.click(installer);
+    await expect
+      .element(screen.getByRole("button", { name: "Check connection", exact: true }))
+      .toBeVisible();
+    expect(state.refresh).not.toHaveBeenCalled();
   });
 
   it("selects a provider when its row is clicked near the edge", async () => {
     await setup();
     await setProviders([provider()]);
     await using _screen = await render(panel());
+    await expect
+      .element(page.getByRole("button", { name: "Select Codex" }))
+      .toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(page.getByRole("button", { name: /^Add agent/ }));
     const select = page.getByRole("button", { name: "Select Claude" });
     await expect.element(select).toHaveAttribute("aria-pressed", "false");
     const row = page.elementLocator(select.element().closest('[data-slot="settings-row"]')!);
 
     await userEvent.click(row, { position: { x: 3, y: 3 } });
 
-    await expect.element(select).toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByRole("button", { name: "All agents" })).toBeVisible();
+    await expect.element(select).not.toBeInTheDocument();
   });
 });
 
@@ -634,6 +700,9 @@ describe("EnvironmentProviderSettings health check interval", () => {
   it("commits interval drafts and allows retrying rejected edits", async () => {
     await setup();
     await using _screen = await render(panel());
+    await userEvent.click(
+      page.getByRole("button", { name: "Advanced connection settings", exact: true }),
+    );
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 
     await userEvent.type(input, "{ArrowUp}{ArrowDown}");
@@ -675,6 +744,9 @@ describe("EnvironmentProviderSettings health check interval", () => {
   it("restores the saved interval when a cleared field loses focus", async () => {
     await setup();
     await using _screen = await render(panel());
+    await userEvent.click(
+      page.getByRole("button", { name: "Advanced connection settings", exact: true }),
+    );
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}");
@@ -738,6 +810,9 @@ it.each(["owned", "raw", "empty", "interrupted"] as const)(
         });
       },
     };
+    await userEvent.click(
+      page.getByRole("button", { name: "Select Literal $& {provider}", exact: true }),
+    );
     await userEvent.click(
       page.getByRole("switch", { name: "Enable Literal $& {provider}", exact: true }).first(),
     );

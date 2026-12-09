@@ -7,7 +7,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
-import { OpenAI } from "../Icons";
 import { makeThreadFixture } from "../../test-fixtures";
 
 const state = vi.hoisted(() => ({
@@ -167,12 +166,7 @@ it("updates an inline worker link when the worker needs an answer and when it fi
   };
   const shell = makeThreadFixture({ id: target.threadId, title: "Model studio" });
   await using screen = await render(
-    <>
-      <span data-testid="picker-logo">
-        <OpenAI />
-      </span>
-      <ProjectWorkerLink target={target} title={shell.title} status="running" shell={shell} />
-    </>,
+    <ProjectWorkerLink target={target} title={shell.title} status="running" shell={shell} />,
   );
   await expect
     .element(screen.getByRole("link", { name: /Model studio.*In progress/ }))
@@ -180,9 +174,9 @@ it("updates an inline worker link when the worker needs an answer and when it fi
   expect(
     screen.getByRole("link").element().querySelector('[data-worker-status="running"] svg'),
   ).toBeTruthy();
-  expect(screen.getByRole("link").element().querySelector("svg path")?.getAttribute("d")).toBe(
-    screen.getByTestId("picker-logo").element().querySelector("path")!.getAttribute("d"),
-  );
+  expect(
+    screen.getByRole("link").element().querySelector('[data-vendor-avatar="OpenAI"]'),
+  ).toBeTruthy();
   await screen.rerender(
     <ProjectWorkerLink
       target={target}

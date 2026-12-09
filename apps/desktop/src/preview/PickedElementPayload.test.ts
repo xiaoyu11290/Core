@@ -101,6 +101,34 @@ function validAnnotation(overrides?: Record<string, unknown>): Record<string, un
 }
 
 describe("isPreviewAnnotationPayload", () => {
+  it("accepts legacy captures or a finite viewport with signed scroll offsets", () => {
+    expect(isPreviewAnnotationPayload(validAnnotation())).toBe(true);
+    expect(
+      isPreviewAnnotationPayload(
+        validAnnotation({
+          viewport: { width: 800, height: 600, scrollX: -10, scrollY: 120 },
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects invalid coordinate dimensions before they reach the composer", () => {
+    const viewport = { width: 800, height: 600, scrollX: 0, scrollY: 0 };
+    for (const invalid of [
+      { ...viewport, width: -1 },
+      { ...viewport, scrollY: Infinity },
+    ]) {
+      expect(isPreviewAnnotationPayload(validAnnotation({ viewport: invalid }))).toBe(false);
+    }
+    expect(
+      isPreviewAnnotationPayload(
+        validAnnotation({
+          regions: [{ id: "invalid", rect: { x: 0, y: 0, width: -1, height: 2 } }],
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("rejects screenshots supplied by the guest preload", () => {
     expect(isPreviewAnnotationPayload(validAnnotation({ screenshot: { dataUrl: "bad" } }))).toBe(
       false,

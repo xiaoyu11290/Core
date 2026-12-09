@@ -187,7 +187,7 @@ export const PanelAnimationDurationMs = Schema.Int.check(
   }),
 );
 export type PanelAnimationDurationMs = typeof PanelAnimationDurationMs.Type;
-const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 0;
+const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 175;
 
 export const MIN_INTERFACE_FONT_SIZE = 12;
 export const MAX_INTERFACE_FONT_SIZE = 20;
@@ -368,13 +368,13 @@ export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
 export type ChatWidth = typeof ChatWidth.Type;
+export const UserMessageBackground = Schema.Literals(["subtle", "standard", "strong"]);
 
 /** How the composer shows reasoning effort: the level's name, or rising bars. */
 export const EffortDisplay = Schema.Literals(["label", "bars"]);
 export type EffortDisplay = typeof EffortDisplay.Type;
 
-export const DEFAULT_CHAT_ACCENT_COLOR = "#4eae63";
-const ChatAccentColor = Schema.NullOr(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i)));
+const HexAccentColor = Schema.NullOr(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i)));
 
 export const ToolCallVisibility = Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"]);
 export type ToolCallVisibility = typeof ToolCallVisibility.Type;
@@ -441,9 +441,13 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
-  effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("bars" as const))),
-  chatAccentColor: ChatAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
-  darkChatAccentColor: ChatAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  userMessageBackground: UserMessageBackground.pipe(
+    Schema.withDecodingDefault(Effect.succeed("standard" as const)),
+  ),
+  effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
+  interfaceAccentColor: HexAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  chatAccentColor: HexAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  darkChatAccentColor: HexAccentColor.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   appearanceContrast: AppearanceContrast.pipe(
@@ -1246,6 +1250,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
 export const ProjectProviderInstanceOverride = Schema.Struct({
+  excludedModels: Schema.optionalKey(Schema.Array(TrimmedString)),
   enabled: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOverride.Type;
@@ -1525,6 +1530,16 @@ const CoreModelReasoning = Schema.Record(
   Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
 );
 const ProjectCoordinator = Schema.Struct({
+  memoryAutoRecall: Schema.optionalKey(Schema.Boolean),
+  taskDispositions: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Union([
+        Schema.Literals(["open", "closed", "deleted"]),
+        Schema.Struct({ snoozedUntil: Schema.Number }),
+      ]),
+    ),
+  ),
   timelineMode: Schema.optionalKey(Schema.NullOr(CoreTimelineMode)),
   quickActions: Schema.optionalKey(Schema.NullOr(CoreQuickActions)),
   modelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
@@ -1856,6 +1871,21 @@ export const resolveProviderInstanceEnabled = (
   }
   return instance.enabled ?? configEnabled ?? defaultEnabledForDriver(instance.driver);
 };
+
+const NO_PROJECT_MODEL_EXCLUSIONS: readonly string[] = [];
+
+export function projectExcludedModels(
+  settings: Pick<ServerSettings, "projectSettingsOverrides"> | undefined,
+  projectId: ProjectId | null,
+  instanceId: ProviderInstanceId,
+): readonly string[] {
+  return (
+    (projectId &&
+      settings?.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]
+        ?.excludedModels) ??
+    NO_PROJECT_MODEL_EXCLUSIONS
+  );
+}
 
 export const resolveProjectProviderInstanceEnabled = (
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
@@ -2271,9 +2301,11 @@ export const ClientSettingsPatch = Schema.Struct({
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
+  userMessageBackground: Schema.optionalKey(UserMessageBackground),
   effortDisplay: Schema.optionalKey(EffortDisplay),
-  chatAccentColor: Schema.optionalKey(ChatAccentColor),
-  darkChatAccentColor: Schema.optionalKey(ChatAccentColor),
+  interfaceAccentColor: Schema.optionalKey(HexAccentColor),
+  chatAccentColor: Schema.optionalKey(HexAccentColor),
+  darkChatAccentColor: Schema.optionalKey(HexAccentColor),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),

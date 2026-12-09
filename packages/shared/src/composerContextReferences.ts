@@ -315,6 +315,22 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       ];
       if (record.comment.trim()) lines.push(`comment: ${record.comment.trim()}`);
       if (record.targetSummary) lines.push(`targets: ${record.targetSummary}`);
+      if (record.viewport) {
+        const { width, height, scrollX, scrollY } = record.viewport;
+        lines.push(`viewport: ${width}×${height} CSS px; scroll offset: (${scrollX}, ${scrollY})`);
+      }
+      for (const [label, bounds] of [
+        ["element", record.elementBounds],
+        ["region", record.regionBounds],
+        ["drawing", record.strokeBounds],
+      ] as const) {
+        for (const [index, rect] of (bounds ?? []).entries()) {
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          lines.push(
+            `${label} ${index + 1} (viewport CSS px): x=${rect.x}, y=${rect.y}, width=${rect.width}, height=${rect.height}`,
+          );
+        }
+      }
       if (record.styleChanges.length > 0) {
         lines.push(
           "requested visual changes:",

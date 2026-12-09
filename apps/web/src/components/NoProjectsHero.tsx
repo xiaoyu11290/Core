@@ -12,7 +12,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useI18n } from "../i18n/WebI18nContext";
 
 export function NoProjectsHero() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const archived = useSettingsProjectGroups().filter((group) => group.archived && !group.isScratch);
   const contentArea = workspaceAreaProps("home", 1, t("common.home"));
   return (
@@ -36,6 +36,9 @@ export function NoProjectsHero() {
                 <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
                   <FolderPlusIcon className="size-4" />
                   {t("home.addProject")}
+                </Button>
+                <Button size="sm" variant="ghost-muted" render={<Link to="/welcome" />}>
+                  {locale === "zh-CN" ? "新手引导" : "Getting started"}
                 </Button>
               </div>
               {archived.length > 0 && (

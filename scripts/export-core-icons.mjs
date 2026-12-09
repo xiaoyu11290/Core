@@ -42,6 +42,18 @@ const ico = encodePngIco(
 );
 await NodeFSP.writeFile(NodePath.join(core, "Core.ico"), ico);
 await NodeFSP.writeFile(NodePath.join(web, "favicon.ico"), ico);
+// The download site and the installed app should carry the same mark.
+for (const file of [
+  "favicon.ico",
+  "favicon-16x16.png",
+  "favicon-32x32.png",
+  "apple-touch-icon.png",
+]) {
+  await NodeFSP.copyFile(
+    NodePath.join(web, file),
+    NodePath.join(root, "apps/marketing/public", file),
+  );
+}
 const temp = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "core-icon-"));
 try {
   const iconset = NodePath.join(temp, "Core.iconset");

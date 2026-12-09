@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  EnvironmentId,
   CommandId,
   ContextHandoffId,
   ContextTransferId,
@@ -70,8 +71,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
@@ -393,6 +396,11 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly projectIndex?: boolean;
+  readonly contextFixture?: {
+    readonly nativeId?: () => string;
+    readonly notes?: Record<string, Record<string, string>>;
+    readonly reports?: OrchestrationV2ThreadProjection["subagents"];
+  };
   readonly projectOwnerMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
   readonly text: string;
   readonly manualContinuation?: boolean;
@@ -406,6 +414,8 @@ function makeLocalCommandHarness(input: {
   readonly gitWorkflow?: GitWorkflow.GitWorkflowService["Service"];
   readonly fileSystem?: FileSystem.FileSystem;
   readonly previousNativeSession?: boolean;
+  readonly modelContextWindow?: number;
+  readonly legacySummary?: "verified" | "other-account" | "different-text" | "tool-unavailable";
   readonly previousMessages?: ReadonlyArray<string>;
   readonly logoutFailure?: string;
   readonly openFailure?: unknown;
@@ -1076,11 +1086,42 @@ function makeLocalCommandHarness(input: {
   const forkThread = vi.fn((_fork: ProviderAdapter.ProviderAdapterV2ForkThreadInput) =>
     Effect.succeed(sideChatThread),
   );
+  const listTools = vi.fn(() =>
+    Effect.succeed(
+      input.legacySummary === "tool-unavailable"
+        ? []
+        : [{ name: "t3_thread_read", inputSchema: {} }],
+    ),
+  );
   const sideChatSession = {
+    ...(input.legacySummary ? { mcpApps: { listTools } } : {}),
+    getModelContextWindow: () => input.modelContextWindow,
     driver: providerThread.driver,
     providerSession,
-    ensureThread: () => Effect.succeed(sideChatThread),
-    resumeThread: () => Effect.succeed(sideChatThread),
+    ensureThread: () =>
+      Effect.succeed(
+        input.contextFixture?.nativeId
+          ? {
+              ...sideChatThread,
+              nativeThreadRef: {
+                ...sideChatThread.nativeThreadRef,
+                nativeId: input.contextFixture.nativeId(),
+              },
+            }
+          : sideChatThread,
+      ),
+    resumeThread: () =>
+      Effect.succeed(
+        input.contextFixture?.nativeId
+          ? {
+              ...sideChatThread,
+              nativeThreadRef: {
+                ...sideChatThread.nativeThreadRef,
+                nativeId: input.contextFixture.nativeId(),
+              },
+            }
+          : sideChatThread,
+      ),
     forkThread,
     startTurn,
     resumeTurn: input.nativeResumeUnsupported
@@ -1194,7 +1235,11 @@ function makeLocalCommandHarness(input: {
     Effect.succeed({} as never),
   );
   const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
-    Effect.succeed(id === parentThreadId ? parentRecords : projection),
+    Effect.succeed(
+      id === parentThreadId
+        ? { ...parentRecords, subagents: input.contextFixture?.reports ?? parentRecords.subagents }
+        : projection,
+    ),
   );
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
@@ -1234,9 +1279,27 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(McpProviderSessions)({
+          read: () =>
+            Effect.succeed(
+              input.legacySummary
+                ? {
+                    environmentId: EnvironmentId.make("synthetic-local"),
+                    threadId,
+                    providerSessionId: "synthetic-session",
+                    providerInstanceId:
+                      input.legacySummary === "other-account" ? oldInstanceId : newInstanceId,
+                    endpoint: "http://unused.invalid",
+                    authorizationHeader: "unused synthetic fixture",
+                    browserToolsAvailable: false,
+                    capabilities: new Set(["orchestration"]),
+                  }
+                : undefined,
+            ),
+        }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff: (handoff) =>
-            input.sideChat?.nativeForkFrom === undefined
+            input.sideChat?.nativeForkFrom === undefined && input.modelContextWindow === undefined
               ? Effect.die("history read must fail first")
               : Effect.succeed({
                   ...handoff,
@@ -1269,6 +1332,7 @@ function makeLocalCommandHarness(input: {
                   [projection.thread.projectId]: {
                     enabled: true,
                     rootThreadId: input.projectOwnerMode ? parentThreadId : threadId,
+                    modelUsageNotes: input.contextFixture?.notes ?? {},
                     decisions: {
                       entry: { text: "核对导入账本", sourceThreadId: threadId },
                     },
@@ -1318,6 +1382,61 @@ function makeLocalCommandHarness(input: {
                   }
                 : null,
             ),
+          getTimelinePage: (destination, opts) =>
+            Effect.sync(() => {
+              const record = projection.contextHandoffs.find(
+                (h) => h.strategy === "full_thread_summary",
+              );
+              const id = opts.itemId;
+              if (
+                !input.legacySummary ||
+                !record ||
+                !id ||
+                destination !== threadId ||
+                opts.view !== "activity"
+              )
+                return { items: [], hasMore: false, hasEarlier: false, totalItems: 0 };
+              return {
+                items: [
+                  {
+                    position: 1,
+                    visibility: "local" as const,
+                    sourceThreadId: threadId,
+                    sourceItemId: id,
+                    item: {
+                      id,
+                      threadId,
+                      runId,
+                      nodeId: rootNodeId,
+                      providerThreadId,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: 0,
+                      status: "completed" as const,
+                      title: null,
+                      startedAt: now,
+                      completedAt: now,
+                      updatedAt: now,
+                      type: "handoff" as const,
+                      contextHandoffId: record.id,
+                      fromProviderThreadIds: [],
+                      toProviderThreadId: providerThreadId,
+                      fromProviderInstanceIds: [],
+                      toProviderInstanceId: newInstanceId,
+                      strategy: "full_thread_summary" as const,
+                      summary:
+                        input.legacySummary === "different-text"
+                          ? "wrong summary"
+                          : record.summaryText,
+                    },
+                  },
+                ],
+                hasMore: false,
+                hasEarlier: false,
+                totalItems: 1,
+              };
+            }),
           getTurnStartHistory: () =>
             input.sideChat !== undefined
               ? Effect.succeed([])
@@ -1374,6 +1493,7 @@ function makeLocalCommandHarness(input: {
     fallbackEnsureThread,
     writeIfRunCurrent,
     startRootRun,
+    listTools,
     startTurn,
     forkThread,
     interruptTurn,
@@ -2186,6 +2306,130 @@ effectIt.effect(
     }),
 );
 
+effectIt.effect(
+  "bounds model routing context in a real turn, skips only accepted copies and replays on a fresh native session",
+  () =>
+    Effect.gen(function* () {
+      const notes = {
+        模型池: Object.fromEntries(
+          Array.from({ length: 32 }, (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(235)]),
+        ),
+      };
+      let nativeId = "fixture-A";
+      const request = "请让专家31核对；不能删原表。";
+      const h = makeLocalCommandHarness({
+        text: request,
+        projectIndex: true,
+        contextFixture: { notes, nativeId: () => nativeId },
+      });
+      const initial = h.projection();
+      const run = initial.runs.at(-1)!;
+      yield* Effect.gen(function* () {
+        const svc = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        const start = () => svc.start({ threadId: initial.thread.id, runId: run.id });
+        h.startTurn.mockImplementationOnce(() => Effect.die("refused"));
+        yield* Effect.exit(start());
+        h.setProjection(initial);
+        yield* start();
+        h.setProjection(initial);
+        yield* start();
+        h.setProjection(initial);
+        nativeId = "fixture-B";
+        yield* start();
+        const prompts = h.startTurn.mock.calls.map(([turn]) => turn.message.text);
+        expect(prompts).toHaveLength(4);
+        expect(prompts[0]).toBe(prompts[1]);
+        expect(prompts[1]).toContain(notes.模型池["专家31"]);
+        expect(prompts[1]).not.toContain(notes.模型池["专家28"]);
+        expect(prompts[2]).not.toContain(notes.模型池["专家31"]);
+        expect(prompts[2]).toContain(request);
+        expect(prompts[3]).toBe(prompts[1]);
+        expect(prompts.every((p) => p.includes("你是项目负责人") && p.includes(request))).toBe(
+          true,
+        );
+      }).pipe(Effect.provide(h.layer));
+    }),
+);
+
+effectIt.effect(
+  "automatic worker recall cannot cross two task cards of the same worker; shared project decisions remain available",
+  () =>
+    Effect.gen(function* () {
+      const parent = ThreadId.make("side-chat-parent"),
+        worker = ThreadId.make("thread-native-account-command");
+      const report = (
+        id: string,
+        title: string,
+      ): OrchestrationV2ThreadProjection["subagents"][number] => ({
+        id: NodeId.make(id),
+        threadId: parent,
+        runId: null,
+        parentNodeId: NodeId.make("parent-node"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerThreadId: null,
+        childThreadId: worker,
+        nativeTaskRef: null,
+        prompt: "work",
+        title,
+        model: null,
+        status: "completed",
+        result: "核对账本",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(2),
+        projectTaskThreadId: ThreadId.make(id),
+      });
+      const followup = {
+        ...report("direct", "直接讨论"),
+        projectTaskThreadId: ThreadId.make("card-A"),
+        projectTaskTitle: "账本修订",
+        stageTitle: "核对",
+        createdBy: "user" as const,
+        followupToAssignmentId: NodeId.make("card-A"),
+      };
+      const reports = [
+        report("card-A", "本卡专有账本"),
+        report("card-B", "另一卡私有账本"),
+        followup,
+      ];
+      const h = makeLocalCommandHarness({
+        text: "核对账本，请只改第三列，其他不动。",
+        projectOwnerMode: "full-access",
+        contextFixture: { reports },
+      });
+      const initial = h.projection();
+      h.setProjection({
+        ...initial,
+        thread: {
+          ...initial.thread,
+          lineage: {
+            parentThreadId: parent,
+            rootThreadId: parent,
+            relationshipToParent: "subagent",
+            coreTaskRole: "worker",
+          },
+        },
+        runs: initial.runs.map((r) => ({
+          ...r,
+          projectTaskThreadId: ThreadId.make("card-A"),
+          delegatedTaskId: followup.id,
+        })),
+      });
+      yield* h.start;
+      const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
+      expect(prompt).toContain("账本修订");
+      expect(prompt).toContain("请只改第三列，其他不动。");
+      expect(prompt).toContain("只讨论选项时不修改");
+      expect(prompt).toContain("由本任务原执行者落实并核验");
+      expect(prompt).toContain("本卡专有账本");
+      expect(prompt).not.toContain("另一卡私有账本");
+      expect(prompt).toContain("核对导入账本");
+    }),
+);
+
 effectIt.effect("sends new steering text when restarting a manual continuation", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
@@ -2341,6 +2585,140 @@ effectIt.effect.each([
           delivery: { nativeThreadId: "side-chat-native", status: "inline" },
         },
       ]);
+    }),
+);
+
+effectIt.effect.each([
+  { reused: false, digest: true, window: 20000, blocked: true },
+  { reused: true, digest: true, window: 20000, blocked: true },
+  { reused: false, digest: false, window: 20000, blocked: false },
+  { reused: true, digest: false, window: 20000, blocked: false },
+  { reused: false, digest: true, window: 42000, blocked: false },
+  { reused: true, digest: true, window: 42000, blocked: false },
+])(
+  "reserves the actual inline side digest once while planning portable history: %j",
+  ({ reused, digest, window, blocked }) =>
+    Effect.gen(function* () {
+      const text = "C".repeat(7900) + " END: retain artifact:current.dat";
+      const harness = makeLocalCommandHarness({
+        text,
+        sideChat: { contextRun: "current" },
+        modelContextWindow: window,
+      });
+      const projection = harness.projection();
+      const side = { ...projection.contextHandoffs[0]!, summaryText: "S".repeat(7914) };
+      const portable = {
+        ...side,
+        id: ContextHandoffId.make("budgeted-normal"),
+        transferId: null,
+        strategy: "full_thread_summary" as const,
+        summaryText: "Prior constraint: keep original.pdf.",
+      };
+      harness.setProjection({
+        ...projection,
+        contextHandoffs: digest ? [side, portable] : [portable],
+        providerThreads: projection.providerThreads.map((thread) =>
+          reused
+            ? {
+                ...thread,
+                nativeThreadRef: {
+                  driver: thread.driver,
+                  nativeId: "side-chat-native",
+                  strength: "strong" as const,
+                },
+                contextUsage: { usedTokens: 950, maxTokens: window },
+              }
+            : thread,
+        ),
+      });
+      let refused: unknown;
+      harness.startRootRun.mockImplementation((turn) =>
+        turn.session.startTurn(turn as never).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              refused = error;
+            }),
+          ),
+        ),
+      );
+      yield* harness.start;
+      if (blocked) {
+        expect(harness.startTurn).not.toHaveBeenCalled();
+        expect(
+          harness.projection().contextHandoffs.every((record) => record.delivery === undefined),
+        ).toBe(true);
+        expect(refused).toMatchObject({ cause: { _tag: "ContextHandoffBudgetError" } });
+        expect(harness.projection().messages.some((entry) => entry.text === text)).toBe(true);
+        expect(makeProviderFailure({ cause: refused, class: "provider_error" }).code).toBe(
+          "core_handoff_context_limit",
+        );
+      } else {
+        expect(refused).toBeUndefined();
+        expect(harness.startTurn).toHaveBeenCalledTimes(1);
+        const received = harness.startTurn.mock.calls[0]![0].message.text;
+        expect(received.endsWith(text)).toBe(true);
+        expect(received.split(text)).toHaveLength(2);
+        expect(received).toContain(portable.summaryText);
+        expect(received.split(side.summaryText)).toHaveLength(digest ? 2 : 1);
+      }
+    }),
+);
+
+effectIt.effect.each(["verified", "other-account", "different-text", "tool-unavailable"] as const)(
+  "only refers to an exact same-account legacy summary actually exposed by the recipient read tool: %s",
+  (legacySummary) =>
+    Effect.gen(function* () {
+      const text = "C".repeat(7900) + " END: retain artifact:current.dat";
+      const harness = makeLocalCommandHarness({
+        text,
+        modelContextWindow: 20000,
+        sideChat: { contextRun: "current" },
+        legacySummary,
+      });
+      const projection = harness.projection();
+      const portable = {
+        ...projection.contextHandoffs[0]!,
+        id: ContextHandoffId.make("legacy-record"),
+        strategy: "full_thread_summary" as const,
+        transferId: null,
+        summaryText: "P".repeat(3900) + " END: keep original.pdf",
+      };
+      harness.setProjection({ ...projection, contextHandoffs: [portable] });
+      let refused: unknown;
+      harness.startRootRun.mockImplementation((turn) =>
+        turn.session.startTurn(turn as never).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              refused = error;
+            }),
+          ),
+        ),
+      );
+      yield* harness.start;
+      if (legacySummary === "verified") {
+        expect(refused).toBeUndefined();
+        expect(harness.startTurn).toHaveBeenCalledTimes(1);
+        const received = harness.startTurn.mock.calls[0]![0].message.text;
+        expect(received).toContain("1 legacy summary omitted");
+        expect(received).toContain("t3_thread_read");
+        expect(received.endsWith(text)).toBe(true);
+        expect(received.split(text)).toHaveLength(2);
+        expect(received).not.toContain(portable.summaryText);
+        const receipt = harness.projection().contextHandoffs[0]?.delivery;
+        expect(receipt?.itemIds).toEqual([]);
+        expect(receipt?.omittedItemIds).toHaveLength(1);
+        expect(received).toContain(receipt!.omittedItemIds![0]!);
+      } else {
+        expect(refused).toMatchObject({ cause: { _tag: "ContextHandoffBudgetError" } });
+        const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
+        expect(failure.code).toBe("core_handoff_summary_unavailable");
+        expect(failure.message).not.toContain(portable.summaryText);
+        expect(harness.startTurn).not.toHaveBeenCalled();
+        expect(harness.projection().contextHandoffs[0]?.delivery).toBeUndefined();
+      }
+      expect(harness.listTools).toHaveBeenCalledTimes(
+        legacySummary === "verified" || legacySummary === "tool-unavailable" ? 1 : 0,
+      );
     }),
 );
 

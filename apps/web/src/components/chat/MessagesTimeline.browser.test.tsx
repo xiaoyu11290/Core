@@ -1,4 +1,10 @@
-import { CoreProjectTimeline } from "./coreProjectTimeline";
+import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  CoreProjectTimeline,
+  ProjectTaskHistoryContext,
+  projectBriefItems,
+} from "./coreProjectTimeline";
 import { WebI18nContext } from "~/i18n/WebI18nContext";
 import { translateWebMessage } from "~/i18n/messages";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
@@ -61,7 +67,13 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { projectTaskHref } from "./ProjectTaskLink";
+import { useRightPanelStore } from "../../rightPanelStore";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -242,9 +254,19 @@ it("shows parallel project reports as individually linked tasks in the main conv
       progress: i === 1 ? "Checking source titles" : undefined,
     }),
   }));
+  const runId = RunId.make("run-1");
+  const avatar = modelVendorAvatar(
+    { instanceId: ProviderInstanceId.make("test"), model: "gemini-pro" },
+    undefined,
+  );
+  entries.push(message("The references are ready.", { role: "assistant", runId }, "references"));
   await using screen = await renderElement(
     <CoreProjectTimeline value="brief">
-      <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+      <MessagesTimeline
+        {...baseProps()}
+        mainChatAvatars={{ current: avatar, forRun: () => avatar }}
+        timelineEntries={entries}
+      />
     </CoreProjectTimeline>,
   );
   await expect
@@ -255,6 +277,14 @@ it("shows parallel project reports as individually linked tasks in the main conv
   await expect
     .element(screen.getByText("Checking source titles", { exact: true }))
     .not.toBeInTheDocument();
+  const author = screen.getByRole("heading", { name: "Google" });
+  await expect.element(author).toBeVisible();
+  const assignment = screen.getByRole("link", { name: /Review figures.*Completed/i });
+  await expect.element(assignment.getByTestId("project-worker-link-icon")).toBeVisible();
+  expect(
+    author.element().compareDocumentPosition(assignment.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(screen.text()).not.toContain("I’ve asked");
   expect(screen.text()).toContain("核对两处图注。");
   expect(screen.text()).not.toContain("Private checklist");
@@ -283,6 +313,193 @@ it("shows the end of a long main-chat reply without a disclosure", async () => {
   expect(screen.getByRole("button", { name: "Show full report" }).all()).toHaveLength(0);
 });
 
+it("keeps the full main report with a compact direct execution chat link", async () => {
+  setup();
+  const runId = RunId.make("delivery");
+  const title = "Course outline and review checklist ".repeat(4).trim();
+  const lead = "The exam usually covers six major topics.";
+  const report = message(
+    lead +
+      "\n\n**Module overview**" +
+      Array.from({ length: 6 }, (_, index) => `\n\n## Module ${index + 1}\nDetailed notes.`).join(
+        "",
+      ) +
+      "\n\nAcceptance is pending until the last source is available.",
+    { role: "assistant", runId },
+  );
+  const ref = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("worker") };
+  const history = {
+    reports: new Map([
+      [
+        runId,
+        {
+          source: { kind: "delegated_task" as const, taskIds: [NodeId.make("assignment")] },
+          targets: [{ ref, title, status: "completed" as const }],
+        },
+      ],
+    ]),
+    assignments: new Map(),
+  };
+  const container = document.createElement("div");
+  container.style.cssText = "height: 800px; width: 390px; display: flex; flex-direction: column;";
+  await using screen = await render(
+    <CoreProjectTimeline value="brief">
+      <ProjectTaskHistoryContext value={history}>
+        <MessagesTimeline {...baseProps()} timelineEntries={[report]} />
+      </ProjectTaskHistoryContext>
+    </CoreProjectTimeline>,
+    { container },
+  );
+  await expect.element(screen.getByText(lead, { exact: true })).toBeVisible();
+  const taskLink = screen.getByRole("link", { name: /^Course outline.*Completed$/ });
+  await expect.element(taskLink).toHaveAttribute("href", "/local/worker");
+  await expect.element(taskLink.getByTestId("project-worker-link-icon")).toBeVisible();
+  const link = taskLink.element();
+  const icon = taskLink.getByTestId("project-worker-link-icon").element();
+  const status = link.querySelector('[data-worker-status="completed"]')!;
+  expect(link.getClientRects()).toHaveLength(1);
+  expect(getComputedStyle(link).whiteSpace).toBe("nowrap");
+  expect(
+    Math.abs(icon.getBoundingClientRect().top - status.getBoundingClientRect().top),
+  ).toBeLessThan(2);
+  expect(taskLink.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    container.getBoundingClientRect().right,
+  );
+  expect(container.textContent).toContain("Module overview");
+  expect(container.textContent).toContain("Module 6");
+  expect(container.textContent).toContain(
+    "Acceptance is pending until the last source is available.",
+  );
+  expect(screen.getByRole("button", { name: "Show full report" }).all()).toHaveLength(0);
+});
+
+it("keeps one execution link and no automatic file cards in the main report", async () => {
+  setup();
+  const runId = RunId.make("files-delivered");
+  const host = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("main") };
+  const worker = { ...host, threadId: ThreadId.make("execution") };
+  const reply = message(
+    "Verified the implementation.\n\n" +
+      `Details in ${formatThreadLink(worker, "Execution chat")}, ` +
+      "[report](./out/report.pdf), [Implementation](./src/index.ts#L10). Acceptance pending.",
+    { role: "assistant", runId },
+  );
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <ProjectTaskHistoryContext
+        value={{
+          reports: new Map([
+            [
+              runId,
+              {
+                source: { kind: "delegated_task", taskIds: [NodeId.make("assignment")] },
+                targets: [{ ref: worker, title: "Execution chat", status: "completed" }],
+              },
+            ],
+          ]),
+          assignments: new Map(),
+        }}
+      >
+        <MessagesTimeline
+          {...baseProps()}
+          routeThreadKey={scopedThreadKey(host)}
+          markdownCwd="/workspace"
+          timelineEntries={[reply]}
+        />
+      </ProjectTaskHistoryContext>
+    </CoreProjectTimeline>,
+  );
+  await expect.element(screen.getByText("Verified the implementation.")).toBeVisible();
+  await expect.element(screen.getByText(/Acceptance pending/)).toBeVisible();
+  expect(screen.getByText("report.pdf", { exact: true }).all()).toHaveLength(1);
+  const execution = screen.getByRole("link", { name: /Execution chat.*Completed/ });
+  await expect.element(execution.getByTestId("project-worker-link-icon")).toBeVisible();
+  expect(screen.container.querySelector("[data-project-report-details]")).toBeNull();
+  expect(screen.container.querySelectorAll("[data-deliverable-file]")).toHaveLength(0);
+});
+
+it("opens an explicitly referenced task separately from the execution chat", async () => {
+  setup();
+  const runId = RunId.make("task-delivery");
+  const host = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("main") };
+  const worker = { ...host, threadId: ThreadId.make("execution") };
+  const taskId = "task:course-audit";
+  const href = projectTaskHref(host, taskId);
+  const reply = message(
+    `Verified the [course audit](${href}).\n\n## Detailed evidence\n\n- The working transcript.\n\nDetails in ${formatThreadLink(worker, "Execution chat")}`,
+    { role: "assistant", runId },
+  );
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <ProjectTaskHistoryContext
+        value={{
+          reports: new Map([
+            [
+              runId,
+              {
+                source: { kind: "delegated_task", taskIds: [NodeId.make("assignment")] },
+                targets: [{ ref: worker, title: "Execution chat", status: "completed" }],
+                taskCards: [{ id: taskId, title: "Course audit" }],
+              },
+            ],
+          ]),
+          assignments: new Map(),
+        }}
+      >
+        <MessagesTimeline
+          {...baseProps()}
+          routeThreadKey={scopedThreadKey(host)}
+          timelineEntries={[reply]}
+        />
+      </ProjectTaskHistoryContext>
+    </CoreProjectTimeline>,
+  );
+  const task = screen.getByRole("link", { name: "course audit" });
+  await expect.element(task).toHaveAttribute("href", href);
+  await expect
+    .element(screen.getByRole("link", { name: /Execution chat/ }))
+    .toHaveAttribute("href", `/${ENVIRONMENT_ID}/execution`);
+  expect(screen.getByText("Detailed evidence").all()).toHaveLength(0);
+  await task.click();
+  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.taskActivity).toEqual({
+    id: taskId,
+    offset: 0,
+  });
+  useRightPanelStore.getState().closeAllSurfaces(host);
+});
+
+it("previews delivered images and deduplicates files in the execution chat", async () => {
+  setup();
+  stubbedAsset.url =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  onTestFinished(() => {
+    stubbedAsset.url = "";
+  });
+  const worker = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("execution") };
+  const reply = message(
+    "Read [report](./out/report.pdf) or [the PDF again](/workspace/out/report.pdf). " +
+      "[Chart](./out/chart.png) and [the chart again](/workspace/out/chart.png).\n\n" +
+      "![Existing chart](./out/existing.png)\n\n[Same embedded file](./out/existing.png)",
+    { role: "assistant" },
+  );
+  await using screen = await renderTimeline([reply], {
+    routeThreadKey: scopedThreadKey(worker),
+    markdownCwd: "/workspace",
+  });
+  for (const name of ["chart.png", "Existing chart"]) {
+    const preview = screen.getByRole("button", { name: `Preview ${name}` });
+    await expect.element(preview).toBeVisible();
+    await expect
+      .poll(() => (preview.element() as HTMLImageElement).naturalWidth)
+      .toBeGreaterThan(0);
+  }
+  expect(screen.getByRole("button", { name: "Preview existing.png" }).all()).toHaveLength(0);
+  expect(screen.container.querySelectorAll("[data-deliverable-file]")).toHaveLength(1);
+  await expect
+    .element(screen.getByRole("button", { name: /file options.*report\.pdf/i }))
+    .toBeVisible();
+});
+
 it("shows a private working indicator until the project main thread answers or asks for input", async () => {
   setup();
   const entries = [message("Draw a house")];
@@ -300,6 +517,22 @@ it("shows a private working indicator until the project main thread answers or a
   await using screen = await renderElement(ui({}));
   await expect.element(screen.getByRole("status").filter({ hasText: "Thinking" })).toBeVisible();
   expect(screen.text()).not.toContain("Private work plan");
+  const requestRun = RunId.make("request");
+  for (const [status, label] of [
+    ["queued", "Request queued"],
+    ["starting", "Preparing a response"],
+  ] as const) {
+    await screen.rerender(
+      ui({
+        isWorking: status !== "queued",
+        runningRunId: requestRun,
+        latestRun: { runId: requestRun, status, startedAt: null, completedAt: null },
+      }),
+    );
+    await expect.element(screen.getByRole("status")).toHaveTextContent(label);
+  }
+  await screen.rerender(ui({ runningRunId: requestRun, projectActivityLabel: "Assigning work" }));
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Assigning work");
   await screen.rerender(ui({ awaitingUser: "input" }));
   expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
   await screen.rerender(
@@ -352,6 +585,71 @@ it("shows a private working indicator until the project main thread answers or a
   expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
   await screen.rerender(ui({ isWorking: false }));
   expect(screen.container.querySelector("[data-project-main-thinking]")).toBeNull();
+});
+
+it("shows one interactive report and the public answer in the main chat", async () => {
+  setup();
+  const fixture = makeStreamingTimelineFixture("The shorter route is A.");
+  const htmlRender = { attachmentId: "acme-report-html", title: "Comparison", height: 150 };
+  const items = fixture.visibleTurnItems
+    .filter(({ item }) => item.runId === fixture.runId)
+    .map((row) =>
+      row.item.type === "dynamic_tool"
+        ? {
+            ...row,
+            item: {
+              ...row.item,
+              toolName: "mcp__t3-code__html_render",
+              output: { structuredContent: { htmlRender }, content: [] },
+            },
+          }
+        : row.item.type === "assistant_message"
+          ? { ...row, item: { ...row.item, phase: "final_answer" as const } }
+          : row,
+    );
+  const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: projectBriefItems(items, fixture.runId),
+    optimisticMessages: [],
+  });
+  const html = injectHtmlRenderBootstrap(
+    '<label><input name="page" type="radio" checked>Problem</label><label><input id="results" name="page" type="radio">Results</label><article>Verified result</article><style>article{display:none}body:has(#results:checked) article{display:block}</style><script>document.onchange = () => parent.postMessage({selectedView: document.querySelector("article").innerText, display: getComputedStyle(document.querySelector("article")).display}, "*")</script>',
+  );
+  const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <MessagesTimeline
+        {...baseProps()}
+        runningRunId={fixture.runId}
+        timelineEntries={timelineEntries}
+        renderHtmlRender={({ htmlRender: report }) => (
+          <HtmlRenderDocument src={src} title={report.title} />
+        )}
+      />
+    </CoreProjectTimeline>,
+  );
+  await expect.element(screen.getByTitle("Comparison")).toBeVisible();
+  const iframe = screen.getByTitle("Comparison").element() as HTMLIFrameElement;
+  const frame = page.frameLocator(screen.getByTitle("Comparison"));
+  const changed = vi.fn();
+  const messages = new AbortController();
+  using _messages = { [Symbol.dispose]: () => messages.abort() };
+  window.addEventListener(
+    "message",
+    (event) => {
+      if (event.source === iframe.contentWindow && event.data?.selectedView) changed(event.data);
+    },
+    { signal: messages.signal },
+  );
+  await frame.getByRole("radio", { name: "Results" }).click();
+  await vi.waitFor(() =>
+    expect(changed).toHaveBeenCalledWith({ selectedView: "Verified result", display: "block" }),
+  );
+  await expect.element(screen.getByText("The shorter route is A.")).toBeVisible();
+  expect(screen.container.querySelectorAll('[data-timeline-row-kind="html-render"]')).toHaveLength(
+    1,
+  );
+  expect(screen.container.querySelectorAll('[data-message-role="user"]')).toHaveLength(1);
 });
 
 it("separates a progress update and interim reply from the final message", async () => {
@@ -1361,6 +1659,8 @@ describe("MessagesTimeline usage limit notice", () => {
   it("labels the retry time with the viewer's timezone", async () => {
     await using screen = await renderTimeline(usageLimitEntries("2026-03-17T19:30:00.000Z"));
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(screen.text()).not.toContain("Retry after");
+    await userEvent.click(screen.getByRole("button", { name: "Turn paused" }));
     expect(screen.text()).toMatch(/Usage limit reached\. Retry after .+\./);
     expect(screen.text()).toContain(`(${timeZone})`);
   });
@@ -1375,6 +1675,7 @@ describe("MessagesTimeline usage limit notice", () => {
       }
       await session.send("Emulation.setTimezoneOverride", { timezoneId: "America/New_York" });
       await using screen = await renderTimeline(usageLimitEntries(resetAt));
+      await userEvent.click(screen.getByRole("button", { name: "Turn paused" }));
       const newYorkTime = new Date(resetAt).toLocaleTimeString(undefined, {
         hour: "numeric",
         minute: "2-digit",
@@ -1678,6 +1979,72 @@ describe("MessagesTimeline agent messages", () => {
 });
 
 describe("MessagesTimeline attachments", () => {
+  it("shows attached files and images before the user bubble while preserving the message text", async () => {
+    setup();
+    const file = {
+      type: "file" as const,
+      id: "brief",
+      name: "brief.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 2048,
+    };
+    const record = {
+      kind: "file" as const,
+      version: 1 as const,
+      contextId: ComposerContextId.make("file-brief"),
+      label: file.name,
+      attachmentId: file.id,
+      name: file.name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+    };
+    const image = {
+      type: "image" as const,
+      id: "figure",
+      name: "figure.png",
+      mimeType: "image/png",
+      sizeBytes: 4096,
+      previewUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    };
+    const imageRecord = {
+      ...record,
+      kind: "image" as const,
+      contextId: ComposerContextId.make("image-figure"),
+      label: image.name,
+      attachmentId: image.id,
+      name: image.name,
+      mimeType: image.mimeType,
+      sizeBytes: image.sizeBytes,
+    };
+    const openFile = vi.fn();
+    await using screen = await renderTimeline(
+      [
+        message(
+          `${formatComposerContextReference(record)} ${formatComposerContextReference(imageRecord)} Please review the formulas.`,
+          {
+            attachments: [file, image],
+            context: { version: 1, records: [record, imageRecord] },
+          },
+        ),
+      ],
+      { onFileOpen: openFile },
+    );
+    const card = screen.getByRole("button", { name: /preview brief\.pdf/i });
+    await expect.element(card).toBeVisible();
+    expect(card.element().closest("[data-message-attachments]")).not.toBeNull();
+    const preview = screen.getByRole("img", { name: "figure.png" });
+    await expect.element(preview).toBeVisible();
+    expect(preview.element().closest("[data-message-attachments]")).not.toBeNull();
+    await card.click();
+    expect(openFile).toHaveBeenCalledWith(file);
+    const bubble = screen.getByText("Please review the formulas.", { exact: true });
+    await expect.element(bubble).toBeVisible();
+    expect(bubble.element().closest("[data-user-message-bubble]")?.textContent).not.toContain(
+      "brief.pdf",
+    );
+  });
+
   it.each(["image", "file"] as const)(
     "copies only matching context records for a wordless %s attachment",
     async (kind) => {

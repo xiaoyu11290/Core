@@ -533,13 +533,15 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? ["Diff colors"]
       : []),
     ...(settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? ["Chat width"] : []),
+    ...(settings.userMessageBackground !== DEFAULT_UNIFIED_SETTINGS.userMessageBackground
+      ? ["User message background"]
+      : []),
+    ...(settings.interfaceAccentColor ? ["Interface accent color"] : []),
     ...(settings.chatAccentColor !== DEFAULT_UNIFIED_SETTINGS.chatAccentColor ||
     settings.darkChatAccentColor !== DEFAULT_UNIFIED_SETTINGS.darkChatAccentColor
       ? ["Chat accent color"]
       : []),
-    ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
-      ? ["Effort display"]
-      : []),
+
     ...(!settings.composerCompanionsEnabled ? ["Show pixel companions"] : []),
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? ["Render math"]
@@ -733,9 +735,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
+      userMessageBackground: DEFAULT_UNIFIED_SETTINGS.userMessageBackground,
+      interfaceAccentColor: DEFAULT_UNIFIED_SETTINGS.interfaceAccentColor,
       chatAccentColor: DEFAULT_UNIFIED_SETTINGS.chatAccentColor,
       darkChatAccentColor: DEFAULT_UNIFIED_SETTINGS.darkChatAccentColor,
-      effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       composerCompanionsEnabled: DEFAULT_UNIFIED_SETTINGS.composerCompanionsEnabled,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: resolveClientLanguage(DEFAULT_UNIFIED_SETTINGS),
@@ -873,6 +876,36 @@ function useTranslatedSearchableSetting() {
   };
 }
 
+export function AttentionSettings() {
+  const gt = useGT();
+  const setting = useTranslatedSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsPageContainer>
+      <SettingsSection id="notifications" title={gt("Notifications")}>
+        <NotificationSettings />
+        <SettingsRow
+          {...setting("in-app-notifications")}
+          description={
+            <T>
+              Show a toast when another thread finishes, fails, or needs input or approval while
+              this app has focus.
+            </T>
+          }
+          control={
+            <Switch
+              checked={settings.inAppNotificationsEnabled}
+              onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
+              aria-label={gt("In-app notifications")}
+            />
+          }
+        />
+      </SettingsSection>
+    </SettingsPageContainer>
+  );
+}
+
 export function GeneralSettingsPanel() {
   const { locale } = useI18n();
   const gt = useGT();
@@ -977,26 +1010,6 @@ export function GeneralSettingsPanel() {
                 </SelectItem>
               </SelectPopup>
             </Select>
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection id="notifications" title={gt("Notifications")}>
-        <NotificationSettings />
-        <SettingsRow
-          {...setting("in-app-notifications")}
-          description={
-            <T>
-              Show a toast when another thread finishes, fails, or needs input or approval while
-              this app has focus.
-            </T>
-          }
-          control={
-            <Switch
-              checked={settings.inAppNotificationsEnabled}
-              onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
-              aria-label={gt("In-app notifications")}
-            />
           }
         />
       </SettingsSection>

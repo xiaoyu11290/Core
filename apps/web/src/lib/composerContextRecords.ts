@@ -3,6 +3,7 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
@@ -287,10 +288,12 @@ export function previewAnnotationContextRecord(
   annotation: PreviewAnnotationPayload,
   options?: { screenshotContextId?: string | undefined },
 ): PreviewAnnotationContextRecord {
-  const targets = annotation.elements.flatMap((target) => {
-    const element = normalizeElementContextSelection(target.element);
-    return element ? [{ id: target.id, element }] : [];
-  });
+  const targets = annotation.elements
+    .slice(0, COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS)
+    .flatMap((target) => {
+      const element = normalizeElementContextSelection(target.element);
+      return element ? [{ id: target.id, element, rect: target.rect }] : [];
+    });
   return {
     version: 1,
     contextId: previewAnnotationContextId(annotation.id),
@@ -314,11 +317,27 @@ export function previewAnnotationContextRecord(
       ? {
           elements: targets.map((target) => target.element),
           elementIds: targets.map((target) => target.id),
+          elementBounds: targets.map((target) => target.rect),
         }
       : {}),
     styleChangeDetails: annotation.styleChanges.map((change) => ({ ...change })),
-    ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
-    ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
+    ...(annotation.viewport ? { viewport: annotation.viewport } : {}),
+    ...(annotation.regions.length > 0
+      ? {
+          regionCount: annotation.regions.length,
+          regionBounds: annotation.regions
+            .slice(0, COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS)
+            .map((target) => target.rect),
+        }
+      : {}),
+    ...(annotation.strokes.length > 0
+      ? {
+          strokeCount: annotation.strokes.length,
+          strokeBounds: annotation.strokes
+            .slice(0, COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS)
+            .map((target) => target.bounds),
+        }
+      : {}),
     ...(options?.screenshotContextId !== undefined
       ? { screenshotContextId: toKindScopedComposerContextId("image", options.screenshotContextId) }
       : {}),
@@ -512,20 +531,27 @@ export function previewAnnotationFromRecord(
     comment: record.comment,
     elements: (record.elements ?? []).map((element, index) => ({
       id: record.elementIds?.[index] ?? `${record.contextId}-element-${index + 1}`,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
+      rect: record.elementBounds?.[index] ?? { x: 0, y: 0, width: 0, height: 0 },
       element: { ...element, stack: [], pickedAt: new Date().toISOString() },
     })),
-    regions: Array.from({ length: record.regionCount ?? 0 }, (_unused, index) => ({
-      id: `${record.contextId}-region-${index + 1}`,
-      rect: { x: 0, y: 0, width: 0, height: 0 },
-    })),
-    strokes: Array.from({ length: record.strokeCount ?? 0 }, (_unused, index) => ({
-      id: `${record.contextId}-stroke-${index + 1}`,
-      color: "",
-      width: 0,
-      points: [],
-      bounds: { x: 0, y: 0, width: 0, height: 0 },
-    })),
+    ...(record.viewport ? { viewport: record.viewport } : {}),
+    regions: Array.from(
+      { length: Math.min(record.regionCount ?? 0, COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS) },
+      (_unused, index) => ({
+        id: `${record.contextId}-region-${index + 1}`,
+        rect: record.regionBounds?.[index] ?? { x: 0, y: 0, width: 0, height: 0 },
+      }),
+    ),
+    strokes: Array.from(
+      { length: Math.min(record.strokeCount ?? 0, COMPOSER_CONTEXT_MAX_PREVIEW_BOUNDS) },
+      (_unused, index) => ({
+        id: `${record.contextId}-stroke-${index + 1}`,
+        color: "",
+        width: 0,
+        points: [],
+        bounds: record.strokeBounds?.[index] ?? { x: 0, y: 0, width: 0, height: 0 },
+      }),
+    ),
     styleChanges:
       record.styleChangeDetails ??
       record.styleChanges.flatMap((change) => {

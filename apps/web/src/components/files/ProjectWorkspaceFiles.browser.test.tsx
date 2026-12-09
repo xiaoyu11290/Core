@@ -1,3 +1,4 @@
+import "~/index.css";
 import {
   EnvironmentId,
   type ProjectEntry,
@@ -215,7 +216,8 @@ it("pins nested files from a linked source and stops exposing them when that sou
   const props = setup("workspace-linked");
   await using screen = await render(<ProjectWorkspaceFiles {...props} view="views" />);
   await screen.getByRole("button", { name: "Pin a file" }).click();
-  await page.getByRole("combobox", { name: "Source folders" }).selectOptions("/library");
+  await page.getByRole("combobox", { name: "Source folders" }).click();
+  await page.getByRole("option", { name: "library", exact: true }).click();
   await page.getByRole("combobox", { name: "Search files..." }).fill("forecast");
   await expect.element(page.getByText("Forecast.xlsx", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Enter}");

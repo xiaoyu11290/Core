@@ -85,8 +85,8 @@ describe("verified 0.1.9 settings copy", () => {
       "拉取请求默认使用此合并方式。“上次选择”会沿用你在本设备最近选择的方式。",
     ],
     [
-      "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
-      "新工作树的创建文件夹，可位于任意驱动器，例如 D:\\worktrees 或 ~/worktrees。现有工作树保持原位。留空则使用 T3 主文件夹。",
+      "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the Core home folder.",
+      "新工作树的创建文件夹，可位于任意驱动器，例如 D:\\worktrees 或 ~/worktrees。现有工作树保持原位。留空则使用 Core 主目录。",
     ],
     ["Static prefix", "固定前缀"],
     ["Semantic prefix", "语义前缀"],

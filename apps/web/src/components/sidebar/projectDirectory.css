@@ -1,0 +1,43 @@
+/* Quiet tree guides preserve the parent-child relationship without enclosing every row. */
+[data-project-children]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0 0.35rem;
+  inset-inline-start: 0.85rem;
+  width: 1px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--sidebar-foreground) 14%, transparent);
+}
+[data-project-heading][data-current]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 0.65rem;
+  width: 2px;
+  border-radius: 1rem;
+  pointer-events: none;
+  background: var(--sidebar-foreground);
+}
+@media (pointer: coarse) {
+  [data-project-heading] > button,
+  [data-project-actions] button {
+    min-height: 2.5rem;
+    min-width: 2.25rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-panel-animations="true"] [data-directory-chevron] {
+    transition: rotate var(--motion-surface) var(--motion-ease-enter);
+  }
+  [data-panel-animations="true"] [data-project-actions] {
+    transition: opacity var(--motion-surface) var(--motion-ease-enter);
+  }
+}
+@media (forced-colors: active) {
+  [data-project-children]::before {
+    background: GrayText;
+  }
+  [data-project-heading][data-current]::before {
+    background: Highlight;
+  }
+}

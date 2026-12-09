@@ -18,7 +18,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 export function AppRouteModal({
   label,
   children,
-  backdrop = "default",
+  backdrop = "flat",
 }: {
   label: string;
   children: ReactNode;
@@ -29,7 +29,6 @@ export function AppRouteModal({
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
   // Focus the surface, not its first control: no stray focus ring, no phone keyboard.
-  // On close, leave focus alone; returning it to the opener paints a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
   // Clear the native window controls (macOS traffic lights, the Windows and Linux caption
   // buttons). Below sm the modal fills the window and leaves that strip empty; up to lg its
@@ -87,7 +86,7 @@ export function AppRouteModal({
           <DialogPrimitive.Popup
             ref={popupRef}
             initialFocus={popupRef}
-            finalFocus={false}
+            finalFocus={(interaction) => interaction === "keyboard"}
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""

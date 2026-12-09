@@ -1,4 +1,5 @@
 import type { TerminalSummary } from "@t3tools/contracts";
+import type { ResolvedAppLocale } from "./appLocale.ts";
 
 function terminalNumber(terminalId: string): string | undefined {
   return /^term(?:inal)?-(\d+)(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?$/i.exec(
@@ -6,10 +7,10 @@ function terminalNumber(terminalId: string): string | undefined {
   )?.[1];
 }
 
-export function getTerminalLabel(terminalId: string): string {
+export function getTerminalLabel(terminalId: string, locale: ResolvedAppLocale = "en"): string {
   const numericSuffix = terminalNumber(terminalId);
   if (numericSuffix) {
-    return `Terminal ${numericSuffix}`;
+    return locale === "zh-CN" ? `终端 ${numericSuffix}` : `Terminal ${numericSuffix}`;
   }
 
   return terminalId;
@@ -17,13 +18,17 @@ export function getTerminalLabel(terminalId: string): string {
 
 export function resolveTerminalSessionLabel(
   terminalId: string,
-  summary: Pick<TerminalSummary, "label"> | null | undefined,
+  summary:
+    | (Pick<TerminalSummary, "label"> & { readonly hasRunningSubprocess?: boolean })
+    | null
+    | undefined,
+  locale: ResolvedAppLocale = "en",
 ): string {
   const trimmed = summary?.label?.trim();
-  if (trimmed && trimmed.length > 0) {
+  if (trimmed && (summary?.hasRunningSubprocess || trimmed !== getTerminalLabel(terminalId))) {
     return trimmed;
   }
-  return getTerminalLabel(terminalId);
+  return getTerminalLabel(terminalId, locale);
 }
 
 /** Append a UUID when metadata is unavailable to avoid reusing unseen host sessions. */

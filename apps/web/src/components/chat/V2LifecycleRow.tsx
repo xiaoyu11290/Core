@@ -489,17 +489,16 @@ function SubagentTimelineLink(props: {
       child?.title || (threadId === null && remote?.title) || props.title,
     );
     const copy = props.event ? null : publicDispatchCopy(props.prompt);
-    const summary = copy
-      ? (
-          copy.before.trim().replace(/^(?:由|让|已?派|交给|by|assigned to)$/iu, "") +
-          " " +
-          copy.after.trim().replace(/^(?:负责|to\s+|[，,:：])\s*/iu, "")
-        ).trim()
-      : "";
+    const before = copy?.before.trim();
+    const description = !copy?.after
+      ? before
+      : !before || /^(?:请|让|由|已?派|交给|ask|have|by|assigned to)$/iu.test(before)
+        ? copy.after.trim().replace(/^to\s+/iu, "")
+        : `${copy.before}${owner}${copy.after}`.trim();
     return (
       <div
         data-v2-item-type="subagent"
-        className="core-project-dispatch flex min-w-0 items-center gap-2 px-1 py-1"
+        className="core-project-dispatch min-w-0 py-1 text-foreground"
       >
         <ProjectWorkerLink
           host={props.parentRef}
@@ -510,18 +509,17 @@ function SubagentTimelineLink(props: {
           driver={props.driver}
           providerInstanceId={agent?.modelSelection?.instanceId ?? props.providerInstanceId}
           model={agent?.executedModel ?? agent?.modelSelection?.model ?? agent?.model ?? undefined}
-          dispatchSummary={subagentCardDetail(summary)}
+          appearance="plain"
+          size="compact"
           {...(target ? { copyMarkdown: formatThreadLink(target, owner) } : {})}
         />
-        {summary && (
-          <div data-dispatch-summary="" className="min-w-0 text-muted-foreground">
-            <ChatMarkdown
-              text={summary}
-              threadRef={props.parentRef}
-              cwd={undefined}
-              parseRawHtml={false}
-            />
-          </div>
+        {description && (
+          <ChatMarkdown
+            text={description}
+            threadRef={props.parentRef}
+            cwd={undefined}
+            parseRawHtml={false}
+          />
         )}
       </div>
     );

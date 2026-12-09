@@ -343,7 +343,8 @@ export function buildKeybindingRows(
 ): ReadonlyArray<KeybindingRow> {
   const rowsById = new Map<string, KeybindingRow>();
   for (const binding of keybindings) {
-    if (binding.command === "composer.sendAndNewThread") continue;
+    if (binding.command === "composer.sendAndNewThread" || binding.command === "themeEditor.toggle")
+      continue;
     const defaultBinding = defaultBindingForBinding(binding);
     const key = shortcutToKeybindingInput(binding.shortcut);
     const when = whenAstToExpression(binding.whenAst);
@@ -462,6 +463,7 @@ export function buildKeybindingCommandOptions(
     commands.add(binding.command);
   }
   commands.delete("composer.sendAndNewThread");
+  commands.delete("themeEditor.toggle");
   return [...commands].toSorted((left, right) => compareCommands(left, right, labelCommand));
 }
 

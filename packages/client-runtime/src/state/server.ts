@@ -12,10 +12,11 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   shouldRecommendDatabaseCompaction,
-  type UsageSummary,
+  UsageSummary,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { persistQuery } from "./queryPersistence.ts";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Deferred from "effect/Deferred";
@@ -1362,6 +1363,7 @@ export function createServerEnvironmentAtoms<R, E>(
       );
     }).pipe(Atom.withLabel(`environment-data:server:usage-prices:${environmentId}`)),
   );
+  const savedProjectUsage = persistQuery(UsageSummary);
   const usageScanSettingsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
@@ -1448,14 +1450,21 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "core:memory-search",
       tag: WS_METHODS.coreMemorySearch,
       staleTimeMs: 0,
-      idleTtlMs: 0,
+      idleTtlMs: 30_000,
       refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
     }),
     coreMemoryLookup: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "core:memory-lookup",
       tag: WS_METHODS.coreMemoryLookup,
       staleTimeMs: 0,
-      idleTtlMs: 0,
+      idleTtlMs: 30_000,
+      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+    }),
+    coreTaskBoard: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "core:task-board",
+      tag: WS_METHODS.coreTaskBoard,
+      staleTimeMs: 0,
+      idleTtlMs: 60_000,
       refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
     }),
     coreOpenProject: createEnvironmentRpcCommand(runtime, {
@@ -1615,6 +1624,10 @@ export function createServerEnvironmentAtoms<R, E>(
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
       tag: WS_METHODS.serverGetUsageSummary,
+      persistence: (input) =>
+        input.attributedProjectsOnly && input.pricingMode === "cached"
+          ? savedProjectUsage
+          : undefined,
       staleTimeMs: 60_000,
       refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
       execute: (input, emit, previous) => {

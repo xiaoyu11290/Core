@@ -1,3 +1,6 @@
+import * as NodeZlib from "node:zlib";
+import * as NodeStream from "@effect/platform-node/NodeStream";
+import { isPackableClientAsset } from "@t3tools/shared/packedClientAsset";
 import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
@@ -587,6 +590,24 @@ const SPA_FRAME_HEADERS = {
   "X-Frame-Options": "DENY",
 };
 
+function packedAssetEncoding(header: string | undefined) {
+  const weights = new Map<string, number>();
+  for (const member of header?.split(",") ?? []) {
+    const match = /^(gzip|x-gzip|identity|\*)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/i.exec(
+      member.trim(),
+    );
+    if (!match) continue;
+    const token = match[1]!.toLowerCase().replace(/^x-gzip$/, "gzip");
+    const weight = match[2] === undefined ? 1 : Number(match[2]);
+    weights.set(token, Math.min(weights.get(token) ?? 1, weight));
+  }
+  const gzip = weights.get("gzip") ?? weights.get("*") ?? 0;
+  const identity = weights.get("identity");
+  if (gzip > 0 && gzip >= (identity ?? 0)) return "gzip";
+  // Identity remains acceptable unless expressly excluded by identity or a zero wildcard.
+  return (identity ?? weights.get("*") ?? 1) > 0 ? "identity" : null;
+}
+
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
   function* (immutableBuildAssets: ReadonlySet<string>) {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -662,12 +683,24 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     let opened = yield* openStaticFile(filePath);
+    let packed = false;
+    if (
+      !opened &&
+      isPackableClientAsset(path.relative(staticRoot, filePath).replaceAll("\\", "/"))
+    ) {
+      opened = yield* openStaticFile(filePath + ".gz");
+      packed = opened !== null;
+    }
     if (!opened) {
       filePath = path.resolve(staticRoot, "index.html");
       opened = yield* openStaticFile(filePath);
       if (!opened) {
         return HttpServerResponse.text("Not Found", { status: 404 });
       }
+    }
+    const encoding = packed ? packedAssetEncoding(request.headers["accept-encoding"]) : null;
+    if (packed && encoding === null) {
+      return HttpServerResponse.empty({ status: 406, headers: { Vary: "Accept-Encoding" } });
     }
     const fileInfo = opened.info;
     const mimeType = Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
@@ -721,6 +754,30 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
+    if (encoding) {
+      const sendEncoded = encoding === "gzip";
+      const fs = yield* FileSystem.FileSystem;
+      const bytes =
+        request.method === "HEAD"
+          ? Stream.empty
+          : opened.file === null
+            ? Stream.make(yield* fs.readFile(filePath + ".gz"))
+            : streamStaticFile(opened.file, fileInfo.size);
+      const body =
+        request.method === "HEAD" || sendEncoded
+          ? bytes
+          : bytes.pipe(NodeStream.pipeThroughDuplex({ evaluate: () => NodeZlib.createGunzip() }));
+      return HttpServerResponse.stream(body, {
+        headers: {
+          ...headers,
+          Vary: "Accept-Encoding",
+          // The compression middleware removes an identity marker and preserves the selected representation.
+          "Content-Encoding": encoding,
+        },
+        contentType,
+        ...(sendEncoded ? { contentLength: Number(fileInfo.size) } : {}),
+      });
+    }
     if (opened.file === null && request.method !== "HEAD") {
       const fileSystem = yield* FileSystem.FileSystem;
       // Complete fallback reads before success headers; stream errors arrive too late for a 500.

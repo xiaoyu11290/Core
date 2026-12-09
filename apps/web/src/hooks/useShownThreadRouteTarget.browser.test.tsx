@@ -53,7 +53,7 @@ function createAppRouter(initialPath: string) {
 }
 
 describe("useShownThreadRouteTarget", () => {
-  it("keeps the thread that opened Settings or Usage shown until the user leaves for another page", async () => {
+  it("unmounts the workspace for Settings and keeps the workspace behind Usage", async () => {
     const router = createAppRouter("/env-1/thread-a");
     await router.load();
     // The hook reads thread params and modal paths from real routes, which the default router lacks.
@@ -62,7 +62,7 @@ describe("useShownThreadRouteTarget", () => {
     await expect.element(shown).toHaveTextContent("thread-a");
 
     await act(() => router.navigate({ to: "/settings/general" }));
-    await expect.element(shown).toHaveTextContent("thread-a");
+    await expect.element(shown).toHaveTextContent("none");
 
     await act(() => router.navigate({ to: "/usage" }));
     await expect.element(shown).toHaveTextContent("thread-a");
@@ -77,7 +77,7 @@ describe("useShownThreadRouteTarget", () => {
     await expect.element(shown).toHaveTextContent("none");
   });
 
-  it("shows the thread behind Settings when it mounts while Settings is already open", async () => {
+  it("mounts no thread on Settings and restores the previous workspace behind Usage", async () => {
     const router = createAppRouter("/env-1/thread-a");
     await router.load();
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
@@ -86,6 +86,9 @@ describe("useShownThreadRouteTarget", () => {
     // The hook reads thread params and modal paths from real routes, which the default router lacks.
     await using screen = await render(<RouterProvider router={router} />, { router: false });
 
-    await expect.element(screen.getByRole("status")).toHaveTextContent("thread-a");
+    const shown = screen.getByRole("status");
+    await expect.element(shown).toHaveTextContent("none");
+    await act(() => router.navigate({ to: "/usage" }));
+    await expect.element(shown).toHaveTextContent("thread-a");
   });
 });

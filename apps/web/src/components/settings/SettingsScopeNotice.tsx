@@ -131,7 +131,9 @@ export function SettingsScopeNotice({
         key={JSON.stringify(choice.search)}
         type="button"
         className={cn(
-          ITEM_ROW_CLASSNAME,
+          target === "project"
+            ? "rounded-lg border border-border/70 bg-card px-3 py-2.5"
+            : ITEM_ROW_CLASSNAME,
           "flex w-full min-w-0 cursor-pointer items-center gap-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )}
         onClick={() => {
@@ -149,7 +151,16 @@ export function SettingsScopeNotice({
           else selectScope(choice.search);
         }}
       >
-        {choice.icon}
+        <span
+          aria-hidden
+          className={
+            target === "project"
+              ? "grid size-8 shrink-0 place-items-center rounded-md bg-muted/75"
+              : "contents"
+          }
+        >
+          {choice.icon}
+        </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{choice.label}</span>
           {choice.secondary ? (
@@ -178,6 +189,13 @@ export function SettingsScopeNotice({
             <SettingsSection key={group.projectKey} title={group.displayName} localizeTitle={false}>
               {renderChoices(group)}
             </SettingsSection>
+          ) : target === "project" ? (
+            <div
+              key={target}
+              className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2"
+            >
+              {renderChoices(group)}
+            </div>
           ) : (
             <SettingsGroup key={group?.projectKey ?? target}>{renderChoices(group)}</SettingsGroup>
           ),

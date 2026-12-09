@@ -142,16 +142,26 @@ const runScan = (input: ScannerTestInput) =>
     return yield* scanner.scan;
   }).pipe(Effect.provide(layerScannerTest(input)));
 
-const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+const runRecentThreadOutcomes = (
+  input: ScannerTestInput & {
+    readonly workspaceRoot: string;
+    readonly source?: "codex" | "claudeAgent";
+  },
+) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-    return yield* scanner.recentThreads(input.workspaceRoot).pipe(
+    return yield* scanner.recentThreads(input.workspaceRoot, [], false, input.source).pipe(
       Stream.runCollect,
       Effect.map((outcomes) => Array.from(outcomes)),
     );
   }).pipe(Effect.provide(layerScannerTest(input)));
 
-const runRecentThreads = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+const runRecentThreads = (
+  input: ScannerTestInput & {
+    readonly workspaceRoot: string;
+    readonly source?: "codex" | "claudeAgent";
+  },
+) =>
   runRecentThreadOutcomes(input).pipe(
     Effect.map((outcomes) =>
       outcomes.flatMap((outcome) => (outcome._tag === "Importable" ? [outcome.thread] : [])),
@@ -400,6 +410,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             path: newerWorkspace,
             title: path.basename(newerWorkspace),
             sources: ["claudeAgent"],
+            sourceCounts: [{ source: "claudeAgent", count: 1 }],
             threadCount: 1,
             lastActiveAt: "2026-03-01T00:00:00.000Z",
             verifiedProject: false,
@@ -410,6 +421,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             path: olderWorkspace,
             title: path.basename(olderWorkspace),
             sources: ["claudeAgent"],
+            sourceCounts: [{ source: "claudeAgent", count: 2 }],
             threadCount: 2,
             lastActiveAt: "2026-01-02T00:00:00.000Z",
             verifiedProject: false,
@@ -422,6 +434,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
     it.effect("merges the same cwd seen by both agents and flags imported projects", () =>
       Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-04-01T10:00:00.000Z"));
         const path = yield* Path.Path;
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
@@ -441,7 +454,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             "01",
             "rollout-2026-04-01T09-00-00-aaa.jsonl",
           ),
-          contents: codexRolloutLine(workspace),
+          contents:
+            codexRolloutLine(workspace) +
+            encodeTranscriptRecord({
+              timestamp: "2026-04-01T09:00:00.000Z",
+              type: "event_msg",
+              payload: { type: "user_message", message: "Read the project" },
+            }) +
+            "\n",
           mtimeMs: Date.parse("2026-04-01T09:00:00.000Z"),
         });
 
@@ -451,12 +471,23 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           importedWorkspaceRoots: [workspace],
         });
 
+        const selected = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+          source: "codex",
+        });
+        expect(selected.map((thread) => thread.source)).toEqual(["codex"]);
         expect(result.candidates).toEqual([
           {
             path: workspace,
             title: path.basename(workspace),
             projectId: ProjectId.make("project-1"),
             sources: ["claudeAgent", "codex"],
+            sourceCounts: [
+              { source: "claudeAgent", count: 1 },
+              { source: "codex", count: 1 },
+            ],
             threadCount: 2,
             lastActiveAt: "2026-04-01T09:00:00.000Z",
             verifiedProject: true,
@@ -538,6 +569,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             title: path.basename(workspace),
             projectId: ProjectId.make("project-1"),
             sources: ["claudeAgent", "codex"],
+            sourceCounts: [
+              { source: "claudeAgent", count: 1 },
+              { source: "codex", count: 1 },
+            ],
             threadCount: 2,
             lastActiveAt: "2026-01-02T00:00:00.000Z",
             verifiedProject: true,
@@ -1406,6 +1441,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             path: workspace,
             title: path.basename(workspace),
             sources: ["claudeAgent"],
+            sourceCounts: [{ source: "claudeAgent", count: 1 }],
             threadCount: 1,
             lastActiveAt: "2026-05-03T00:00:00.000Z",
             verifiedProject: false,

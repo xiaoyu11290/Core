@@ -170,13 +170,9 @@ export function createProjectEnvironmentAtoms<R, E>(
       staleTimeMs: 15_000,
     }),
     readFile,
-    probeMcp: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:projects:probe-mcp",
-      tag: WS_METHODS.projectsProbeMcp,
-    }),
-    assignSkill: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:projects:assign-skill",
-      tag: WS_METHODS.projectsAssignSkill,
+    transferAgentData: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:agent:transfer-data",
+      tag: WS_METHODS.agentDataTransfer,
     }),
     optimisticFile: (target: OptimisticProjectFileTarget) =>
       optimisticFileFamily(optimisticProjectFileKey(target)),
@@ -246,6 +242,21 @@ export function createProjectEnvironmentAtoms<R, E>(
         mode: "serial",
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd]),
       },
+    }),
+    writeOfficeFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:write-office-file",
+      tag: WS_METHODS.projectsWriteOfficeFile,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd, input.relativePath]),
+      },
+      execute: (input) => requestGuarded(WS_METHODS.projectsWriteOfficeFile, input).pipe(
+        Effect.tap(() => fileMetadata.invalidate(resolveWorkspaceFilePath(input.relativePath, input.cwd))),
+      ),
+      onSuccess: ({ environmentId, input }, registry) => Effect.sync(() =>
+        fileMetadata.refreshPath(environmentId, resolveWorkspaceFilePath(input.relativePath, input.cwd), registry),
+      ),
     }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",

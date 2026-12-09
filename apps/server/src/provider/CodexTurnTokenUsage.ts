@@ -15,6 +15,7 @@ interface CodexTurnTokenUsageAccumulator {
   cacheCreationTokens: number | undefined;
   outputTokens: number;
   reasoningTokens: number;
+  lastSnapshot?: CodexCumulativeTokenUsage;
   observed: boolean;
   hasSubagents: boolean;
 }
@@ -22,6 +23,7 @@ interface CodexTurnTokenUsageAccumulator {
 export interface CodexTurnTokenUsageState {
   baseline: CodexCumulativeTokenUsage | undefined;
   activeTurnId: string | undefined;
+  readonly retiredSnapshots: Map<string, CodexCumulativeTokenUsage>;
   readonly byTurnId: Map<string, CodexTurnTokenUsageAccumulator>;
 }
 
@@ -44,6 +46,7 @@ export function makeCodexTurnTokenUsageState(): CodexTurnTokenUsageState {
     baseline: undefined,
     activeTurnId: undefined,
     byTurnId: new Map(),
+    retiredSnapshots: new Map(),
   };
 }
 
@@ -66,19 +69,22 @@ export function getCodexTurnAccumulator(
   return created;
 }
 
+const countersRegressed = (
+  current: CodexCumulativeTokenUsage,
+  previous: CodexCumulativeTokenUsage,
+) =>
+  current.inputTokens < previous.inputTokens ||
+  current.cachedInputTokens < previous.cachedInputTokens ||
+  current.outputTokens < previous.outputTokens ||
+  current.reasoningTokens < previous.reasoningTokens;
+
 /** total is thread-wide; last covers the newest model response. */
 function codexTurnTokenUsageDelta(
   previous: CodexCumulativeTokenUsage | undefined,
   current: CodexCumulativeTokenUsage,
   last: CodexCumulativeTokenUsage,
 ): CodexCumulativeTokenUsage {
-  if (
-    previous === undefined ||
-    current.inputTokens < previous.inputTokens ||
-    current.cachedInputTokens < previous.cachedInputTokens ||
-    current.outputTokens < previous.outputTokens ||
-    current.reasoningTokens < previous.reasoningTokens
-  ) {
+  if (previous === undefined || countersRegressed(current, previous)) {
     return last;
   }
   return {
@@ -101,12 +107,35 @@ export function accumulateCodexTurnTokenUsage(
 ): void {
   const current = codexTokenUsageBreakdown(usage.total);
   if (state.activeTurnId !== turnId) {
-    // Every thread-wide total updates the baseline; late finished-turn updates do not count toward the live turn.
-    state.baseline = current;
+    // A newer late snapshot can advance the shared baseline, but a replay from
+    // an older turn must not rewind it and bill its interval to the active turn.
+    // During an idle gap, a lower counter could also be a real reset. Only
+    // discard a confirmed replay: the same retired turn and exact snapshot.
+    const retired = state.retiredSnapshots.get(turnId);
+    if (
+      retired !== undefined &&
+      retired.inputTokens === current.inputTokens &&
+      retired.outputTokens === current.outputTokens &&
+      retired.cachedInputTokens === current.cachedInputTokens &&
+      retired.cacheCreationTokens === current.cacheCreationTokens &&
+      retired.reasoningTokens === current.reasoningTokens
+    )
+      return;
+    const baseline = state.baseline;
+    if (
+      state.activeTurnId === undefined ||
+      baseline === undefined ||
+      (!countersRegressed(current, baseline) &&
+        (baseline.cacheCreationTokens === undefined ||
+          current.cacheCreationTokens === undefined ||
+          current.cacheCreationTokens >= baseline.cacheCreationTokens))
+    )
+      state.baseline = current;
     return;
   }
 
   const accumulator = getCodexTurnAccumulator(state, turnId);
+  accumulator.lastSnapshot = current;
   const delta = codexTurnTokenUsageDelta(
     state.baseline,
     current,
@@ -141,6 +170,13 @@ export function completeCodexTurnTokenUsage(
   model?: string,
 ): TurnTokenUsage {
   const usage = state.byTurnId.get(turnId);
+  if (usage?.lastSnapshot !== undefined) {
+    // Per native thread, retain only enough scalar state for recent late notifications.
+    state.retiredSnapshots.delete(turnId);
+    state.retiredSnapshots.set(turnId, usage.lastSnapshot);
+    if (state.retiredSnapshots.size > 32)
+      state.retiredSnapshots.delete(state.retiredSnapshots.keys().next().value!);
+  }
   state.byTurnId.delete(turnId);
   if (state.activeTurnId === turnId) state.activeTurnId = undefined;
   const models = model === undefined ? {} : { models: [model] };

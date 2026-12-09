@@ -1,5 +1,6 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
 import type { VectorBitmap, VectorRequest } from "./vector-pictures";
+import type { SlideReviewShape } from "../visualReview/geometry";
 import type { Method } from "./worker-rpc";
 
 /** What the window shows of one slide besides its bitmap. */
@@ -8,6 +9,8 @@ export type SlideSummary = {
   readonly width: number;
   readonly height: number;
   readonly hidden: boolean;
+  readonly reviewShapes?: readonly SlideReviewShape[];
+  readonly sourcePart?: string;
   readonly notes: string | undefined;
 };
 

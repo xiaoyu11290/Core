@@ -105,3 +105,51 @@ it("keeps the annotation when Escape dismisses an IME candidate in the comment",
   expect(shadowRoot.host.isConnected).toBe(true);
   expect(comment.value).toBe("draft");
 });
+
+it("numbers picked elements and distinguishes drawn marks as selections change", () => {
+  const shadow = startAnnotation();
+  const first = document.createElement("button");
+  const second = document.createElement("button");
+  document.body.append(first, second);
+  const previous = Object.getOwnPropertyDescriptor(document, "elementsFromPoint");
+  Object.defineProperty(document, "elementsFromPoint", {
+    configurable: true,
+    value: (x: number) => [x === 20 ? first : second],
+  });
+  const point = (type: string, x: number, y: number, shiftKey = false) =>
+    document.body.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, shiftKey }),
+    );
+  const choose = (text: string) => {
+    const button = Array.from(shadow.querySelectorAll("button")).find(
+      (node) => node.textContent === text,
+    );
+    if (!button) throw new Error(`Missing ${text} annotation tool`);
+    button.click();
+  };
+  const marks = () =>
+    Array.from(shadow.querySelectorAll("[data-preview-mark]"), (node) => node.textContent);
+  try {
+    point("pointerdown", 20, 10);
+    point("pointerdown", 60, 10, true);
+    expect(marks()).toEqual(["1", "2"]);
+    point("pointerdown", 20, 10, true);
+    expect(marks()).toEqual(["1"]);
+    choose("Region");
+    point("pointerdown", 110, 100);
+    point("pointerup", 160, 150);
+    choose("Draw");
+    point("pointerdown", 200, 100);
+    point("pointermove", 250, 150);
+    point("pointerup", 250, 150);
+    expect(marks()).toEqual(["1", "R1", "D1"]);
+    choose("Erase");
+    point("pointerdown", 125, 125);
+    expect(marks()).toEqual(["1", "D1"]);
+  } finally {
+    first.remove();
+    second.remove();
+    if (previous) Object.defineProperty(document, "elementsFromPoint", previous);
+    else Reflect.deleteProperty(document, "elementsFromPoint");
+  }
+});

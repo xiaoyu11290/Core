@@ -174,6 +174,8 @@ describe("provider projection", () => {
       pageTitle: "Checkout",
       comment: "Bigger",
       targetSummary: "1 selected element",
+      regionBounds: [{ x: 2, y: 5, width: 42, height: 31 }],
+      viewport: { width: 960, height: 540, scrollX: 0, scrollY: 280 },
       styleChanges: ["font-size: 12px → 20px"],
       elements: [
         {
@@ -193,6 +195,8 @@ describe("provider projection", () => {
       records: [annotation],
     });
     expect(projected).toContain("element 1:\n  url: http://localhost:3000/checkout");
+    expect(projected).toContain("viewport: 960×540 CSS px; scroll offset: (0, 280)");
+    expect(projected).toContain("region 1 (viewport CSS px): x=2, y=5, width=42, height=31");
     expect(projected).toContain("  selector: #pay");
     expect(projected).toContain("  source: Pay.tsx:3");
     expect(projected).toContain("- font-size: 12px → 20px");

@@ -773,7 +773,7 @@ export function AgentsSection({
           open
           environmentId={environmentId}
           environmentLabel={label}
-          showMoreProviders
+          registryFirst
           onOpenChange={(open) => {
             setAddingProvider(open);
             if (!open) onImportSourceEnabled?.();
@@ -1374,8 +1374,16 @@ export function useProjectImport({
       });
   };
 
-  const runImport = async (selection: typeof candidates) => {
+  const runImport = async (
+    selection: typeof candidates,
+    source?: import("@t3tools/contracts").AgentSessionSource,
+  ) => {
     if (isImporting) return;
+    if (source)
+      selection = selection.map((candidate) => ({
+        ...candidate,
+        key: JSON.stringify([candidate.key, source]),
+      }));
     const hasAccess = () =>
       selection.every((candidate) =>
         readEnvironmentScope(candidate.environmentId, AuthOrchestrationOperateScope),
@@ -1470,6 +1478,7 @@ export function useProjectImport({
             input: {
               projectId,
               expectedWorkspaceRoot: candidate.path,
+              ...(source ? { source } : {}),
               ...(selectAllProjects ? { projectHistory: true } : {}),
             },
           });

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "./sidebar";
 
 function CollapseFromInside() {
@@ -15,12 +16,18 @@ function CollapseFromInside() {
   );
 }
 
-function Harness(props: { readonly onResize?: (width: number) => void }) {
+function Harness(props: {
+  readonly onResize?: (width: number) => void;
+  readonly side?: "left" | "right";
+  readonly shouldAcceptWidth?: (input: { nextWidth: number }) => boolean;
+}) {
   return (
     <SidebarProvider defaultOpen>
       <Sidebar
+        side={props.side ?? "left"}
         collapsible="offcanvas"
         resizable={{
+          ...(props.shouldAcceptWidth ? { shouldAcceptWidth: props.shouldAcceptWidth } : {}),
           minWidth: 200,
           maxWidth: 600,
           ...(props.onResize ? { onResize: props.onResize } : {}),
@@ -45,6 +52,51 @@ describe("Sidebar", () => {
     await vi.waitFor(() => expect(sidebar.inert).toBe(true));
     const trigger = screen.container.querySelector('[data-slot="sidebar-trigger"]');
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it.each(["left", "right"] as const)(
+    "resizes the %s sidebar by keyboard and keeps focus after collapsing it",
+    async (side) => {
+      await page.viewport(1280, 800);
+      const onResize = vi.fn();
+      await using screen = await render(<Harness side={side} onResize={onResize} />, {
+        router: false,
+      });
+      const rail = screen.getByRole("separator", { name: "Resize sidebar" });
+      const node = rail.element() as HTMLElement;
+      expect(node.tabIndex).toBe(0);
+      expect(document.getElementById(node.getAttribute("aria-controls")!)).not.toBeNull();
+      node.focus();
+      await userEvent.keyboard(side === "left" ? "{ArrowRight}" : "{ArrowLeft}");
+      await expect.element(rail).toHaveAttribute("aria-valuenow", "272");
+      expect(onResize).toHaveBeenLastCalledWith(272);
+      await userEvent.keyboard("{End}");
+      await expect.element(rail).toHaveAttribute("aria-valuenow", "600");
+      await userEvent.keyboard("{Home}");
+      await expect.element(rail).toHaveAttribute("aria-valuenow", "200");
+      await userEvent.keyboard(side === "left" ? "{ArrowLeft}" : "{ArrowRight}");
+      expect(onResize).toHaveBeenCalledTimes(3);
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.container.querySelector('[data-slot="sidebar-trigger"]'),
+        ),
+      );
+    },
+  );
+
+  it("respects the main pane's minimum usable width for keyboard resizing", async () => {
+    await page.viewport(1280, 800);
+    const onResize = vi.fn();
+    await using screen = await render(
+      <Harness onResize={onResize} shouldAcceptWidth={({ nextWidth }) => nextWidth <= 275} />,
+      { router: false },
+    );
+    const rail = screen.getByRole("separator");
+    (rail.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await expect.element(rail).toHaveAttribute("aria-valuenow", "272");
+    expect(onResize).toHaveBeenCalledTimes(1);
   });
 
   it("abandons a rail drag when the sidebar collapses mid-drag", async () => {
@@ -163,21 +215,31 @@ it("keeps closed mobile sheet contents mounted and reports the sheet only while 
   expect(document.querySelector('[data-mobile="true"]')?.textContent).toContain("Sheet contents");
 });
 
-it("opens the mobile sheet without a transition while panel animations are off", async () => {
-  await page.viewport(390, 844);
-  await using screen = await render(
-    <div data-panel-animations="false">
+it.each([0, 325])(
+  "uses the configured %i ms transition for the mobile sheet",
+  async (durationMs) => {
+    await page.viewport(390, 844);
+    const previous = getClientSettings();
+    using _restoreSettings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
+    __setClientSettingsForTests({ ...previous, panelAnimationDurationMs: durationMs });
+    await using screen = await render(
       <SidebarProvider>
         <Sidebar>
           <span>Sheet contents</span>
         </Sidebar>
         <SidebarTrigger />
-      </SidebarProvider>
-    </div>,
-    { router: false /* no routes involved */ },
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Toggle main sidebar" }));
-  const popup = document.querySelector<HTMLElement>('[data-mobile="true"][data-sidebar="sidebar"]');
-  expect(popup).not.toBeNull();
-  expect(getComputedStyle(popup!).transitionDuration).toBe("0s");
-});
+      </SidebarProvider>,
+      { router: false /* no routes involved */ },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Toggle main sidebar" }));
+    const popup = document.querySelector<HTMLElement>(
+      '[data-mobile="true"][data-sidebar="sidebar"]',
+    )!;
+    expect(getComputedStyle(popup).transitionDuration).toBe(`${durationMs / 1000}s`);
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(popup.checkVisibility()).toBe(false));
+    expect(
+      document.querySelector<HTMLElement>('[data-slot="sheet-viewport"]')?.checkVisibility(),
+    ).toBe(false);
+  },
+);

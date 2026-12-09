@@ -16,7 +16,6 @@ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { observeResize } from "~/lib/observeResize";
 
@@ -71,9 +70,33 @@ export function HtmlRenderFrame(props: {
   }, [expanded, onFullscreenChange]);
 
   return (
-    <div ref={observeBox} className="group/html-render relative" style={{ height }}>
-      {src !== null ? (
-        <>
+    <div ref={observeBox}>
+      {src !== null && (
+        <div className="flex items-center justify-end pointer-coarse:min-h-11">
+          <Button
+            size="compact"
+            variant="ghost-muted"
+            onClick={async () => {
+              const url =
+                loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
+                  ? src
+                  : await refresh().catch(() => null);
+              if (url !== null) setExpandedSrc(url);
+              else
+                toastManager.add({
+                  type: "error",
+                  title: liveT("chatControls.copy20"),
+                  description: liveT("chatControls.copy21"),
+                });
+            }}
+          >
+            <Maximize2Icon aria-hidden="true" />
+            {controlsT("chatControls.copy19")}
+          </Button>
+        </div>
+      )}
+      <div style={{ height }}>
+        {src !== null ? (
           <HtmlRenderDocument
             src={src}
             title={title}
@@ -82,48 +105,19 @@ export function HtmlRenderFrame(props: {
             onContentHeight={setContentHeight}
             onFullscreenChange={onFullscreenChange}
           />
-          <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label={controlsT("chatControls.copy19")}
-                    size="icon-xs"
-                    variant="glass"
-                    onClick={async () => {
-                      const url =
-                        loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
-                          ? src
-                          : await refresh().catch(() => null);
-                      if (url !== null) setExpandedSrc(url);
-                      else
-                        toastManager.add({
-                          type: "error",
-                          title: liveT("chatControls.copy20"),
-                          description: liveT("chatControls.copy21"),
-                        });
-                    }}
-                  />
-                }
-              >
-                <Maximize2Icon className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipPopup side="left">{controlsT("chatControls.copy19")}</TooltipPopup>
-            </Tooltip>
-          </div>
-          {expandedSrc !== null ? (
-            <HtmlRenderDialog
-              src={expandedSrc}
-              htmlRender={props.htmlRender}
-              threadRef={props.threadRef}
-              onClose={() => setExpandedSrc(null)}
-            />
-          ) : null}
-        </>
-      ) : failed ? (
-        <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-          {controlsT("chatControls.unableLoad", { title })}
-        </p>
+        ) : failed ? (
+          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+            {controlsT("chatControls.unableLoad", { title })}
+          </p>
+        ) : null}
+      </div>
+      {expandedSrc !== null ? (
+        <HtmlRenderDialog
+          src={expandedSrc}
+          htmlRender={props.htmlRender}
+          threadRef={props.threadRef}
+          onClose={() => setExpandedSrc(null)}
+        />
       ) : null}
     </div>
   );

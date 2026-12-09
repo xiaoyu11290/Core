@@ -280,6 +280,7 @@ const make = Effect.gen(function* () {
       project.workspaceRoot,
       completedSources,
       input.projectHistory,
+      input.source,
     );
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;

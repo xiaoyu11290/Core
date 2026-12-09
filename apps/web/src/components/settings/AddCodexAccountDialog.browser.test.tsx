@@ -25,7 +25,7 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       providersValueAtom: (() => providersAtom.current) as never,
-      updateSettings: setup.update as never,
+      mutateProviderInstance: setup.update as never,
     },
   };
 });
@@ -38,11 +38,6 @@ vi.mock(import("../../state/session"), async (original) => ({
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
-vi.mock(import("../../hooks/useSettings"), async (original) => ({
-  ...(await original()),
-  useEnvironmentSettings: (() => ({ providerInstances: {} })) as never,
-}));
-
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
 
 const environmentId = EnvironmentId.make("local");
@@ -65,13 +60,6 @@ function codexProvider(
     slashCommands: [],
     setup: { canAuthenticate: true, canInstall: false },
   };
-}
-
-function createdInstanceId(): ProviderInstanceId {
-  const [call] = setup.update.mock.calls as unknown as [
-    [{ input: { patch: { providerInstances: Record<string, unknown> } } }],
-  ];
-  return ProviderInstanceId.make(Object.keys(call[0].input.patch.providerInstances)[0]!);
 }
 
 function Owner({
@@ -115,7 +103,23 @@ describe("AddCodexAccountDialog", () => {
     );
 
     await userEvent.click(page.getByRole("button", { name: "Continue" }));
-    const instanceId = createdInstanceId();
+    expect(setup.update).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "create",
+          instanceId: expect.stringMatching(/^codex_/),
+          instance: {
+            driver: "codex",
+            enabled: true,
+            displayName: "ChatGPT - Personal",
+            config: { enabled: true, setupMode: "managed" },
+          },
+        },
+      },
+    });
+    const instanceId = onAccountCreated.mock.calls[0]![0] as ProviderInstanceId;
     await act(() => registry.set(atom, [codexProvider(instanceId, { status: "unauthenticated" })]));
     // Telling the owner about the account does not skip the dialog's own sign-in.
     await expect.element(page.getByText("Sign in to ChatGPT")).toBeVisible();

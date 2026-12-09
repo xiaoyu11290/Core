@@ -74,18 +74,11 @@ export function projectRemovalMessage(
             count: members.length,
           }),
         ]),
-    translateWebMessage(
-      locale,
-      plan.threadCount > 0
-        ? "audit5.projectThreadsKeptSessions"
-        : "audit5.projectArchivedKeptSessions",
-    ),
-    translateWebMessage(
-      locale,
-      plan.isWholeGroup && !hasOtherMembers
-        ? "projectSettings.removeEntriesOnly"
-        : "projectSettings.otherEntriesUnaffected",
-    ),
+    translateWebMessage(locale, "projectSettings.removalWork"),
+    translateWebMessage(locale, "projectSettings.removalFiles"),
+    ...(!plan.isWholeGroup || hasOtherMembers
+      ? [translateWebMessage(locale, "projectSettings.otherEntriesUnaffected")]
+      : []),
     translateWebMessage(locale, "projectSettings.cannotUndo"),
   ].join("\n");
 }

@@ -86,6 +86,7 @@ import {
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
+  firstTurnAtOrAfter,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStripWidth,
   TIMELINE_MINIMAP_TARGET_OFFSET,
@@ -126,6 +127,7 @@ import {
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
+  AssistantAuthor,
   AssistantTimelineRow,
   AssistantMetaTimelineRow,
   ProposedPlanTimelineRow,
@@ -208,11 +210,6 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END = {
 } as const satisfies MaintainScrollAtEndOptions;
 const EMPTY_RUN_IDS: ReadonlySet<RunId> = new Set();
 const EMPTY_TIMELINE_ENTRIES: ReadonlyArray<TimelineEntry> = [];
-const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
-  ...TIMELINE_MAINTAIN_SCROLL_AT_END,
-  animated: true,
-} as const satisfies MaintainScrollAtEndOptions;
-
 const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
 
 export interface MessagesTimelineHistoryControls {
@@ -223,6 +220,7 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  mainChatAvatars?: TimelineRowSharedState["mainChatAvatars"];
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -235,6 +233,8 @@ interface MessagesTimelineProps {
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
+  projectActivityLabel?: string | undefined;
+  projectThoughtRuns?: ReadonlySet<RunId> | undefined;
   projectReport?: { runId: RunId; queued: boolean } | null;
   isWorking: boolean;
   runlessWorkActive?: boolean;
@@ -357,6 +357,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onCiteAssistantText,
   onReplyToResponse,
   projectReport,
+  projectActivityLabel,
+  projectThoughtRuns,
   isWorking,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
@@ -414,6 +416,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
+  mainChatAvatars = null,
   anchorMessageId,
   onAnchorReady,
   onAnchorSizeChanged,
@@ -453,7 +456,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
   );
@@ -474,7 +476,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       findOpenAtOpening: findOpen,
     });
     setPositionedThreadKey(null);
-    setSettlingListIdentity(listIdentityKey);
     // A viewer pinned in another thread must not keep live follow off here,
     // nor when that thread comes back.
     setFullscreenAppRowId(null);
@@ -794,12 +795,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !pendingApprovalRequestIds.size &&
     !isCompacting &&
     (reportVisible ||
-      (isWorking &&
+      ((isWorking ||
+        latestRun?.status === "queued" ||
+        latestRun?.status === "preparing" ||
+        latestRun?.status === "starting") &&
         !projectReport &&
-        !latestRun?.turnEnded &&
-        (!lastPublicRow ||
+        ((!lastPublicRow && !latestRun?.turnEnded) ||
           previousRunVisible ||
-          (lastPublicRow.kind === "message" && lastPublicRow.message.role === "user"))));
+          (lastPublicRow?.kind === "message" && lastPublicRow.message.role === "user"))));
   const rows = useStableRows(
     showPrivateActivity
       ? [
@@ -815,7 +818,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
                       : "chat.projectReportReviewing",
                   ),
                 }
-              : {}),
+              : projectActivityLabel
+                ? { label: projectActivityLabel }
+                : latestRun?.status === "queued"
+                  ? { label: residualT("chat.projectRequestQueued") }
+                  : latestRun?.status === "starting" || latestRun?.status === "preparing"
+                    ? { label: residualT("chat.projectPreparingReply") }
+                    : {}),
             createdAt: activeTurnStartedAt ?? null,
           },
         ]
@@ -980,6 +989,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
+  const visibleStrips = useRef(new Set<HTMLSpanElement>());
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
@@ -1001,20 +1011,31 @@ const ConversationTimeline = memo(function ConversationTimeline({
           firstBufferedRow.getBoundingClientRect().top
         : state.scroll;
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
-    for (const [index, item] of minimapItems.entries()) {
-      const strip = minimapStripMap.get(item.id);
-      const inView = isTimelineMinimapTurnVisible(
-        item.rowIndex,
-        minimapItems[index + 1]?.rowIndex,
-        visibleRange.start,
-        visibleRange.end,
-      );
-      const next = inView ? "true" : "false";
-      // Avoid dirtying style state on every scroll tick for unchanged strips.
-      if (strip && strip.dataset.inView !== next) {
-        strip.dataset.inView = next;
+    const nextVisible = new Set<HTMLSpanElement>();
+    if (visibleRange.start !== null && visibleRange.end !== null) {
+      const first = Math.max(0, firstTurnAtOrAfter(minimapRowIndices, visibleRange.start) - 1);
+      for (let i = first; i < minimapItems.length; i++) {
+        const item = minimapItems[i]!;
+        if (item.rowIndex > visibleRange.end) break;
+        if (
+          !isTimelineMinimapTurnVisible(
+            item.rowIndex,
+            minimapRowIndices[i + 1],
+            visibleRange.start,
+            visibleRange.end,
+          )
+        )
+          continue;
+        const strip = minimapStripMap.get(item.id);
+        if (!strip) continue;
+        nextVisible.add(strip);
+        if (!visibleStrips.current.has(strip)) strip.dataset.inView = "true";
       }
     }
+    for (const strip of visibleStrips.current) {
+      if (!nextVisible.has(strip)) strip.dataset.inView = "false";
+    }
+    visibleStrips.current = nextVisible;
     // Ignore rows ending within the offset minimap navigation leaves above its target, or
     // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
     const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
@@ -1120,16 +1141,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
     setMinimapHitStripWidth(resolveTimelineMinimapHitStripWidth(viewportWidth, contentWidth));
   };
-  // Rows added, removed or rewrapped (chat width) change the content size,
-  // which moves the scroll position, the overflow, and the content lane width.
-  const handleContentSizeChanged = useStableCallback((laidOutData: unknown) => {
-    // The first laid-out content of a newly shown thread ends its settling; a
-    // frame the previous thread scheduled laid out the previous thread's rows.
-    if (laidOutData === rows) {
-      setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
-    }
-    handleScroll();
-  });
+  const handleContentSizeChanged = useStableCallback(handleScroll);
   // The content lane only changes width with the viewport or the chat width
   // setting, never with streamed content; measuring per content frame would
   // force a layout on every chunk.
@@ -1165,6 +1177,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .map((approval) => [approval.requestId, approval]),
   );
   const sharedState: TimelineRowSharedState = {
+    mainChatAvatars,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,
@@ -1184,6 +1197,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onRevertToTurnCount,
     onRunShellCommand,
     findActive,
+    findEntryId: activeFindMatch?.entryId,
     onImageExpand,
     onFileOpen,
     onUseArtifactTemplate,
@@ -1326,18 +1340,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     let contentSizeFrame: number | null = null;
     // LegendList lays rows out from layout effects; the next frame sees them settled.
-    let scheduledData: unknown = null;
     const scheduleContentSizeChanged = () => {
-      if (!list) return;
-      const laidOutData = list.getState().data;
-      if (contentSizeFrame !== null) {
-        if (scheduledData === laidOutData) return;
-        cancelAnimationFrame(contentSizeFrame);
-      }
-      scheduledData = laidOutData;
+      if (!list || contentSizeFrame !== null) return;
       contentSizeFrame = requestAnimationFrame(() => {
         contentSizeFrame = null;
-        handleContentSizeChanged(laidOutData);
+        handleContentSizeChanged();
         revealExpandedDisclosure();
       });
     };
@@ -1417,26 +1424,86 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
-  const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
-    <TimelineRowCtx value={sharedState}>
-      <div
-        className="messages-timeline-row-frame"
-        onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
-      >
+  const responseRun = (row: MessagesTimelineRow | undefined) => {
+    if ((!mainChatAvatars && projectMode !== "brief") || !row) return undefined;
+    switch (row.kind) {
+      case "message":
+      case "assistant-meta":
+        return row.message.role === "assistant" ? row.message.runId : undefined;
+      case "event":
+        return row.projectedItem.item.runId;
+      case "proposed-plan":
+        return row.proposedPlan.runId;
+      case "sent-message":
+      case "html-render":
+      case "mcp-app":
+        return row.runId;
+      case "work":
+      case "work-live":
+        return row.groupedEntries[0]?.runId ?? null;
+      case "thinking":
+        return projectReport?.runId ?? runningRunId ?? null;
+      default:
+        return undefined;
+    }
+  };
+  const renderItem = ({ item, index }: { item: MessagesTimelineRow; index: number }) => {
+    const run = responseRun(item);
+    const previous = rows[index - 1];
+    const startsResponse = run !== undefined && run !== responseRun(previous);
+    const startsNextTurn =
+      projectMode === "brief" &&
+      item.kind === "message" &&
+      item.message.role === "user" &&
+      previous !== undefined &&
+      !(previous.kind === "message" && previous.message.role === "user");
+    return (
+      <TimelineRowCtx value={sharedState}>
         <div
-          ref={observeLaneWidth}
-          className="chat-content-lane overflow-x-clip"
-          data-timeline-root="true"
+          className="messages-timeline-row-frame"
+          data-project-turn-start={startsNextTurn || undefined}
+          data-response-start={
+            startsResponse && index > 0
+              ? projectMode === "brief"
+                ? "project"
+                : "standard"
+              : undefined
+          }
+          onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
         >
-          <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
-          </AudioPreviewUnmountContext>
+          <div
+            ref={observeLaneWidth}
+            className="chat-content-lane overflow-x-clip"
+            data-timeline-root="true"
+          >
+            {startsResponse && (
+              <AssistantAuthor
+                avatar={mainChatAvatars?.forRun(run)}
+                thought={
+                  run && projectThoughtRuns?.has(run) && item.kind !== "thinking"
+                    ? incrementalLocale === "zh-CN"
+                      ? "已思考"
+                      : "Thought"
+                    : undefined
+                }
+              />
+            )}
+            <div
+              className={
+                projectMode === "brief" && run !== undefined ? "project-response-body" : undefined
+              }
+            >
+              <AudioPreviewUnmountContext value={onAudioUnmount}>
+                <TimelineRowContent row={item} />
+              </AudioPreviewUnmountContext>
+            </div>
+          </div>
         </div>
-      </div>
-    </TimelineRowCtx>
-  );
+      </TimelineRowCtx>
+    );
+  };
   const listExtraData = { identity: listIdentityKey, rowCount: rows.length, sharedState };
   const timelineListFooter = (
     <TimelineListFooter
@@ -1481,7 +1548,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className="scrollbar-gutter-both flex h-full flex-col items-center overflow-y-auto overscroll-contain ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <div className="my-auto w-full shrink-0 text-center">
+          <div
+            className={
+              projectMode === "brief" ? "w-full shrink-0" : "my-auto w-full shrink-0 text-center"
+            }
+          >
             {emptyPlaceholder ?? (
               <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
             )}
@@ -1533,9 +1604,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 !liveFollowEnabled ||
                 fullscreenAppRowId !== null
                   ? false
-                  : isWorking && !prefersReducedMotion && settlingListIdentity === null
-                    ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
-                    : TIMELINE_MAINTAIN_SCROLL_AT_END
+                  : TIMELINE_MAINTAIN_SCROLL_AT_END
               }
               maintainVisibleContentPosition={
                 findActive ||

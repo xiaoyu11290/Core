@@ -267,6 +267,34 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it("isolates director and manager MCP tools while preserving execution agents' configured tools", () => {
+    const runtimePolicy = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: null,
+    } as const;
+    const params = {
+      threadId: null,
+      mcpSession: undefined,
+      configuredMcpServers: ["node_repl", "t3-code", "t3-code-direct"],
+    };
+    for (const role of [{ coreProjectMain: true }, { coreTaskRole: "manager" }] as const) {
+      const { config } = CodexAdapterV2.codexThreadRuntimeParams({
+        ...params,
+        runtimePolicy: { ...runtimePolicy, ...role },
+      });
+      assert.equal(config["mcp_servers.node_repl.enabled"], false);
+      assert.notProperty(config, "mcp_servers.t3-code.enabled");
+      assert.notProperty(config, "mcp_servers.t3-code-direct.enabled");
+    }
+    const { config } = CodexAdapterV2.codexThreadRuntimeParams({
+      ...params,
+      runtimePolicy: { ...runtimePolicy, coreTaskRole: "worker" },
+    });
+    assert.notProperty(config, "mcp_servers.node_repl.enabled");
+    assert.equal(config["features.multi_agent"], false);
+  });
+
   it.effect("sends MCP app model context as untrusted Codex context", () =>
     Effect.gen(function* () {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;

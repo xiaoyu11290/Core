@@ -384,13 +384,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  accountMarkers: ReadonlyMap<ProviderInstanceId, string>;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   terminalOpen: boolean;
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
+  onInstanceModelChange: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    openOptions?: boolean,
+  ) => void;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
@@ -491,10 +496,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return hasPickableFavorite ? "favorites" : props.activeInstanceId;
     },
   );
+  const [allInstances, setAllInstances] = useState(
+    props.docked === true &&
+      props.lockedProvider === null &&
+      !activeInstanceNeedsSetup &&
+      !activeInstanceHasSelectableUnavailableModel,
+  );
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
-    instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
+    instanceId: allInstances
+      ? props.activeInstanceId
+      : selectedInstanceId === "favorites"
+        ? undefined
+        : selectedInstanceId,
   });
   const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
@@ -516,6 +531,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
+    setAllInstances(false);
     setSelectedInstanceId(instanceId);
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
     if (window.matchMedia("(pointer: coarse)").matches) return;
@@ -576,6 +592,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelSlug: string,
     instanceId: ProviderInstanceId,
     additive = false,
+    openOptions = false,
   ): string | null => {
     if (
       getModelDisabledReason(instanceId, modelSlug) ||
@@ -596,6 +613,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (!resolvedModel) return null;
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
+    } else if (openOptions) {
+      onInstanceModelChange(instanceId, resolvedModel, true);
     } else {
       onInstanceModelChange(instanceId, resolvedModel);
     }
@@ -741,10 +760,18 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const filteredModels = (() => {
     let result = flatModels;
 
-    if (searchQuery.trim()) {
-      const candidates =
-        lockedProvider !== null ? result.filter((m) => matchesLockedProvider(m)) : result;
-      return rankModelPickerSearch(candidates, searchQuery, (model) => ({
+    if (lockedProvider !== null) {
+      result = result.filter(matchesLockedProvider);
+    }
+    if (!allInstances && (props.docked || !isSearching)) {
+      result =
+        selectedInstanceId === "favorites"
+          ? result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)))
+          : result.filter((m) => m.instanceId === selectedInstanceId);
+    }
+
+    if (isSearching) {
+      return rankModelPickerSearch(result, searchQuery, (model) => ({
         name: model.name,
         ...(model.shortName ? { shortName: model.shortName } : {}),
         ...(model.subProvider ? { subProvider: model.subProvider } : {}),
@@ -754,28 +781,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
-    if (lockedProvider !== null) {
-      result = result.filter((m) => matchesLockedProvider(m));
-      if (selectedInstanceId === "favorites") {
-        result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-      } else {
-        result = result.filter((m) => m.instanceId === selectedInstanceId);
-      }
-    } else if (selectedInstanceId === "favorites") {
-      result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-    } else {
-      result = result.filter((m) => m.instanceId === selectedInstanceId);
-    }
-
     return sortProviderModelItems(result, {
       favoriteModelKeys: favoritesSet,
-      groupFavorites: selectedInstanceId !== "favorites",
-      instanceOrder: selectedInstanceId === "favorites" ? instanceOrder : [],
+      groupFavorites: allInstances || selectedInstanceId !== "favorites",
+      instanceOrder: allInstances || selectedInstanceId === "favorites" ? instanceOrder : [],
     });
   })();
 
   const legacySection = (() => {
-    if (isSearching || selectedInstanceId === "favorites") {
+    if (allInstances || isSearching || selectedInstanceId === "favorites") {
       return null;
     }
     const currentModels: ModelPickerItem[] = [];
@@ -807,7 +821,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
 
   const selectedEntry =
-    selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+    allInstances || selectedInstanceId === "favorites"
+      ? undefined
+      : entryByInstanceId.get(selectedInstanceId);
   const selectedAccountUsage = selectedEntry?.snapshot.accountUsage;
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
@@ -940,8 +956,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-[min(29rem,calc(100vw-1.5rem))] min-w-0 max-w-full flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-[min(26rem,65dvh)]",
+          "relative flex min-w-0 max-w-full overflow-hidden",
+          props.docked
+            ? "h-[min(21rem,48dvh)] w-full flex-col"
+            : "max-h-[min(26rem,65dvh)] w-[min(29rem,calc(100vw-1.5rem))] flex-row",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -955,7 +973,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         }
         data-model-picker-content="true"
       >
-        {showSidebar && (
+        {showSidebar && !props.docked && (
           <ModelPickerSidebar
             selectedInstanceId={selectedInstanceId}
             onSelectInstance={handleSelectInstance}
@@ -1019,8 +1037,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         >
           <div
             className={cn(
-              "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
-              showSidebar && "border-l border-border/70",
+              "flex min-h-0 flex-1 flex-col overflow-hidden",
+              !props.docked && "bg-muted/40",
+              !props.docked && showSidebar && "border-l border-border/70",
             )}
           >
             <ComboboxSearchInput
@@ -1051,7 +1070,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   const button =
                     sidebar?.querySelector<HTMLButtonElement>(
                       'button[aria-pressed="true"]:not(:disabled)',
-                    ) ?? sidebar?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+                    ) ?? sidebar?.querySelector<HTMLElement>("button:not(:disabled), select");
                   if (button) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1084,7 +1103,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   const pickedNew =
                     highlighted !== null &&
                     highlightedModelKeyRef.current !== activeModelKey &&
-                    handleModelSelect(highlighted.slug, highlighted.instanceId) !== null;
+                    handleModelSelect(highlighted.slug, highlighted.instanceId, false, true) !==
+                      null;
                   if (!pickedNew) props.onFocusEffort();
                   return;
                 }
@@ -1157,6 +1177,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}
+                    accountMarker={props.accountMarkers.get(model.instanceId)}
                     providerAccentColor={model.instanceAccentColor}
                     acpRegistryAgentId={model.acpRegistryAgentId}
                     acpRegistryIconUrl={model.acpRegistryIconUrl}
@@ -1166,7 +1187,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         ? selectedModelKeySet.has(modelKey)
                         : modelKey === activeModelKey
                     }
-                    favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
+                    favoriteStarOnHover={
+                      !allInstances && selectedInstanceId === "favorites" && !isSearching
+                    }
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     showNewBadge={model.badge === "new"}
                     unavailable={model.isUnavailable === true}
@@ -1181,7 +1204,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={
-                selectedInstanceId === "favorites" && !isSearching
+                !allInstances && selectedInstanceId === "favorites" && !isSearching
                   ? controlsT("chatControls.copy36")
                   : workspaceModelsScanning
                     ? translateChatSource(incrementalLocale, "Searching project models...")

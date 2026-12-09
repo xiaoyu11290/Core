@@ -1,3 +1,4 @@
+import { contextHandoffFailurePresentation } from "@t3tools/shared/orchestrationV2ThreadError";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { WebTranslate } from "~/i18n/WebI18nContext";
@@ -84,9 +85,11 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   errorCode?: string | null;
   onDismiss?: () => void;
 }) {
-  const { t: controlsT } = useI18n();
+  const { t: controlsT, locale } = useI18n();
   const liveT = useStableCallback(controlsT);
   if (!error) return null;
+  const detail =
+    contextHandoffFailurePresentation(errorClass, errorCode, error, locale)?.detail ?? error;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
@@ -105,7 +108,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               {workspaceLimit ? <p>{controlsT("chatControls.copy71")}</p> : null}
             </div>
           ) : (
-            <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            <ExpandableText text={detail} collapsedText={getThreadErrorBannerMessage(detail)} />
           )}
         </AlertDescription>
         {(chatGptLimit || onDismiss) && (

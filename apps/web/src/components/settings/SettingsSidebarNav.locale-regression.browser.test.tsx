@@ -16,7 +16,7 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
 it("ignores composing keys in the search", async () => {
   await using screen = await render(
     <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
+      <SettingsSidebarNav pathname="/settings/general" onBack={() => {}} />
     </SidebarProvider>,
     { router: "/settings/general" },
   );
@@ -43,6 +43,10 @@ it("ignores composing keys in the search", async () => {
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
+  screen.router!.history.back();
+  await vi.waitFor(() =>
+    expect(screen.router!.state.resolvedLocation?.pathname).toBe("/settings/general"),
+  );
 });
 
 it("updates section and group labels with the locale while retaining navigation targets", async () => {
@@ -56,14 +60,14 @@ it("updates section and group labels with the locale while retaining navigation 
       }}
     >
       <SidebarProvider defaultOpen>
-        <SettingsSidebarNav pathname="/settings/general" />
+        <SettingsSidebarNav pathname="/settings/general" onBack={() => {}} />
       </SidebarProvider>
     </WebI18nContext>
   );
   await using screen = await render(nav("en"), { router: "/settings/general" });
   await expect.element(screen.getByRole("group", { name: "Agents", exact: true })).toBeVisible();
   await screen.rerender(nav("zh-CN"));
-  for (const name of ["偏好设置", "智能体", "项目与开发", "系统"]) {
+  for (const name of ["偏好设置", "智能体", "开发", "设备与连接", "系统"]) {
     await expect.element(screen.getByRole("group", { name, exact: true })).toBeVisible();
   }
   await userEvent.click(screen.getByRole("button", { name: "语音", exact: true }));
@@ -71,12 +75,20 @@ it("updates section and group labels with the locale while retaining navigation 
   await screen.rerender(nav("en"));
   await expect.element(screen.getByRole("button", { name: "Voice", exact: true })).toBeVisible();
   await expect.element(screen.getByRole("group", { name: "System", exact: true })).toBeVisible();
+  screen.router!.history.back();
+  await vi.waitFor(() =>
+    expect(screen.router!.state.resolvedLocation?.pathname).toBe("/settings/general"),
+  );
+  screen.router!.history.forward();
+  await vi.waitFor(() =>
+    expect(screen.router!.state.resolvedLocation?.pathname).toBe("/settings/voice"),
+  );
 });
 
 it("opens search from the physical Slash and F keys on non-US layouts", async () => {
   await using _screen = await render(
     <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
+      <SettingsSidebarNav pathname="/settings/general" onBack={() => {}} />
     </SidebarProvider>,
     { router: "/settings/general" },
   );

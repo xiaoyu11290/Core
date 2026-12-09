@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./coreDistribution": "./src/coreDistribution.ts",
+    "./nativeScheduleImport": "./src/nativeScheduleImport.ts",
+    "./packedClientAsset": "./src/packedClientAsset.ts",
     "./deepSeekHarness": "./src/deepSeekHarness.ts",
     "./coreRoutingQuota": "./src/coreRoutingQuota.ts",
     "./coreModelGuidance": "./src/coreModelGuidance.ts",
@@ -621,6 +622,7 @@
     "remark-math": "6.0.0",
     "remark-parse": "catalog:",
     "remark-rehype": "catalog:",
+    "smol-toml": "1.9.1",
     "unified": "catalog:",
     "yaml": "catalog:"
   },

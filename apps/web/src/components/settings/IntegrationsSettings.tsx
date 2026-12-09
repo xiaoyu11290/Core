@@ -1,3 +1,4 @@
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { managedCapabilityDenial } from "../../i18n/managedPolicyMessages";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
@@ -110,7 +111,6 @@ import {
 } from "~/hooks/useSettings";
 
 import {
-  SettingsUnavailableGroup,
   SettingResetButton,
   SettingsPageContainer,
   SettingsRow,
@@ -1789,9 +1789,6 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
 export function BrowserSettingsPanel() {
   const { locale } = useI18n();
   const desktopOnly = !isElectron;
-  const desktopOnlyMessage = desktopOnly
-    ? translateWebSource(locale, "Only available in the desktop app.")
-    : undefined;
 
   return (
     <SettingsPageContainer>
@@ -1799,33 +1796,43 @@ export function BrowserSettingsPanel() {
         <AgentBrowserAccessSetting />
       </SettingsSection>
       <SettingsSection id="browser" title={translateWebSource(locale, "Browsing")}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
-          <BrowserProfilesSetting disabled={desktopOnly} />
-          <BrowserLinkTargetSetting disabled={desktopOnly} />
-          <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
+        {!desktopOnly && (
+          <>
+            <BrowserProfilesSetting disabled={desktopOnly} />
+            <BrowserLinkTargetSetting disabled={desktopOnly} />
+            <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
+          </>
+        )}
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
         <BrowserSearchEngineSetting />
-        <AdvancedSettings
-          targetIds={[
-            searchableSetting("browser-default-viewport").id,
-            searchableSetting("browser-default-zoom").id,
-            searchableSetting("browser-default-appearance").id,
-          ]}
-        >
-          <SettingsUnavailableGroup message={desktopOnlyMessage}>
+        {!desktopOnly && (
+          <AdvancedSettings
+            targetIds={[
+              searchableSetting("browser-default-viewport").id,
+              searchableSetting("browser-default-zoom").id,
+              searchableSetting("browser-default-appearance").id,
+            ]}
+          >
             <BrowserViewportSetting disabled={desktopOnly} />
             <BrowserZoomSetting disabled={desktopOnly} />
             <BrowserAppearanceSetting disabled={desktopOnly} />
-          </SettingsUnavailableGroup>
-        </AdvancedSettings>
+          </AdvancedSettings>
+        )}
       </SettingsSection>
-      <SettingsSection id="browser-recordings" title={translateWebSource(locale, "Recordings")}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
+      {!desktopOnly && (
+        <FoldedSettingsSection
+          id="browser-recordings"
+          title={translateWebSource(locale, "Recordings")}
+          revealTargets={[
+            "browser-recording-frame-rate",
+            "browser-recording-key-presses",
+            "browser-recording-mouse-presses",
+          ]}
+        >
           <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
           <BrowserRecordingInputSettings disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
-      </SettingsSection>
+        </FoldedSettingsSection>
+      )}
     </SettingsPageContainer>
   );
 }

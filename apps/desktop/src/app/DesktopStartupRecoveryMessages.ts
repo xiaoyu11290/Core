@@ -21,6 +21,8 @@ interface StartupRecoveryMessages {
   readonly releasesAction: string;
   readonly managedPolicy: string;
   readonly copy: string;
+  readonly privateDetails: string;
+  readonly failureCategory: string;
   readonly quit: string;
   readonly noOutput: string;
   readonly footer: (version: string, logDir: string) => string;
@@ -52,8 +54,11 @@ const messages = {
     releases: "Get a different version from the releases page.",
     releasesAction: "Open releases",
     managedPolicy:
-      "Your organization's managed policy stopped Core from starting. Send the details below to your IT administrator.",
-    copy: "Copy details",
+      "Your organization's managed policy stopped Core from starting. You can share the failure summary with your IT administrator.",
+    copy: "Copy failure summary",
+    privateDetails:
+      "Local details may contain private information. The copied summary includes only the Core version, platform, CPU architecture and failure category.",
+    failureCategory: "Startup failure category",
     quit: "Quit",
     noOutput: "The server wrote no output.",
     footer: (version, logDir) =>
@@ -81,8 +86,11 @@ const messages = {
     reinstallAction: (version) => `下载 ${version}`,
     releases: "从发布页面获取其他版本。",
     releasesAction: "打开发布页面",
-    managedPolicy: "你所在组织的受管策略阻止了 Core 启动。请将以下详情发送给你的 IT 管理员。",
-    copy: "复制详情",
+    managedPolicy: "你所在组织的受管策略阻止了 Core 启动。你可以将故障摘要发给 IT 管理员。",
+    copy: "复制故障摘要",
+    privateDetails:
+      "下方本机详情可能包含私人信息。复制的摘要只含 Core 版本、平台、CPU 架构和故障类别。",
+    failureCategory: "启动故障类别",
     quit: "退出",
     noOutput: "服务器未产生输出。",
     footer: (version, logDir) => `版本 ${version}。Core 正在后台重试。日志：${logDir}`,

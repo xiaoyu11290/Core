@@ -24,5 +24,11 @@ export function readChatChart(code: string) {
   return new Set(chart.rows.map((row) => row.label)).size === chart.rows.length ? chart : undefined;
 }
 
+export function requestsInlineVisual(text: string): boolean {
+  return /图表|画图|柱状图|架构图|流程图|交互.{0,4}(图|界面|UI)|数据.{0,4}(对比|可视化)|速度对比|(?:展示|讲解|汇报).{0,18}配图|配图.{0,18}(?:讲解|展示|汇报|HTML也行)|(?:[一二三四五六七八九十\d]+页)(?:切换)?(?:讲解|展示)|\b(chart|diagram|visuali[sz]e|interactive comparison)\b/iu.test(
+    text,
+  );
+}
+
 export const CHAT_CHART_HINT =
-  'For an interactive comparison in chat, use html_preview and html_render when available. Without page tools, return a core-chart Markdown fence containing JSON, e.g. {"title":"Latency","unit":"ms","rows":[{"label":"Baseline","value":12,"detail":"Measured locally"}],"note":"Same workload"}. Use actual nonnegative measurements and their source. For an architecture diagram use a mermaid fence.';
+  'For visual explanations in chat, create one inline report from verified data. Use sections for topics, controls for switching views and details for evidence. Check with html_preview and publish with html_render; do not repeat its data in the final reply. Without page tools, return a core-chart Markdown fence containing JSON, e.g. {"title":"Latency","unit":"ms","rows":[{"label":"Baseline","value":12,"detail":"Measured locally"}],"note":"Same workload"}. Use actual nonnegative measurements and their source. For an architecture diagram use a mermaid fence.';

@@ -14,9 +14,8 @@ import { render } from "../../../test/render";
 import {
   ComposerModelOptionsColumn,
   describeComposerEffort,
-  QuickComposerEffort,
+  ComposerEffortLevels,
 } from "./ComposerModelEffort";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -83,40 +82,31 @@ function traitsInput(
 function Column() {
   const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
   const traits = traitsInput(options, (next) => setOptions(next ?? []));
-  const { suffix, detail } = describeComposerEffort(
-    traits,
-    DEFAULT_CLIENT_SETTINGS.effortDisplay,
-    "sm",
-  );
+  const { detail } = describeComposerEffort(traits);
   return (
     <>
       <output aria-label="Model summary">{detail}</output>
       <div data-model-picker-effort>
+        <ComposerEffortLevels traits={traits} />
         <ComposerModelOptionsColumn traits={traits} />
       </div>
-      <QuickComposerEffort traits={traits} suffix={suffix} disabled={false} />
     </>
   );
 }
 
-it("keeps reasoning in the composer bar and model options in the picker", async () => {
+it("edits reasoning and other provider options in one model picker", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved
-  const trigger = screen.getByRole("button", { name: "Reasoning effort" });
-  expect(trigger.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
-  await expect.element(trigger).toHaveTextContent("");
-  await expect.element(page.getByRole("slider")).not.toBeInTheDocument();
-  const button = trigger.element() as HTMLButtonElement;
-  button.focus();
-  button.click();
-
   const slider = page.getByRole("slider", { name: "Thinking" });
   await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+  expect(slider.element().closest("section")!.hasAttribute("data-highest-effort")).toBe(false);
   await expect.element(slider).toHaveAttribute("max", "2");
-  await expect.element(slider).toHaveFocus();
+  slider.element().focus();
   await userEvent.keyboard("{End}");
   await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  expect(slider.element().closest("section")!.hasAttribute("data-highest-effort")).toBe(true);
   await userEvent.keyboard("{ArrowLeft}{Home}");
   await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
+  expect(slider.element().closest("section")!.hasAttribute("data-highest-effort")).toBe(false);
   await userEvent.click(page.getByRole("button", { name: "Reset reasoning effort" }));
   await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
   await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
@@ -128,8 +118,6 @@ it("keeps reasoning in the composer bar and model options in the picker", async 
   await userEvent.keyboard("{ArrowLeft}");
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
   await expect.element(speed).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(slider).not.toBeInTheDocument();
 
   await expect
     .element(screen.getByRole("status", { name: "Model summary" }))
@@ -156,12 +144,10 @@ it("keeps reasoning in the composer bar and model options in the picker", async 
 
 it("follows the pointer between marked effort levels, catches nearby and saves once on release", async () => {
   const save = vi.fn<(options: ReadonlyArray<ProviderOptionSelection> | undefined) => void>();
-  await using screen = await render(
-    <QuickComposerEffort traits={traitsInput([], save)} suffix="Medium" disabled={false} />,
-    { router: false },
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Reasoning effort" }));
-  const slider = page.getByRole("slider", { name: "Thinking" });
+  await using screen = await render(<ComposerEffortLevels traits={traitsInput([], save)} />, {
+    router: false,
+  });
+  const slider = screen.getByRole("slider", { name: "Thinking" });
   await userEvent.hover(slider);
   const input = slider.element() as HTMLInputElement;
   const fill = input.parentElement!.querySelector(".core-effort-fill")!;
@@ -230,9 +216,7 @@ function SpeedPicker({ ultrafast }: { ultrafast: boolean }) {
   };
   return (
     <>
-      <QuickComposerEffort
-        suffix="Effort"
-        disabled={false}
+      <ComposerEffortLevels
         traits={{
           ...base,
           models: [
@@ -251,7 +235,6 @@ function SpeedPicker({ ultrafast }: { ultrafast: boolean }) {
 }
 it("toggles a two-speed model immediately and writes its provider tier", async () => {
   await using screen = await render(<SpeedPicker ultrafast={false} />, { router: false });
-  await userEvent.click(screen.getByRole("button", { name: "Reasoning effort" }));
   await userEvent.click(page.getByRole("button", { name: "Speed · Standard" }));
   await expect
     .element(page.getByRole("button", { name: "Speed · Fast" }))
@@ -267,7 +250,6 @@ it("toggles a two-speed model immediately and writes its provider tier", async (
 });
 it("opens the speed menu only for a model with additional tiers", async () => {
   await using screen = await render(<SpeedPicker ultrafast />, { router: false });
-  await userEvent.click(screen.getByRole("button", { name: "Reasoning effort" }));
   await userEvent.click(page.getByRole("button", { name: "Speed · Standard" }));
   await userEvent.click(page.getByRole("menuitemradio", { name: "Ultrafast" }));
   await expect.element(page.getByRole("button", { name: "Speed · Ultrafast" })).toBeVisible();

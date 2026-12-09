@@ -11,6 +11,7 @@ import {
 import {
   startMainAppLocationTracking,
   useCloseAppModal,
+  useBackFromSettings,
   useNavigateToMainApp,
 } from "./mainAppLocation";
 
@@ -30,9 +31,13 @@ const citation: AssistantCitation = {
 
 function ReturnControls() {
   const closeAppModal = useCloseAppModal();
+  const backFromSettings = useBackFromSettings();
   const navigateToMainApp = useNavigateToMainApp();
   return (
     <>
+      <button type="button" onClick={backFromSettings}>
+        Return from Settings
+      </button>
       <button type="button" onClick={() => void closeAppModal()}>
         Close modal
       </button>
@@ -88,14 +93,14 @@ describe("main app return location", () => {
     });
   });
 
-  it("leaves no stop on Settings for history back after it closes", async () => {
+  it("leaves no stop on Usage for history back after its modal closes", async () => {
     const otherThreadPath = "/environment-one/thread-two";
     await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
     await settled(router, router.navigate({ href: otherThreadPath }));
-    await settled(router, router.navigate({ href: "/settings/general" }));
+    await settled(router, router.navigate({ href: "/usage" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
 
@@ -107,5 +112,46 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+  });
+  it("returns through actual history to the opening draft even after visiting a different thread", async () => {
+    const draft = "/draft/draft-one?rightPanel=files#selection";
+    const category = "/settings/appearance?machine=local";
+    await using screen = await render(<ReturnControls />, { router: draft });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    await settled(router, router.navigate({ href: category }));
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    await settled(router, router.navigate({ href: THREAD_PATH }));
+    router.history.back();
+    await vi.waitFor(() =>
+      expect(router.state.resolvedLocation?.pathname).toBe("/settings/general"),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Return from Settings" }));
+    await vi.waitFor(() => expect(router.state.resolvedLocation?.href).toBe(draft));
+    router.history.forward();
+    await vi.waitFor(() => expect(router.state.resolvedLocation?.href).toBe(category));
+  });
+
+  it("recovers the exact opening location when tracking restarts on a settings entry", async () => {
+    const draft = "/draft/remembered?panel=files#selection";
+    await using screen = await render(<ReturnControls />, { router: draft });
+    const router = screen.router!;
+    {
+      using _first = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+      await settled(router, router.navigate({ href: "/settings/appearance" }));
+    }
+    using _restarted = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    await userEvent.click(screen.getByRole("button", { name: "Return from Settings" }));
+    await vi.waitFor(() => expect(router.state.resolvedLocation?.href).toBe(draft));
+  });
+
+  it("returns to the workspace from a direct settings URL with no predecessor", async () => {
+    await using screen = await render(<ReturnControls />, {
+      router: "/settings/appearance?machine=local",
+    });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    await userEvent.click(screen.getByRole("button", { name: "Return from Settings" }));
+    await vi.waitFor(() => expect(router.state.resolvedLocation?.href).toBe("/"));
   });
 });

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -23,6 +24,30 @@ describe("AppRouteModal", () => {
     await userEvent.keyboard("{Escape}");
 
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
+  });
+
+  it("returns keyboard focus to the control that opened the route", async () => {
+    function OpenSettings() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open settings
+          </button>
+          {open && (
+            <AppRouteModal label="Settings">
+              <input aria-label="Name" />
+            </AppRouteModal>
+          )}
+        </>
+      );
+    }
+    await using _screen = await render(<OpenSettings />, { router: "/settings/general" });
+    const opener = page.getByRole("button", { name: "Open settings" });
+    await opener.click();
+    await expect.element(page.getByRole("dialog", { name: "Settings" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(opener).toHaveFocus();
   });
 
   it("stays open when Esc belongs to a modal outside Base UI", async () => {

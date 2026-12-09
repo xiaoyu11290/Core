@@ -16,6 +16,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { useUiStateStore } from "../uiStateStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { SidebarSearchResultRow } from "./sidebar/SidebarThreadRow";
 
@@ -35,6 +36,11 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("shows the titled preview inside and outside search results from a collapsed folder", async () => {
+  const previousExpansion = useUiStateStore.getState().projectExpandedById;
+  using _expansion = {
+    [Symbol.dispose]: () => useUiStateStore.setState({ projectExpandedById: previousExpansion }),
+  };
+  useUiStateStore.setState({ projectExpandedById: {} });
   await page.viewport(1400, 900);
   const [first, second] = [threadWithHistory("visible", 1), threadWithHistory("search-target", 1)];
   using _environment = installFakeEnvironment([first, second]);

@@ -20,8 +20,10 @@ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import {
   arrayElementsEqual,
+  parseProjectKey,
   parseProjectRefCollectionKey,
   parseThreadKey,
+  projectKey,
   projectRefCollectionKey,
   threadKey,
   threadRefsEqual,
@@ -635,6 +637,45 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shells-for-projects:${key}`));
   });
 
+  // One selector per task board, not another subscribed atom per worker. Reuse the live
+  // project list and keep only its input/output references. Most rows keep their identity.
+  const taskBoardProjectShellsAtomFamily = Atom.family((key: string) => {
+    const live = threadShellsForProjectRefsAtomFamily(
+      projectRefCollectionKey([parseProjectKey(key)]),
+    );
+    let lastInput: ReadonlyArray<EnvironmentThreadShell> = [];
+    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+    return Atom.make((get) => {
+      const input = get(live);
+      if (input.length !== previous.length) {
+        lastInput = input;
+        previous = input;
+        return input;
+      }
+      let changed: EnvironmentThreadShell[] | undefined;
+      for (let i = 0; i < input.length; i++) {
+        const next = input[i]!;
+        if (lastInput[i] === next) continue;
+        const before = previous[i]!;
+        // Distinct from quietThreadShellAtom: a new visible message or tool item can
+        // carry a delivery during an active run. Only suppress fragments/heartbeat.
+        if (
+          before.source.itemCount === next.source.itemCount &&
+          before.source.visibleItemCount === next.source.visibleItemCount &&
+          before.source.latestVisibleMessage?.id === next.source.latestVisibleMessage?.id &&
+          before.source.latestVisibleMessage?.role === next.source.latestVisibleMessage?.role &&
+          sameApartFromStreaming(before, next)
+        )
+          continue;
+        changed ??= [...previous];
+        changed[i] = next;
+      }
+      lastInput = input;
+      if (changed) previous = changed;
+      return previous;
+    }).pipe(Atom.withLabel(`environment-task-board-project-shells:${key}`));
+  });
+
   let previousThreadRefs: ReadonlyArray<ScopedThreadRef> = [];
   const threadRefsAtom = Atom.make((get) => {
     const refs: ScopedThreadRef[] = [];
@@ -798,6 +839,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,
+    taskBoardProjectShellsAtom: (ref: ScopedProjectRef) =>
+      taskBoardProjectShellsAtomFamily(projectKey(ref)),
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),

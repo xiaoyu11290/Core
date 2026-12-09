@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
 import { PermissionChecklist, PermissionContinueButton } from "../permissions/PermissionChecklist";
@@ -368,10 +369,10 @@ export function SnapShotSetupDialog({
               </p>
             ) : null}
             {details.length > 0 || (step === "access" && (backend === "gnome" || helperBackend)) ? (
-              <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer">
-                  {translateWebSource(locale, "Advanced")}
-                </summary>
+              <SettingsDisclosure
+                className="text-xs text-muted-foreground"
+                label={translateWebSource(locale, "Advanced")}
+              >
                 <div className="mt-3 space-y-3">
                   {details.map((detail) => (
                     <p key={detail} className="break-words">
@@ -402,7 +403,7 @@ export function SnapShotSetupDialog({
                     </Button>
                   ) : null}
                 </div>
-              </details>
+              </SettingsDisclosure>
             ) : null}
           </div>
         </WizardPanel>

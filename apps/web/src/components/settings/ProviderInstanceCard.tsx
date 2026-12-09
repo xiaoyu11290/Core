@@ -2,6 +2,7 @@
 
 import { useGT } from "gt-react";
 
+import { turnedOnInstance, welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { configuredProviderIcon } from "../../providerInstances";
 import { providerConnectionMethod, readConfigString } from "./providerDriverMeta";
 
@@ -18,12 +19,11 @@ import { Spinner } from "~/components/ui/spinner";
 
 import {
   AlertTriangleIcon,
-  CheckIcon,
+  ChevronRightIcon,
   ArrowUpCircleIcon,
   CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  LayersIcon,
   PlusIcon,
   Trash2Icon,
   XIcon,
@@ -87,7 +87,7 @@ import { formatProviderAccountUsage } from "../usage/providerAccountUsage";
 import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
-import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
@@ -649,95 +649,12 @@ export function ProviderEnvironmentSection(props: {
   );
 }
 
-function ProjectOverrideInheritance({
-  projectEnabled,
-  deviceEnabled,
-}: {
-  readonly projectEnabled: boolean;
-  readonly deviceEnabled: boolean;
-}) {
-  const { locale } = useI18n();
-  const layers = [
-    { key: "project", label: "Project", enabled: projectEnabled, effective: true },
-    { key: "device", label: "Device", enabled: deviceEnabled, effective: false },
-  ];
-  return (
-    <Popover>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <PopoverTrigger
-              render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={translateWebSource(
-                    locale,
-                    "Overridden for this project. Show where this value comes from",
-                  )}
-                />
-              }
-            />
-          }
-        >
-          <LayersIcon className="size-3 text-primary" />
-        </TooltipTrigger>
-        <TooltipPopup side="top">
-          {translateWebSource(locale, "Overridden for this project")}
-        </TooltipPopup>
-      </Tooltip>
-      <PopoverPopup align="end" width="md" padding="none">
-        <ol role="list" className="px-3 py-2.5 text-sm">
-          {layers.map((layer) => (
-            <li
-              key={layer.key}
-              className={cn(
-                "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
-                layer.effective && "bg-foreground/[0.06]",
-              )}
-            >
-              <span
-                className={cn(
-                  "min-w-0 truncate",
-                  layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
-                )}
-              >
-                {translateWebSource(locale, layer.label)}
-              </span>
-              <span
-                className={cn(
-                  "flex items-center gap-1.5",
-                  layer.effective ? "text-foreground" : "text-muted-foreground",
-                )}
-              >
-                {translateWebSource(locale, layer.enabled ? "On" : "Off")}
-                {layer.effective ? (
-                  <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
-                ) : (
-                  <span aria-hidden className="size-3.5 shrink-0" />
-                )}
-              </span>
-            </li>
-          ))}
-        </ol>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-interface ProjectOverrideControl {
-  readonly value: boolean | undefined;
-  readonly effectiveEnabled: boolean;
-  readonly onChange: (next: boolean) => void;
-  readonly onReset: () => void;
-}
-
 interface ProviderInstanceCardProps {
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
   readonly driverOption: ProviderClientDefinition | undefined;
   readonly liveProvider: ServerProvider | undefined;
-  readonly mode: "list" | "editor";
+  readonly mode: "list" | "editor" | "models";
   readonly selected?: boolean | undefined;
   readonly onSelect?: (() => void) | undefined;
   readonly readOnly?: boolean | undefined;
@@ -763,7 +680,6 @@ interface ProviderInstanceCardProps {
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
-  readonly projectOverride?: ProjectOverrideControl | undefined;
   readonly acpProjects?:
     | ReadonlyArray<{
         readonly id: ProjectId;
@@ -841,8 +757,7 @@ function RefreshProviderDetails({
   );
 }
 
-/** Unknown drivers stay read-only to preserve fork config. projectOverride switches affect only the
- * project, not instance.enabled. */
+/** Unknown drivers stay read-only to preserve fork config. */
 export function ProviderInstanceCard({
   instanceId,
   instance,
@@ -872,7 +787,6 @@ export function ProviderInstanceCard({
   environmentId,
   acpProjects = EMPTY_ACP_PROJECTS,
   secretSources = NO_SECRET_SOURCES,
-  projectOverride,
 }: ProviderInstanceCardProps) {
   const { locale, t } = useI18n();
   const gt = useGT();
@@ -881,7 +795,7 @@ export function ProviderInstanceCard({
     "settingsResidual.unavailableDriver",
     "driver",
   );
-  const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  const enabled = resolveProviderInstanceEnabled(instance);
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
@@ -1003,11 +917,7 @@ export function ProviderInstanceCard({
   };
 
   const updateEnabled = (value: boolean) => {
-    if (projectOverride) {
-      projectOverride.onChange(value);
-      return;
-    }
-    onUpdate({ ...instance, enabled: value });
+    onUpdate(value ? turnedOnInstance(instance) : { ...instance, enabled: false });
   };
 
   const updateAccentColor = (value: string) => {
@@ -1158,9 +1068,8 @@ export function ProviderInstanceCard({
               render={
                 <Button
                   type="button"
-                  size={mode === "list" ? "icon-micro" : "icon-xs"}
+                  size="icon-xs"
                   variant="ghost-muted"
-                  className={mode === "list" ? "pointer-events-auto relative shrink-0" : undefined}
                   aria-label={t("settingsResidual.viewUpdateDetails", {
                     status: updateProgress
                       ? translateWebSource(locale, "Updating")
@@ -1168,13 +1077,10 @@ export function ProviderInstanceCard({
                   })}
                 >
                   {updateProgress ? (
-                    <Spinner tone="muted" {...(mode === "list" ? { size: "sm" as const } : {})} />
+                    <Spinner tone="muted" />
                   ) : (
                     <VersionAdvisoryIcon
-                      className={cn(
-                        mode === "list" && "size-3.5",
-                        hasCompatibilityWarning && "text-warning",
-                      )}
+                      className={hasCompatibilityWarning ? "text-warning" : undefined}
                     />
                   )}
                 </Button>
@@ -1269,112 +1175,86 @@ export function ProviderInstanceCard({
     </Popover>
   ) : null;
 
+  if (mode === "models")
+    return driverOption ? (
+      <SettingsSection id={`provider-instance-${instanceId}-models`} title={gt("Models")} hideTitle>
+        <div className="px-3 py-3 sm:px-4">
+          <p className="mb-3 text-xs text-muted-foreground">
+            {translateWebSource(
+              locale,
+              "Model preferences and custom models are saved on the selected environment and shared across connected devices.",
+            )}
+          </p>
+          {(driverKind === "antigravity" || codeBuddyConnectionKind(instance)) &&
+            environmentId &&
+            enabled && (
+              <div className="mb-3">
+                <RefreshProviderDetails
+                  target="models"
+                  environmentId={environmentId}
+                  instanceId={instanceId}
+                />
+              </div>
+            )}
+          <ProviderModelsSection
+            canManageCustomModels={!readOnly}
+            canWritePreferences={canWriteSettings}
+            instanceId={instanceId}
+            driverKind={driverKind}
+            models={modelsForDisplay}
+            customModels={customModels}
+            hiddenModels={hiddenModels}
+            favoriteModels={favoriteModels}
+            modelOrder={modelOrder}
+            onChange={updateCustomModels}
+            onHiddenModelsChange={onHiddenModelsChange}
+            onFavoriteModelsChange={onFavoriteModelsChange}
+            onToggleFavorite={onToggleFavorite}
+            onModelOrderChange={onModelOrderChange}
+          />
+        </div>
+      </SettingsSection>
+    ) : null;
+
   if (mode === "list") {
-    const config = instance.config;
-    const command =
-      config && typeof config === "object"
-        ? "commandPath" in config
-          ? config.commandPath
-          : "binaryPath" in config
-            ? config.binaryPath
-            : null
-        : null;
-    const installedVersion = getProviderVersionLabel(
-      liveProvider?.installedVersion === undefined
-        ? liveProvider?.version
-        : liveProvider.installedVersion,
-    );
+    const state = !enabled
+      ? "disabled"
+      : isUpdating
+        ? "updating"
+        : effectiveProvider
+          ? welcomeAgentState(effectiveProvider, null)
+          : "checking";
+    const zh = locale === "zh-CN";
+    const status = {
+      ready: t("providers.status.available"),
+      disabled: zh ? "已停用" : "Disabled",
+      install: zh ? "需要安装" : "Install required",
+      signIn: zh ? "需要登录" : "Sign in required",
+      attention: t("providers.status.needsAttention"),
+      checking: zh ? "检查中" : "Checking",
+      updating: t("providers.update.updating"),
+    }[state];
+    const statusId = `provider-state-${environmentId}-${instanceId}`;
     return (
-      <div
+      <button
+        type="button"
         data-slot="settings-row"
+        onClick={onSelect}
+        aria-label={t("settingsResidual.selectProvider", { name: displayName })}
+        aria-describedby={statusId}
+        aria-pressed={selected}
         className={cn(
-          "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
-          selected ? "bg-foreground/[0.06]" : "hover:bg-muted/25",
+          "flex min-h-12 w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left outline-none transition-colors hover:bg-muted/25 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-4",
+          selected && "bg-foreground/[0.06]",
         )}
       >
-        <div
-          className={cn(
-            "pointer-events-none flex min-w-0 flex-1 items-start gap-3 rounded-md text-left transition-opacity",
-            !enabled && !selected && "opacity-60 group-hover:opacity-100",
-          )}
-        >
-          <button
-            type="button"
-            className="pointer-events-auto absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            onClick={onSelect}
-            aria-label={t("settingsResidual.selectProvider", { name: displayName })}
-            aria-pressed={selected}
-          />
-          {titleIconNode}
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 wrap-anywhere text-sm font-medium leading-snug text-foreground">
-                {displayName}
-              </span>
-              {installedVersion && (
-                <code className="shrink-0 text-xs text-muted-foreground">{installedVersion}</code>
-              )}
-              {versionAdvisoryNode}
-            </span>
-            {typeof command === "string" && command.trim() && (
-              <ProviderStatusDiagnostic detail={command}>
-                <code
-                  tabIndex={0}
-                  className="pointer-events-auto block truncate text-xs text-muted-foreground"
-                >
-                  {command}
-                </code>
-              </ProviderStatusDiagnostic>
-            )}
-            <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
-              {statusDotNode && !updateProgress ? (
-                <span className="flex h-[1.45em] shrink-0 items-center">{statusDotNode}</span>
-              ) : null}
-              <ProviderStatusDiagnostic detail={statusDiagnostic}>
-                <span
-                  tabIndex={statusDiagnostic ? 0 : undefined}
-                  aria-live="polite"
-                  className="pointer-events-auto line-clamp-2 [overflow-wrap:anywhere]"
-                >
-                  {updateProgress ? (
-                    t("settingsResidual.updateProgress", { progress: updateProgress })
-                  ) : (
-                    <>
-                      {summary.headline}
-                      {needsAttention && inlineStatusDetail ? ` · ${inlineStatusDetail}` : null}
-                    </>
-                  )}
-                </span>
-              </ProviderStatusDiagnostic>
-            </span>
-          </span>
-        </div>
-        <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
-          {projectOverride?.value !== undefined ? (
-            <span className="flex items-center">
-              <ProjectOverrideInheritance
-                projectEnabled={projectOverride.value}
-                deviceEnabled={resolveProviderInstanceEnabled(instance)}
-              />
-              <SettingResetButton
-                label={t("settingsResidual.providerEnablement", { name: displayName })}
-                tooltip={translateWebSource(locale, "Reset to the device setting")}
-                disabled={readOnly || !canWriteSettings}
-                onClick={projectOverride.onReset}
-              />
-            </span>
-          ) : null}
-          {/* The policy refuses switching it on; switching it off stays the user's call. */}
-          <ManagedControl reason={enabled ? undefined : managedDriverReason}>
-            <Switch
-              checked={enabled}
-              disabled={readOnly || (projectOverride !== undefined && !canWriteSettings)}
-              onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
-              aria-label={t("providers.action.enable", { provider: displayName })}
-            />
-          </ManagedControl>
+        {titleIconNode}
+        <span className="min-w-0 flex-1 wrap-anywhere text-sm font-medium">{displayName}</span>
+        <span id={statusId} className="text-xs text-muted-foreground">
+          {status}
         </span>
-      </div>
+        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground/65" />
+      </button>
     );
   }
 
@@ -1484,7 +1364,21 @@ export function ProviderInstanceCard({
         headerAction={editorHeaderAction}
       >
         <SettingsRow title={gt("Status")} status={statusContent} />
-        <SettingsRow title={gt("Connection method")} description={connectionMethod} />
+        <SettingsRow
+          title={t("providers.action.enable", { provider: displayName })}
+          control={
+            <span className="flex items-center gap-2">
+              <ManagedControl reason={enabled ? undefined : managedDriverReason}>
+                <Switch
+                  checked={enabled}
+                  disabled={readOnly}
+                  onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
+                  aria-label={t("providers.action.enable", { provider: displayName })}
+                />
+              </ManagedControl>
+            </span>
+          }
+        />
       </SettingsSection>
 
       {setup || environmentFields.length > 0 ? (
@@ -1573,51 +1467,13 @@ export function ProviderInstanceCard({
         />
       ) : null}
 
-      {driverOption !== undefined ? (
-        <SettingsSection title={gt("Models")}>
-          <div className="px-3 py-3 sm:px-4">
-            <p className="mb-3 text-xs text-muted-foreground">
-              {translateWebSource(
-                locale,
-                "Model preferences and custom models are saved on the selected environment and shared across connected devices.",
-              )}
-            </p>
-            {(driverKind === "antigravity" || codeBuddyConnectionKind(instance)) &&
-              environmentId &&
-              enabled && (
-                <div className="mb-3">
-                  <RefreshProviderDetails
-                    target="models"
-                    environmentId={environmentId}
-                    instanceId={instanceId}
-                  />
-                </div>
-              )}
-            <ProviderModelsSection
-              canManageCustomModels={!readOnly}
-              canWritePreferences={canWriteSettings}
-              instanceId={instanceId}
-              driverKind={driverKind}
-              models={modelsForDisplay}
-              customModels={customModels}
-              hiddenModels={hiddenModels}
-              favoriteModels={favoriteModels}
-              modelOrder={modelOrder}
-              onChange={updateCustomModels}
-              onHiddenModelsChange={onHiddenModelsChange}
-              onFavoriteModelsChange={onFavoriteModelsChange}
-              onToggleFavorite={onToggleFavorite}
-              onModelOrderChange={onModelOrderChange}
-            />
-          </div>
-        </SettingsSection>
-      ) : null}
       <FoldedSettingsSection
         key={instanceId}
         id={`provider-instance-${instanceId}-runtime`}
         title={translateWebSource(locale, "Advanced provider settings")}
       >
         <div className="space-y-4 p-3 sm:p-4">
+          <SettingsRow title={gt("Connection method")} description={connectionMethod} />
           <SettingsSection title={translateWebSource(locale, "Provider appearance")}>
             <SettingsRow
               title={translateWebSource(locale, "Display name")}

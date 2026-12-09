@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type RunId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -33,6 +34,33 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
+  const questionTaskId = Effect.fn("DelegatedTaskQuestionReactor.questionTaskId")(function* (
+    childId: ThreadId,
+    request: OrchestrationV2RuntimeRequest,
+    eventRunId?: RunId,
+  ) {
+    let runId = eventRunId;
+    if (!runId) {
+      const context = yield* projections.getRuntimeResponseContext(childId, request.id);
+      runId = context.node?.runId ?? context.item?.runId ?? undefined;
+    }
+    const { thread, runs } = yield* projections.getThreadRecords(
+      childId,
+      ["runs"],
+      runId ? { runIds: [runId] } : {},
+    );
+    const run = runId
+      ? runs.find((candidate) => candidate.id === runId)
+      : (runs.find((candidate) => candidate.rootNodeId === request.nodeId) ??
+        (runs.length === 1 ? runs[0] : undefined));
+    return (
+      run?.delegatedTaskId ??
+      (run?.ordinal === 1 && thread.forkedFrom?.type === "node"
+        ? thread.forkedFrom.nodeId
+        : undefined)
+    );
+  });
+
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
     request: OrchestrationV2RuntimeRequest,
@@ -49,7 +77,7 @@ const make = Effect.gen(function* () {
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
-      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; when the project needs more evidence, consult its owner. For a new user decision in a Core project main chat, use t3_pending_request action ask with the same threadId and requestId, then wait. The card returns the user’s answer to the worker. In other threads, ask the user and respond. If it is no longer pending, it was answered or dismissed.`,
+      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; when the project needs more evidence, consult its owner. For a new user decision in a Core project main chat or a task manager thread, use t3_pending_request action ask with the same threadId and requestId, then wait. The card returns the user’s answer to the worker. In other threads, ask the user and respond. If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",
@@ -122,6 +150,7 @@ const make = Effect.gen(function* () {
             ) {
               continue;
             }
+            if ((yield* questionTaskId(task.childThreadId, request)) !== task.id) continue;
             yield* wakeParent(task, request).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("catching up a delegated task question failed", {
@@ -157,6 +186,7 @@ const make = Effect.gen(function* () {
               (run) =>
                 run.delegatedTaskId === task.id ||
                 (run.delegatedTaskId === undefined &&
+                  run.ordinal === 1 &&
                   child.thread.forkedFrom?.type === "node" &&
                   child.thread.forkedFrom.nodeId === task.id),
             )
@@ -208,13 +238,7 @@ const make = Effect.gen(function* () {
         return;
       }
       const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
-      const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
-      const run =
-        runs.find((run) => run.id === event.runId) ??
-        runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-      const taskId =
-        run?.delegatedTaskId ??
-        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+      const taskId = yield* questionTaskId(child.id, request, event.runId);
       const task = parent.subagents.find(
         (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
       );

@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
@@ -268,8 +269,10 @@ export function CaptureShortcutConfig({
             : translateWebSource(locale, "Restart Core to finish connecting your shortcut.")}
         </p>
       ) : null}
-      <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer">{translateWebSource(locale, "Advanced")}</summary>
+      <SettingsDisclosure
+        className="text-xs text-muted-foreground"
+        label={translateWebSource(locale, "Advanced")}
+      >
         <div className="mt-3 space-y-3">
           {error?.detail || result?.warning ? (
             <div className="space-y-1">
@@ -389,7 +392,7 @@ export function CaptureShortcutConfig({
             </Button>
           ) : null}
         </div>
-      </details>
+      </SettingsDisclosure>
     </div>
   );
 }

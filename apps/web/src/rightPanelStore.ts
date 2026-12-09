@@ -11,6 +11,8 @@ import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import {
+  DEFAULT_PROJECT_VIEW,
+  PINNED_PROJECT_VIEWS,
   hasValidProjectWorkspaceView,
   isPinnedProjectTab,
   projectWorkspaceSurface,
@@ -99,7 +101,7 @@ export type RightPanelSurface =
     };
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 15;
+const RIGHT_PANEL_STORAGE_VERSION = 16;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -113,6 +115,7 @@ export interface ThreadRightPanelState {
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
   projectTabsInitialized?: true;
+  taskActivity?: { id: string; offset: number } | null;
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
@@ -129,6 +132,7 @@ interface RightPanelStoreState {
   requestMaximize: (ref: ScopedThreadRef) => void;
   consumeMaximizeRequest: (ref: ScopedThreadRef) => boolean;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
+  previousActiveSurfaceIdByThreadKey: Record<string, string>;
   userActionRevisionByThreadKey: Record<string, number>;
   closeRevisionByThreadKey: Record<string, number>;
   getUserActionRevision: (ref: ScopedThreadRef) => number;
@@ -143,8 +147,12 @@ interface RightPanelStoreState {
     activateExisting?: boolean,
   ) => boolean;
   open: (ref: ScopedThreadRef, kind: SimpleRightPanelKind) => void;
-  initializeProjectTabs: (ref: ScopedThreadRef) => void;
-  openProjectView: (ref: ScopedThreadRef, view: ProjectWorkspaceView) => void;
+  initializeProjectTabs: (ref: ScopedThreadRef, openByDefault: boolean) => void;
+  openProjectView: (
+    ref: ScopedThreadRef,
+    view: ProjectWorkspaceView,
+    activity?: ThreadRightPanelState["taskActivity"],
+  ) => void;
   openSideChat: (
     ref: ScopedThreadRef,
     threadId: ThreadId,
@@ -343,12 +351,13 @@ const upsertSurface = (
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
 
+const DEFAULT_PROJECT_SURFACE_ID = projectWorkspaceSurface(DEFAULT_PROJECT_VIEW).id;
+
 const pinnedProjectTabs = (current: ThreadRightPanelState): ThreadRightPanelState => ({
   ...current,
   projectTabsInitialized: true,
   surfaces: [
-    projectWorkspaceSurface("threads"),
-    projectWorkspaceSurface("context"),
+    ...PINNED_PROJECT_VIEWS.map(projectWorkspaceSurface),
     ...current.surfaces.filter(
       (surface) => !isPinnedProjectTab(surface) && surface.kind !== "files",
     ),
@@ -356,7 +365,7 @@ const pinnedProjectTabs = (current: ThreadRightPanelState): ThreadRightPanelStat
   activeSurfaceId:
     current.activeSurfaceId === "files"
       ? "project:context"
-      : (current.activeSurfaceId ?? "project:threads"),
+      : (current.activeSurfaceId ?? DEFAULT_PROJECT_SURFACE_ID),
 });
 
 const filesSurface = (current: ThreadRightPanelState) =>
@@ -403,7 +412,7 @@ const updateThreadPanelVisibilityMap = (
 
 type RightPanelStoreData = Pick<
   RightPanelStoreState,
-  "byThreadKey" | "threadPanelVisibilityByThreadKey"
+  "byThreadKey" | "threadPanelVisibilityByThreadKey" | "previousActiveSurfaceIdByThreadKey"
 >;
 
 const updateThread = (
@@ -415,6 +424,23 @@ const updateThread = (
   const byThreadKey = updateThreadStateMap(state.byThreadKey, threadKey, updater);
   const next = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let threadPanelVisibilityByThreadKey = state.threadPanelVisibilityByThreadKey;
+  let previousActiveSurfaceIdByThreadKey = state.previousActiveSurfaceIdByThreadKey;
+
+  if (
+    current.activeSurfaceId &&
+    next.activeSurfaceId &&
+    current.activeSurfaceId !== next.activeSurfaceId
+  ) {
+    if (next.surfaces.some((surface) => surface.id === current.activeSurfaceId)) {
+      previousActiveSurfaceIdByThreadKey = {
+        ...previousActiveSurfaceIdByThreadKey,
+        [threadKey]: current.activeSurfaceId,
+      };
+    } else if (threadKey in previousActiveSurfaceIdByThreadKey) {
+      const { [threadKey]: _removed, ...rest } = previousActiveSurfaceIdByThreadKey;
+      previousActiveSurfaceIdByThreadKey = rest;
+    }
+  }
 
   if (!current.isOpen && next.isOpen) {
     threadPanelVisibilityByThreadKey = updateThreadPanelVisibilityMap(
@@ -433,7 +459,11 @@ const updateThread = (
     );
   }
 
-  return { byThreadKey, threadPanelVisibilityByThreadKey };
+  return {
+    byThreadKey,
+    threadPanelVisibilityByThreadKey,
+    previousActiveSurfaceIdByThreadKey,
+  };
 };
 
 const automaticUpdate = (
@@ -444,39 +474,11 @@ const automaticUpdate = (
   ...updateThread(state, threadKey, updater),
 });
 
-// A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
-const panelHosts = new Map<string, ScopedThreadRef>();
-
-/** Routes `guest`'s panel actions to `host`'s panel until the returned cleanup runs. */
-export function hostRightPanel(guest: ScopedThreadRef, host: ScopedThreadRef): () => void {
-  const guestKey = scopedThreadKey(guest);
-  panelHosts.set(guestKey, host);
-  return () => {
-    if (panelHosts.get(guestKey) === host) panelHosts.delete(guestKey);
-  };
-}
-
-/** The thread whose panel shows `ref`'s panel actions, so it also owns their browser tabs. */
-export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
-  return panelHosts.get(scopedThreadKey(ref)) ?? ref;
-}
-
 const userAction = (
-  state: RightPanelStoreState,
-  guestKey: string,
-  updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
-  closesView = false,
-): Partial<RightPanelStoreState> => {
-  const host = panelHosts.get(guestKey);
-  const threadKey = host === undefined ? guestKey : scopedThreadKey(host);
-  return userActionOnThread(state, threadKey, updater, closesView);
-};
-
-const userActionOnThread = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
-  closesView: boolean,
+  closesView = false,
 ): Partial<RightPanelStoreState> => ({
   ...updateThread(state, threadKey, (current) => {
     const next = updater(current);
@@ -526,7 +528,10 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
-export function migratePersistedRightPanelState(persistedState: unknown): {
+export function migratePersistedRightPanelState(
+  persistedState: unknown,
+  version = RIGHT_PANEL_STORAGE_VERSION,
+): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
 } {
@@ -636,13 +641,17 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   })
                 : [];
               const rawActiveSurfaceId = validThreadState?.activeSurfaceId;
-              const persistedActiveSurfaceId = surfaces.some(
-                (surface) => surface.id === rawActiveSurfaceId,
-              )
-                ? (rawActiveSurfaceId ?? null)
-                : rawActiveSurfaceId === "pull-request"
-                  ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
-                  : null;
+              const previousDefault =
+                version < 16 &&
+                projectViews.has("threads") &&
+                rawActiveSurfaceId === "project:threads";
+              const persistedActiveSurfaceId = previousDefault
+                ? DEFAULT_PROJECT_SURFACE_ID
+                : surfaces.some((surface) => surface.id === rawActiveSurfaceId)
+                  ? (rawActiveSurfaceId ?? null)
+                  : rawActiveSurfaceId === "pull-request"
+                    ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
+                    : null;
               const isOpen =
                 (surfaces.length > 0 || validThreadState?.surfaces?.length === 0) &&
                 (typeof validThreadState?.isOpen === "boolean"
@@ -707,6 +716,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         return true;
       },
       threadPanelVisibilityByThreadKey: {},
+      previousActiveSurfaceIdByThreadKey: {},
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
       getUserActionRevision: (ref) =>
@@ -775,24 +785,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           }),
         ),
-      initializeProjectTabs: (ref) => {
+      initializeProjectTabs: (ref, openByDefault) => {
         const key = scopedThreadKey(ref);
         set((state) =>
           state.byThreadKey[key]?.projectTabsInitialized
             ? state
             : automaticUpdate(state, key, (current) =>
-                pinnedProjectTabs({ ...current, isOpen: true }),
+                pinnedProjectTabs({ ...current, isOpen: current.isOpen || openByDefault }),
               ),
         );
       },
-      openProjectView: (ref, view) =>
+      openProjectView: (ref, view, activity) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(
+          userAction(state, scopedThreadKey(ref), (current) => ({
+            ...upsertSurface(
               current.projectTabsInitialized ? current : pinnedProjectTabs(current),
               projectWorkspaceSurface(view),
             ),
-          ),
+            ...(view === "tasks" && activity !== undefined ? { taskActivity: activity } : {}),
+          })),
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
@@ -818,9 +829,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }),
         ),
       openSideChat: (ref, threadId, projectRootId, environmentId = ref.environmentId) => {
-        const host = rightPanelHostRef(ref);
-        const remote = host.environmentId !== environmentId;
-        if (!remote && host.threadId === threadId) return;
+        const remote = ref.environmentId !== environmentId;
+        if (!remote && ref.threadId === threadId) return;
         const surface = {
           id: `side-chat:${remote ? scopedThreadKey({ environmentId, threadId }) : threadId}` as const,
           kind: "side-chat" as const,
@@ -829,13 +839,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           ...(remote ? { environmentId } : {}),
         };
         set((state) =>
-          userActionOnThread(
+          userAction(
             state,
-            scopedThreadKey(host),
+            scopedThreadKey(ref),
             (current) => {
-              const next = upsertSurface(current, surface);
+              const base =
+                projectRootId && !current.projectTabsInitialized
+                  ? pinnedProjectTabs(current)
+                  : current;
+              const next = upsertSurface(base, surface);
               if (projectRootId) delete next.maximized;
-              if (!projectRootId || next.surfaces !== current.surfaces) return next;
+              if (!projectRootId || next.surfaces !== base.surfaces) return next;
               return {
                 ...next,
                 surfaces: next.surfaces.map((tab) =>
@@ -869,7 +883,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             .map((tab) =>
               tab.kind === "side-chat" && !tab.projectRootId ? { ...tab, projectRootId } : tab,
             );
-          return userActionOnThread(
+          return userAction(
             state,
             scopedThreadKey(to),
             (current) => {
@@ -883,7 +897,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               const active =
                 projectTabs.find((tab) => tab.id === source.activeSurfaceId) ??
                 privateTabs.find((tab) => tab.id === current.activeSurfaceId) ??
-                projectTabs.find((tab) => tab.kind === "project" && tab.view === "threads") ??
+                projectTabs.find(
+                  (tab) => tab.kind === "project" && tab.view === DEFAULT_PROJECT_VIEW,
+                ) ??
                 surfaces[0];
               const { maximized: _maximized, ...rest } = current;
               return pinnedProjectTabs({
@@ -1121,15 +1137,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       activateSurface: (ref, surfaceId) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const next = activated(current, surfaceId);
+            if (
+              surfaceId === DEFAULT_PROJECT_SURFACE_ID &&
+              current.activeSurfaceId === surfaceId &&
+              current.isOpen &&
+              current.taskActivity != null
+            ) {
+              return { ...next, taskActivity: null };
+            }
+            return next;
+          }),
         ),
       revealSurface: (ref, surfaceId) =>
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
         ),
       closeSurface: (ref, surfaceId) =>
-        set((state) =>
-          closeAction(state, scopedThreadKey(ref), (current) => {
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const previousId = state.previousActiveSurfaceIdByThreadKey[threadKey];
+          return closeAction(state, threadKey, (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (index < 0 || isPinnedProjectTab(current.surfaces[index]!)) return current;
             const surfaces = current.surfaces.filter((surface) => surface.id !== surfaceId);
@@ -1141,13 +1170,27 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if (current.activeSurfaceId !== surfaceId) {
               return next;
             }
-            const fallback = surfaces[Math.min(index, surfaces.length - 1)] ?? null;
+            const previous =
+              previousId &&
+              previousId !== surfaceId &&
+              surfaces.some((surface) => surface.id === previousId)
+                ? previousId
+                : null;
+            const neighbor = surfaces[Math.min(index, surfaces.length - 1)] ?? null;
+            const fallbackId =
+              previous ??
+              (current.projectTabsInitialized &&
+              neighbor &&
+              isPinnedProjectTab(neighbor) &&
+              surfaces.some((surface) => surface.id === DEFAULT_PROJECT_SURFACE_ID)
+                ? DEFAULT_PROJECT_SURFACE_ID
+                : (neighbor?.id ?? null));
             return {
               ...next,
-              activeSurfaceId: fallback?.id ?? null,
+              activeSurfaceId: fallbackId,
             };
-          }),
-        ),
+          });
+        }),
       closeOtherSurfaces: (ref, surfaceId) =>
         set((state) =>
           closeAction(state, scopedThreadKey(ref), (current) => {
@@ -1187,14 +1230,19 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             current.surfaces.length === 0
               ? current
               : current.projectTabsInitialized
-                ? {
-                    ...current,
-                    surfaces: current.surfaces.filter(isPinnedProjectTab),
-                    activeSurfaceId:
-                      current.activeSurfaceId === "project:context"
-                        ? "project:context"
-                        : "project:threads",
-                  }
+                ? (() => {
+                    const surfaces = current.surfaces.filter(isPinnedProjectTab);
+                    const activePinned = surfaces.some(
+                      (surface) => surface.id === current.activeSurfaceId,
+                    );
+                    return {
+                      ...current,
+                      surfaces,
+                      activeSurfaceId: activePinned
+                        ? current.activeSurfaceId
+                        : DEFAULT_PROJECT_SURFACE_ID,
+                    };
+                  })()
                 : { ...current, isOpen: false, surfaces: [], activeSurfaceId: null },
           ),
         ),
@@ -1202,7 +1250,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           updateThread(state, scopedThreadKey(ref), (current) => {
             const fromIndex = current.surfaces.findIndex((surface) => surface.id === surfaceId);
-            const target = current.projectTabsInitialized ? Math.max(2, toIndex) : toIndex;
+            const target = current.projectTabsInitialized
+              ? Math.max(PINNED_PROJECT_VIEWS.length, toIndex)
+              : toIndex;
             if (
               fromIndex < 0 ||
               fromIndex === target ||

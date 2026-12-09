@@ -122,6 +122,19 @@ async function mountEditor(...props: Parameters<typeof composer>) {
   });
 }
 
+it("deletes a character immediately without animating it", async () => {
+  await using screen = await mountEditor("矩阵论");
+  using animate = vi.spyOn(HTMLElement.prototype, "animate");
+  const { editor } = screen;
+  await act(() => {
+    editor.commands.setTextSelection(4);
+    editor.view.focus();
+  });
+  await userEvent.keyboard("{Backspace}");
+  expect(editor.getText()).toBe("矩阵");
+  expect(animate).not.toHaveBeenCalled();
+});
+
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {
   await act(async () => {
     const node = editor.view.dom.querySelector("p")?.firstChild;

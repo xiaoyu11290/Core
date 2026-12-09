@@ -22,8 +22,7 @@ export function LabsSettingsPanel() {
       <SettingsSection id="beta" title="Beta">
         <BoringSidebarRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
-        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
-        <LinkedEnvironmentsRow />
+        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : null}
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -145,41 +144,6 @@ function GuestLinksRow() {
   );
 }
 
-function LinkedEnvironmentsRow() {
-  const { locale } = useI18n();
-  const tx = (source: string) => translateWebSource(locale, source);
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("linked-environments-beta")}
-      settingKeys={["linkedEnvironmentsEnabled"]}
-      description={
-        <>
-          {tx(
-            "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
-          )}{" "}
-          <Link to="/settings/connections" className="underline underline-offset-2">
-            {tx("Connections")}
-          </Link>
-          {tx(". While it is off, nothing new starts over a link; tasks already running finish.")}
-        </>
-      }
-      control={
-        <ScopedSwitch
-          settingKeys={["linkedEnvironmentsEnabled"]}
-          checked={settings.linkedEnvironmentsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
-          }
-          aria-label={tx("Linked environments")}
-        />
-      }
-    />
-  );
-}
-
 function PromptSuggestionsRow() {
   const { locale } = useI18n();
   const settings = useScopedSettings();
@@ -267,7 +231,7 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-      description="On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache."
+      description="On a Mac, clone new worktrees from a checkout cached in the Core home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache."
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}

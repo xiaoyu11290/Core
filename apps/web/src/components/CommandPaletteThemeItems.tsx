@@ -1,25 +1,16 @@
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
-import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
 
-import { useCustomThemes } from "../hooks/useCustomThemes";
-import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useTheme } from "../hooks/useTheme";
-import { getThemeDefinition } from "../themePalette";
+import { selectedThemeCardId } from "../themePalette";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
-  type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
-import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
-import {
-  STANDARD_THEME_CARDS,
-  getThemeCardDefinition,
-  ThemePreviewCircle,
-} from "./settings/ThemePreviewCircles";
+import { selectableThemeCards, ThemePreviewCircle } from "./settings/ThemePreviewCircles";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
 const APPEARANCE_OPTIONS = [
@@ -39,37 +30,12 @@ export function notifyThemeSaveFailure(): void {
   );
 }
 
-// Reads its own source hooks so the compiler caches the cards on them. Taking the
-// sources as arguments would leave it hook-free, and the compiler would cache nothing.
-function useThemeCards() {
-  const customThemes = useCustomThemes();
-  const environmentThemes = useEnvironmentThemeDefinitions();
-  const seen = new Set<string>();
-  return [
-    ...STANDARD_THEME_CARDS.map((card) => ({ ...card, id: null })),
-    ...[...BUILT_IN_THEMES, ...customThemes, ...environmentThemes]
-      .filter((definition) => {
-        if (seen.has(definition.id)) return false;
-        seen.add(definition.id);
-        return true;
-      })
-      .map(getThemeCardDefinition),
-  ];
-}
-
 export function useCommandPaletteThemeItems() {
   const { locale: uiLocale, t } = useI18n();
 
-  const {
-    theme,
-    themeHalves,
-    resolvedTheme,
-    appearanceMode,
-    setAppearanceMode,
-    setTheme,
-    setThemeHalf,
-  } = useTheme();
-  const themeCards = useThemeCards();
+  const { theme, themeHalves, resolvedTheme, appearanceMode, setAppearanceMode, setTheme } =
+    useTheme();
+  const themeCards = selectableThemeCards(uiLocale);
 
   const changeThemeItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
@@ -95,12 +61,15 @@ export function useCommandPaletteThemeItems() {
                     : "commandPalette.theme.darkMode",
                 )
               : undefined,
-          searchTerms: [label, "theme", "appearance"],
+          searchTerms:
+            id === null
+              ? [label, "Forest", "森林", "theme", "appearance"]
+              : [label, "theme", "appearance"],
           icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
           titleTrailingContent: (
             <span className="flex shrink-0 items-center gap-2">
-              {(themeHalves?.[resolvedTheme] ?? getThemeDefinition(theme)?.id ?? null) === id ? (
-                <span className="text-xs text-muted-foreground/70">
+              {selectedThemeCardId(theme, themeHalves, resolvedTheme) === id ? (
+                <span className="text-xs text-muted-foreground">
                   {translateWebSource(uiLocale, "Current")}
                 </span>
               ) : null}
@@ -117,10 +86,7 @@ export function useCommandPaletteThemeItems() {
             </span>
           ),
           run: async () => {
-            const saved =
-              previews.length === 1 && id !== null
-                ? setThemeHalf(previews[0]!.mode, id)
-                : setTheme(id ?? appearanceMode);
+            const saved = setTheme(id ?? appearanceMode);
             if (!saved) notifyThemeSaveFailure();
           },
         })),
@@ -148,7 +114,7 @@ export function useCommandPaletteThemeItems() {
           icon: <Icon className={ITEM_ICON_CLASS} />,
           titleTrailingContent:
             appearanceMode === mode ? (
-              <span className="text-xs text-muted-foreground/70">
+              <span className="text-xs text-muted-foreground">
                 {translateWebSource(uiLocale, "Current")}
               </span>
             ) : undefined,
@@ -160,21 +126,5 @@ export function useCommandPaletteThemeItems() {
     ],
   };
 
-  const themeEditorItem: CommandPaletteActionItem = {
-    kind: "action",
-    value: "action:theme-editor",
-    searchTerms: ["theme", "appearance", "colors", "palette", "customize"],
-    title: translateWebSource(uiLocale, "Toggle theme editor"),
-    icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "themeEditor.toggle",
-    run: async () => {
-      toggleThemeEditorForTheme({
-        theme,
-        themeHalves,
-        initialAppearance: resolvedTheme,
-      });
-    },
-  };
-
-  return { changeThemeItem, changeAppearanceItem, themeEditorItem };
+  return { changeThemeItem, changeAppearanceItem };
 }

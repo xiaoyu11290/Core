@@ -1,3 +1,4 @@
+import { ComposerHeightHandle } from "./ComposerHeightHandle";
 import { ProjectPermissionContext } from "./projectPermissionContext";
 import {
   collectCodexPluginMentions,
@@ -50,6 +51,9 @@ import type {
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
+  isCoreExecutionChild,
+  usesCoreChildMode,
+  isCoreProjectModeCommand,
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -200,7 +204,8 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell } from "~/state/entities";
+import { readThreadShell, readThreadTurnItems } from "~/state/entities";
+import { responseContextRecord } from "~/lib/composerContextRecords";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
@@ -363,7 +368,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
-  contextUsageControl?: React.ReactNode;
+  projectRootId?: ThreadId | null | undefined;
   projectRole?: "main" | "task" | "branch" | "conversation" | "other" | undefined;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
@@ -446,7 +451,6 @@ export interface ChatComposerProps {
   threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   onComposerOverlayHeightChange: (height: number) => void;
   /** The new-thread strip names the permissions, so the controls row hides its chip. */
-  permissionsShownInStrip: boolean;
 
   promptRef: React.RefObject<string>;
   composerImagesRef: React.RefObject<ComposerImageAttachment[]>;
@@ -488,7 +492,7 @@ export interface ChatComposerProps {
     model: string,
     options?: { focusComposer?: boolean },
   ) => void;
-  onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
+  onOpenProviderSetup: (instanceId: ProviderInstanceId, target?: "models") => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
 
@@ -890,6 +894,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry,
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
+    accountRequiringChoice,
     selectedInstanceId,
     selectedProvider,
     selectedProviderModels,
@@ -918,12 +923,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
-  const providerSetupInstanceId = noProviderAvailable
-    ? (unavailableProviderInstanceId ??
-      (lockedProvider === null
-        ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
-        : undefined))
-    : undefined;
+  const providerSetupInstanceId =
+    noProviderAvailable && accountRequiringChoice?.stillConfigured !== false
+      ? (providerInstanceEntries.find((entry) => entry.instanceId === unavailableProviderInstanceId)
+          ?.instanceId ??
+        (lockedProvider === null
+          ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
+          : undefined))
+      : undefined;
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -950,19 +957,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? undefined
       : clampManagedRuntimeMode(managedPolicy, compatibleRuntimeMode, compatibleRuntimeModes);
 
-  const providerSendBlockReason = getAntigravitySendBlockReason(
-    selectedProviderEntry?.snapshot,
-    selectedModel,
-  );
+  const canPickAccount =
+    accountRequiringChoice !== null &&
+    selectedProviderEntry !== undefined &&
+    getModelDisabledReason(selectedInstanceId, selectedModel) === null;
+  const needsProviderSetup =
+    accountRequiringChoice?.stillConfigured === false &&
+    !selectedProviderEntry &&
+    !providerInstanceEntries.some((entry) => entry.enabled && entry.isAvailable);
+  const accountChoiceMessage =
+    accountRequiringChoice !== null && multipleModelSelections === null && !providerCatalogPending
+      ? t(
+          canPickAccount
+            ? "composer.accountChoice.message"
+            : accountRequiringChoice.stillConfigured
+              ? "composer.accountChoice.restore"
+              : needsProviderSetup
+                ? "composer.accountChoice.noProvider"
+                : "composer.accountChoice.newChat",
+          { account: accountRequiringChoice.displayName },
+        )
+      : null;
+  const providerSendBlockReason =
+    accountChoiceMessage ??
+    getAntigravitySendBlockReason(selectedProviderEntry?.snapshot, selectedModel);
   const codexPluginPicker =
     selectedProviderEntry?.driverKind === "codex" && multipleModelSelections === null;
+  const isTaskChild =
+    props.projectRole === "task" || (!!activeThread && isCoreExecutionChild(activeThread.lineage));
+  const childMode =
+    isTaskChild || (!!activeThread && usesCoreChildMode(activeThread.lineage, props.projectRootId));
+  const composingGoal = !childMode && !!composerDraft.goalMode;
   const sendDisabledReason =
+    (childMode && isCoreProjectModeCommand(prompt) ? t("coreMenu.mainModesOnly") : null) ??
     externalSendDisabledReason ??
-    (composerDraft.goalMode && multipleModelSelections !== null ? t("coreMenu.selectOne") : null) ??
+    (composingGoal && multipleModelSelections !== null ? t("coreMenu.selectOne") : null) ??
     (!codexPluginPicker && collectCodexPluginMentions(prompt).length > 0
       ? t("corePlugins.codexRequired")
       : null) ??
-    (multipleModelSelections?.length === 0
+    (multipleModelSelections?.length === 0 ||
+    (multipleModelSelections === null &&
+      selectedProviderEntry?.excludedModels?.length &&
+      !selectedModel)
       ? translateWebSource(releaseLocale, "Select at least one model.")
       : null) ??
     (activePendingProgress
@@ -1167,7 +1203,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const {
-    items: composerMenuItems,
+    items: menuItems,
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
@@ -1197,6 +1233,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
 
+  const composerMenuItems =
+    childMode && composerTrigger?.kind === "slash-command"
+      ? menuItems.filter((item) => {
+          const name =
+            item.type === "slash-command"
+              ? item.command
+              : item.type === "provider-slash-command"
+                ? item.command.name
+                : null;
+          return name !== "plan" && name !== "goal";
+        })
+      : menuItems;
   const composerMenuOpen = Boolean(composerTrigger);
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
@@ -2007,7 +2055,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
     }
   };
-  const planning = (composerDraft.interactionMode ?? activeThread?.interactionMode) === "plan";
+  const planning =
+    !childMode && (composerDraft.interactionMode ?? activeThread?.interactionMode) === "plan";
   const togglePlanMode = () =>
     useComposerDraftStore
       .getState()
@@ -2327,7 +2376,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !activePendingProgress &&
       !isLiteralPendingAnswer &&
       !composerDraft.replyTo &&
-      !composerDraft.goalMode &&
+      !composingGoal &&
       !composerImages.length &&
       !composerFiles.length &&
       !composerTerminalContexts.length &&
@@ -2651,13 +2700,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
       handleRuntimeModeChange={handleRuntimeModeChange}
       composerControlsCollapsed={composerControlsCollapsed}
-      effortDisplay={settings.effortDisplay}
-      permissionsShownInStrip={props.permissionsShownInStrip}
       composerControlsHidden={composerControlsHidden}
       restingHiddenBlockCount={restingHiddenBlockCount}
       iconOnlyBlockCount={iconOnlyBlockCount}
       showProviderUnavailable={showProviderUnavailable}
       providerSetupInstanceId={providerSetupInstanceId}
+      onOpenProviderDirectory={
+        accountRequiringChoice === null
+          ? () => {
+              void navigate({ to: "/settings/providers", search: { machine: environmentId } });
+            }
+          : undefined
+      }
       onOpenProviderSetup={onOpenProviderSetup}
       providerCatalogPending={providerCatalogPending}
       isSendBusy={isSendBusy}
@@ -2702,15 +2756,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? [
         {
           id: "reply-to",
+          layout: "inline",
           variant: "default",
           icon: <ReplyIcon />,
-          title: replyTo.subagents
-            ? `Replying to ${replyTo.subagents.map((subagent) => subagent.title).join(", ")}`
-            : "Replying to",
+          title: isTaskChild
+            ? `${t("projectActivity.quotedText")}:`
+            : replyTo.subagents?.length
+              ? `Replying to ${replyTo.subagents.map((subagent) => subagent.title).join(", ")}`
+              : "Replying to",
           description: (
             <button
               type="button"
-              className="cursor-pointer hover:text-foreground"
+              className="inline cursor-pointer text-start hover:text-foreground"
               onClick={() => {
                 const { citation } = replyTo;
                 const source = readThreadShell(
@@ -2719,7 +2776,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 void navigate(assistantCitationNavigation(citation, source));
               }}
             >
-              {assistantCitationLabel(replyTo.citation)}
+              {isTaskChild ? replyTo.citation.text : assistantCitationLabel(replyTo.citation)}
             </button>
           ),
           dismissLabel: "Cancel reply",
@@ -2941,6 +2998,47 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               typeof bootstrap.runningDistro === "string",
           ) === true,
     });
+  const pickComposerItems = async (pickFiles: () => void) => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.corePickFilesAndFolders || resolveFolderDropTarget() !== "local") {
+      pickFiles();
+      return;
+    }
+    const key = composerDraftTargetKey;
+    const isCurrent = () => composerMountedRef.current && composerDraftTargetKeyRef.current === key;
+    try {
+      const selected = await bridge.corePickFilesAndFolders();
+      if (!isCurrent() || !selected.length) return;
+      pendingDraftWork.begin(key);
+      const attachSelection = async () => {
+        const references: string[] = [];
+        for (const item of selected) {
+          if (!isCurrent()) return;
+          if (item.kind === "folder" || item.size > 50 * 1024 * 1024) {
+            references.push(serializeComposerFileLink(item.path));
+          } else {
+            const { bytes, mimeType } = await bridge.coreReadPickedFile!(item.key);
+            if (!isCurrent()) return;
+            const file = new File([new Uint8Array(bytes)], item.name, {
+              type: mimeType,
+            });
+            await addComposerAttachments([file]);
+          }
+        }
+        if (isCurrent() && references.length)
+          insertComposerTextAtEndStable(references.join(" ") + " ", {
+            ensureLeadingBoundary: true,
+          });
+      };
+      await attachSelection().finally(() => pendingDraftWork.end(key));
+    } catch {
+      if (isCurrent())
+        toastManager.add({
+          type: "error",
+          title: "无法添加所选项目，请重新选择。",
+        });
+    }
+  };
   const addComposerFolders = (folders: File[]) => {
     const target = resolveFolderDropTarget();
     if (target === "remote") {
@@ -3268,12 +3366,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         focusComposer();
         return true;
       },
-      citeAssistantText: (citation, sourceAnchor) =>
-        insertComposerTextStable(
+      citeAssistantText: (citation, sourceAnchor) => {
+        if (isTaskChild) {
+          if (pendingUserInputs.length > 0 || citation.threadId !== activeThreadId) return false;
+          const item = readThreadTurnItems(routeThreadRef).find(
+            (row) =>
+              row.item.type === "assistant_message" && row.item.messageId === citation.messageId,
+          );
+          if (!item) return false;
+          setComposerDraftReplyTo(
+            composerDraftTarget,
+            responseContextRecord({ citation, itemId: item.sourceItemId, subagents: [] }),
+          );
+          focusComposer();
+          return true;
+        }
+        return insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
           "cursor",
           { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
-        ),
+        );
+      },
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
@@ -3337,6 +3450,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!trigger) return;
         trigger.focus({ preventScroll: true });
         if (command === "composer.mode") markOpenToPermissions(trigger);
+        if (command === "composer.effort") trigger.dataset.openToEffort = "true";
         trigger.click();
       },
       compactContext: compactThreadContextStable,
@@ -3605,17 +3719,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 exportLog: routeKind !== "draft" && activeThreadId ? exportConversation : undefined,
                 feedback: () =>
                   editPromptFromTraitsStable((text) => (text.trim() ? text : feedbackPrefix)),
-                composingGoal: !!composerDraft.goalMode,
-                goal: () => {
-                  const start = !composerDraft.goalMode;
-                  const text = start
-                    ? promptRef.current.replace(/^\/goal(?:\s+|$)/u, "")
-                    : promptRef.current;
-                  if (text !== promptRef.current) editPromptFromTraitsStable(() => text);
-                  setComposerDraftPrompt(composerDraftTarget, text, { goalMode: start });
-                  focusComposer();
-                },
-                plan: togglePlanMode,
+                composingGoal,
+                goal: childMode
+                  ? undefined
+                  : () => {
+                      const start = !composerDraft.goalMode;
+                      const text = start
+                        ? promptRef.current.replace(/^\/goal(?:\s+|$)/u, "")
+                        : promptRef.current;
+                      if (text !== promptRef.current) editPromptFromTraitsStable(() => text);
+                      setComposerDraftPrompt(composerDraftTarget, text, { goalMode: start });
+                      focusComposer();
+                    },
+                plan: childMode ? undefined : togglePlanMode,
                 planning,
                 executePlan:
                   planning &&
@@ -3628,7 +3744,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   !showResumeAction &&
                   !submissionBlocked &&
                   !voiceInputActive &&
-                  !composerDraft.goalMode &&
+                  !composingGoal &&
                   !environmentUnavailable &&
                   phase !== "running" &&
                   phase !== "connecting"
@@ -3637,50 +3753,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         submitComposerStable();
                       }
                     : undefined,
-                pickItems:
-                  window.desktopBridge?.corePickFilesAndFolders &&
-                  resolveFolderDropTarget() === "local"
-                    ? async () => {
-                        const bridge = window.desktopBridge!;
-                        const key = composerDraftTargetKey;
-                        const isCurrent = () =>
-                          composerMountedRef.current && composerDraftTargetKeyRef.current === key;
-                        try {
-                          const selected = await bridge.corePickFilesAndFolders!();
-                          if (!isCurrent() || !selected.length) return;
-                          pendingDraftWork.begin(key);
-                          const attachSelection = async () => {
-                            const references: string[] = [];
-                            for (const item of selected) {
-                              if (!isCurrent()) return;
-                              if (item.kind === "folder" || item.size > 50 * 1024 * 1024) {
-                                references.push(serializeComposerFileLink(item.path));
-                              } else {
-                                const { bytes, mimeType } = await bridge.coreReadPickedFile!(
-                                  item.key,
-                                );
-                                if (!isCurrent()) return;
-                                const file = new File([new Uint8Array(bytes)], item.name, {
-                                  type: mimeType,
-                                });
-                                await addComposerAttachments([file]);
-                              }
-                            }
-                            if (isCurrent() && references.length)
-                              insertComposerTextAtEndStable(references.join(" ") + " ", {
-                                ensureLeadingBoundary: true,
-                              });
-                          };
-                          await attachSelection().finally(() => pendingDraftWork.end(key));
-                        } catch {
-                          if (isCurrent())
-                            toastManager.add({
-                              type: "error",
-                              title: "无法添加所选项目，请重新选择。",
-                            });
-                        }
-                      }
-                    : undefined,
+                pickItems: pickComposerItems,
                 insert: (value) =>
                   insertComposerTextAtEndStable(value, { ensureLeadingBoundary: true }),
               }
@@ -3824,7 +3897,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           maxPromptEffort={composerProviderState.composerFrameClassName === "ultrathink-frame"}
         />
       )}
-      <ComposerBanner.Dock>
+      <ComposerBanner.Dock className={replyTo ? "relative z-40" : undefined}>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           {showComposerTopDrawer ? (
@@ -3856,13 +3929,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-chat-composer-surface={projectQuestion ? undefined : "true"}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
-              "rounded-2xl transition-[background-color] duration-200",
+              "rounded-(--chat-composer-radius) transition-[background-color] duration-200",
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
             )}
           >
+            {!projectQuestion && !isComposerCollapsedMobile && <ComposerHeightHandle />}
             {projectQuestion && <div className="px-1 pt-2">{questionPanel}</div>}
             {!projectQuestion && showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -3909,7 +3983,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <button
                     type="button"
                     data-chat-composer-transition-actions="true"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
                     disabled={collapsedComposerPrimaryActionDisabled}
                     aria-label={collapsedComposerPrimaryActionLabel}
                     onPointerDown={(event) => event.preventDefault()}
@@ -4062,7 +4136,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
-                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                    className={cn(
+                      !projectQuestion &&
+                        "min-h-[min(var(--composer-editor-height,3.875rem),42dvh)] max-h-[min(var(--composer-editor-height,14rem),42dvh)]",
+                      showMobilePendingAnswerActions && "max-sm:pb-12",
+                    )}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
@@ -4091,7 +4169,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? t("composer.placeholder.chooseProject")
                               : showProviderUnavailable
                                 ? t("composer.placeholder.enableProvider")
-                                : composerDraft.goalMode
+                                : composingGoal
                                   ? t("composer.placeholder.goal")
                                   : (offeredPromptSuggestion ??
                                     (props.projectRole === "main"
@@ -4142,6 +4220,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             </div>
 
+            {accountChoiceMessage && !activePendingProgress ? (
+              <div className="mx-3 mb-2 flex flex-wrap items-baseline gap-x-2 px-1 text-xs sm:mx-4">
+                <span role="status" className="min-w-0 wrap-anywhere text-muted-foreground">
+                  {accountChoiceMessage}
+                </span>
+                {canPickAccount ||
+                needsProviderSetup ||
+                (selectedProviderEntry && accountRequiringChoice?.stillConfigured) ? (
+                  <button
+                    type="button"
+                    className="shrink-0 font-medium text-foreground underline underline-offset-2"
+                    onClick={() => {
+                      if (canPickAccount) openModelPickerStable();
+                      else if (needsProviderSetup) {
+                        void navigate({
+                          to: "/settings/providers",
+                          search: { machine: environmentId },
+                        });
+                      } else if (accountRequiringChoice)
+                        onOpenProviderSetup(accountRequiringChoice.instanceId);
+                    }}
+                  >
+                    {canPickAccount
+                      ? t("composer.accountChoice.choose")
+                      : translateWebSource(releaseLocale, "Open provider settings")}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             <ComposerPromptLengthValidation
               message={
                 providerInputSubmissionError === null
@@ -4169,7 +4277,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <div
                 data-chat-composer-footer="true"
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  "flex min-w-0 flex-nowrap items-center gap-1 overflow-visible px-1.5 py-1.5",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     speechInput.state.phase === "idle" &&
@@ -4179,16 +4287,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {(!projectQuestion || showCustomReply) &&
                 composerAttachButton &&
                 !dictationTakesFooter ? (
-                  <div className="me-2">{composerAttachButton}</div>
+                  <div className="flex shrink-0 items-center gap-0.5">{composerAttachButton}</div>
                 ) : null}
-                {!projectQuestion && !dictationTakesFooter && props.contextUsageControl}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1"
                 >
                   <div
                     ref={attachExpandedComposerControls}

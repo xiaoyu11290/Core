@@ -1,3 +1,4 @@
+import * as NodeZlib from "node:zlib";
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -423,6 +424,42 @@ it.layer(
       expect(unchanged.status).toBe(304);
       expect(yield* unchanged.text).toBe("");
       expect(reads).toBe(readsAfterGet);
+    }),
+  );
+
+  it.effect("serves compressed desktop assets at their build URLs for remote clients", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(directory + "/assets");
+      const asset = "/assets/sample-abcdefgh.wasm";
+      const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+      yield* fs.writeFile(directory + asset + ".gz", NodeZlib.gzipSync(bytes));
+      const font = "/assets/font-abcdefgh.otf";
+      const compressed = NodeZlib.gzipSync(bytes);
+      yield* fs.writeFile(directory + font + ".gz", compressed);
+      const request = yield* makeStaticRequest(directory);
+      const response = yield* request(asset, { headers: { "accept-encoding": "identity" } });
+      expect(response.status).toBe(200);
+      expect(response.headers["content-type"]).toContain("application/wasm");
+      expect(new Uint8Array(yield* response.arrayBuffer)).toEqual(bytes);
+      for (const [header, encoding, status] of [
+        ["GZip; q=0.8, identity;q=0", "gzip", 200],
+        ["*;q=0, gzip;q=0.7", "gzip", 200],
+        ["gzip;q=0, *;q=1", undefined, 200],
+        ["gzip;q=0.2, identity;q=0.9", undefined, 200],
+        ["gzip;q=0, identity;q=0", undefined, 406],
+      ] as const) {
+        const head = yield* request(font, {
+          method: "HEAD",
+          headers: { "accept-encoding": header },
+        });
+        expect(head.status, header).toBe(status);
+        expect(head.headers["vary"], header).toContain("Accept-Encoding");
+        expect(head.headers["content-encoding"], header).toBe(encoding);
+        if (encoding) expect(head.headers["content-length"]).toBe(String(compressed.byteLength));
+      }
+      expect((yield* request(asset, { method: "HEAD" })).status).toBe(200);
     }),
   );
 

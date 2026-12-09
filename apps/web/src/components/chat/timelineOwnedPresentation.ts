@@ -3,6 +3,8 @@ import type { WorkLogEntry } from "../../session-logic";
 import { providerErrorPresentation } from "../../session-logic";
 
 const owned: Readonly<Record<string, string>> = {
+  "Turn paused": "本轮已暂停",
+  "Resumed thread": "已恢复对话",
   "Usage limit reached": "已达到用量限制",
   "Provider error": "提供方错误",
   "Retrying provider ({0})": "正在重试提供方（{0}）",
@@ -68,6 +70,14 @@ export function presentTimelineWorkEntry<E extends WorkLogEntry>(
   const text = (template: string, values: readonly string[] = []) =>
     timelineOwnedText(locale, template, values);
   if (item.type === "error") return { ...entry, ...providerErrorPresentation(item, text, locale) };
+  if (
+    item.type === "notification" &&
+    item.source.kind === "system" &&
+    item.outcome === "updated" &&
+    item.summary === "Resumed thread"
+  ) {
+    return { ...entry, label: text("Resumed thread") };
+  }
   if (item.type === "thread_created") return { ...entry, label: text("Created thread") };
   if (item.type === "todo_list") {
     const done = item.steps.filter((step) => step.status === "completed").length;

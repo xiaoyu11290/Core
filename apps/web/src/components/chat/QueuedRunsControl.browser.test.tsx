@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
@@ -16,12 +16,18 @@ import { page } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
+  commands: { send: async (_name: string, _input: unknown) => undefined },
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  deriveThreadQueueWorkflowState: (() => state.workflow) as never,
-}));
+vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    deriveThreadQueueWorkflowState: (projection) =>
+      (state.workflow as ReturnType<typeof actual.deriveThreadQueueWorkflowState> | null) ??
+      actual.deriveThreadQueueWorkflowState(projection),
+  };
+});
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -66,7 +72,8 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => undefined) as never,
+  useAtomCommand: ((command: { label: string }) => (input: unknown) =>
+    state.commands.send(command.label, input)) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -80,6 +87,9 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { WebI18nContext } from "../../i18n/WebI18nContext";
+import { translateWebMessage, translateWebSource } from "../../i18n/messages";
+import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { QueuedRunsControl } from "./QueuedRunsControl";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -398,4 +408,320 @@ it("does not re-render while assistant text streams into the thread", async () =
 
   await act(() => registry.set(state.threadState, thread("Hello there", true)));
   expect(renders).toBeGreaterThan(settled);
+});
+
+function correctionFixture(scope: "child" | "parent") {
+  const base = makeThreadProjectionFixture();
+  const text = "Use the verified table for the chart.";
+  const id = MessageId.make("correction:one");
+  const parent = base.thread.id;
+  const thread =
+    scope === "parent"
+      ? base.thread
+      : {
+          ...base.thread,
+          id: ThreadId.make("thread:child"),
+          lineage: {
+            rootThreadId: parent,
+            parentThreadId: parent,
+            relationshipToParent: "subagent" as const,
+          },
+        };
+  const run = {
+    id: RunId.make("run:correction"),
+    threadId: thread.id,
+    userMessageId: id,
+    ordinal: 2,
+    modelSelection: thread.modelSelection,
+    providerInstanceId: thread.modelSelection.instanceId,
+    requestedAt: base.updatedAt,
+    startedAt: null,
+    completedAt: null,
+    providerThreadId: null,
+    rootNodeId: null,
+    activeAttemptId: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+  const active = {
+    ...run,
+    id: RunId.make("run:active"),
+    userMessageId: MessageId.make("previous"),
+    ordinal: 1,
+    status: "running" as const,
+  };
+  const message = {
+    id,
+    text,
+    threadId: thread.id,
+    runId: run.id,
+    nodeId: null,
+    role: "user" as const,
+    createdBy: "user" as const,
+    creationSource: "web" as const,
+    attachments: [],
+    streaming: false,
+    createdAt: base.updatedAt,
+    updatedAt: base.updatedAt,
+  };
+  return { base, text, id, thread, run, active, message };
+}
+
+it("keeps one visibly unsent child correction on acknowledgement and a fresh mount", async () => {
+  setup();
+  using command = vi.spyOn(state.commands, "send");
+  const { base, text, id, thread, run, active, message } = correctionFixture("child");
+  const data = (status: "optimistic" | "queued" | "starting") =>
+    AsyncResult.success<EnvironmentThreadState>({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some({
+        ...base,
+        thread,
+        runs:
+          status === "optimistic"
+            ? [active]
+            : [
+                { ...active, status: status === "starting" ? "completed" : "running" },
+                { ...run, status },
+              ],
+        messages: status === "optimistic" ? [] : [message],
+      }),
+    });
+  const queue = (registry: AtomRegistry.AtomRegistry, optimistic = false) => (
+    <RegistryContext.Provider value={registry}>
+      <QueuedRunsControl
+        {...baseProps}
+        threadId={thread.id}
+        optimisticMessages={optimistic ? [{ id, text, inputIntent: "queued_turn" }] : []}
+      />
+    </RegistryContext.Provider>
+  );
+  const check = async (screen: Awaited<ReturnType<typeof renderUi>>) => {
+    await expect.element(screen.getByText(text, { exact: true })).toBeVisible();
+    expect(screen.container.querySelectorAll("[data-thread-queue] li")).toHaveLength(1);
+    const label = screen.getByText("1 queued · Not sent to the agent", { exact: true });
+    await expect.element(label).toBeVisible();
+    // An sr-only element can still pass toBeVisible despite occupying just one clipped pixel.
+    expect(label.element().getBoundingClientRect().height).toBeGreaterThan(1);
+  };
+  await using stack = new AsyncDisposableStack();
+  const registry = AtomRegistry.make();
+  stack.defer(() => registry.dispose());
+  registry.set(state.threadState, data("optimistic"));
+  await using first = await renderUi(queue(registry, true));
+  await check(first);
+  await act(() => registry.set(state.threadState, data("queued")));
+  await check(first);
+  await expect.element(first.getByText("Saving", { exact: true })).not.toBeInTheDocument();
+  await first.unmount();
+
+  const reopened = AtomRegistry.make();
+  stack.defer(() => reopened.dispose());
+  reopened.set(state.threadState, data("queued"));
+  await using fresh = await renderUi(queue(reopened));
+  await check(fresh);
+  await act(() => reopened.set(state.threadState, data("starting")));
+  await expect
+    .element(fresh.getByRole("region", { name: /queued message/i }))
+    .not.toBeInTheDocument();
+  expect(command).not.toHaveBeenCalled();
+});
+
+it.each([
+  { scope: "child", locale: "zh-CN", multiple: false },
+  { scope: "parent", locale: "en", multiple: true },
+  { scope: "child", locale: "zh-CN", multiple: true },
+  { scope: "parent", locale: "en", multiple: false },
+] as const)(
+  "reopens a held $scope queue without sending the saved correction or the draft",
+  async ({ scope, locale, multiple }) => {
+    setup();
+    using command = vi.spyOn(state.commands, "send");
+    const { base, thread, run, active, message } = correctionFixture(scope);
+    const held = { ...run, status: "queued" as const, queueHeld: true };
+    const earlier = {
+      ...held,
+      id: RunId.make("run:earlier"),
+      userMessageId: MessageId.make("msg:earlier"),
+      ordinal: 0,
+    };
+    const registry = AtomRegistry.make();
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => registry.dispose());
+    registry.set(
+      state.threadState,
+      AsyncResult.success<EnvironmentThreadState>({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some({
+          ...base,
+          thread,
+          runs: [{ ...active, status: "cancelled" }, ...(multiple ? [earlier] : []), held],
+          messages: [
+            ...(multiple
+              ? [
+                  {
+                    ...message,
+                    id: earlier.userMessageId,
+                    runId: earlier.id,
+                    text: "Review the figures.",
+                  },
+                ]
+              : []),
+            message,
+          ],
+        }),
+      }),
+    );
+    const draft = "Still writing a different instruction";
+    const onSubmit = vi.fn();
+    const onResumeComposer = vi.fn();
+    await using screen = await renderUi(
+      <WebI18nContext
+        value={{
+          locale,
+          appLocale: locale,
+          setAppLocale: () => {},
+          t: (key, values) => translateWebMessage(locale, key, values),
+        }}
+      >
+        <RegistryContext.Provider value={registry}>
+          <QueuedRunsControl {...baseProps} threadId={thread.id} />
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              onSubmit();
+            }}
+          >
+            <textarea aria-label="Draft" defaultValue={draft} />
+            <ComposerPrimaryActions
+              compact
+              canOperateThread
+              canResume
+              hasSendableContent
+              pendingAction={null}
+              isRunning={false}
+              canInterrupt={false}
+              isSendBusy={false}
+              sendDisabledReason={null}
+              isEnvironmentUnavailable={false}
+              isPreparingWorktree={false}
+              onInterrupt={() => {}}
+              onPreviousPendingQuestion={() => {}}
+              onResume={onResumeComposer}
+            />
+          </form>
+        </RegistryContext.Provider>
+      </WebI18nContext>,
+    );
+    const label =
+      locale === "en"
+        ? `${multiple ? 2 : 1} paused · Not sent to the agent`
+        : `${multiple ? 2 : 1} 条已暂停 · 尚未交给 Agent`;
+    await expect.element(screen.getByText(label, { exact: true })).toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("button", {
+          name: translateWebSource(locale, "Submit message"),
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("button", {
+          name: translateWebSource(locale, "Resume thread"),
+          exact: true,
+        }),
+      )
+      .not.toBeInTheDocument();
+    const action = screen
+      .getByRole("listitem")
+      .last()
+      .getByRole("button", {
+        name: multiple
+          ? locale === "en"
+            ? "Resume with this message"
+            : "从这条恢复"
+          : locale === "en"
+            ? "Resume queue"
+            : "恢复队列",
+        exact: true,
+      });
+    await expect.element(action).toBeVisible();
+    if (multiple) {
+      const order =
+        locale === "en"
+          ? "The message you choose goes first. The rest of the queue can then continue."
+          : "先发送你选的这条消息，其余消息可按队列顺序继续。";
+      await expect.element(screen.getByText(order)).toBeVisible();
+      await expect.element(action).toHaveAccessibleDescription(order);
+    }
+    expect(command).not.toHaveBeenCalled();
+    await action.click();
+    expect(command).toHaveBeenCalledExactlyOnceWith(
+      "environment-data:commands:thread:resume-queue",
+      {
+        environmentId: baseProps.environmentId,
+        input: { threadId: thread.id, runId: held.id },
+      },
+    );
+    await expect.element(screen.getByRole("textbox", { name: "Draft" })).toHaveValue(draft);
+    expect(onResumeComposer).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+  },
+);
+
+it("marks only held rows in a mixed queue and does not offer Resume over an active turn", async () => {
+  setup();
+  using command = vi.spyOn(state.commands, "send");
+  const { base, thread, run, active, message } = correctionFixture("child");
+  const queued = { ...run, status: "queued" as const };
+  const registry = AtomRegistry.make();
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => registry.dispose());
+  registry.set(
+    state.threadState,
+    AsyncResult.success<EnvironmentThreadState>({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some({
+        ...base,
+        thread,
+        runs: [
+          active,
+          { ...queued, queueHeld: true },
+          {
+            ...queued,
+            id: RunId.make("run:waiting"),
+            userMessageId: MessageId.make("msg:waiting"),
+            ordinal: 3,
+          },
+        ],
+        messages: [
+          message,
+          {
+            ...message,
+            id: MessageId.make("msg:waiting"),
+            runId: RunId.make("run:waiting"),
+            text: "Normal follow-up",
+          },
+        ],
+      }),
+    }),
+  );
+  await using screen = await renderUi(
+    <RegistryContext.Provider value={registry}>
+      <QueuedRunsControl {...baseProps} threadId={thread.id} />
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByText("2 queued · 1 paused · Not sent to the agent"))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("listitem").first().getByText("Paused", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("listitem").last().getByText("Paused", { exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /resume/i })).not.toBeInTheDocument();
+  expect(command).not.toHaveBeenCalled();
 });

@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { useClosedViewStore } from "./closedViewStore";
 import { reopenClosedView } from "./reopenClosedView";
 import {
-  hostRightPanel,
   migratePersistedRightPanelState,
   pullRequestSurface,
   pullRequestSurfaceId,
@@ -55,6 +54,7 @@ describe("rightPanelStore", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
     expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
     expect(at(refB).surfaces.map((tab) => tab.id)).toEqual([
+      "project:tasks",
       "project:threads",
       "project:context",
       `side-chat:${peer}`,
@@ -62,15 +62,10 @@ describe("rightPanelStore", () => {
     ]);
     store.openSideChat(refB, refB.threadId, refA.threadId);
     expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
-    const unhost = hostRightPanel(scopeThreadRef(refA.environmentId, peer), refB);
-    try {
-      store.openSideChat(scopeThreadRef(refA.environmentId, peer), refB.threadId, refA.threadId);
-      expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
-    } finally {
-      unhost();
-    }
+    store.openSideChat(scopeThreadRef(refA.environmentId, peer), refB.threadId, refA.threadId);
+    expect(at(refB).activeSurfaceId).toBe(`side-chat:${peer}`);
     store.followProjectConversation(refB, scopeThreadRef(refB.environmentId, peer), refA.threadId);
-    expect(at(scopeThreadRef(refB.environmentId, peer)).activeSurfaceId).toBe("project:threads");
+    expect(at(scopeThreadRef(refB.environmentId, peer)).activeSurfaceId).toBe("project:tasks");
     expect(at(refA).surfaces.some((tab) => tab.id === "file:local-only.md")).toBe(true);
   });
 
@@ -103,6 +98,7 @@ describe("rightPanelStore", () => {
     const { byThreadKey } = useRightPanelStore.getState();
     const workspace = selectThreadRightPanelState(byThreadKey, refA);
     expect(workspace.surfaces).toEqual([
+      { kind: "project", id: "project:tasks", view: "tasks" },
       { kind: "project", id: "project:threads", view: "threads" },
       { kind: "project", id: "project:context", view: "context" },
       ...existing.surfaces,
@@ -113,6 +109,28 @@ describe("rightPanelStore", () => {
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
+  it("initializes project tabs with project:tasks pinned first and active by default", () => {
+    const store = useRightPanelStore.getState();
+    store.initializeProjectTabs(refA, true);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel).toMatchObject({
+      isOpen: true,
+      projectTabsInitialized: true,
+      activeSurfaceId: "project:tasks",
+    });
+    expect(panel.surfaces.map((surface) => surface.id)).toEqual([
+      "project:tasks",
+      "project:threads",
+      "project:context",
+    ]);
+    store.closeSurface(refA, "project:tasks");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
+        (surface) => surface.id,
+      ),
+    ).toEqual(["project:tasks", "project:threads", "project:context"]);
+  });
+
   it("keeps project tab order and dismissals across selection, panel hiding and reload", async () => {
     const store = useRightPanelStore.getState();
     const panel = () =>
@@ -121,14 +139,17 @@ describe("rightPanelStore", () => {
     store.openProjectView(refA, "context");
     store.openProjectView(refA, "views");
     store.moveSurface(refA, "project:views", 0);
+    store.moveSurface(refA, "project:views", 2);
+    store.closeSurface(refA, "project:tasks");
     store.closeSurface(refA, "project:context");
     store.activateSurface(refA, "project:views");
     store.close(refA);
     await reloadRightPanelStore();
     expect(panel()).toMatchObject({ isOpen: false, activeSurfaceId: "project:views" });
-    store.openProjectView(refA, "threads");
-    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:threads" });
+    store.openProjectView(refA, "views");
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:views" });
     expect(panel().surfaces.map((surface) => surface.id)).toEqual([
+      "project:tasks",
       "project:threads",
       "project:context",
       "project:views",
@@ -136,12 +157,13 @@ describe("rightPanelStore", () => {
 
     store.closeAllSurfaces(refA);
     await reloadRightPanelStore();
-    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:threads" });
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "project:tasks" });
     store.open(refA, "files");
     expect(panel().activeSurfaceId).toBe("project:context");
     store.closeOtherSurfaces(refA, "project:context");
     store.closeSurfacesToRight(refA, "project:threads");
     expect(panel().surfaces.map((surface) => surface.id)).toEqual([
+      "project:tasks",
       "project:threads",
       "project:context",
     ]);
@@ -174,10 +196,45 @@ describe("rightPanelStore", () => {
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(panel).toMatchObject({ isOpen: true, activeSurfaceId: "project:views" });
     expect(panel.surfaces.map((surface) => surface.id)).toEqual([
+      "project:tasks",
       "project:threads",
       "project:context",
       "project:views",
     ]);
+  });
+
+  it("upgrades the previous default and normalizes old tab order without overriding a later selection", async () => {
+    const { storage, name, version } = useRightPanelStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      version: version! - 1,
+      state: {
+        byThreadKey: {
+          [scopedThreadKey(refA)]: {
+            isOpen: true,
+            projectTabsInitialized: true,
+            activeSurfaceId: "project:threads",
+            surfaces: ["threads", "context", "tasks"].map((view) => ({
+              kind: "project",
+              id: `project:${view}`,
+              view,
+            })) as RightPanelSurface[],
+          },
+        },
+        threadPanelVisibilityByThreadKey: {},
+      },
+    });
+    await useRightPanelStore.persist.rehydrate();
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel().activeSurfaceId).toBe("project:tasks");
+    expect(panel().surfaces.map((tab) => tab.id)).toEqual([
+      "project:tasks",
+      "project:threads",
+      "project:context",
+    ]);
+    useRightPanelStore.getState().activateSurface(refA, "project:threads");
+    await reloadRightPanelStore();
+    expect(panel().activeSurfaceId).toBe("project:threads");
   });
 
   it.each(["previous", "current"])(
@@ -211,6 +268,7 @@ describe("rightPanelStore", () => {
         isOpen: true,
         activeSurfaceId: "project:context",
         surfaces: [
+          { kind: "project", id: "project:tasks", view: "tasks" },
           { kind: "project", id: "project:threads", view: "threads" },
           { kind: "project", id: "project:context", view: "context" },
           valid,
@@ -219,6 +277,7 @@ describe("rightPanelStore", () => {
       useRightPanelStore.getState().openProjectView(refA, "threads");
       const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
       expect(panel.surfaces.map((surface) => surface.id)).toEqual([
+        "project:tasks",
         "project:threads",
         "project:context",
         "project:views",
@@ -226,21 +285,13 @@ describe("rightPanelStore", () => {
     },
   );
 
-  it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
+  it("keeps the parent on its discussion tab when the child opens a tool", () => {
     const store = useRightPanelStore.getState();
-    const unhost = hostRightPanel(refB, refA);
+    store.openSideChat(refA, refB.threadId);
     store.openFile(refB, "src/app.ts");
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "file:src/app.ts",
-    );
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
-    ).toEqual([]);
-    unhost();
-    store.openFile(refB, "src/app.ts");
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
-      "file:src/app.ts",
-    );
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectActiveRightPanelSurface(byThreadKey, refA)?.id).toBe(`side-chat:${refB.threadId}`);
+    expect(selectActiveRightPanelSurface(byThreadKey, refB)?.id).toBe("file:src/app.ts");
   });
 
   it("records single and bulk tab closes, newest first", () => {

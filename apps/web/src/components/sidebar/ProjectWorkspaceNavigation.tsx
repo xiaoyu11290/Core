@@ -2,14 +2,18 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import {
   CircleAlertIcon,
-  HourglassIcon,
   MessageCircleQuestionMarkIcon,
   ChevronRightIcon,
+  FolderIcon,
   FolderOpenIcon,
   PinIcon,
+  EllipsisIcon,
+  MessageCircleIcon,
+  SettingsIcon,
+  SquarePenIcon,
   PlusIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
@@ -18,13 +22,14 @@ import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import { useEnvironmentScope } from "../../state/session";
 import { resolveProjectExpanded, useUiStateStore } from "../../uiStateStore";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Kbd } from "../ui/kbd";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import "./projectDirectory.css";
 import { setThreadContextDragData } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { type projectActivityLabel, taskPageSize } from "./projectTaskState";
 
 function conversationRowKey(target: EventTarget | null) {
@@ -43,14 +48,17 @@ export function ProjectWorkspaceNavigation({
   mainBound,
   mainThread,
   pinned,
-  onUnpin,
+  onTogglePinned,
+  editProject,
+  revealFolder,
+  conversationCount,
+  isMobile,
   rowId,
   active,
   activityLabel,
   jumpHint,
   openMain,
   newConversation,
-  actions,
   drafts,
   hasDraft,
   onDragStart,
@@ -68,14 +76,17 @@ export function ProjectWorkspaceNavigation({
   mainBound: boolean;
   mainThread?: EnvironmentThreadShell | undefined;
   pinned?: boolean;
-  onUnpin?: (() => void) | undefined;
+  onTogglePinned?: (() => void) | undefined;
+  editProject: () => void;
+  revealFolder?: (() => void) | undefined;
+  conversationCount: number;
+  isMobile: boolean;
   rowId: string;
   active: boolean;
   activityLabel: ReturnType<typeof projectActivityLabel>;
   jumpHint: string | undefined;
   openMain: () => void;
   newConversation: () => void;
-  actions: ReactNode;
   drafts: ReactNode;
   hasDraft: boolean;
   onDragStart?: (() => void) | undefined;
@@ -84,6 +95,23 @@ export function ProjectWorkspaceNavigation({
   onReorderConversation: (source: string, target: string) => void;
   renderRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [card, setCard] = useState<"hover" | "press" | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelHover = () => clearTimeout(hoverTimer.current);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discard a pending hover when its project leaves the sidebar.
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  function leaveCard() {
+    cancelHover();
+    hoverTimer.current = setTimeout(
+      () => setCard((current) => (current === "hover" ? null : current)),
+      180,
+    );
+  }
+  function closeCard() {
+    cancelHover();
+    setCard(null);
+  }
   const draggedConversation = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState(false);
   const { locale, t } = useI18n();
@@ -105,12 +133,8 @@ export function ProjectWorkspaceNavigation({
 
   const hasChildren = conversations.length > 0 || hasDraft || unloaded > 0;
   if (!canRead) return null;
-  const folderIcon =
-    project.projectIcon || project.faviconPath ? (
-      <ProjectFavicon project={project} className="size-4" fallbackIcon={FolderOpenIcon} />
-    ) : (
-      <FolderOpenIcon className="size-4" strokeWidth={1.6} />
-    );
+  const Folder = expanded && hasChildren ? FolderOpenIcon : FolderIcon;
+  const folderIcon = <Folder className="size-4" strokeWidth={1.6} />;
   return (
     <Collapsible
       render={<nav data-project-chat-directory="" aria-label={label} />}
@@ -120,162 +144,171 @@ export function ProjectWorkspaceNavigation({
       }
       className={cn("min-w-0", project.isScratch && "mt-4")}
     >
-      <div
-        className={cn(
-          "group/project flex min-w-0 items-center rounded-lg px-1 hover:bg-sidebar-row-hover motion-safe:transition-colors motion-safe:duration-150",
-          active && "core-directory-selected",
-          dropTarget && "ring-1 ring-inset ring-primary/50 bg-sidebar-row-hover",
-        )}
-        draggable={!!onDragStart || !!mainThread}
-        onDragStart={(event) => {
-          event.dataTransfer.effectAllowed = "move";
-          if (onDragStart)
-            event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
-          if (mainThread) setThreadContextDragData(event.dataTransfer, mainThread);
-          onDragStart?.();
-        }}
-        onDragOver={(event) => {
-          if (onDragStart && event.dataTransfer.types.includes("application/x-core-project")) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-            setDropTarget(true);
-          }
-        }}
-        onDragLeave={(event) => {
-          if (
-            !(event.relatedTarget instanceof Node) ||
-            !event.currentTarget.contains(event.relatedTarget)
-          )
-            setDropTarget(false);
-        }}
-        onDragEnd={() => {
-          setDropTarget(false);
-          onDragEnd();
-        }}
-        onDrop={(event) => {
-          if (event.dataTransfer.types.includes("application/x-core-project")) {
-            event.preventDefault();
-            setDropTarget(false);
-            onDrop();
-          }
+      <Popover
+        open={card !== null}
+        onOpenChange={(next, event) => {
+          cancelHover();
+          if (event.reason === "trigger-press" && card === "hover") setCard("press");
+          else setCard(next ? "press" : null);
         }}
       >
-        {hasChildren && (
-          <CollapsibleTrigger
-            aria-label={t(expanded ? "sidebar.collapseChats" : "sidebar.expandChats", {
-              name: label,
-            })}
-            data-sidebar-action-for={project.isScratch ? undefined : rowId}
-            data-sidebar-row={project.isScratch ? rowId : undefined}
-            className={cn(
-              "group/disclosure relative flex h-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/80 focus-visible:outline-ring",
-              project.isScratch
-                ? "min-w-0 flex-1 flex-row-reverse justify-end gap-1 px-2 text-xs font-medium text-sidebar-muted-foreground"
-                : "w-6",
-            )}
-          >
-            {!project.isScratch && (
+        <div
+          ref={rowRef}
+          data-project-heading=""
+          data-current={active || undefined}
+          onPointerEnter={(event) => {
+            if (project.isScratch || event.pointerType !== "mouse") return;
+            cancelHover();
+            hoverTimer.current = setTimeout(() => setCard((current) => current ?? "hover"), 320);
+          }}
+          onPointerLeave={(event) => {
+            if (!project.isScratch && event.pointerType === "mouse") leaveCard();
+          }}
+          className={cn(
+            "group/project relative hover-feedback flex min-w-0 items-center rounded-md px-1",
+            active
+              ? "core-directory-selected"
+              : "hover:bg-sidebar-row-hover has-[:focus-visible]:bg-sidebar-row-hover",
+            dropTarget && "ring-1 ring-inset ring-primary/50 bg-sidebar-row-hover",
+          )}
+          draggable={!!onDragStart || !!mainThread}
+          onDragStart={(event) => {
+            event.dataTransfer.effectAllowed = "move";
+            if (onDragStart)
+              event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
+            if (mainThread) setThreadContextDragData(event.dataTransfer, mainThread);
+            onDragStart?.();
+          }}
+          onDragOver={(event) => {
+            if (onDragStart && event.dataTransfer.types.includes("application/x-core-project")) {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              setDropTarget(true);
+            }
+          }}
+          onDragLeave={(event) => {
+            if (
+              !(event.relatedTarget instanceof Node) ||
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              setDropTarget(false);
+          }}
+          onDragEnd={() => {
+            setDropTarget(false);
+            onDragEnd();
+          }}
+          onDrop={(event) => {
+            if (event.dataTransfer.types.includes("application/x-core-project")) {
+              event.preventDefault();
+              setDropTarget(false);
+              onDrop();
+            }
+          }}
+        >
+          {hasChildren && (
+            <CollapsibleTrigger
+              aria-label={t(expanded ? "sidebar.collapseChats" : "sidebar.expandChats", {
+                name: label,
+              })}
+              data-sidebar-action-for={project.isScratch ? undefined : rowId}
+              data-sidebar-disclosure-for={project.isScratch ? undefined : rowId}
+              data-sidebar-row={project.isScratch ? rowId : undefined}
+              className={cn(
+                "group/disclosure relative flex h-9 shrink-0 items-center justify-center rounded-md text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:outline-ring",
+                project.isScratch
+                  ? "min-w-0 flex-1 flex-row-reverse justify-end gap-1 px-2 text-xs font-medium text-sidebar-muted-foreground"
+                  : "w-5",
+              )}
+            >
+              <ChevronRightIcon
+                aria-hidden
+                data-directory-chevron=""
+                className={cn("size-3 shrink-0", expanded && "rotate-90")}
+              />
+              {project.isScratch && <span className="truncate">{label}</span>}
+            </CollapsibleTrigger>
+          )}
+          {project.isScratch && !hasChildren && (
+            <span className="min-w-0 flex-1 truncate px-2 text-xs font-medium text-sidebar-muted-foreground">
+              {label}
+            </span>
+          )}
+          {!project.isScratch && (
+            <button
+              type="button"
+              aria-current={active ? "page" : undefined}
+              aria-description={t("sidebar.openProjectChat", { name: label })}
+              data-sidebar-row={rowId}
+              disabled={!mainBound && !canOpenNew}
+              className={cn(
+                "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-start text-sm font-medium focus-visible:outline-ring",
+                !hasChildren && "ps-6",
+                active ? "text-sidebar-foreground" : "text-sidebar-foreground/85",
+              )}
+              onClick={() => {
+                closeCard();
+                openMain();
+              }}
+            >
               <span
                 aria-hidden
-                className="flex size-4 items-center justify-center group-hover/disclosure:opacity-0 group-focus-visible/disclosure:opacity-0"
+                data-slot="project-monogram"
+                className="flex size-4 shrink-0 items-center justify-center text-sidebar-muted-foreground"
               >
                 {folderIcon}
               </span>
-            )}
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-150",
-                !project.isScratch &&
-                  "absolute opacity-0 group-hover/disclosure:opacity-100 group-focus-visible/disclosure:opacity-100",
-                expanded && "rotate-90",
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {activityLabel && (
+                <Tooltip>
+                  <TooltipTrigger render={<span className="inline-flex" />}>
+                    {activityLabel === "sidebar.status.approval" ? (
+                      <CircleAlertIcon
+                        role="img"
+                        aria-label={t(activityLabel)}
+                        className="size-3.5 text-approval-foreground"
+                      />
+                    ) : activityLabel === "sidebar.status.projectQuestion" ||
+                      activityLabel === "sidebar.status.projectChildQuestion" ||
+                      activityLabel === "audit6.needsInput" ? (
+                      <MessageCircleQuestionMarkIcon
+                        role="img"
+                        aria-label={t(activityLabel)}
+                        className="size-3.5 text-warning-foreground"
+                      />
+                    ) : (
+                      <SidebarWorkingRing label={t(activityLabel)} />
+                    )}
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">{t(activityLabel)}</TooltipPopup>
+                </Tooltip>
               )}
-            />
-            {project.isScratch && <span className="truncate">{label}</span>}
-          </CollapsibleTrigger>
-        )}
-        {project.isScratch && !hasChildren && (
-          <span className="min-w-0 flex-1 truncate px-2 text-xs font-medium text-sidebar-muted-foreground">
-            {label}
-          </span>
-        )}
-        {!project.isScratch && (
-          <button
-            type="button"
-            aria-current={active ? "page" : undefined}
-            aria-description={t("sidebar.openProjectChat", { name: label })}
-            data-sidebar-row={rowId}
-            disabled={!mainBound && !canOpenNew}
-            className={cn(
-              "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left text-sm focus-visible:outline-ring",
-              !hasChildren && "gap-2.5 ps-1",
-              active
-                ? "font-medium text-sidebar-foreground"
-                : "font-normal text-sidebar-foreground/80",
-            )}
-            onClick={openMain}
-          >
-            {!hasChildren && (
-              <span aria-hidden className="flex size-4 shrink-0 items-center justify-center">
-                {folderIcon}
-              </span>
-            )}
-            <span className="min-w-0 flex-1 truncate">{label}</span>
-            {activityLabel && (
-              <Tooltip>
-                <TooltipTrigger render={<span className="inline-flex" />}>
-                  {activityLabel === "sidebar.status.approval" ? (
-                    <CircleAlertIcon
-                      role="img"
-                      aria-label={t(activityLabel)}
-                      className="size-3.5 text-approval-foreground"
-                    />
-                  ) : activityLabel === "sidebar.status.projectQuestion" ||
-                    activityLabel === "sidebar.status.projectChildQuestion" ? (
-                    <MessageCircleQuestionMarkIcon
-                      role="img"
-                      aria-label={t(activityLabel)}
-                      className="size-3.5 text-warning-foreground"
-                    />
-                  ) : activityLabel === "sidebar.status.projectWaiting" ? (
-                    <HourglassIcon
-                      role="img"
-                      aria-label={t(activityLabel)}
-                      className="size-3.5 text-sidebar-muted-foreground"
-                    />
-                  ) : (
-                    <SidebarWorkingRing label={t(activityLabel)} />
-                  )}
-                </TooltipTrigger>
-                <TooltipPopup side="top">{t(activityLabel)}</TooltipPopup>
-              </Tooltip>
-            )}
-            {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
-          </button>
-        )}
-        {!project.isScratch && pinned && (
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            type="button"
-            data-sidebar-action-for={rowId}
-            aria-label={onUnpin ? t("project.unpinAction", { name: label }) : copy("Pinned")}
-            title={onUnpin ? t("project.unpinAction", { name: label }) : copy("Pinned")}
-            disabled={!onUnpin}
-            onClick={onUnpin}
-          >
-            <PinIcon aria-hidden className="size-3" />
-          </Button>
-        )}
-        <div className="relative flex shrink-0 items-center">
+              {jumpHint && <Kbd aria-hidden>{jumpHint}</Kbd>}
+            </button>
+          )}
           <div
+            data-project-actions=""
             className={cn(
-              "flex items-center",
+              "flex shrink-0 items-center",
               !project.isScratch &&
-                "opacity-0 group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity",
+                card === null &&
+                "opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100 pointer-coarse:opacity-100",
             )}
           >
-            {actions}
+            {!project.isScratch && (
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    data-sidebar-action-for={rowId}
+                    aria-label={copy("Project actions")}
+                  />
+                }
+              >
+                <EllipsisIcon aria-hidden />
+              </PopoverTrigger>
+            )}
             {canOpenNew && (
               <Button
                 type="button"
@@ -294,16 +327,94 @@ export function ProjectWorkspaceNavigation({
                 }
                 onClick={newConversation}
               >
-                <PlusIcon aria-hidden />
+                {project.isScratch ? <PlusIcon aria-hidden /> : <SquarePenIcon aria-hidden />}
               </Button>
             )}
           </div>
         </div>
-      </div>
+        {card !== null && !project.isScratch && (
+          <PopoverPopup
+            side={isMobile ? "bottom" : "right"}
+            align="start"
+            sideOffset={6}
+            anchor={rowRef}
+            onPointerEnter={cancelHover}
+            onPointerLeave={(event) => {
+              if (event.pointerType === "mouse") leaveCard();
+            }}
+            padding="compact"
+            width="md"
+            aria-label={label}
+            initialFocus={false}
+          >
+            <div className="flex items-center gap-2 px-1 py-1">
+              <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
+              {onTogglePinned && (
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t(pinned ? "project.unpinAction" : "project.pinAction", {
+                    name: label,
+                  })}
+                  aria-pressed={!!pinned}
+                  onClick={onTogglePinned}
+                >
+                  <PinIcon aria-hidden className={cn("size-3.5", pinned && "fill-current")} />
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2 px-1 pb-2 text-sm text-muted-foreground">
+              <MessageCircleIcon aria-hidden className="size-4 shrink-0" />
+              {locale === "zh-CN"
+                ? `${conversationCount} 个对话`
+                : `${conversationCount} ${conversationCount === 1 ? "chat" : "chats"}`}
+            </div>
+            <div className="border-y border-border/70 py-1">
+              {revealFolder ? (
+                <button
+                  type="button"
+                  className="flex w-full items-start gap-2 rounded-md px-1 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-ring"
+                  onClick={() => {
+                    closeCard();
+                    revealFolder();
+                  }}
+                >
+                  <FolderOpenIcon
+                    aria-hidden
+                    className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span className="min-w-0 break-all">{project.workspaceRoot}</span>
+                </button>
+              ) : (
+                <span className="flex items-start gap-2 px-1 py-1.5 text-sm">
+                  <FolderIcon
+                    aria-hidden
+                    className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span className="min-w-0 break-all">{project.workspaceRoot}</span>
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="mt-1 flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-sm hover:bg-muted focus-visible:outline-ring"
+              onClick={() => {
+                closeCard();
+                editProject();
+              }}
+            >
+              <SettingsIcon aria-hidden className="size-4 text-muted-foreground" />
+              {copy("Edit project")}
+            </button>
+          </PopoverPopup>
+        )}
+      </Popover>
       {hasChildren && (
         <CollapsiblePanel inert={!expanded}>
           <ul
-            className={cn("mb-1", !project.isScratch && "ps-4")}
+            data-project-children={project.isScratch ? undefined : ""}
+            className={cn("mb-1", !project.isScratch && "relative ps-5")}
             onDragStart={(event) => {
               draggedConversation.current = conversationRowKey(event.target);
             }}

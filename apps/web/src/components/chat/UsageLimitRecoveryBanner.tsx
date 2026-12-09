@@ -26,6 +26,7 @@ import { copyAdminRequest } from "./ThreadErrorBanner";
 
 type RecoveryProps = {
   workerActions?: ReactNode;
+  threadTitle?: string;
   runId: RunId;
   errorCode: string | null;
   resetAt: string | null;
@@ -35,7 +36,7 @@ type RecoveryProps = {
   snoozedUntil: string | null;
   recovery: OrchestrationV2LimitRecovery | null;
   timestampFormat: TimestampFormat;
-  onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
+  onChange?: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
 };
 
 export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBannerStackItem {
@@ -60,8 +61,8 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const recoveryActions =
-    !props.workerActions && canSchedule ? (
-      <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
+    !props.workerActions && canSchedule && props.onChange ? (
+      <RecoveryActions key={`${runId}:${resetAt}`} {...props} onChange={props.onChange} />
     ) : null;
   const displayAt =
     resumes && resetAt && snoozedUntil && Date.parse(snoozedUntil) > Date.parse(resetAt)
@@ -70,13 +71,15 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
   const resetDescription = displayAt
     ? `${resumes ? tx("Resumes") : tx("Resets")} ${formatUpcomingTimestamp(displayAt, timestampFormat, undefined, undefined, locale)}`
     : tx("Reset time unavailable; retry manually");
+  const limitTitle = tx(chatGptLimit ? "ChatGPT usage limit reached" : "Usage limit reached");
+  const title = props.threadTitle ? `${props.threadTitle} · ${limitTitle}` : limitTitle;
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: tx("Usage limit reached"),
+      title,
       description: resetDescription,
       actions: recoveryActions,
       children: props.workerActions,
@@ -88,7 +91,7 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
     variant: "warning",
     group: "environment",
     icon: <OpenAI aria-hidden="true" />,
-    title: tx("ChatGPT usage limit reached"),
+    title,
     description: workspaceLimit
       ? tx("You've reached your workspace's limit for using your ChatGPT plan in other apps.")
       : resetDescription,
@@ -108,7 +111,13 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
   };
 }
 
-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+function RecoveryActions({
+  runId,
+  resetAt,
+  recovery,
+  snoozedUntil,
+  onChange,
+}: RecoveryProps & Required<Pick<RecoveryProps, "onChange">>) {
   const tx = useChatUpdateTranslation();
   const [pending, setPending] = useState(false);
 

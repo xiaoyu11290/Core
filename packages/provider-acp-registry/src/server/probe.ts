@@ -24,6 +24,8 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -215,7 +217,17 @@ function normalizeModels(
       models[MAX_MODELS - 1] = normalizedModel(currentModelId, current);
     }
   }
-  return models;
+  const nameCounts = new Map<string, number>();
+  for (const model of models) {
+    const name = model.name.toLowerCase();
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  return models.map((model) => {
+    const name = model.name.toLowerCase();
+    return (nameCounts.get(name) ?? 0) > 1 && model.id !== name
+      ? { ...model, name: `${model.name} · ${model.id}` }
+      : model;
+  });
 }
 
 export interface AcpRegistryAuthSpawnContext {
@@ -312,6 +324,40 @@ export interface AcpRegistryLiveConfiguration {
   readonly modelsFromModelSelect?: boolean;
 }
 
+function modelCandidates(
+  modelOption: ReturnType<typeof findModelConfigOption>,
+  modelState?: EffectAcpSchema.SessionModelState | null,
+) {
+  return modelOption === undefined
+    ? (modelState?.availableModels ?? []).map((model) => ({
+        id: model.modelId,
+        name: model.name,
+        description: model.description ?? null,
+      }))
+    : flattenSelectChoices(modelOption.options).map((model) => ({
+        id: model.value,
+        name: model.name,
+        description: model.description ?? null,
+      }));
+}
+
+function modelCatalogChanged(
+  previous: ReadonlyArray<AcpRegistryProbeModel>,
+  current: ReadonlyArray<AcpRegistryProbeModel>,
+) {
+  return (
+    previous.length !== current.length ||
+    current.some((model, index) => {
+      const before = previous[index];
+      return (
+        before?.id !== model.id ||
+        before.name !== model.name ||
+        before.description !== model.description
+      );
+    })
+  );
+}
+
 export function normalizeAcpRegistryLiveConfiguration(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
   modeState?: Parameters<typeof acpProviderOptionDescriptors>[0]["modeState"],
@@ -320,18 +366,7 @@ export function normalizeAcpRegistryLiveConfiguration(
   const modelOption = findModelConfigOption(configOptions);
   const currentModelId =
     modelOption?.type === "select" ? modelOption.currentValue : modelState?.currentModelId;
-  const candidates =
-    modelOption === undefined
-      ? (modelState?.availableModels ?? []).map((model) => ({
-          id: model.modelId,
-          name: model.name,
-          description: model.description ?? null,
-        }))
-      : flattenSelectChoices(modelOption.options).map((model) => ({
-          id: model.value,
-          name: model.name,
-          description: model.description ?? null,
-        }));
+  const candidates = modelCandidates(modelOption, modelState);
   const boundedCurrentModelId =
     currentModelId === undefined
       ? null
@@ -568,10 +603,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         emptyAcpRegistryAvailableCommands(),
       );
       const commandsAdvertised = yield* Deferred.make<void>();
-      const configOptionsRef = yield* Ref.make<
+      const configOptionsRef = yield* SubscriptionRef.make<
         ReadonlyArray<EffectAcpSchema.SessionConfigOption> | undefined
       >(undefined);
-      const modelsAdvertised = yield* Deferred.make<void>();
       yield* runtime.handleElicitation((request) =>
         Effect.gen(function* () {
           if (
@@ -610,14 +644,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           );
         }
         if (update.sessionUpdate === "config_option_update") {
-          const hasAdvertisedModels = acpRegistryAdvertisesModelCatalog(update.configOptions);
-          return Ref.set(configOptionsRef, update.configOptions).pipe(
-            Effect.andThen(
-              hasAdvertisedModels
-                ? Deferred.succeed(modelsAdvertised, undefined).pipe(Effect.asVoid)
-                : Effect.void,
-            ),
-          );
+          return SubscriptionRef.set(configOptionsRef, update.configOptions);
         }
         return Effect.void;
       });
@@ -637,27 +664,46 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           .deleteSession(started.sessionId)
           .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
       );
-      const hasInitialModels = acpRegistryAdvertisesModelCatalog(
-        started.sessionSetupResult.configOptions,
-        started.sessionSetupResult.models,
-      );
+      const { configOptions: initialOptions, models: initialModels } = started.sessionSetupResult;
+      const hasInitialModels = acpRegistryAdvertisesModelCatalog(initialOptions, initialModels);
+      const isCodeBuddyCli = AcpRegistrySupport.isCodeBuddyCliAcpLaunch(input.settings);
+      // CodeBuddy may announce a cached catalog, then replace it after fetching the account's models.
+      const initialCatalog =
+        isCodeBuddyCli && hasInitialModels
+          ? modelCandidates(findModelConfigOption(initialOptions), initialModels)
+          : null;
 
-      yield* Effect.all(
-        [
-          hasInitialModels
-            ? Effect.void
-            : Deferred.await(modelsAdvertised).pipe(
-                Effect.timeoutOption(MODEL_ADVERTISEMENT_GRACE),
-              ),
-          Deferred.await(commandsAdvertised).pipe(
+      const { codeBuddyAccount } = yield* Effect.all(
+        {
+          models:
+            hasInitialModels && !isCodeBuddyCli
+              ? Effect.void
+              : SubscriptionRef.changes(configOptionsRef).pipe(
+                  Stream.filter(
+                    (options) =>
+                      acpRegistryAdvertisesModelCatalog(options) &&
+                      (initialCatalog === null ||
+                        modelCatalogChanged(
+                          initialCatalog,
+                          modelCandidates(findModelConfigOption(options)),
+                        )),
+                  ),
+                  Stream.runHead,
+                  Effect.timeoutOption(MODEL_ADVERTISEMENT_GRACE),
+                ),
+          commands: Deferred.await(commandsAdvertised).pipe(
             Effect.timeoutOption(COMMAND_ADVERTISEMENT_GRACE),
           ),
-        ],
+          codeBuddyAccount: isCodeBuddyCli
+            ? readCodeBuddyAccountStatus(runtime.requestExtension)
+            : Effect.succeed(Option.none<boolean>()),
+        },
         { concurrency: "unbounded" },
       );
 
       // config_option_update replaces the full option set, so an empty notice is authoritative.
-      const configOptions = (yield* Ref.get(configOptionsRef)) ?? (yield* runtime.getConfigOptions);
+      const configOptions =
+        (yield* SubscriptionRef.get(configOptionsRef)) ?? (yield* runtime.getConfigOptions);
       const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
         configOptions,
         (yield* runtime.getModeState) ?? parseSessionModeState(started.sessionSetupResult),
@@ -665,16 +711,13 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
 
       const modelOption = findModelConfigOption(configOptions);
-      const isCodeBuddyCli = AcpRegistrySupport.isCodeBuddyCliAcpLaunch(input.settings);
       const isWorkBuddy = AcpRegistrySupport.isWorkBuddyAcpLaunch(
         input.settings,
         input.environment,
       );
-      const account = isCodeBuddyCli
-        ? yield* readCodeBuddyAccountStatus(runtime.requestExtension)
-        : isMiMoLaunch(input.settings)
-          ? yield* readMiMoAccountStatus(input, resolved.spawn)
-          : Option.none();
+      const account = isMiMoLaunch(input.settings)
+        ? yield* readMiMoAccountStatus(input, resolved.spawn)
+        : codeBuddyAccount;
       return {
         resolved,
         started,

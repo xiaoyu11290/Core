@@ -712,3 +712,30 @@ it("links complete absolute paths in prose and skips shortened ones", () => {
   expect(links(`[notes](${path}) and \`${path}\``)).toEqual([path]);
   expect(links(`\`\`\`\n${path}\n\`\`\``)).toEqual([]);
 });
+
+it("promotes CJK bold spans blocked by CommonMark flanking punctuation rules", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type HastNode = { tagName?: string; value?: string; children?: HastNode[] };
+  const strongTexts = (markdown: string) => {
+    const out: string[] = [];
+    const visit = (node: HastNode) => {
+      if (node.tagName === "strong") {
+        out.push(node.children?.map((c) => c.value ?? "").join("") ?? "");
+      }
+      node.children?.forEach(visit);
+    };
+    visit(processor.runSync(processor.parse(markdown)) as HastNode);
+    return out;
+  };
+  expect(strongTexts("在论文里，**相关工作（Related Work）**不是文献堆砌。")).toEqual([
+    "相关工作（Related Work）",
+  ]);
+  expect(strongTexts("每一小节按**“路线归类 → 局限 → 差异衔接”**来写。")).toEqual([
+    "“路线归类 → 局限 → 差异衔接”",
+  ]);
+  expect(strongTexts("`在论文里，**相关工作（Related Work）**不是` 与 a**(b)**c")).toEqual([]);
+});

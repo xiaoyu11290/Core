@@ -246,6 +246,7 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
 
 export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkGfm,
+  remarkCjkStrong,
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkLinkAbsoluteFilePaths,
@@ -261,6 +262,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
 
 export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkGfm,
+  remarkCjkStrong,
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkLinkAbsoluteFilePaths,
@@ -417,6 +419,7 @@ function remarkBreakAroundImageLines() {
 
 type MarkdownAstNode = {
   type?: string;
+  value?: string;
   meta?: unknown;
   url?: string;
   data?: {
@@ -693,6 +696,74 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
           parts.push({ type: "text", value: child.value.slice(offset) });
         return parts;
       });
+    };
+    visit(tree);
+  };
+}
+
+const CJK_STRONG_CONTENT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}“”‘’（）【】《》「」『』、，。！？；：]/u;
+const UNPARSED_STRONG_PATTERN = /(?<![\\*])\*\*([^\s*](?:[^*\n]*?[^\s*])?)\*\*(?!\*)/gu;
+
+/**
+ * CommonMark leaves `**...**` literal when punctuation touches a CJK character
+ * (e.g. `**相关工作（Related Work）**不是` or `按**“路线归类”**来写`).
+ * Promote unparsed CJK strong runs in phrasing text nodes without touching code or globs.
+ */
+function remarkCjkStrong() {
+  const skippedParents = new Set([
+    "code",
+    "inlineCode",
+    "html",
+    "strong",
+    "definition",
+    "yaml",
+    "toml",
+    "math",
+    "inlineMath",
+  ]);
+  return (tree: MarkdownAstNode) => {
+    const visit = (node: MarkdownAstNode) => {
+      if ((node.type !== undefined && skippedParents.has(node.type)) || !node.children?.length) {
+        return;
+      }
+      const nextChildren: MarkdownAstNode[] = [];
+      let changed = false;
+      for (const child of node.children) {
+        if (
+          child.type === "text" &&
+          typeof child.value === "string" &&
+          child.value.includes("**")
+        ) {
+          const text = child.value;
+          UNPARSED_STRONG_PATTERN.lastIndex = 0;
+          let cursor = 0;
+          let matched = false;
+          for (const match of text.matchAll(UNPARSED_STRONG_PATTERN)) {
+            const inner = match[1];
+            if (!inner || !CJK_STRONG_CONTENT.test(inner)) continue;
+            matched = true;
+            if (match.index > cursor) {
+              nextChildren.push({ type: "text", value: text.slice(cursor, match.index) });
+            }
+            nextChildren.push({
+              type: "strong",
+              children: [{ type: "text", value: inner }],
+            });
+            cursor = match.index + match[0].length;
+          }
+          if (matched) {
+            changed = true;
+            if (cursor < text.length) {
+              nextChildren.push({ type: "text", value: text.slice(cursor) });
+            }
+            continue;
+          }
+        }
+        visit(child);
+        nextChildren.push(child);
+      }
+      if (changed) node.children = nextChildren;
     };
     visit(tree);
   };

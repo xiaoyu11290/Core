@@ -121,6 +121,13 @@ it("finds the Claude CLI in the guest user's local bin on a Finder-style launch"
     await NodeFSP.writeFile(binary, "#!/bin/sh\n", { mode: 0o755 });
     const found = await discoverCoreAgents(home, "/usr/bin:/bin", "darwin", []);
     expect(found.claudeAgent?.config).toMatchObject({ binaryPath: binary });
+    const first = addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, found, true);
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    expect(first.providerInstances[claudeId]).toEqual({ ...found.claudeAgent, enabled: false });
+    expect(addNewlyDiscoveredAgents(first, found)).toBe(first);
+    expect(
+      addNewlyDiscoveredAgents(DEFAULT_SERVER_SETTINGS, found).providerInstances[claudeId]?.enabled,
+    ).toBe(true);
   } finally {
     await NodeFSP.rm(home, { recursive: true, force: true });
   }

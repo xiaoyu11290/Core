@@ -13,6 +13,8 @@ export interface MemoryEntry {
   decisionKey?: string;
   title: string;
   source: ThreadId;
+  projectTaskThreadId?: ThreadId;
+  workerTitle?: string;
   date: string;
   text: string;
   files: string[];
@@ -33,8 +35,26 @@ export function projectReportId(taskId: string) {
   return entryId("r", taskId);
 }
 
+export function isDirectProjectDiscussion(
+  assignment: Pick<OrchestrationV2Subagent, "createdBy" | "followupToAssignmentId" | "quote">,
+) {
+  return (
+    assignment.createdBy === "user" &&
+    (assignment.followupToAssignmentId !== undefined || assignment.quote !== undefined)
+  );
+}
+
 export function memoryEntryVersion(entry: MemoryEntry) {
-  return digest(JSON.stringify([entry.title, entry.source, entry.date, entry.text, entry.review]));
+  return digest(
+    JSON.stringify([
+      entry.title,
+      entry.source,
+      entry.date,
+      entry.text,
+      entry.review,
+      entry.projectTaskThreadId,
+    ]),
+  );
 }
 
 /** Stable when delivery bookkeeping changes; a new report invalidates the previous verdict. */
@@ -54,7 +74,13 @@ export function searchProjectMemoryPage(
   offset: number,
 ) {
   const filtered =
-    filter === "all" ? entries : entries.filter((entry) => memoryStatus(entry) === filter);
+    filter === "all"
+      ? entries
+      : entries.filter((entry) =>
+          filter === "reports"
+            ? memoryStatus(entry) !== "decision"
+            : memoryStatus(entry) === filter,
+        );
   const matches = searchProjectMemory(filtered, query);
   const lastPage = Math.floor(Math.max(0, matches.length - 1) / CORE_MEMORY_PAGE_SIZE);
   const start =
@@ -131,15 +157,18 @@ export function projectMemoryEntries(
       task.threadId !== config.rootThreadId ||
       task.origin !== "app_owned" ||
       task.status !== "completed" ||
+      isDirectProjectDiscussion(task) ||
       !task.childThreadId ||
       !task.result?.trim()
     )
       continue;
     const entry: MemoryEntry = {
       id: projectReportId(task.id),
-      title: oneLine(task.title || task.result, 65),
+      title: oneLine(task.projectTaskTitle || task.title || task.result, 65),
       date: DateTime.formatIso(task.updatedAt),
       source: task.childThreadId,
+      ...(task.projectTaskThreadId ? { projectTaskThreadId: task.projectTaskThreadId } : {}),
+      ...(task.projectTaskTitle && task.title ? { workerTitle: task.title } : {}),
       text: task.result,
       files: reportedFiles(task.result),
     };
@@ -162,7 +191,10 @@ export function searchProjectMemory(entries: MemoryEntry[], query: string) {
   }
   return entries
     .map((entry) => {
-      const title = (entry.title + " " + entry.files.join(" ")).toLowerCase();
+      const title = [entry.title, entry.workerTitle, ...entry.files]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
       const body = (entry.text + " " + (entry.review?.note ?? "")).toLowerCase();
       let score = title.includes(needle) ? 100 : body.includes(needle) ? 50 : 0;
       for (const term of terms) score += title.includes(term) ? 4 : body.includes(term) ? 1 : 0;
@@ -193,6 +225,7 @@ export function readProjectMemory(entries: MemoryEntry[], input: ProjectMemoryQu
     const text = [
       indexLine(entry),
       ...(entry.id.startsWith("r/") ? ["revision " + reportRevision(entry)] : []),
+      ...(entry.projectTaskThreadId ? ["projectTaskThreadId " + entry.projectTaskThreadId] : []),
       ...(entry.review ? ["验收说明 " + entry.review.note] : []),
       "来源对话 " + entry.source,
       ...entry.files.slice(0, 8),

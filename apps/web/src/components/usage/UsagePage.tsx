@@ -10,7 +10,7 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import { CircleAlertIcon, ChevronDownIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -74,7 +74,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { UsageCostSummary } from "./UsageCostSummary";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -747,40 +747,23 @@ function UsageOverview({
       ))}
       <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <p
-              className={cn(
-                "text-4xl font-semibold text-foreground tabular-nums",
-                figureClass(loadingPartial),
-              )}
-            >
-              {metric === "cost" ? formatUsd(merged.costUsd) : formatTokens(merged.totalTokens)}
-            </p>
-            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <span>
-                <span className={figureClass(loadingPartial)}>
-                  {formatCount(merged.sessions)} {translateWebSource(uiLocale, "sessions")}
-                </span>
-                {metric === "cost" && ` · ${translateWebSource(uiLocale, "API estimate")}`}
-              </span>
-              {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label={translateWebSource(uiLocale, "Unpriced usage details")}
-                  >
-                    <InfoIcon className="size-3" aria-hidden />
-                  </PopoverTrigger>
-                  <PopoverPopup side="top" tooltipStyle>
-                    {t("upstream.usage.unpriced", {
-                      share: formatPercent(merged.costQuality.unpricedShare),
-                    })}
-                  </PopoverPopup>
-                </Popover>
-              )}
-            </p>
-          </div>
+          {metric === "cost" ? (
+            <UsageCostSummary merged={merged} locale={uiLocale} loading={loadingPartial} />
+          ) : (
+            <div className="flex flex-col gap-1">
+              <p
+                className={cn(
+                  "text-4xl font-semibold text-foreground tabular-nums",
+                  figureClass(loadingPartial),
+                )}
+              >
+                {formatTokens(merged.totalTokens)}
+              </p>
+              <p className={cn("text-xs text-muted-foreground", figureClass(loadingPartial))}>
+                {formatCount(merged.sessions)} {translateWebSource(uiLocale, "sessions")}
+              </p>
+            </div>
+          )}
 
           {showChatGptSharing ? (
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

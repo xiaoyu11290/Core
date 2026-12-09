@@ -217,6 +217,12 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  CORE_PROJECT_DIRECTOR,
+  CORE_TASK_MANAGER,
+  isCoreDirectorTool,
+  isCoreManagerTool,
+} from "@t3tools/shared/coreProjectRole";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
@@ -2168,7 +2174,26 @@ const subagentDeviceInstructions: HookCallback = () =>
     },
   });
 
+// Claude can inherit third-party MCP servers from user or managed settings.
+function coordinatorToolGuard(role: "director" | "manager"): HookCallback {
+  const allowed = role === "director" ? isCoreDirectorTool : isCoreManagerTool;
+  return async (event) => {
+    if (event.hook_event_name !== "PreToolUse" || event.tool_name === "ToolSearch") return {};
+    const prefix = "mcp__t3-code__";
+    if (event.tool_name.startsWith(prefix) && allowed(event.tool_name.slice(prefix.length)))
+      return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "This Core coordinator assigns execution to its children.",
+      },
+    };
+  };
+}
+
 export function makeClaudeQueryOptions(input: {
+  readonly coordinatorRole?: "director" | "manager";
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
@@ -2280,7 +2305,8 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const deviceInstructions =
+    !input.coordinatorRole && input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2335,20 +2361,27 @@ export function makeClaudeQueryOptions(input: {
       preset: "claude_code" as const,
       append: [
         buildRuntimeInstructions({ harness: "Claude Code" }) +
-          (input.mcpServers === undefined
-            ? ""
-            : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (deviceInstructions
-                ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
+          (input.coordinatorRole
+            ? "\n\n" +
+              (input.coordinatorRole === "director" ? CORE_PROJECT_DIRECTOR : CORE_TASK_MANAGER) +
+              "\nLoad Core MCP tools through ToolSearch."
+            : input.mcpServers === undefined
+              ? ""
+              : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+                CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+                CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+                (deviceInstructions
+                  ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
+                  : "")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined
+    ...(deviceInstructions || input.coordinatorRole || input.onStop !== undefined
       ? {
           hooks: {
+            ...(input.coordinatorRole
+              ? { PreToolUse: [{ hooks: [coordinatorToolGuard(input.coordinatorRole)] }] }
+              : {}),
             ...(deviceInstructions
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
@@ -3363,6 +3396,9 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   availability: ClaudeBypassAvailability = CLAUDE_BYPASS_FULLY_AVAILABLE,
 ): ClaudeRuntimeQueryPolicy {
+  if (runtimePolicy.coreProjectMain || runtimePolicy.coreTaskRole === "manager") {
+    return { permissionMode: "default", tools: ["ToolSearch"], installPermissionCallback: true };
+  }
   const requestedMode = permissionModeForClaudeRuntimePolicy(runtimePolicy);
   const downgraded = requestedMode === "bypassPermissions" && availability.bypassDisabled;
   const permissionMode = downgraded
@@ -3521,8 +3557,10 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   },
+  coreRole?: "director" | "manager" | "worker",
 ): string {
   return JSON.stringify({
+    coreRole,
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -12698,7 +12736,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          const queryPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, mcpOverrides);
+          const role = turnInput.runtimePolicy.coreProjectMain
+            ? "director"
+            : turnInput.runtimePolicy.coreTaskRole;
+          const queryPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, mcpOverrides, role);
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations drain existing output without prompting; retain the live process regardless of selection.
@@ -12824,6 +12865,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           const queryOptions = makeClaudeQueryOptions({
+            ...(role === "manager" || role === "director" ? { coordinatorRole: role } : {}),
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
             nativeThreadId,
@@ -12848,6 +12890,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               shouldResume,
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+            ...(turnInput.runtimePolicy.coreTaskRole === "worker"
+              ? { disallowedTools: ["Agent", "Task"] }
+              : {}),
             ...(mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),

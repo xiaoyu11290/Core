@@ -395,7 +395,13 @@ export function sortDesktopPairingLinks(links: ReadonlyArray<ServerPairingLinkRe
 export function summarizeAuthorizedClients(
   sessions: ReadonlyArray<ServerClientSessionRecord>,
   links: ReadonlyArray<ServerPairingLinkRecord>,
+  locale: string,
 ): string {
+  if (locale === "zh-CN") {
+    return links.length
+      ? `${sessions.length} 个客户端 · ${links.length} 个配对链接`
+      : `${sessions.length} 个客户端`;
+  }
   const parts = [
     `${sessions.length} ${sessions.length === 1 ? "client" : "clients"}`,
     links.length > 0

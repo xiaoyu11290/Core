@@ -184,6 +184,7 @@ export const ProjectSnapshot = Schema.Struct({
 export type ProjectSnapshot = typeof ProjectSnapshot.Type;
 
 export const ProjectCreatePayload = Schema.Struct({
+  additionalFolders: Schema.optional(AdditionalProjectFolders),
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
   createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean),
@@ -538,71 +539,20 @@ export const ProjectWriteFileInput = Schema.Struct({
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
+/** A bounded whole-package transfer; larger files remain readable and are never partially saved. */
+export const OFFICE_EDIT_MAX_BYTES = 5 * 1024 * 1024;
+export const ProjectWriteOfficeFileInput = Schema.Struct({
+  cwd: ProjectWriteFileInput.fields.cwd,
+  relativePath: ProjectWriteFileInput.fields.relativePath.check(Schema.isPattern(/\.(?:pptx|docx)$/i)),
+  expectedSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  contentsBase64: Schema.String.check(Schema.isMinLength(4), Schema.isMaxLength(4 * Math.ceil(OFFICE_EDIT_MAX_BYTES / 3))),
+});
+export type ProjectWriteOfficeFileInput = typeof ProjectWriteOfficeFileInput.Type;
+
 export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
-
-export const ProjectMcpProbeTransport = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("http"),
-    url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("stdio"),
-    command: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
-    args: Schema.Array(Schema.String.check(Schema.isMaxLength(4_096))).check(
-      Schema.isMaxLength(64),
-    ),
-  }),
-]);
-export type ProjectMcpProbeTransport = typeof ProjectMcpProbeTransport.Type;
-
-export const ProjectMcpProbeInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
-  transport: ProjectMcpProbeTransport,
-});
-export type ProjectMcpProbeInput = typeof ProjectMcpProbeInput.Type;
-
-export const ProjectMcpProbeResult = Schema.Struct({
-  status: Schema.Literals([
-    "connected",
-    "authentication-required",
-    "invalid-response",
-    "unreachable",
-    "timed-out",
-  ]),
-});
-export type ProjectMcpProbeResult = typeof ProjectMcpProbeResult.Type;
-
-export const PROJECT_SKILL_DIRECTORIES = {
-  shared: ".agents/skills",
-  claude: ".claude/skills",
-  opencode: ".opencode/skills",
-  gemini: ".gemini/skills",
-} as const;
-
-export const ProjectSkillAssignmentInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
-  originCwd: Schema.optionalKey(TrimmedNonEmptyString),
-  source: Schema.Literals(["shared", "claude", "opencode", "gemini"]),
-  folder: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,127}$/iu)),
-  enabled: Schema.Boolean,
-  document: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_048_576))),
-});
-export type ProjectSkillAssignmentInput = typeof ProjectSkillAssignmentInput.Type;
-
-export class ProjectSkillAssignmentError extends Schema.TaggedError<ProjectSkillAssignmentError>()(
-  "ProjectSkillAssignmentError",
-  {
-    reason: Schema.Literals(["conflict", "missing", "invalid-path", "operation-failed"]),
-    cause: Schema.optionalKey(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return `Could not change the project skill (${this.reason}).`;
-  }
-}
 
 export const ProjectModifyFolderInput = Schema.Struct({
   cwd: ProjectWriteFileInput.fields.cwd,
@@ -663,3 +613,43 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
     } as any);
   }
 }
+
+export const NativeDataSource = Schema.Literals(["codex", "claude", "workbuddy"]);
+export type NativeDataSource = typeof NativeDataSource.Type;
+export const NativeDataKind = Schema.Literals(["memory", "schedule"]);
+export type NativeDataKind = typeof NativeDataKind.Type;
+export const AgentDataTransferInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("scan") }),
+  Schema.Struct({
+    action: Schema.Literal("import"),
+    source: NativeDataSource,
+    kind: NativeDataKind,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("read"),
+    id: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  }),
+]);
+export type AgentDataTransferInput = typeof AgentDataTransferInput.Type;
+export const NativeDataEntry = Schema.Struct({
+  id: Schema.String,
+  source: NativeDataSource,
+  kind: NativeDataKind,
+  name: Schema.String,
+  imported: Schema.Boolean,
+});
+export type NativeDataEntry = typeof NativeDataEntry.Type;
+export const AgentDataTransferResult = Schema.Struct({
+  entries: Schema.Array(NativeDataEntry),
+  imported: Schema.Number,
+  skipped: Schema.Number,
+  body: Schema.optionalKey(Schema.String),
+  warnings: Schema.Array(Schema.String),
+});
+export type AgentDataTransferResult = typeof AgentDataTransferResult.Type;
+export class AgentResourceError extends Schema.TaggedError<AgentResourceError>()(
+  "AgentResourceError",
+  {
+    reason: Schema.Literals(["unavailable", "changed", "external", "invalid"]),
+  },
+) {}

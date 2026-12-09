@@ -13,6 +13,7 @@ import {
 import { slideFonts } from "./slide-fonts";
 import type { SlideMethods, SlidePainted, SlideSummary } from "./slide-protocol";
 import { maxImageSide, type VectorBitmap, type VectorRequest } from "./vector-pictures";
+import { reviewShapes } from "./slide-review-shapes";
 import { deckText } from "./slide-text";
 import { officeImageBitmap } from "./image-bitmap";
 import { serveWorker, Transfer } from "./worker-rpc";
@@ -87,6 +88,8 @@ serveWorker<SlideMethods>({
 
     return snapshot.slides.map((slide, index): SlideSummary => ({
       ...size,
+      reviewShapes: reviewShapes(slide, snapshot.widthEmu, snapshot.heightEmu),
+      ...(slide.sourcePartPath ? { sourcePart: slide.sourcePartPath } : {}),
       hidden: text.hidden[index] ?? false,
       notes: slide.notes?.trim() || undefined,
     }));

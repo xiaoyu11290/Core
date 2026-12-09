@@ -260,9 +260,24 @@ describe("composerContextRecords", () => {
         value: "first\nsecond → third",
       },
     ];
-    const restored = previewAnnotationFromRecord(
-      previewAnnotationContextRecord({ ...annotation, styleChanges }),
+    const rect = { x: 25, y: 14.5, width: 82, height: 26 };
+    const viewport = { width: 960, height: 540, scrollX: 0, scrollY: 280 };
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      regions: [{ id: "r", rect }],
+      strokes: [{ id: "s", bounds: rect, points: [], width: 3, color: "red" }],
+      viewport,
+      styleChanges,
+    });
+    const decoded = asKnownContextRecord(
+      decodeMessageContext({ version: 1, records: [record] }).records[0],
     );
+    if (decoded?.kind !== "preview-annotation") throw new Error("missing preview annotation");
+    const restored = previewAnnotationFromRecord(decoded);
+    expect(restored.viewport).toEqual(viewport);
+    expect(restored.regions[0]?.rect).toEqual(rect);
+    expect(restored.strokes[0]?.bounds).toEqual(rect);
+    expect(restored.elements[0]?.rect).toEqual(annotation.elements[0]?.rect);
     expect(restored.styleChanges).toEqual(styleChanges);
     expect(restored.elements[0]?.id).toBe("el_1");
   });

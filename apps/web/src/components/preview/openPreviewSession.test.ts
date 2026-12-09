@@ -16,11 +16,7 @@ import {
 } from "~/browser/openFileInPreview";
 import * as previewRuntime from "~/browser/previewRuntime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import {
-  hostRightPanel,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "~/rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
@@ -147,14 +143,14 @@ describe("openPreviewSession", () => {
 
 describe("openUrlInPreview from a link", () => {
   it.each(["link", "file"] as const)(
-    "opens a side chat's %s in the parent's browser panel after the pane unmounts",
+    "opens a side chat's %s in its own browser after the parent switches tabs",
     async (entryPoint) => {
       const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
-      const unhost = hostRightPanel(sideChatRef, threadRef);
+      useRightPanelStore.getState().openSideChat(threadRef, sideChatRef.threadId);
       const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
       vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
       vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
-        unhost();
+        useRightPanelStore.getState().open(threadRef, "files");
         return browserDefaults.getBrowserDefaults();
       });
 
@@ -167,7 +163,7 @@ describe("openUrlInPreview from a link", () => {
           workspaceRoot: "/repo",
           httpBaseUrl: "http://localhost:3000",
           createAssetUrl: async () => {
-            unhost();
+            useRightPanelStore.getState().open(threadRef, "files");
             return AsyncResult.success({ relativeUrl: "/assets/index.html", expiresAt: 0 });
           },
           openPreview,
@@ -176,13 +172,13 @@ describe("openUrlInPreview from a link", () => {
 
       expect(openPreview).toHaveBeenCalledWith(
         expect.objectContaining({
-          input: expect.objectContaining({ threadId: threadRef.threadId }),
+          input: expect.objectContaining({ threadId: sideChatRef.threadId }),
         }),
       );
-      expect(readThreadPreviewState(threadRef).activeTabId).toBe(snapshot.tabId);
-      expect(readThreadPreviewState(sideChatRef).sessions).toEqual({});
+      expect(readThreadPreviewState(sideChatRef).activeTabId).toBe(snapshot.tabId);
+      expect(readThreadPreviewState(threadRef).sessions).toEqual({});
       expect(
-        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, sideChatRef)?.kind,
       ).toBe("preview");
     },
   );

@@ -396,6 +396,15 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+      const replay = yield* service.upsert({
+        ...task,
+        title: "Imported copy",
+        schedule: { type: "interval", everyMs: 60_000 },
+        createOnly: true,
+        enabled: false,
+      });
+      assert.equal(replay.task.title, task.title);
+      assert.isTrue(replay.task.enabled);
       yield* service.subscribeList().pipe(
         Stream.runForEach(({ tasks }) => {
           const current = tasks.find((candidate) => candidate.id === task.id);

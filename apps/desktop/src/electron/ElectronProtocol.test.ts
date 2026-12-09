@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+import * as NodeZlib from "node:zlib";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -58,11 +60,34 @@ describe("ElectronProtocol", () => {
       assert.equal(yield* Effect.promise(() => script.text()), "export default 1;");
       assert.include(script.headers.get("content-type") ?? "", "javascript");
 
+      yield* fileSystem.makeDirectory(directory + "/assets");
+      const asset = "/assets/office-abcdefgh.wasm";
+      const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+      const compressed = NodeZlib.gzipSync(wasm);
+      yield* fileSystem.writeFile(directory + asset + ".gz", compressed);
+      const head = yield* request(asset, { method: "HEAD" });
+      assert.equal(head.status, 200);
+      assert.equal(yield* Effect.promise(() => head.text()), "");
+      assert.equal(netFetchMock.mock.calls.length, 0);
+      const binary = yield* request(asset);
+      assert.deepEqual(new Uint8Array(yield* Effect.promise(() => binary.arrayBuffer())), wasm);
+      assert.include(binary.headers.get("content-type") ?? "", "application/wasm");
+
+      const large = new Uint8Array(192 * 1024);
+      yield* fileSystem.writeFile(directory + "/large.js", large);
+      netFetchMock.mockResolvedValue(new Response(large));
+      const streamed = yield* request("/large.js");
+      assert.equal((yield* Effect.promise(() => streamed.arrayBuffer())).byteLength, large.length);
+      assert.equal(
+        netFetchMock.mock.calls[0]?.[0],
+        NodeURL.pathToFileURL(directory + "/large.js").href,
+      );
+
       assert.equal((yield* request("/missing.js")).status, 404);
       assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);
       assert.equal((yield* request("/%invalid")).status, 400);
       assert.equal((yield* request("/", { method: "POST" })).status, 405);
-      assert.equal(netFetchMock.mock.calls.length, 0);
+      assert.equal(netFetchMock.mock.calls.length, 1);
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );
 

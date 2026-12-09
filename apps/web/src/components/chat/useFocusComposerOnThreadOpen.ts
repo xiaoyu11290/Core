@@ -19,8 +19,13 @@ export function useFocusComposerOnThreadOpen(
       root,
       focusComposer: () => {
         frame = window.requestAnimationFrame(() => {
-          // Double-clicking a sidebar row opens its thread and its rename field in one gesture.
-          if (document.activeElement?.matches("[data-sidebar-row] input")) return;
+          // A rename field or a keyboard-operated panel divider can take focus during navigation.
+          if (
+            document.activeElement?.matches(
+              '[data-sidebar-row] input, [role="separator"][aria-keyshortcuts]',
+            )
+          )
+            return;
           focusComposer();
         });
       },

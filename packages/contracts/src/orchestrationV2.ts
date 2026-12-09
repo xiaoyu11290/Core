@@ -169,6 +169,8 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
+  coreTaskRole: Schema.optional(Schema.Literals(["manager", "worker"])),
+  projectTaskThreadId: Schema.optional(ThreadId),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -731,6 +733,14 @@ export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
 
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
+const OrchestrationV2TaskQuote = Schema.Struct({
+  messageId: MessageId,
+  itemId: TurnItemId,
+  runId: RunId,
+  delegatedTaskId: NodeId,
+  snippet: Schema.String,
+});
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -757,6 +767,7 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  projectTaskThreadId: Schema.optional(ThreadId),
   /** The dispatch committed a handoff of this specific manager attempt to a child. */
   delegationYieldAttemptId: Schema.optional(RunAttemptId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
@@ -955,6 +966,11 @@ export const OrchestrationV2Subagent = Schema.Struct({
   executedModel: Schema.optional(Schema.String),
   childConversation: Schema.optional(ChildConversation),
   continueDispatch: Schema.optional(Schema.Boolean),
+  projectTaskThreadId: Schema.optional(ThreadId),
+  projectTaskTitle: Schema.optional(Schema.String),
+  stageTitle: Schema.optional(TrimmedNonEmptyString),
+  followupToAssignmentId: Schema.optional(NodeId),
+  quote: Schema.optional(OrchestrationV2TaskQuote),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
@@ -1182,7 +1198,10 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
 });
 export type OrchestrationV2ProviderThread = typeof OrchestrationV2ProviderThread.Type;
 
+const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
+
 export const OrchestrationV2HistoricalMessage = Schema.Struct({
+  phase: Schema.optional(AssistantMessagePhase),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
@@ -1295,9 +1314,16 @@ export function isQueuedProviderThreadPlaceholder(
 
 const DelegatedQuestionSource = Schema.Struct({ threadId: ThreadId, requestId: RuntimeRequestId });
 
+export const RuntimeAnswerAuthor = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("user") }),
+  Schema.Struct({ type: Schema.Literal("agent"), threadId: Schema.optional(ThreadId) }),
+  Schema.Struct({ type: Schema.Literal("unknown") }),
+]);
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   delegatedQuestion: Schema.optional(DelegatedQuestionSource),
+  answerAuthor: Schema.optional(RuntimeAnswerAuthor),
   nodeId: NodeId,
   providerTurnId: Schema.NullOr(ProviderTurnId),
   nativeRequestRef: Schema.NullOr(OrchestrationV2ProviderRef),
@@ -1619,8 +1645,6 @@ export const OrchestrationV2ModelSwitch = Schema.Struct({
   to: ModelSelection,
 });
 export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
-
-const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
 const OrchestrationV2TurnItemBaseFields = {
   /** Wire-only cursor for collapsed work; persisted items keep their complete history. */
@@ -2322,12 +2346,20 @@ const LIVE_SHELL_STATUSES: ReadonlySet<OrchestrationV2ShellThreadStatus> = new S
 export function isLiveSubagentShell(
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "activityRunStatus" | "status" | "pendingRuntimeRequest" | "pendingBackgroundTasks"
+    | "activityRunStatus"
+    | "status"
+    | "lastErrorClass"
+    | "settledOverride"
+    | "pendingRuntimeRequest"
+    | "pendingBackgroundTasks"
   >,
 ): boolean {
   return (
     (thread.activityRunStatus ?? null) !== null ||
     LIVE_SHELL_STATUSES.has(thread.status) ||
+    (thread.status === "failed" &&
+      thread.lastErrorClass === "usage_limit" &&
+      thread.settledOverride !== "settled") ||
     thread.pendingRuntimeRequest !== null ||
     (thread.pendingBackgroundTasks?.length ?? 0) > 0
   );
@@ -3382,6 +3414,9 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    projectTaskThreadId: Schema.optional(ThreadId),
+    projectTaskTitle: Schema.optional(Schema.String),
+    stageTitle: Schema.optional(TrimmedNonEmptyString),
     continueDispatch: Schema.optional(Schema.Boolean),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
@@ -3517,6 +3552,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
+    answerAuthor: Schema.optional(RuntimeAnswerAuthor),
     commandId: CommandId,
     threadId: ThreadId,
     requestId: RuntimeRequestId,
@@ -3561,6 +3597,9 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    projectTaskThreadId: Schema.optional(ThreadId),
+    projectTaskTitle: Schema.optional(TrimmedNonEmptyString),
+    stageTitle: Schema.optional(TrimmedNonEmptyString),
     expectedProjectGoal: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     goal: Schema.optional(TrimmedNonEmptyString),
     continueDispatch: Schema.optional(Schema.Boolean),

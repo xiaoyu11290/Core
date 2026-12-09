@@ -105,10 +105,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   };
   const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);
 
-  const openProviderSetup = (instanceId: ProviderInstanceId) => {
+  const openProviderSetup = (instanceId: ProviderInstanceId, target?: "models") => {
     void navigate({
-      to: "/settings/providers",
-      search: { environmentId, instanceId },
+      to: target === "models" ? "/settings/models" : "/settings/providers",
+      search: { machine: environmentId, instanceId },
     });
   };
   const openProviderSetupStable = useStableCallback(openProviderSetup);

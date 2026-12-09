@@ -454,7 +454,9 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     return (
       <div role="status" data-project-main-thinking="">
         <LiveActivityRow
-          label={row.label ?? residualT("chatResidual.copy56")}
+          label={
+            <span className="line-clamp-2">{row.label ?? residualT("chatResidual.copy56")}</span>
+          }
           iconName="brain"
           active
         />

@@ -101,6 +101,15 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import {
+  MarkdownWorkbench,
+  MarkdownSaveNotice,
+  MarkdownCreateForm,
+  MarkdownPassageNote,
+} from "./MarkdownWorkbench";
+import { markdownSelection, type MarkdownSelection } from "./markdownReview";
+import { VisualReviewProvider } from "./visualReview/VisualReviewProvider";
+import { OfficeEditSourceContext } from "./office/officeEditSource";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import {
   type FileCommentAnnotationEntry,
@@ -182,7 +191,44 @@ type FilePostRender = <LAnnotation>(
   phase: PostRenderPhase,
 ) => void;
 
+function VisualFileReview(props: {
+  path: string;
+  revision: string | null;
+  target: ScopedThreadRef | DraftId;
+  scopeKey: string;
+  attachmentId?: string | undefined;
+  workspace?: { environmentId: EnvironmentId; cwd: string; relativePath: string } | undefined;
+  children: React.ReactNode;
+}) {
+  const kind = /\.pptx$/iu.test(props.path)
+    ? "pptx"
+    : /\.docx$/iu.test(props.path)
+      ? "docx"
+      : isWorkspaceImagePreviewPath(props.path)
+        ? "image"
+        : null;
+  if (!kind || (!props.attachmentId && isHostPath(props.path))) return props.children;
+  return (
+    <VisualReviewProvider
+      key={JSON.stringify([props.scopeKey, props.path, props.revision])}
+      source={{
+        path: props.path,
+        revision: props.revision,
+        kind,
+        ...(props.attachmentId ? { attachmentId: props.attachmentId } : {}),
+      }}
+      scopeKey={props.scopeKey}
+      {...(props.workspace ? { workspace: props.workspace } : {})}
+      target={props.target}
+    >
+      {props.children}
+    </VisualReviewProvider>
+  );
+}
+
 function WorkspaceImagePreview(props: {
+  readonly composerTarget: ScopedThreadRef | DraftId;
+  readonly writable: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;
@@ -229,7 +275,23 @@ function WorkspaceImagePreview(props: {
   return assetUrl._tag === "Success" && imageUrl !== null ? (
     <MediaActions source={actionsSource}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} />
+        <VisualFileReview
+          workspace={
+            props.writable
+              ? {
+                  environmentId: props.environmentId,
+                  cwd: props.workspaceRoot,
+                  relativePath: props.alt,
+                }
+              : undefined
+          }
+          path={props.alt}
+          revision={assetUrl.fileRevision ?? null}
+          target={props.composerTarget}
+          scopeKey={JSON.stringify([props.environmentId, props.workspaceRoot])}
+        >
+          <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} />
+        </VisualFileReview>
       </div>
     </MediaActions>
   ) : (
@@ -415,6 +477,9 @@ function WorkspaceAudioPreview(props: {
 }
 
 function WorkspaceDocumentPreview(props: {
+  readonly composerTarget: ScopedThreadRef | DraftId;
+  readonly writable: boolean;
+  readonly relativePath: string;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;
@@ -449,6 +514,17 @@ function WorkspaceDocumentPreview(props: {
     assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : undefined;
   // A reconnect reports Loading and keeps the last revision, so the open file stays loaded;
   // a failure (say the file was deleted) remounts so the preview shows its error.
+  // Only a settled file-specific revision can key persistent marks. A Loading
+  // transition still displays the last bytes and must keep this provider mounted.
+  const knownReviewRevision =
+    assetUrl._tag === "Loading"
+      ? undefined
+      : assetUrl._tag === "Success"
+        ? (assetUrl.fileRevision ?? null)
+        : null;
+  const [retainedReviewRevision, setRetainedReviewRevision] = useState(knownReviewRevision);
+  if (knownReviewRevision !== undefined && knownReviewRevision !== retainedReviewRevision)
+    setRetainedReviewRevision(knownReviewRevision);
   const [shown, setShown] = useState(resolved);
   if (resolved !== undefined && resolved !== shown) setShown(resolved);
   const revision = !revisioned
@@ -461,14 +537,32 @@ function WorkspaceDocumentPreview(props: {
     return <FileSurfaceLoading />;
   }
   return (
-    <AttachmentFilePreview
-      key={`${revision}:${props.refreshRevision}`}
-      name={props.name}
-      mimeType="application/octet-stream"
-      sizeBytes={0}
-      asset={{ environmentId: props.environmentId, resource }}
-      origin="File"
-    />
+    <VisualFileReview
+      workspace={
+        props.writable
+          ? {
+              environmentId: props.environmentId,
+              cwd: props.workspaceRoot,
+              relativePath: props.relativePath,
+            }
+          : undefined
+      }
+      path={props.relativePath}
+      revision={
+        knownReviewRevision === undefined ? (retainedReviewRevision ?? null) : knownReviewRevision
+      }
+      target={props.composerTarget}
+      scopeKey={JSON.stringify([props.environmentId, props.workspaceRoot])}
+    >
+      <AttachmentFilePreview
+        key={`${revision}:${props.refreshRevision}`}
+        name={props.name}
+        mimeType="application/octet-stream"
+        sizeBytes={0}
+        asset={{ environmentId: props.environmentId, resource }}
+        origin="File"
+      />
+    </VisualFileReview>
   );
 }
 
@@ -778,6 +872,7 @@ function useEditableAfterHighlight(file: FileContents) {
 }
 
 interface EditableFileSurfaceProps {
+  pending: boolean;
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
   cwd: string;
@@ -798,6 +893,7 @@ interface FileSelectionOverride {
 }
 
 function EditableFileSurface({
+  pending,
   environmentId,
   projectId,
   cwd,
@@ -842,7 +938,45 @@ function EditableFileSurface({
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
+  const [picked, setPicked] = useState<{ anchor: MarkdownSelection; version: string } | null>(null);
+  const { locale } = useI18n();
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
+    ...(isMarkdownPreviewFile(relativePath)
+      ? {
+          enabledSelectionAction: true,
+          renderSelectionAction(
+            context: Parameters<
+              NonNullable<
+                EditorOptions<
+                  "file",
+                  FileCommentAnnotationGroup,
+                  undefined
+                >["renderSelectionAction"]
+              >
+            >[0],
+          ) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = locale.startsWith("zh")
+              ? "选中内容 · 提问或修改"
+              : "Ask for changes";
+            button.style.cssText =
+              "border:1px solid currentColor;border-radius:6px;padding:4px 8px;color:CanvasText;background:Canvas;cursor:pointer;";
+            button.onpointerdown = (e) => e.preventDefault();
+            button.onclick = () => {
+              const source = context.textDocument.getText();
+              const anchor = markdownSelection(
+                source,
+                context.getSelectionText(),
+                context.textDocument.offsetAt(context.selection.start),
+              );
+              if (anchor) setPicked({ anchor, version: source });
+              context.close();
+            };
+            return button;
+          },
+        }
+      : {}),
     onAttach: (editor) => {
       editorRef.current = editor;
       onEditorChange(editor);
@@ -860,7 +994,7 @@ function EditableFileSurface({
     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
     setEditedContents(file.contents);
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
-    changeFileSaveSession(saveTarget, file.contents);
+    changeFileSaveSession(saveTarget, file.contents, contents);
     if (!nextLineAnnotations) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
@@ -1004,69 +1138,83 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
-        <Virtualizer
-          className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
-          config={{
-            overscrollSize: 600,
-            intersectionObserverMargin: 1200,
-          }}
-        >
-          <File<FileCommentAnnotationGroup>
-            file={externalFile}
-            edit={editable}
-            editorOptions={editorOptions}
-            onEditChange={handleEditChange}
-            options={{
-              disableFileHeader: true,
-              enableGutterUtility: !hasOpenCommentForm,
-              enableLineSelection: !hasOpenCommentForm,
-              onGutterUtilityClick: setSelectedRange,
-              onLineSelectionChange: setSelectedRange,
-              onLineSelectionEnd: handleLineSelectionEnd,
-              overflow: wordWrap ? "wrap" : "scroll",
-              theme: resolveDiffThemeName(resolvedTheme),
-              preferredHighlighter: PREFERRED_HIGHLIGHTER,
-              themeType: resolvedTheme,
-              unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS,
-              onPostRender: handlePostRender,
-            }}
-            selectedLines={selectedRange}
-            lineAnnotations={lineAnnotations}
-            renderAnnotation={(annotation) => {
-              // Sent comments stay annotated so a failed send can restore them at remapped lines.
-              const entries = promptFileCommentEntries(
-                annotation.metadata.entries,
-                promptCommentIds,
-              );
-              if (entries.length === 0) return null;
-              return (
-                <div className="py-1">
-                  {entries.map((entry) => (
-                    <DiffCommentAnnotation
-                      key={entry.id}
-                      environmentId={environmentId}
-                      projectId={projectId}
-                      ownerKey={JSON.stringify([
-                        environmentId,
-                        composerDraftTarget,
-                        relativePath,
-                        entry.id,
-                      ])}
-                      kind={entry.kind}
-                      rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine)}
-                      text={entry.text}
-                      onCancel={() => removeAnnotationEntry(entry.id)}
-                      onComment={(text) => submitAnnotationEntry(entry.id, text)}
-                      onDelete={() => removeAnnotationEntry(entry.id)}
-                    />
-                  ))}
-                </div>
-              );
-            }}
-            className="min-h-full"
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {picked?.version === contents && (
+          <MarkdownPassageNote
+            key={JSON.stringify([picked.anchor.start, picked.anchor.end])}
+            anchor={picked.anchor}
+            path={relativePath}
+            contents={contents}
+            composerTarget={composerDraftTarget}
+            readOnly={false}
+            pending={pending}
+            onClose={() => setPicked(null)}
           />
-        </Virtualizer>
+        )}
+        <div ref={surfaceRef} className="flex min-h-0 flex-1">
+          <Virtualizer
+            className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
+            config={{
+              overscrollSize: 600,
+              intersectionObserverMargin: 1200,
+            }}
+          >
+            <File<FileCommentAnnotationGroup>
+              file={externalFile}
+              edit={editable}
+              editorOptions={editorOptions}
+              onEditChange={handleEditChange}
+              options={{
+                disableFileHeader: true,
+                enableGutterUtility: !hasOpenCommentForm,
+                enableLineSelection: !hasOpenCommentForm,
+                onGutterUtilityClick: setSelectedRange,
+                onLineSelectionChange: setSelectedRange,
+                onLineSelectionEnd: handleLineSelectionEnd,
+                overflow: wordWrap ? "wrap" : "scroll",
+                theme: resolveDiffThemeName(resolvedTheme),
+                preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                themeType: resolvedTheme,
+                unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS,
+                onPostRender: handlePostRender,
+              }}
+              selectedLines={selectedRange}
+              lineAnnotations={lineAnnotations}
+              renderAnnotation={(annotation) => {
+                // Sent comments stay annotated so a failed send can restore them at remapped lines.
+                const entries = promptFileCommentEntries(
+                  annotation.metadata.entries,
+                  promptCommentIds,
+                );
+                if (entries.length === 0) return null;
+                return (
+                  <div className="py-1">
+                    {entries.map((entry) => (
+                      <DiffCommentAnnotation
+                        key={entry.id}
+                        environmentId={environmentId}
+                        projectId={projectId}
+                        ownerKey={JSON.stringify([
+                          environmentId,
+                          composerDraftTarget,
+                          relativePath,
+                          entry.id,
+                        ])}
+                        kind={entry.kind}
+                        rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine)}
+                        text={entry.text}
+                        onCancel={() => removeAnnotationEntry(entry.id)}
+                        onComment={(text) => submitAnnotationEntry(entry.id, text)}
+                        onDelete={() => removeAnnotationEntry(entry.id)}
+                      />
+                    ))}
+                  </div>
+                );
+              }}
+              className="min-h-full"
+            />
+          </Virtualizer>
+        </div>
       </div>
     </EditProvider>
   );
@@ -1099,11 +1247,13 @@ function RenderedMarkdownSurface({
   threadRef,
   workspaceMutationId,
   readOnly,
+  composerDraftTarget,
+  pending,
+  split,
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
-  | "composerDraftTarget"
   | "revealLine"
   | "revealRequestId"
   | "wordWrap"
@@ -1111,6 +1261,8 @@ function RenderedMarkdownSurface({
   | "onEditorChange"
 > & {
   threadRef: ScopedThreadRef;
+  pending: boolean;
+  split: boolean;
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
@@ -1118,28 +1270,49 @@ function RenderedMarkdownSurface({
   useFileSaveSession(saveTarget, onPendingChange);
 
   return (
-    <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-      <FileMarkdownPreview
-        text={contents}
-        cwd={cwd}
-        relativePath={relativePath}
-        threadRef={threadRef}
-        workspaceMutationId={workspaceMutationId}
-        onTaskListChange={
-          readOnly
-            ? undefined
-            : ({ markerOffset, checked }) => {
-                const currentContents =
-                  getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
-                  contents;
-                const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
-                if (nextContents === currentContents) return;
-                setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-                changeFileSaveSession(saveTarget, nextContents);
-              }
-        }
-      />
-    </ScrollArea>
+    <MarkdownWorkbench
+      path={relativePath}
+      contents={contents}
+      composerTarget={composerDraftTarget}
+      pending={pending}
+      readOnly={readOnly}
+      onEdit={
+        !split || readOnly
+          ? undefined
+          : (nextContents) => {
+              if (nextContents === contents) return;
+              setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+              changeFileSaveSession(saveTarget, nextContents, contents);
+            }
+      }
+    >
+      <ScrollArea className="min-h-0 min-w-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+        <FileMarkdownPreview
+          text={contents}
+          cwd={cwd}
+          relativePath={relativePath}
+          threadRef={threadRef}
+          workspaceMutationId={workspaceMutationId}
+          onTaskListChange={
+            readOnly
+              ? undefined
+              : ({ markerOffset, checked }) => {
+                  const currentContents =
+                    getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
+                    contents;
+                  const nextContents = setMarkdownTaskChecked(
+                    currentContents,
+                    markerOffset,
+                    checked,
+                  );
+                  if (nextContents === currentContents) return;
+                  setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+                  changeFileSaveSession(saveTarget, nextContents, currentContents);
+                }
+          }
+        />
+      </ScrollArea>
+    </MarkdownWorkbench>
   );
 }
 
@@ -1254,6 +1427,8 @@ export default function FilePreviewPanel({
     explorerOpen,
     attachmentOpen: attachment !== undefined,
   });
+  const [splitMarkdownPath, setSplitMarkdownPath] = useState<string | null>(null);
+  const [creatingMarkdown, setCreatingMarkdown] = useState(false);
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
@@ -1286,7 +1461,14 @@ export default function FilePreviewPanel({
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
-  const renderMarkdown = isMarkdown && renderMarkdownPreferred && revealHandled;
+  const splitMarkdown =
+    isMarkdown &&
+    previewPath === splitMarkdownPath &&
+    !isHostFile &&
+    !file.data?.truncated &&
+    canWriteFiles &&
+    revealHandled;
+  const renderMarkdown = isMarkdown && (renderMarkdownPreferred || splitMarkdown) && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
@@ -1525,6 +1707,7 @@ export default function FilePreviewPanel({
               label={translateWebSource(locale, renderedToggleLabel(renderedMode, rendered))}
               pressed={rendered}
               onPress={() => {
+                if (renderedMode === "markdown") setSplitMarkdownPath(null);
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
@@ -1543,6 +1726,30 @@ export default function FilePreviewPanel({
               )}
             </FileSurfaceAction>
           ) : null}
+          {isMarkdown && canWriteFiles && !isHostFile && !file.data?.truncated && (
+            <button
+              type="button"
+              aria-pressed={splitMarkdown}
+              className="shrink-0 rounded px-2 text-xs hover:bg-muted"
+              onClick={() => {
+                setSplitMarkdownPath(splitMarkdown ? null : previewPath);
+                if (previewPath)
+                  setHandledReveal({ path: previewPath, requestId: revealRequestId });
+              }}
+            >
+              {locale.startsWith("zh") ? "并排编辑" : "Split edit"}
+            </button>
+          )}
+          {canWriteFiles && !isHostFile && cwd && (
+            <button
+              type="button"
+              aria-expanded={creatingMarkdown}
+              className="shrink-0 rounded px-2 text-xs hover:bg-muted"
+              onClick={() => setCreatingMarkdown(!creatingMarkdown)}
+            >
+              {locale.startsWith("zh") ? "新建 Markdown" : "New Markdown"}
+            </button>
+          )}
           {showsRawText ? (
             <FileSurfaceAction
               label={
@@ -1579,6 +1786,31 @@ export default function FilePreviewPanel({
           ) : null}
         </div>
       ) : null}
+      {creatingMarkdown && canWriteFiles && !isHostFile && (
+        <MarkdownCreateForm
+          target={{ environmentId, cwd, relativePath: relativePath ?? "" }}
+          contents=""
+          initialPath={
+            (isFolder && relativePath ? relativePath.replace(/\/$/u, "") + "/" : "") + "Untitled.md"
+          }
+          onCancel={() => setCreatingMarkdown(false)}
+          onDone={(path) => {
+            setCreatingMarkdown(false);
+            setSplitMarkdownPath(path);
+            onOpenFile(path);
+          }}
+        />
+      )}
+      {isMarkdown && relativePath && !isHostFile && (
+        <MarkdownSaveNotice
+          key={relativePath}
+          target={{ environmentId, cwd, relativePath }}
+          contents={file.data?.contents ?? ""}
+          onOpen={onOpenFile}
+          refresh={file.refresh}
+          writable={canWriteFiles}
+        />
+      )}
       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           {translateWebSource(
@@ -1616,15 +1848,23 @@ export default function FilePreviewPanel({
             />
           ) : null}
           {isFolder ? null : relativePath && attachment ? (
-            <AttachmentFilePreview
-              key={`${environmentId}:${attachment.id}`}
-              name={attachment.name}
-              mimeType={attachment.mimeType}
-              sizeBytes={attachment.sizeBytes}
-              asset={{ environmentId, attachmentId: attachment.id }}
-              htmlRender={attachment.htmlRender === true}
-              threadRef={threadRef}
-            />
+            <VisualFileReview
+              path={attachment.name}
+              revision={attachment.id}
+              attachmentId={attachment.id}
+              target={composerDraftTarget}
+              scopeKey={JSON.stringify([environmentId, threadRef.threadId])}
+            >
+              <AttachmentFilePreview
+                key={`${environmentId}:${attachment.id}`}
+                name={attachment.name}
+                mimeType={attachment.mimeType}
+                sizeBytes={attachment.sizeBytes}
+                asset={{ environmentId, attachmentId: attachment.id }}
+                htmlRender={attachment.htmlRender === true}
+                threadRef={threadRef}
+              />
+            </VisualFileReview>
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview
               key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
@@ -1649,6 +1889,8 @@ export default function FilePreviewPanel({
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
+              composerTarget={composerDraftTarget}
+              writable={canWriteFiles && !isHostFile}
               key={absolutePath}
               environmentId={environmentId}
               threadRef={threadRef}
@@ -1692,18 +1934,35 @@ export default function FilePreviewPanel({
           ) : relativePath &&
             absolutePath &&
             (isDocument || file.readError?.failure === "binary_file") ? (
-            <WorkspaceDocumentPreview
-              key={`${environmentId}:${absolutePath}`}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              document={isDocument}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              name={relativePath.split(/[\\/]/).at(-1) || relativePath}
-              workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
-            />
+            <OfficeEditSourceContext.Provider
+              value={
+                canWriteFiles && !isHostFile
+                  ? {
+                      environmentId,
+                      cwd,
+                      relativePath,
+                      threadId: threadRef.threadId,
+                      onApplied: () => setFileRefreshRevision((v) => v + 1),
+                    }
+                  : null
+              }
+            >
+              <WorkspaceDocumentPreview
+                composerTarget={composerDraftTarget}
+                writable={canWriteFiles && !isHostFile}
+                relativePath={relativePath}
+                key={`${environmentId}:${absolutePath}`}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                document={isDocument}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
+                name={relativePath.split(/[\\/]/).at(-1) || relativePath}
+                workspaceMutationId={workspaceMutationId}
+                refreshRevision={fileRefreshRevision}
+              />
+            </OfficeEditSourceContext.Provider>
           ) : relativePath && file.error && file.data === null ? (
             <div
               role="alert"
@@ -1743,6 +2002,9 @@ export default function FilePreviewPanel({
               </Suspense>
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
+                composerDraftTarget={composerDraftTarget}
+                pending={selectedFilePending}
+                split={splitMarkdown}
                 key={relativePath}
                 environmentId={environmentId}
                 cwd={cwd}
@@ -1771,6 +2033,7 @@ export default function FilePreviewPanel({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
+                  pending={selectedFilePending}
                   key={`${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}

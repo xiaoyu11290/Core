@@ -8,6 +8,7 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "vite-plus/test";
 
 import {
+  macLauncherIcon,
   makeDevelopmentEnvironmentScript,
   makeDevelopmentLauncherScript,
   resolveElectronBinaryPath,
@@ -16,6 +17,36 @@ import {
 } from "./electron-launcher.mjs";
 
 describe("electron development launcher", () => {
+  it("uses Core art for normal launches, refreshes changed art, and keeps the Dev blueprint distinct", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "core-launcher-art-"));
+    try {
+      const assetsDir = NodePath.join(root, "assets");
+      const runtimeDir = NodePath.join(root, "runtime");
+      const core = NodePath.join(assetsDir, "core", "Core.icns");
+      const blueprint = NodePath.join(assetsDir, "dev", "blueprint-macos-1024.png");
+      const devIcon = NodePath.join(runtimeDir, "icon-dev.icns");
+      for (const dir of [NodePath.dirname(core), NodePath.dirname(blueprint), runtimeDir]) {
+        NodeFS.mkdirSync(dir, { recursive: true });
+      }
+      NodeFS.writeFileSync(core, "first");
+      NodeFS.writeFileSync(blueprint, "blueprint");
+      NodeFS.writeFileSync(devIcon, "cached-dev");
+      NodeFS.utimesSync(blueprint, 1, 1);
+      NodeFS.writeFileSync(NodePath.join(runtimeDir, "icon-prod.icns"), "stale-legacy-production");
+      const options = { assetsDir, development: false };
+      const first = macLauncherIcon(runtimeDir, options);
+      assert.equal(first.iconPath, core);
+      assert.deepEqual(macLauncherIcon(runtimeDir, options), first);
+      const { atime, mtime } = NodeFS.statSync(core);
+      NodeFS.writeFileSync(core, "other");
+      NodeFS.utimesSync(core, atime, mtime);
+      assert.notEqual(macLauncherIcon(runtimeDir, options).digest, first.digest);
+      assert.equal(macLauncherIcon(runtimeDir, { assetsDir, development: true }).iconPath, devIcon);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("uses captured values only as fallbacks for a live runner environment", () => {
     const environmentScript = makeDevelopmentEnvironmentScript({
       VITE_DEV_SERVER_URL: "http://127.0.0.1:8526",

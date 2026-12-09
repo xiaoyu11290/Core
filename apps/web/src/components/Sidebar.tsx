@@ -11,7 +11,6 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useOpenNewChat } from "../hooks/useOpenNewChat";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useCoreProject } from "../hooks/useCoreProject";
-import { CoordinatorSettings } from "./sidebar/ProjectCoordinator";
 import { ProjectWorkspaceNavigation } from "./sidebar/ProjectWorkspaceNavigation";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
@@ -52,7 +51,10 @@ import {
   createInboxReturnTracker,
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  sortPinnedThreadsByOrderKey,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
@@ -73,7 +75,6 @@ import {
 import {
   coreProjectMainThreadId,
   AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -140,8 +141,7 @@ import {
 } from "../hooks/useThreadActions";
 import { useAtomCommand } from "../state/use-atom-command";
 import { shellEnvironment } from "../state/shell";
-import { waitForAtomValue } from "../state/waitForAtomValue";
-import { useProjectGroupUpdate, useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
@@ -1069,7 +1069,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const snoozingThreadKeysRef = useRef(new Set<string>());
   const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
-  const openAddProjectCommandPalette = () => openCommandPalette({ open: "add-project" });
   const routeThreadRef = resolveActiveThreadRouteRef(
     routeTarget,
     routeDraftThread,
@@ -1236,14 +1235,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : chosenProjectGroups.length === 1 && !revealWidensScope
         ? chosenProjectGroups
         : [];
-  const coordinatedProject =
-    scopedProjectGroups.length === 1
-      ? (scopedProjectGroups[0]?.memberProjects.find(
-          (p) =>
-            p.environmentId === selectedThreadProject?.environmentId &&
-            p.id === selectedThreadProject.projectId,
-        ) ?? scopedProjectGroups[0]?.memberProjects[0])
-      : undefined;
   const buckets = new Map<string, EnvironmentThreadShell[]>();
   for (const thread of listedThreads) {
     const key = thread.environmentId + ":" + thread.projectId;
@@ -1286,7 +1277,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const rootKey = rootId
       ? scopedThreadKey({ environmentId: member.environmentId, threadId: rootId })
       : null;
-    const allRows = listProjectConversations(member, rootId, projectThreads);
+    let allRows = listProjectConversations(member, rootId, projectThreads);
     const orderKey = JSON.stringify([member.environmentId, member.id]);
     const preference = directoryOrders[orderKey];
     if (preference?.length) {
@@ -1294,6 +1285,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       allRows.sort(
         (a, b) => (ranks.get(threadShellKey(a)) ?? -1) - (ranks.get(threadShellKey(b)) ?? -1),
       );
+    } else if (allRows.some((thread) => thread.pinnedAt != null)) {
+      // Without a manual directory order, pins stay ahead of ordinary conversations' activity.
+      allRows = [
+        ...sortPinnedThreadsByOrderKey(allRows.filter((thread) => thread.pinnedAt != null)),
+        ...allRows.filter((thread) => thread.pinnedAt == null),
+      ];
     }
     const limit = directoryLimits[member.physicalProjectKey] ?? taskPageSize;
     const rows = allRows.slice(0, limit);
@@ -1398,10 +1395,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (opened) useUiStateStore.getState().setProjectExpanded(member.physicalProjectKey, true);
     },
   );
-  const { updateProjectGroup } = useProjectGroupUpdate();
   const openFolder = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: true,
-    label: "打开项目文件夹",
+    label: translateWebSource(releaseLocale, "Open project folder"),
   });
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -1409,7 +1405,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       position: { x: number; y: number },
       source: ContextMenuSource,
       selected?: SidebarProjectSnapshot["memberProjects"][number],
-      openMemory?: () => void,
     ) => {
       const member = selected ?? group.memberProjects[0];
       const api = readLocalApi();
@@ -1423,7 +1418,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ? [
                     {
                       id: "open-folder",
-                      label: "打开项目文件夹",
+                      label: translateWebSource(releaseLocale, "Open project folder"),
                       disabled: !readEnvironmentScope(
                         member.environmentId,
                         AuthOrchestrationOperateScope,
@@ -1433,95 +1428,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 : []),
               ...(canPinProject(group)
                 ? [
-                    group.pinned
-                      ? {
-                          id: "unpin",
-                          label: translateWebSource(releaseLocale, "Unpin project"),
-                          icon: "pin-off",
-                        }
-                      : {
-                          id: "pin",
-                          label: translateWebSource(releaseLocale, "Pin project"),
-                          icon: "pin",
-                        },
+                    {
+                      id: group.pinned ? "unpin" : "pin",
+                      label: translateWebSource(
+                        releaseLocale,
+                        group.pinned ? "Unpin project" : "Pin project",
+                      ),
+                      icon: group.pinned ? "pin-off" : "pin",
+                    },
                   ]
                 : []),
-              {
-                id: "more",
-                label: t("sidebar.additionalActions"),
-                children: [
-                  {
-                    id: "copy-path",
-                    label: translateWebSource(releaseLocale, "Copy path"),
-                  },
-                  ...(member &&
-                  !group.archived &&
-                  readEnvironmentScope(member.environmentId, AuthOrchestrationReadScope)
-                    ? [
-                        {
-                          id: "deliverables",
-                          label: translateWebSource(releaseLocale, "Deliverables"),
-                        },
-                      ]
-                    : []),
-                  ...(openMemory
-                    ? [
-                        {
-                          id: "project-memory",
-                          label: translateWebSource(releaseLocale, "Project memory"),
-                        },
-                      ]
-                    : []),
-                ],
-              },
-              { id: "project-notes", label: t("coordination.notes") },
               {
                 id: "project-settings",
                 label: translateWebSource(releaseLocale, "Project settings"),
                 icon: "settings",
               },
-              {
-                id: "archive-project",
-                label: group.archived ? "恢复项目" : "归档项目",
-                disabled: !canPinProject(group),
-                separatorBefore: true,
-              },
-              ...(projectGroups.some((p) => p.archived)
-                ? [
-                    {
-                      id: "restore-project",
-                      label: "恢复已归档项目",
-                      children: projectGroups
-                        .filter((p) => p.archived)
-                        .map((p) => ({
-                          id: "restore:" + p.projectKey,
-                          label: p.displayName,
-                          disabled: !canPinProject(p),
-                        })),
-                    },
-                  ]
-                : []),
             ],
             position,
             source,
           ),
         );
         if (clicked._tag === "Failure") return;
-        if (clicked.value?.startsWith("restore:")) {
-          const archived = projectGroups.find(
-            (p) => p.archived && p.projectKey === clicked.value?.slice(8),
-          );
-          if (archived)
-            await updateProjectGroup(archived.memberProjects, { archived: false }, "恢复项目失败");
-          return;
-        }
         switch (clicked.value) {
-          case "project-memory":
-            openMemory?.();
-            return;
-          case "add-project":
-            openAddProjectCommandPalette();
-            return;
           case "open-folder":
             if (member && readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope))
               await openFolder({
@@ -1529,75 +1457,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 input: { cwd: member.workspaceRoot, editor: "file-manager" },
               });
             return;
-          case "archive-project": {
-            const original = router.state.location.href;
-            const wasViewing =
-              coordinatedProject &&
-              group.memberProjects.some(
-                (p) =>
-                  p.id === coordinatedProject.id &&
-                  p.environmentId === coordinatedProject.environmentId,
-              );
-            const result = await updateProjectGroup(
-              group.memberProjects,
-              { archived: !group.archived },
-              group.archived ? "恢复项目失败" : "归档项目失败",
-            );
-            if (result._tag !== "Success" || group.archived || !wasViewing) return;
-            // The command receipt can precede the shell snapshot. Home must see the archive before choosing its next project.
-            await Promise.all(
-              group.memberProjects.map((p) =>
-                waitForAtomValue({
-                  registry: appAtomRegistry,
-                  atom: environmentProjects.projectAtom({
-                    environmentId: p.environmentId,
-                    projectId: p.id,
-                  }),
-                  predicate: (project) => project == null || project.archivedAt != null,
-                  timeoutMs: 5000,
-                }),
-              ),
-            );
-            if (router.state.location.href === original)
-              await router.navigate({ to: "/", replace: true });
-            return;
-          }
-          case "deliverables":
-            if (member) {
-              await router.navigate({
-                to: "/project-deliverables/$deliverablesEnvironmentId/$deliverablesProjectId",
-                params: {
-                  deliverablesEnvironmentId: member.environmentId,
-                  deliverablesProjectId: member.id,
-                },
-              });
-              setProjectScopeKeys([group.projectKey]);
-            }
-            return;
-          case "copy-path":
-            copyPathToClipboard(member?.workspaceRoot ?? group.workspaceRoot, {
-              path: member?.workspaceRoot ?? group.workspaceRoot,
-            });
-            return;
           case "pin":
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
-            return;
-          case "project-notes":
-            if (isMobile) setOpenMobile(false);
-            void router.navigate({
-              to: "/settings/core",
-              search: {
-                project: getSidebarProjectSettingsKey(
-                  group,
-                  projectGroupingSettings,
-                  projects,
-                  member && { environmentId: member.environmentId, projectId: member.id },
-                ),
-                machine: member?.environmentId,
-                checkout: member?.physicalProjectKey,
-              },
-            });
             return;
           case "project-settings":
             openProjectSettings(
@@ -2040,15 +1902,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (listMotionRef.current === motion) listMotionRef.current = null;
       if (shiftGuardRef.current === shiftGuard) shiftGuardRef.current = null;
       if (threadListRef.current === node) threadListRef.current = null;
-    };
-  };
-
-  const attachTreeRef = (node: HTMLUListElement) => {
-    const detachMotion = attachListMotionRef(node);
-    const detachTree = attachSidebarTree(node);
-    return () => {
-      detachTree?.();
-      detachMotion();
     };
   };
 
@@ -3389,7 +3242,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        <SidebarGroup className="flex-1" role="presentation">
+        {/* Both the project directory and the legacy shelf use row navigation.
+            Search owns its listbox keys, and drag animation belongs only to the shelf. */}
+        <SidebarGroup
+          ref={isSearchingThreads ? undefined : attachSidebarTree}
+          className="flex-1"
+          role="presentation"
+        >
           {!isSearchingThreads && directory.some(({ member }) => !member.isScratch) && (
             <div className="px-2 pt-2 pb-1 text-xs font-medium text-sidebar-muted-foreground">
               {t("projectSettings.projects")}
@@ -3418,9 +3277,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   label={label}
                   mainThread={mainThread ?? undefined}
                   pinned={group.pinned}
-                  onUnpin={
-                    group.pinned && canPinProject(group)
-                      ? () => setProjectGroupPinned(group, false)
+                  conversationCount={allRows.length}
+                  isMobile={isMobile}
+                  onTogglePinned={
+                    canPinProject(group)
+                      ? () => setProjectGroupPinned(group, !group.pinned)
+                      : undefined
+                  }
+                  editProject={() =>
+                    openProjectSettings(group, {
+                      environmentId: member.environmentId,
+                      projectId: member.id,
+                    })
+                  }
+                  revealFolder={
+                    serverConfigs
+                      .get(member.environmentId)
+                      ?.availableEditors.includes("file-manager") &&
+                    readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)
+                      ? () =>
+                          void openFolder({
+                            environmentId: member.environmentId,
+                            input: { cwd: member.workspaceRoot, editor: "file-manager" },
+                          })
                       : undefined
                   }
                   mainBound={!!config?.enabled && !!config.rootThreadId}
@@ -3467,24 +3346,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       onNavigateToDraft={navigateToDraft}
                       onDraftContextMenu={handleDraftContextMenu}
                     />
-                  }
-                  actions={
-                    !group.isScratch && (
-                      <CoordinatorSettings
-                        project={member}
-                        config={config}
-                        openMenu={(position, source, openMemory) =>
-                          handleProjectFolderContextMenu(
-                            group,
-                            position,
-                            source,
-                            member,
-                            openMemory,
-                          )
-                        }
-                        navigate={navigateToThread}
-                      />
-                    )
                   }
                   onDragStart={
                     group.isScratch ? undefined : () => setDraggedProject(member.physicalProjectKey)
@@ -3616,7 +3477,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               >
                 <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
                   <ul
-                    ref={attachTreeRef}
+                    ref={attachListMotionRef}
                     // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
                     // controls.
                     role="presentation"

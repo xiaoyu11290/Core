@@ -1436,6 +1436,7 @@ function ConnectionsSettingsContent({
               summary={summarizeAuthorizedClients(
                 desktopClientSessions,
                 visibleDesktopPairingLinks,
+                locale,
               )}
               control={
                 canWriteAccess ? (

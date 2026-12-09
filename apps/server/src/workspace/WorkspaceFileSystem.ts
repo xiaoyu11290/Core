@@ -2,20 +2,21 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
+import type { AgentDataTransferInput, AgentDataTransferResult } from "@t3tools/contracts";
+import { AgentResourceError } from "@t3tools/contracts";
+import { transferNativeData } from "./nativeAgentData.ts";
+import { ServerConfig } from "../config.ts";
 import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
-  ProjectMcpProbeInput,
-  ProjectMcpProbeResult,
   ProjectModifyFolderInput,
   ProjectReadFileInput,
   ProjectReadFileResult,
-  ProjectSkillAssignmentInput,
   ProjectWriteFileInput,
+  ProjectWriteOfficeFileInput,
   ProjectWriteFileResult,
 } from "@t3tools/contracts";
-import { PROJECT_SKILL_DIRECTORIES, ProjectSkillAssignmentError } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
@@ -32,9 +33,9 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { replaceOfficeTextPackage } from "./officeTextPackage.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toWslDrivePath } from "./wslDrivePath.ts";
-import { probeWorkspaceMcp } from "./workspaceMcpProbe.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
@@ -117,7 +118,7 @@ export class WorkspaceResourceWriteError extends Schema.TaggedError<WorkspaceRes
   override get message(): string {
     return this.reason === "changed"
       ? "The project file changed elsewhere. Refresh and try again."
-      : "Project resources cannot replace linked files or user-level settings.";
+      : "Cannot replace a linked file or a user-level settings file.";
   }
 }
 
@@ -142,10 +143,9 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
-    readonly probeMcp: (input: ProjectMcpProbeInput) => Effect.Effect<ProjectMcpProbeResult>;
-    readonly assignSkill: (
-      input: ProjectSkillAssignmentInput,
-    ) => Effect.Effect<void, ProjectSkillAssignmentError>;
+    readonly transferAgentData: (
+      input: AgentDataTransferInput,
+    ) => Effect.Effect<AgentDataTransferResult, AgentResourceError>;
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
@@ -156,6 +156,9 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    readonly writeOfficeFile: (
+      input: ProjectWriteOfficeFileInput,
+    ) => Effect.Effect<ProjectWriteFileResult, WorkspaceFileSystemError | WorkspaceResourceWriteError | WorkspacePaths.WorkspacePathOutsideRootError | KnownWorkspaces.UnknownWorkspaceError>;
     readonly modifyFolder: (
       input: ProjectModifyFolderInput,
     ) => Effect.Effect<
@@ -776,6 +779,29 @@ export const make = Effect.gen(function* () {
     return { relativePath };
   });
 
+  const writeOfficeFile: WorkspaceFileSystem["Service"]["writeOfficeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeOfficeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    return yield* edits.withPermit(Effect.gen(function* () {
+      const target = yield* resolveWriteTarget(input);
+      if (
+        target.realTargetPath !== target.namedTargetPath ||
+        (yield* isUserConfiguration(target.realWorkspaceRoot,target.realTargetPath)) ||
+        (yield* isServerInternalPath(target.realTargetPath))
+      ) return yield* new WorkspaceResourceWriteError({reason:"external-path"});
+      const failure = yield* Effect.tryPromise({
+        try: () => replaceOfficeTextPackage(target.realTargetPath,input.contentsBase64,input.expectedSha256),
+        catch: cause => new WorkspaceFileSystemOperationError({
+          workspaceRoot:input.cwd, relativePath:input.relativePath, resolvedPath:target.realTargetPath,
+          operationPath:target.realTargetPath, operation:"write-file", cause,
+        }),
+      });
+      if (failure) return yield* new WorkspaceResourceWriteError({reason:failure});
+      return {relativePath:target.relativePath};
+    }));
+  });
+
   const modifyFolder: WorkspaceFileSystem["Service"]["modifyFolder"] = Effect.fn(
     "WorkspaceFileSystem.modifyFolder",
   )(function* (input) {
@@ -811,167 +837,25 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  const probeMcp: WorkspaceFileSystem["Service"]["probeMcp"] = Effect.fn(
-    "WorkspaceFileSystem.probeMcp",
-  )(function* (input) {
-    const known = yield* knownWorkspaces.assertContains(input.cwd).pipe(Effect.result);
-    if (known._tag === "Failure") return { status: "unreachable" };
-    return yield* probeWorkspaceMcp(spawner, input);
-  });
-
-  const skillAssignmentPath = Effect.fn("WorkspaceFileSystem.skillAssignmentPath")(function* (
-    cwd: string,
-    relativePath: string,
+  const dataTransferLock = yield* Semaphore.make(1);
+  const { stateDir } = yield* ServerConfig;
+  const transferAgentData = Effect.fn("WorkspaceFileSystem.transferAgentData")(function* (
+    input: AgentDataTransferInput,
   ) {
-    yield* knownWorkspaces
-      .assertContains(cwd)
-      .pipe(
-        Effect.mapError(
-          (cause) => new ProjectSkillAssignmentError({ reason: "invalid-path", cause }),
-        ),
-      );
-    const parts = relativePath.split("/");
-    const folder = parts.pop()!;
-    const parent = yield* resolveWriteTarget({ cwd, relativePath: parts.join("/") }).pipe(
-      Effect.mapError(
-        (cause) => new ProjectSkillAssignmentError({ reason: "invalid-path", cause }),
-      ),
-    );
-    const target = path.join(parent.realTargetPath, folder);
-    if (
-      parent.realTargetPath !== parent.namedTargetPath ||
-      (yield* isUserConfiguration(parent.realWorkspaceRoot, target)) ||
-      (yield* isServerInternalPath(target))
-    ) {
-      return yield* new ProjectSkillAssignmentError({ reason: "invalid-path" });
-    }
-    return target;
+    const home = yield* HostProcess.HomeDirectory;
+    const env = yield* HostProcess.Environment;
+    return yield* Effect.tryPromise({
+      try: () => transferNativeData(home, stateDir, env, input),
+      catch: () => new AgentResourceError({ reason: "unavailable" }),
+    }).pipe(dataTransferLock.withPermits(1));
   });
-
-  const assignSkill: WorkspaceFileSystem["Service"]["assignSkill"] = Effect.fn(
-    "WorkspaceFileSystem.assignSkill",
-  )(function* ({ cwd, originCwd, source, folder, enabled, document }) {
-    if (
-      !/^[a-z0-9][a-z0-9._-]{0,127}$/iu.test(folder) ||
-      folder.endsWith(".") ||
-      /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/iu.test(folder) ||
-      (document !== undefined && (!enabled || originCwd !== undefined))
-    ) {
-      return yield* new ProjectSkillAssignmentError({ reason: "invalid-path" });
-    }
-    const relativePath = `${PROJECT_SKILL_DIRECTORIES[source]}/${folder}`;
-    const savedPath = `.core/disabled-skills/${source}/${folder}`;
-    const platform = yield* HostProcess.Platform;
-    const changed = yield* edits.withPermit(
-      Effect.gen(function* () {
-        const active = yield* skillAssignmentPath(cwd, relativePath);
-        const saved = yield* skillAssignmentPath(cwd, savedPath);
-        const origin =
-          enabled && originCwd && originCwd !== cwd
-            ? yield* skillAssignmentPath(originCwd, relativePath)
-            : undefined;
-        const savedOrigin =
-          origin && originCwd ? yield* skillAssignmentPath(originCwd, savedPath) : undefined;
-        const change = yield* Effect.tryPromise({
-          try: async () => {
-            const status = (target: string) =>
-              NodeFSP.lstat(target).catch((error: NodeJS.ErrnoException) => {
-                if (error.code === "ENOENT") return null;
-                throw error;
-              });
-            const [activeStatus, savedStatus] = await Promise.all([status(active), status(saved)]);
-            const isSkillEntry = (entry: NodeFS.Stats) =>
-              entry.isDirectory() || entry.isSymbolicLink();
-            if (
-              (activeStatus && !isSkillEntry(activeStatus)) ||
-              (savedStatus && !isSkillEntry(savedStatus)) ||
-              (document !== undefined && (activeStatus || savedStatus))
-            )
-              return "conflict";
-            if (activeStatus && savedStatus) {
-              if (
-                !activeStatus.isSymbolicLink() ||
-                !savedStatus.isSymbolicLink() ||
-                (await NodeFSP.readlink(active)) !== (await NodeFSP.readlink(saved))
-              )
-                return "conflict";
-              await NodeFSP.unlink(enabled ? saved : active);
-              return "changed";
-            }
-            if ((enabled && activeStatus) || (!enabled && !activeStatus)) return null;
-            const donor = origin && (await status(origin)) ? origin : savedOrigin;
-            const from = enabled ? (savedStatus ? saved : donor) : active;
-            const fromStatus = from ? await status(from) : null;
-            if (
-              document === undefined &&
-              (!from ||
-                !fromStatus ||
-                (!fromStatus.isSymbolicLink() &&
-                  (!fromStatus.isDirectory() ||
-                    !(await status(path.join(from, "SKILL.md")))?.isFile())))
-            )
-              return "missing";
-            const to = enabled ? active : saved;
-            await NodeFSP.mkdir(path.dirname(to), { recursive: true });
-            if (from && from === donor && fromStatus?.isSymbolicLink() && origin) {
-              const link = path.resolve(path.dirname(origin), await NodeFSP.readlink(from));
-              const skill = await NodeFSP.stat(path.join(link, "SKILL.md")).catch(
-                (error: NodeJS.ErrnoException) => {
-                  if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-                  throw error;
-                },
-              );
-              if (!skill?.isFile()) return "missing";
-              await NodeFSP.symlink(link, to, platform === "win32" ? "junction" : "dir");
-            } else if (document !== undefined || (from && from === donor)) {
-              const staging = await NodeFSP.mkdtemp(path.join(path.dirname(to), ".core-skill-"));
-              const copy = path.join(staging, "skill");
-              try {
-                if (document !== undefined) {
-                  await NodeFSP.mkdir(copy);
-                  await NodeFSP.writeFile(path.join(copy, "SKILL.md"), document);
-                } else if (from)
-                  await NodeFSP.cp(from, copy, {
-                    recursive: true,
-                    errorOnExist: true,
-                    force: false,
-                    filter: async (file) => {
-                      const entry = await NodeFSP.lstat(file);
-                      if (!entry.isDirectory() && !entry.isFile())
-                        throw new Error("Skill includes an unsupported file type");
-                      return ![".git", ".core-skill-assignment"].includes(
-                        path.basename(file).toLowerCase(),
-                      );
-                    },
-                  });
-                if (await status(to)) return "conflict";
-                await NodeFSP.rename(copy, to);
-              } finally {
-                await NodeFSP.rm(staging, { recursive: true, force: true });
-              }
-            } else if (from) {
-              if (await status(to)) return "conflict";
-              await NodeFSP.rename(from, to);
-            }
-            return "changed";
-          },
-          catch: (cause) => new ProjectSkillAssignmentError({ reason: "operation-failed", cause }),
-        });
-        if (change === "conflict" || change === "missing")
-          return yield* new ProjectSkillAssignmentError({ reason: change });
-        return change === "changed";
-      }),
-    );
-    if (changed) yield* workspaceEntries.refresh(cwd);
-  });
-
   return WorkspaceFileSystem.of({
+    transferAgentData,
     getMetadata,
     readFile,
     writeFile,
+    writeOfficeFile,
     modifyFolder,
-    probeMcp,
-    assignSkill,
   });
 });
 

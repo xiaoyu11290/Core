@@ -1,9 +1,18 @@
+import {
+  CoreProjectTimeline,
+  ProjectTaskHistoryContext,
+  ProjectReportTargets,
+  ProjectWorkerTargets,
+  projectReportBrief,
+  projectReportFooter,
+  type ProjectReportTarget,
+} from "./coreProjectTimeline";
 import { resolveDiffPathForWorkspace } from "../../diffFileActions";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/markdownPipeline";
-import { MessageId, type RunId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type RunId, type ScopedThreadRef, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { memo, use, useState } from "react";
@@ -36,16 +45,67 @@ import { readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
+import { type ModelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
+import { VendorAvatar } from "./VendorAvatar";
+import { ProjectWorkerLink } from "./ProjectWorkerLink";
+import { ProjectTaskLink, projectTaskHref } from "./ProjectTaskLink";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { vcsEnvironment } from "../../state/vcs";
 
 const NO_VCS_STATUS = Atom.make(AsyncResult.initial());
 
+export function AssistantAuthor({
+  avatar,
+  thought,
+}: {
+  avatar: ModelVendorAvatar | undefined;
+  thought?: string | undefined;
+}) {
+  if (!avatar) return <MessageAuthorHeading>Core</MessageAuthorHeading>;
+  return (
+    <h3 className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground">
+      <VendorAvatar avatar={avatar} size={32} decorative />
+      {avatar.name}
+      {thought && <span className="text-xs font-normal text-muted-foreground">{thought}</span>}
+    </h3>
+  );
+}
+
+function ProjectReportThreadLink({
+  target,
+  host,
+  fallbackTitle,
+}: {
+  target: ProjectReportTarget;
+  host: ScopedThreadRef | null;
+  fallbackTitle: string;
+}) {
+  const thread = useQuietThreadShell(target.ref);
+  const worker = use(ProjectWorkerTargets).get(scopedThreadKey(target.ref));
+  return (
+    <ProjectWorkerLink
+      {...(host ? { host } : {})}
+      target={target.ref}
+      title={thread?.title.trim() || target.title || fallbackTitle}
+      shell={thread}
+      driver={target.driver ?? worker?.driver}
+      providerInstanceId={target.providerInstanceId ?? worker?.providerInstanceId}
+      model={target.model}
+      status={target.status ?? worker?.status ?? "idle"}
+      appearance="plain"
+      size="compact"
+    />
+  );
+}
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const { locale, t: controlsT } = useI18n();
   const ctx = use(TimelineRowCtx);
   // The timeline holds a streaming message's row while only its text grows.
+  const brief = use(CoreProjectTimeline) === "brief";
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
@@ -65,6 +125,45 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     threadRef !== null &&
     itemId !== undefined &&
     readResponseSubagents(threadRef, itemId).length > 0;
+  const { reports } = use(ProjectTaskHistoryContext);
+  const report =
+    brief && row.message.runId && !interim && !row.message.streaming
+      ? reports.get(row.message.runId)
+      : undefined;
+  const environmentId = ctx.activeThreadEnvironmentId;
+  const footer =
+    brief && !interim && !row.message.streaming
+      ? projectReportFooter(messageText, environmentId)
+      : null;
+  const taskCards = report?.taskCards ?? [];
+  const reportBody = footer?.body ?? messageText;
+  const body = taskCards.length
+    ? projectReportBrief(reportBody) ||
+      (locale === "zh-CN" ? "已收到执行结果。" : "The execution result is available.")
+    : reportBody;
+  const missingTaskLinks = threadRef
+    ? taskCards.filter((task) => !body.includes(projectTaskHref(threadRef, task.id)))
+    : [];
+  const reportTargets =
+    report?.targets.length || footer
+      ? new Map(
+          [...(footer?.targets ?? []), ...(report?.targets ?? [])].map((target) => [
+            scopedThreadKey(target.ref),
+            target,
+          ]),
+        )
+      : null;
+  const bodyTargets = reportTargets
+    ? new Set(threadLinkRefs(body, environmentId).map(scopedThreadKey))
+    : null;
+  const remainingTargets = reportTargets
+    ? [...reportTargets.values()].filter(
+        ({ ref }) =>
+          !bodyTargets?.has(scopedThreadKey(ref)) &&
+          (taskCards.length === 0 ||
+            footer?.targets.some((target) => scopedThreadKey(target.ref) === scopedThreadKey(ref))),
+      )
+    : [];
   const showStage = interim || reviewing;
   const stage = reviewing
     ? "review"
@@ -84,16 +183,20 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     <>
       <div
         data-assistant-stage={stage}
-        className={cn("relative min-w-0 px-1 py-1", showStage && "border-s border-border/80 ps-3")}
+        className={cn(
+          "relative min-w-0",
+          brief ? "py-0.5" : "px-1 py-1",
+          showStage && "border-s border-border/80 ps-3",
+        )}
       >
-        <MessageAuthorHeading>Core</MessageAuthorHeading>
+        {!brief && !ctx.mainChatAvatars && <AssistantAuthor avatar={undefined} />}
         {row.projectElapsedLabel && (
-          <p className="mb-3 text-sm font-normal text-muted-foreground tabular-nums">
+          <p className="mb-2 text-xs font-normal text-muted-foreground tabular-nums">
             {row.projectElapsedLabel}
           </p>
         )}
         {showStage && messageText && (
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-foreground">
             {reviewing && <ListChecksIcon aria-hidden className="size-3.5" />}
             {translateWebSource(locale, stageLabel)}
           </div>
@@ -106,28 +209,58 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            <ChatMarkdown
-              text={messageText}
-              assistantReply={stage === "reply" || stage === "partial"}
-              className={showStage ? "text-muted-foreground" : "leading-chat-reply"}
-              renderInsights
-              cwd={ctx.markdownCwd}
-              agentDirectories={() =>
-                ctx.threadRef && row.projectedItem
-                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
-                  : []
-              }
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
-            />
+            <ProjectReportTargets value={reportTargets}>
+              <ChatMarkdown
+                text={body}
+                renderDeliverables={!brief && stage === "reply"}
+                assistantReply={stage === "reply" || stage === "partial"}
+                className={showStage && !brief ? "text-muted-foreground" : "leading-chat-reply"}
+                renderInsights
+                cwd={ctx.markdownCwd}
+                agentDirectories={() =>
+                  ctx.threadRef && row.projectedItem
+                    ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                    : []
+                }
+                threadRef={ctx.threadRef ?? undefined}
+                isStreaming={Boolean(row.message.streaming)}
+                lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+                skills={ctx.skills}
+                headingLevelOffset={MESSAGE_HEADING_LEVEL}
+                onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+                onRunShellCommand={ctx.onRunShellCommand}
+                onImageExpand={ctx.onImageExpand}
+              />
+            </ProjectReportTargets>
           </AssistantCitationSource>
         </div>
+        {threadRef && missingTaskLinks.length > 0 && (
+          <p className="project-report-links mt-2 flex flex-wrap gap-1.5">
+            {missingTaskLinks.map((task) => (
+              <ProjectTaskLink
+                key={task.id}
+                root={threadRef}
+                host={threadRef}
+                id={task.id}
+                title={task.title || (locale === "zh-CN" ? "项目任务" : "Project task")}
+              />
+            ))}
+          </p>
+        )}
+        {remainingTargets.length > 0 && (
+          <p className="project-report-links mt-3 text-foreground" data-project-report-details>
+            <span>{locale === "zh-CN" ? "详情见" : "Details in"}</span>
+            {remainingTargets.map((target) => (
+              <span key={scopedThreadKey(target.ref)}>
+                <ProjectReportThreadLink
+                  target={target}
+                  host={threadRef}
+                  fallbackTitle={locale === "zh-CN" ? "执行对话" : "Execution chat"}
+                />
+              </span>
+            ))}
+          </p>
+        )}
         {ctx.onOpenTurnDiff ? (
           <AssistantChangedFilesSection
             turnSummary={row.assistantTurnDiffSummary}
@@ -162,10 +295,11 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const brief = use(CoreProjectTimeline) === "brief";
 
   return (
-    <div className="min-w-0 px-1 py-0.5">
-      <MessageAuthorHeading>Core</MessageAuthorHeading>
+    <div className={cn("min-w-0 py-0.5", !brief && "px-1")}>
+      {!brief && !ctx.mainChatAvatars && <AssistantAuthor avatar={undefined} />}
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
         messageId={MessageId.make(row.id)}
@@ -176,6 +310,7 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
+          renderDeliverables={!brief}
           assistantReply
           className="leading-chat-reply"
           cwd={ctx.markdownCwd}
@@ -329,6 +464,7 @@ function AssistantMessageMeta({
 
 function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemId: TurnItemId }) {
   const ctx = use(TimelineRowCtx);
+  const { t } = useI18n();
   const { threadRef, onReplyToResponse } = ctx;
   if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
 
@@ -362,13 +498,13 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
             size="xs"
             variant="ghost-muted"
             onClick={reply}
-            aria-label="Reply to this response"
+            aria-label={t("projectActivity.quoteComment")}
           />
         }
       >
         <ReplyIcon className="size-3" />
       </TooltipTrigger>
-      <TooltipPopup side="top">Reply to this response</TooltipPopup>
+      <TooltipPopup side="top">{t("projectActivity.quoteComment")}</TooltipPopup>
     </Tooltip>
   );
 }

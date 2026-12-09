@@ -75,6 +75,7 @@ export function startThreadNotifications(
       environmentId: EnvironmentId;
       threadId: ThreadId;
       notification: Notification;
+      quota: boolean;
     }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
@@ -83,23 +84,40 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     threadId: ThreadId,
     notification: Notification,
+    quota: boolean,
   ) => {
     pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    pending.set(notification.tag, { environmentId, threadId, notification, quota });
     setNotificationBadge(pending.size);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<ToastId>>();
+  const openToasts = new Map<string, Array<{ id: ToastId; quota: boolean }>>();
   const forgetToast = (key: string, toastId: ToastId) => {
-    const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
+    const remaining = (openToasts.get(key) ?? []).filter(({ id }) => id !== toastId);
     if (remaining.length === 0) openToasts.delete(key);
     else openToasts.set(key, remaining);
   };
   const closeToasts = (shouldClose: (key: string) => boolean) => {
     for (const [key, toastIds] of openToasts) {
       if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
+      for (const { id } of toastIds) toastManager.close(id);
       openToasts.delete(key);
+    }
+  };
+  const clearQuotaNotice = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const key = threadKey({ environmentId, threadId });
+    for (const toast of openToasts.get(key) ?? []) {
+      if (toast.quota) {
+        forgetToast(key, toast.id);
+        toastManager.close(toast.id);
+      }
+    }
+    const tag = threadNotificationTag(environmentId, threadId);
+    const native = pending.get(tag);
+    if (native?.quota) {
+      pending.delete(tag);
+      native.notification.close();
+      setNotificationBadge(pending.size);
     }
   };
   const activeThread = () =>
@@ -219,7 +237,10 @@ export function startThreadNotifications(
           },
         },
       });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+      openToasts.set(toastKey, [
+        ...(openToasts.get(toastKey) ?? []),
+        { id: toastId, quota: status === "limited" },
+      ]);
       return;
     }
     if (
@@ -237,7 +258,7 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, thread.id, notification, status === "limited");
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -323,6 +344,13 @@ export function startThreadNotifications(
     }
     const reconnecting = entry.reconnecting;
     entry.reconnecting = false;
+    for (const [id, old] of previous) {
+      if (old.status !== "limited") continue;
+      const current = next.get(id);
+      if (!current || current.attention !== old.attention || current.thread.archivedAt !== null) {
+        clearQuotaNotice(environmentId, id);
+      }
+    }
     entry.previous = next;
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();

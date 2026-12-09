@@ -1,5 +1,7 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { Cause } from "effect";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -344,6 +346,7 @@ describe("rendered Markdown task saves", () => {
       input: {
         cwd: "/workspace",
         relativePath: "tasks.md",
+        expectedContents: "- [ ] Keep the rest of this file\n",
         contents: "- [x] Keep the rest of this file\n",
       },
     });
@@ -432,5 +435,78 @@ describe("rendered Markdown select all", () => {
     // A toggled checkbox keeps focus on an input inside the preview.
     await userEvent.click(screen.getByRole("checkbox"));
     await expectFileOnlySelection();
+  });
+});
+
+describe("Markdown workbench", () => {
+  it("attaches the exact rendered passage and question to the owning chat without editing", async () => {
+    using _settings = setup();
+    const source = "# Review\n\nKeep this claim and surrounding text unchanged.";
+    await using screen = await render(markdownPreview(false, source));
+    const paragraph = screen.getByText("Keep this claim and surrounding text unchanged.").element();
+    const text = paragraph.firstChild!;
+    const range = document.createRange();
+    range.setStart(text, 5);
+    range.setEnd(text, 15);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await act(async () => {
+      paragraph.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    });
+    await screen.getByRole("textbox", { name: "Passage note" }).fill("Where is the source?");
+    await screen.getByRole("button", { name: "Ask", exact: true }).click();
+    const comments =
+      useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments ?? [];
+    const added = comments.find((c) => c.text.includes("Where is the source?"));
+    expect(added).toMatchObject({ filePath: "tasks.md", diff: "this claim", startIndex: 2 });
+    expect(state.writeFile).not.toHaveBeenCalled();
+    if (added) useComposerDraftStore.getState().removeReviewComment(threadRef, added.id);
+  });
+  it("preserves the disk version and local draft on an external edit, and can save a new copy", async () => {
+    using _settings = setup();
+    const source = "Disk original 中文";
+    state.file = {
+      relativePath: "conflict.md",
+      contents: source,
+      truncated: false,
+      byteLength: source.length,
+    };
+    await using screen = await render(filePreview("conflict.md"));
+    await screen.getByRole("button", { name: "Split edit" }).click();
+    const editor = screen.getByRole("textbox", { name: "Markdown source" });
+    state.writeFile.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail({ failure: "changed_since_read" })),
+    );
+    await editor.fill("My local draft 中文");
+    await vi.waitFor(() => {
+      const alert = screen.container.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("Autosave paused");
+    });
+    expect(state.writeFile.mock.calls[0]?.[0]).toEqual({
+      environmentId,
+      input: {
+        cwd: "/workspace",
+        relativePath: "conflict.md",
+        contents: "My local draft 中文",
+        expectedContents: source,
+      },
+    });
+    expect(state.optimistic?.contents).toBe("My local draft 中文");
+    // Simulate the optimistic atom notifying the file query as it would in the real client.
+    state.file = state.optimistic;
+    await screen.rerender(filePreview("conflict.md"));
+    await screen.getByRole("button", { name: "Save a copy" }).click();
+    await screen.getByRole("textbox", { name: "New file path" }).fill("safe-copy.md");
+    await screen.getByRole("button", { name: "Create", exact: true }).click();
+    await vi.waitFor(() => expect(state.writeFile).toHaveBeenCalledTimes(2));
+    expect(state.writeFile.mock.calls[1]?.[0]).toEqual({
+      environmentId,
+      input: {
+        cwd: "/workspace",
+        relativePath: "safe-copy.md",
+        contents: "My local draft 中文",
+        expectedContents: null,
+      },
+    });
   });
 });

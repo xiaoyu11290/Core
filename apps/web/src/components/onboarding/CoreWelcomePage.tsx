@@ -4,6 +4,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   AuthSettingsWriteScope,
+  AuthOrchestrationOperateScope,
+  type ProjectId,
   type CoreWorkProfile,
   type ScopedProjectRef,
   type SelectProviderOptionDescriptor,
@@ -14,9 +16,19 @@ import {
   coreModelVisible,
   coreReasoningDescriptor,
 } from "@t3tools/shared/coreModelGuidance";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { isHarnessConfig, projectModelName } from "../../deepSeekHarness";
+import { getNewProjectPathPreview } from "@t3tools/client-runtime/operations/projects";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { useProjects } from "../../state/entities";
+import { projectEnvironment } from "../../state/projects";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { WelcomeProgress, welcomeProgressKey } from "../../onboarding/welcomeState";
+import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { toastManager, stackedThreadToast } from "../ui/toast";
+import { Input } from "../ui/input";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
@@ -86,12 +98,40 @@ export function CoreWelcomePage({
   onDone,
 }: {
   environmentId: EnvironmentId;
-  onDone: (project?: ScopedProjectRef) => Promise<void>;
+  onDone: (project?: ScopedProjectRef) => Promise<void | false>;
 }) {
   const gt = useGT();
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const tx = (source: string) => translateWebSource(locale, source);
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const zh = locale === "zh-CN";
+  const [storedProgress, storeProgress] = useLocalStorage(
+    welcomeProgressKey(environmentId),
+    { step: 1, name: "" },
+    WelcomeProgress,
+  );
+  const [progress, setProgress] = useState<WelcomeProgress>(storedProgress);
+  const changeProgress = (next: WelcomeProgress) => {
+    setProgress(next);
+    storeProgress(next);
+  };
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const step = progress.step === 3 && !canOperate ? 1 : progress.step;
+  const submittingProject = useRef(false);
+  const [projectError, setProjectError] = useState("");
+  const requestedHeading = useRef<WelcomeProgress["step"] | null>(null);
+  const setStep = (next: WelcomeProgress["step"], focusHeading = false) => {
+    requestedHeading.current = focusHeading && next !== step ? next : null;
+    setProjectError("");
+    changeProgress({ ...progress, step: next });
+  };
+  const [busyCreating, setBusyCreating] = useState(false);
+  const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
+  const projects = useProjects();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
+  const environmentLabel = environments.find((env) => env.environmentId === environmentId)?.label;
+  const remote = primaryEnvironmentId !== environmentId;
+  const [existing, setExisting] = useState<ProjectId | null>(null);
   const [projectSelection, setProjectSelection] = useWelcomeImportSelection(environmentId);
   const [isImporting, setIsImporting] = useState(false);
   const [importWarning, setImportWarning] = useState("");
@@ -102,7 +142,8 @@ export function CoreWelcomePage({
   const [workerEfforts, setWorkerEfforts] = useState<Record<string, string>>({});
   const [agentsChecked, setAgentsChecked] = useState<boolean | null>(null);
   const [agentCheck, setAgentCheck] = useState(0);
-  const scans = useProjectScans([environmentId]);
+  const [reviewedHistory, setReviewedHistory] = useState(storedProgress.step === 3);
+  const scans = useProjectScans(reviewedHistory && canOperate ? [environmentId] : []);
   const scan = scans[0];
   const projectImport = useProjectImport({
     scans,
@@ -133,6 +174,19 @@ export function CoreWelcomePage({
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const settings = config?.settings;
+  const ownProjects = projects.filter(
+    (p) =>
+      p.environmentId === environmentId &&
+      p.archivedAt == null &&
+      !isScratchProject(p, config?.scratchWorkspaceRoot),
+  );
+  const projectsRoot = config?.newProjectsRoot;
+  const readyToChat = (providers ?? []).some(
+    (provider) => welcomeAgentState(provider, settings) === "ready",
+  );
+  const canStartProject = canOperate && Boolean(projectsRoot || ownProjects.length);
+  const chosenExisting = ownProjects.find((project) => project.id === existing);
+  const projectBusy = saving || isImporting || busyCreating;
   const profile = chosenProfile ?? settings?.coreWorkProfile ?? "general";
   const groups = (providers ?? [])
     .filter((p) => welcomeAgentState(p, settings) === "ready")
@@ -257,14 +311,24 @@ export function CoreWelcomePage({
   }
 
   async function finish(project?: ScopedProjectRef) {
+    setProjectError("");
     holdPageRef.current = true;
     setSaving(true);
     setError(false);
     try {
       await completeOnboarding();
       holdPageRef.current = false;
-      await onDone(project);
+      if ((await onDone(project)) === false) {
+        setProjectError(
+          zh
+            ? "未能打开主对话。请检查环境连接后重试。"
+            : "Could not open the main chat. Check the environment connection and try again.",
+        );
+        setSaving(false);
+        return false;
+      }
       setProjectSelection(null);
+      storeProgress({ step: 1, name: "" });
       return true;
     } catch {
       holdPageRef.current = false;
@@ -274,13 +338,63 @@ export function CoreWelcomePage({
     }
   }
 
+  async function getOrCreateProject() {
+    const existingId = progress.created ?? chosenExisting?.id;
+    if (existingId) return existingId;
+    const name = progress.name.trim();
+    if (!projectsRoot || !name) return;
+    const result = await createNew({ environmentId, input: { name } });
+    if (result._tag !== "Success") {
+      const error = squashAtomCommandFailure(result);
+      setProjectError(
+        error instanceof Error && error.message ? error.message : t("newProject.createError"),
+      );
+      return;
+    }
+    if (result.value.commitError)
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: t("newProject.createdWithoutCommit", { name }),
+          description: t("newProject.commitErrorDescription", {
+            error: result.value.commitError,
+            path: result.value.workspaceRoot,
+          }),
+        }),
+      );
+    changeProgress({ ...progress, created: result.value.projectId });
+    return result.value.projectId;
+  }
+
+  async function openFirstProject() {
+    if (submittingProject.current || !canOperate) return;
+    submittingProject.current = true;
+    setBusyCreating(true);
+    setProjectError("");
+    holdPageRef.current = true;
+    try {
+      const projectId = await getOrCreateProject();
+      if (projectId) await finish({ environmentId, projectId });
+    } catch (error) {
+      setProjectError(
+        error instanceof Error && error.message ? error.message : t("newProject.createError"),
+      );
+    }
+    holdPageRef.current = false;
+    submittingProject.current = false;
+    setBusyCreating(false);
+  }
   const steps = [
     {
       label: gt("Connect agents"),
-      title: gt("Connect your local agents"),
-      detail: gt(
-        "Check your local agents, then choose which projects and conversations to import.",
-      ),
+      title: remote
+        ? zh
+          ? "连接环境中的 Agent"
+          : "Connect agents on your environment"
+        : gt("Connect your local agents"),
+      detail: zh
+        ? "连接你要使用的 Agent，然后打开项目，在主对话里提出第一个任务。"
+        : "Connect an agent, open a project, and give the main chat its first task.",
     },
     {
       label: tx("Models and notes"),
@@ -296,6 +410,13 @@ export function CoreWelcomePage({
         "Import conversations as child threads in their projects. Conversations without a project are skipped.",
       ),
     },
+    {
+      label: zh ? "项目" : "Project",
+      title: zh ? "打开项目主对话" : "Open your project chat",
+      detail: zh
+        ? "每个项目都有自己的主对话。可以从空白文件夹开始，也可以继续已有项目。"
+        : "Each project has a main chat. Start with an empty folder or continue an existing project.",
+    },
   ];
   const currentStep = steps[step - 1]!;
   const nextLabel = gt("Open Core");
@@ -306,6 +427,22 @@ export function CoreWelcomePage({
         ? gt("Import 1 project and its conversations")
         : gt("Import {count} projects and their conversations", { count: selectedProjects.length });
 
+  async function continueAfterSetup(nextStep: 3 | 4 = 3) {
+    const origin = document.activeElement;
+    if (!(await saveModelPreferences())) return;
+    if (!canOperate) {
+      await finish();
+      return;
+    }
+    if (nextStep === 3) setReviewedHistory(true);
+    // A pending save can disable its button. Don't pull focus back if the user moved elsewhere.
+    const canMoveFocus =
+      document.activeElement === origin ||
+      (document.activeElement === document.body &&
+        origin instanceof HTMLButtonElement &&
+        origin.disabled);
+    setStep(nextStep, canMoveFocus);
+  }
   function continueWithProjects() {
     if (selectedProjects.length === 0) {
       void finish();
@@ -319,30 +456,54 @@ export function CoreWelcomePage({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both px-5">
         <div className="mx-auto my-auto w-full max-w-xl py-10 sm:py-14">
           <div className="flex items-center gap-3">
-            <span className="grid size-10 place-items-center rounded-xl bg-black text-white">
+            <span className="grid size-10 place-items-center rounded-xl bg-foreground text-background">
               <CoreMark className="size-6" />
             </span>
-            <span className="text-xl font-semibold tracking-tight">Core</span>
+            <span className="flex-1 text-xl font-semibold tracking-tight">Core</span>
+            <Button
+              variant="ghost-muted"
+              size="sm"
+              disabled={projectBusy}
+              onClick={() => void finish()}
+            >
+              {zh ? "跳过引导" : "Skip setup"}
+            </Button>
           </div>
           <ol aria-label={gt("Setup progress")} className="mt-8 flex gap-3">
-            {steps.map(({ label }, i) => (
-              <li key={label} className="flex-1" aria-current={step === i + 1 ? "step" : undefined}>
-                <div
-                  className={`h-1 rounded-full motion-safe:transition-colors ${i < step ? "bg-primary" : "bg-muted"}`}
-                />
-                <span
-                  className={
-                    i + 1 === step
-                      ? "mt-2 block text-xs font-medium"
-                      : "mt-2 block text-xs text-muted-foreground"
-                  }
-                >
-                  {i + 1} · {label}
-                </span>
-              </li>
-            ))}
+            {[zh ? "连接 Agent" : "Connect an agent", zh ? "打开项目" : "Open a project"].map(
+              (label, i) => {
+                const stage = step === 3 || step === 4 ? 1 : 0;
+                return (
+                  <li
+                    key={label}
+                    className="flex-1"
+                    aria-current={stage === i ? "step" : undefined}
+                  >
+                    <div
+                      className={`h-1 rounded-full motion-safe:transition-colors ${i <= stage ? "bg-primary" : "bg-muted"}`}
+                    />
+                    <span
+                      className={`mt-2 block text-xs ${stage === i ? "font-medium" : "text-muted-foreground"}`}
+                    >
+                      {label}
+                    </span>
+                  </li>
+                );
+              },
+            )}
           </ol>
-          <h1 className="mt-9 text-2xl font-semibold tracking-tight">{currentStep.title}</h1>
+          <h1
+            ref={(heading) => {
+              if (heading && requestedHeading.current === step) {
+                requestedHeading.current = null;
+                heading.focus();
+              }
+            }}
+            tabIndex={-1}
+            className="mt-9 rounded-sm text-2xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            {currentStep.title}
+          </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{currentStep.detail}</p>
           <div key={step} className="surface-reveal mt-6">
             {step === 1 ? (
@@ -352,7 +513,7 @@ export function CoreWelcomePage({
                   key={agentCheck}
                   onChecked={setAgentsChecked}
                   onImportSourceEnabled={() => scan?.refresh()}
-                  label={gt("this computer")}
+                  label={environmentLabel ?? gt("this computer")}
                 />
                 <div className="grid gap-1.5">
                   <CoreWorkProfileSelect
@@ -362,6 +523,94 @@ export function CoreWelcomePage({
                   />
                 </div>
               </div>
+            ) : step === 4 ? (
+              <form
+                id="welcome-project"
+                className="space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void openFirstProject();
+                }}
+              >
+                {ownProjects.length > 0 && !progress.created && (
+                  <label className="grid gap-1.5 text-sm font-medium">
+                    {zh ? "选择项目" : "Choose a project"}
+                    <select
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      value={chosenExisting?.id ?? ""}
+                      disabled={projectBusy}
+                      onChange={(event) =>
+                        setExisting(
+                          ownProjects.find((p) => p.id === event.target.value)?.id ?? null,
+                        )
+                      }
+                    >
+                      <option value="">
+                        {projectsRoot
+                          ? zh
+                            ? "新建项目"
+                            : "Create a project"
+                          : zh
+                            ? "请选择项目"
+                            : "Select a project"}
+                      </option>
+                      {ownProjects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title ?? p.workspaceRoot}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {!chosenExisting && projectsRoot && (
+                  <label className="grid gap-1.5 text-sm font-medium">
+                    {zh ? "项目名称" : "Project name"}
+                    <Input
+                      aria-label={zh ? "项目名称" : "Project name"}
+                      autoComplete="off"
+                      maxLength={200}
+                      value={progress.name}
+                      disabled={projectBusy || Boolean(progress.created)}
+                      onChange={(event) =>
+                        changeProgress({ ...progress, name: event.target.value })
+                      }
+                      placeholder={zh ? "例如：我的第一个项目" : "My first project"}
+                    />
+                    <span className="break-all text-xs font-normal text-muted-foreground">
+                      {progress.name.trim()
+                        ? getNewProjectPathPreview(projectsRoot, progress.name.trim())
+                        : projectsRoot}
+                    </span>
+                  </label>
+                )}
+                <div className="rounded-lg bg-muted/45 px-4 py-3 text-sm">
+                  <p className="font-medium">{zh ? "第一条消息怎么写" : "Your first message"}</p>
+                  <p className="mt-1 text-muted-foreground">
+                    {readyToChat
+                      ? zh
+                        ? "告诉主对话你想完成什么。例如「整理这个项目的文件，列出下一步需要我决定的事」。"
+                        : "Tell the main chat what you want done. Try “Review the project files and list the next decisions I need to make.”"
+                      : zh
+                        ? "可以先打开项目，稍后从「设置 → Agent 接入」连接 Agent，再发送第一条消息。"
+                        : "You can open a project now. Connect an agent in Settings → Agent connections when you are ready to send your first message."}
+                  </p>
+                </div>
+                {progress.created && (
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
+                    size="sm"
+                    disabled={projectBusy}
+                    onClick={() => {
+                      changeProgress({ step: 4, name: "" });
+                      setExisting(null);
+                      setProjectError("");
+                    }}
+                  >
+                    {zh ? "选择其他项目" : "Choose another project"}
+                  </Button>
+                )}
+              </form>
             ) : step === 3 ? (
               projectImport.candidates.length === 0 &&
               !scan?.data?.truncated &&
@@ -497,6 +746,11 @@ export function CoreWelcomePage({
               </p>
             )}
           </div>
+          {projectError && (
+            <p role="alert" className="mt-4 text-sm text-destructive">
+              {projectError}
+            </p>
+          )}
           {error && (
             <p role="alert" className="mt-4 text-sm text-destructive">
               {gt("Setup could not be saved. Your edits are still here. Try again.")}
@@ -509,17 +763,33 @@ export function CoreWelcomePage({
           )}
           <div className="mt-7 flex flex-wrap items-center justify-between gap-3">
             {step > 1 ? (
-              <Button
-                variant="ghost-muted"
-                disabled={saving || isImporting}
-                onClick={() => setStep(step === 3 ? 2 : 1)}
-              >
+              <Button variant="ghost-muted" disabled={projectBusy} onClick={() => setStep(1, true)}>
                 {gt("Back")}
               </Button>
-            ) : (
-              <span />
-            )}
-            {step === 3 ? (
+            ) : null}
+            {step === 4 ? (
+              <Button
+                type="submit"
+                form="welcome-project"
+                disabled={
+                  projectBusy ||
+                  !canOperate ||
+                  !(progress.created || chosenExisting || (projectsRoot && progress.name.trim()))
+                }
+              >
+                {projectBusy
+                  ? zh
+                    ? "正在打开…"
+                    : "Opening…"
+                  : progress.created || chosenExisting
+                    ? zh
+                      ? "打开主对话"
+                      : "Open main chat"
+                    : zh
+                      ? "创建并打开主对话"
+                      : "Create and open chat"}
+              </Button>
+            ) : step === 3 ? (
               <div className="flex flex-wrap items-center gap-2">
                 {(scanning || scan?.error || selectedProjects.length > 0) && (
                   <Button
@@ -538,7 +808,7 @@ export function CoreWelcomePage({
                 </Button>
               </div>
             ) : step === 1 ? (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="ms-auto flex flex-wrap justify-end gap-2">
                 {agentsChecked === false && (
                   <Button
                     variant="ghost-muted"
@@ -550,22 +820,37 @@ export function CoreWelcomePage({
                     {gt("Retry agent check")}
                   </Button>
                 )}
-                <Button disabled={saving || isImporting} onClick={() => setStep(2)}>
-                  {gt("Next")}
+                {choices.length > 0 && (
+                  <Button
+                    variant="ghost-muted"
+                    disabled={saving || isImporting}
+                    onClick={() => setStep(2, true)}
+                  >
+                    {tx("Models and notes")}
+                  </Button>
+                )}
+                <Button
+                  variant={canStartProject ? "outline" : "default"}
+                  disabled={projectBusy}
+                  onClick={() => void continueAfterSetup()}
+                >
+                  {saving
+                    ? gt("Saving…")
+                    : canOperate
+                      ? gt("Review projects")
+                      : gt("Open Core without importing")}
                 </Button>
+                {canStartProject && (
+                  <Button disabled={projectBusy} onClick={() => void continueAfterSetup(4)}>
+                    {zh ? "开始使用项目" : "Start with a project"}
+                  </Button>
+                )}
               </div>
             ) : (
-              <Button
-                disabled={saving}
-                onClick={async () => {
-                  if (!(await saveModelPreferences())) return;
-                  if (projectImport.canWrite) setStep(3);
-                  else await finish();
-                }}
-              >
+              <Button disabled={saving} onClick={() => void continueAfterSetup()}>
                 {saving
                   ? gt("Saving…")
-                  : projectImport.canWrite
+                  : canOperate
                     ? gt("Review projects")
                     : gt("Open Core without importing")}
               </Button>

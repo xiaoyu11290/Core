@@ -62,7 +62,11 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
   );
 }
 
-function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
+function useResolvedSettingsScope(
+  rawSearch: SettingsScopeSearch,
+  singleEnvironment: boolean,
+  environmentWide: boolean,
+) {
   const { locale } = useI18n();
   const groups = useSettingsProjectGroups();
   const { environments: availableEnvironments } = useEnvironments();
@@ -73,6 +77,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
         resolveSettingsScope(rawSearch, groups, availableEnvironments),
         availableEnvironments,
         primaryEnvironmentId,
+        environmentWide,
       )
     : rawSearch;
   const scope = resolveSettingsScope(search, groups, availableEnvironments, (source) =>
@@ -112,16 +117,18 @@ export function SettingsScopeProvider({
   onChange,
   children,
   singleEnvironment = false,
+  environmentWide = false,
   deviceOnly = false,
 }: {
   singleEnvironment?: boolean;
+  environmentWide?: boolean;
   /** The page hides the scope picker, so its client settings save for this device. */
   deviceOnly?: boolean;
   search: SettingsScopeSearch;
   onChange: (next: SettingsScopeSearch) => void;
   children: ReactNode;
 }) {
-  const resolved = useResolvedSettingsScope(search, singleEnvironment);
+  const resolved = useResolvedSettingsScope(search, singleEnvironment, environmentWide);
   const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }

@@ -42,14 +42,11 @@ export function planProjectRemoval<
             : []),
         ]
       : [`This removes ${members.length} grouped project entries.`]),
-    ...(threadCount > 0
-      ? [
-          "Those threads and any archived threads are deleted from Core. Provider sessions are kept.",
-        ]
-      : ["Any archived threads are deleted from Core. Provider sessions are kept."]),
-    isWholeGroup && !hasOtherMembers
-      ? "This removes only the project entries, not the files on disk."
-      : "Other entries in this grouped project are unaffected.",
+    "All threads in the selected entries, including child and archived threads, will be removed from Core. Queued, running, or waiting work will be cancelled.",
+    "Removing an entry does not directly delete the project folder. Your cleanup settings may remove Core-managed Git worktrees; save any files you need outside those worktrees first.\nCore may remove its copies of chat attachments. Core does not ask your provider to delete its history.",
+    ...(!isWholeGroup || hasOtherMembers
+      ? ["Other entries in this grouped project are unaffected."]
+      : []),
     "This action cannot be undone.",
   ].join("\n");
 

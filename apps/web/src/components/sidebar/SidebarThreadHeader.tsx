@@ -39,14 +39,7 @@ export function SidebarThreadHeader({
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
   return (
     <div className="flex flex-col gap-0.5">
-      <button
-        type="button"
-        className={
-          actionClassName +
-          " border border-sidebar-border bg-sidebar-control-surface font-medium text-sidebar-foreground"
-        }
-        onClick={onNewChat}
-      >
+      <button type="button" className={actionClassName} onClick={onNewChat}>
         <PlusIcon className="size-4 shrink-0" />
         {gt("New chat")}
       </button>

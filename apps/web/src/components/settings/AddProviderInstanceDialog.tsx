@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { translateWebSource } from "../../i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -180,7 +181,8 @@ interface AddProviderInstanceDialogProps {
   readonly environmentLabel: string;
   readonly onOpenChange: (open: boolean) => void;
   readonly onCreated?: (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => void;
-  readonly showMoreProviders?: boolean;
+  readonly registryFirst?: boolean;
+  readonly guided?: boolean;
 }
 
 export function AddProviderInstanceDialog({
@@ -189,7 +191,8 @@ export function AddProviderInstanceDialog({
   environmentLabel,
   onOpenChange,
   onCreated,
-  showMoreProviders: initialShowMoreProviders = false,
+  registryFirst = false,
+  guided = false,
 }: AddProviderInstanceDialogProps) {
   const { t, locale: translationLocale } = useI18n();
   const settings = useEnvironmentSettings(environmentId);
@@ -208,14 +211,17 @@ export function AddProviderInstanceDialog({
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
   const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
-  const [driver, setDriver] = useState<ProviderDriverKind>(
-    () =>
-      (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
-      (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND),
+  const [driver, setDriver] = useState<ProviderDriverKind>(() =>
+    registryFirst && acpRegistryAllowed
+      ? ACP_REGISTRY_DRIVER_KIND
+      : ((featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
+        (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND)),
   );
   const [gateway, setGateway] = useState<keyof typeof gatewayLabels | null>(null);
   const [localPreset, setLocalPreset] = useState<string | null>(null);
-  const selectedChoice = localPreset ?? gateway ?? driver;
+  const [picked, setPicked] = useState(!guided && !registryFirst);
+  const [browseRegistry, setBrowseRegistry] = useState(!guided);
+  const selectedChoice = picked ? (localPreset ?? gateway ?? driver) : "";
   const [gatewayKey, setGatewayKey] = useState("");
   const identityKey = gateway ?? driver;
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
@@ -226,7 +232,7 @@ export function AddProviderInstanceDialog({
     ReadonlyArray<ProviderInstanceEnvironmentVariable>
   >([]);
   const [isManualAcpConfiguration, setIsManualAcpConfiguration] = useState(false);
-  const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
+  const [showMoreProviders, setShowMoreProviders] = useState(false);
   const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const savingRef = useRef(false);
@@ -245,6 +251,7 @@ export function AddProviderInstanceDialog({
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
   const showRegistrySearch =
     acpRegistryAllowed &&
+    browseRegistry &&
     !createdInstanceId &&
     !addingChatGptAccount &&
     wizardStep === 0 &&
@@ -310,6 +317,8 @@ export function AddProviderInstanceDialog({
     });
   };
   const selectDriver = (value: string) => {
+    setPicked(true);
+    if (guided && value !== ACP_REGISTRY_DRIVER_KIND) setBrowseRegistry(false);
     setLocalPreset(null);
     setGateway(null);
     setGatewayKey("");
@@ -569,14 +578,166 @@ export function AddProviderInstanceDialog({
     );
   }
 
+  const providerChoices = (
+    <>
+      {wizardStep === 0 && (!registryFirst || showMoreProviders) && (
+        <div className="grid gap-2">
+          <div id="add-instance-driver-label" className="text-sm font-medium text-foreground">
+            {translateWebSource(translationLocale, "Configure a provider")}
+          </div>
+          <ProviderOptionGrid
+            options={featuredDriverOptions}
+            value={selectedChoice}
+            disabled={isPreparingRegistryAgent}
+            onValueChange={selectDriver}
+            aria-labelledby="add-instance-driver-label"
+          />
+          {picked && <MultipleAccountsNote environmentId={environmentId} driver={driver} />}
+        </div>
+      )}
+
+      {wizardStep === 0 &&
+      (extraChoices.length > 0 || (registryFirst && featuredDriverOptions.length > 0)) ? (
+        <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
+          <div className="flex pt-2">
+            <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
+              {showMoreProviders
+                ? translateWebSource(translationLocale, "Show less")
+                : translateWebSource(translationLocale, "Show more")}
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("transition-transform", showMoreProviders && "rotate-180")}
+              />
+            </CollapsibleTrigger>
+          </div>
+          {/* WizardPanel already animates its height, so the fold opens without its own. */}
+          <CollapsiblePanel animate={false}>
+            <div className="space-y-4 pt-4">
+              <ProviderOptionGrid
+                options={extraChoices}
+                value={selectedChoice}
+                disabled={isPreparingRegistryAgent}
+                onValueChange={(id) => {
+                  const preset = availablePresets.find((candidate) => candidate.id === id);
+                  if (preset) configureLocalPreset(preset);
+                  else if (id === "doubao" || id === "deepseek") {
+                    selectDriver("claudeAgent");
+                    setGateway(id);
+                  } else selectDriver(id);
+                }}
+                aria-label={translateWebSource(translationLocale, "More providers")}
+              />
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
+      ) : null}
+    </>
+  );
+
+  const identityFields = (
+    <SettingsGroup variant="plain">
+      <SettingsRow
+        title={
+          <label htmlFor="add-provider-label">
+            {translateWebSource(translationLocale, "Label")}
+          </label>
+        }
+        description={
+          <span id="add-provider-label-description">
+            {translateWebSource(translationLocale, "Shown in the provider list.")}
+          </span>
+        }
+        control={
+          <Input
+            id="add-provider-label"
+            aria-describedby="add-provider-label-description"
+            size="sm"
+            className="w-full @min-[32rem]/settings-row:w-56"
+            placeholder={t("providers.add.labelPlaceholder")}
+            value={label}
+            onChange={(event) => setIdentityDraft({ label: event.target.value })}
+          />
+        }
+      />
+      <SettingsRow
+        title={
+          <label htmlFor="add-provider-instance-id">
+            {translateWebSource(translationLocale, "Instance ID")}
+          </label>
+        }
+        description={
+          <span id="add-provider-instance-id-description">
+            {translateWebSource(translationLocale, "Letters, digits, '-', or '_'.")}
+          </span>
+        }
+        status={
+          showInstanceIdError ? (
+            <span id="add-provider-instance-id-error" role="alert" className="text-destructive">
+              {instanceIdError}
+            </span>
+          ) : undefined
+        }
+        control={
+          <Input
+            id="add-provider-instance-id"
+            aria-describedby={
+              showInstanceIdError
+                ? "add-provider-instance-id-description add-provider-instance-id-error"
+                : "add-provider-instance-id-description"
+            }
+            size="sm"
+            className="w-full @min-[32rem]/settings-row:w-56"
+            placeholder={`${driver}_work`}
+            value={instanceId}
+            onChange={(event) => {
+              setIdentityDraft({ instanceIdOverride: event.target.value });
+            }}
+            aria-invalid={showInstanceIdError}
+          />
+        }
+      />
+      <SettingsRow
+        title={translateWebSource(translationLocale, "Accent color")}
+        description={translateWebSource(translationLocale, "Optional marker shown in the picker.")}
+        control={
+          <ProviderAccentColorPicker
+            displayName={label || driverOption.label}
+            value={accentColor || undefined}
+            onCommit={(value) => setIdentityDraft({ accentColor: value })}
+            layout="inline"
+          />
+        }
+      />
+    </SettingsGroup>
+  );
+  const runtimeFields = (
+    <SettingsGroup variant="plain">
+      <ProviderSettingsForm
+        definition={driverOption}
+        value={configDraft}
+        idPrefix={`add-provider-${driver}`}
+        variant="settings"
+        onChange={setConfigDraft}
+        managed={driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }}
+        environmentId={environmentId}
+      />
+    </SettingsGroup>
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <WizardPopup size="wide" fixedActions>
         <WizardHeader
-          title={t("providers.add.title")}
+          title={
+            guided && picked && wizardStep > 0
+              ? translationLocale === "zh-CN"
+                ? `接入 ${previewLabel}`
+                : `Connect ${previewLabel}`
+              : t("providers.add.title")
+          }
           description={t("providers.add.accountDescription", { environment: environmentLabel })}
         >
-          {isAcpRegistry ? (
+          {guided || (registryFirst && !picked) ? null : isAcpRegistry ? (
             <AddProviderInstanceWizardSteps
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
@@ -608,135 +769,103 @@ export function AddProviderInstanceDialog({
         ) : (
           <>
             <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
-              {wizardStep === 0 && (
-                <div className="grid gap-2">
-                  <div
-                    id="add-instance-driver-label"
-                    className="text-sm font-medium text-foreground"
-                  >
-                    {translateWebSource(translationLocale, "Configure a provider")}
-                  </div>
-                  <ProviderOptionGrid
-                    options={featuredDriverOptions}
-                    value={selectedChoice}
-                    disabled={isPreparingRegistryAgent}
-                    onValueChange={selectDriver}
-                    aria-labelledby="add-instance-driver-label"
-                  />
-                  <MultipleAccountsNote environmentId={environmentId} driver={driver} />
-                </div>
-              )}
-
-              {wizardStep === 0 && extraChoices.length > 0 ? (
-                <Collapsible open={showMoreProviders} onOpenChange={setShowMoreProviders}>
-                  <div className="flex pt-2">
-                    <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
-                      {showMoreProviders
-                        ? translateWebSource(translationLocale, "Show less")
-                        : translateWebSource(translationLocale, "Show more")}
-                      <ChevronDownIcon
-                        aria-hidden
-                        className={cn("transition-transform", showMoreProviders && "rotate-180")}
-                      />
-                    </CollapsibleTrigger>
-                  </div>
-                  {/* WizardPanel already animates its height, so the fold opens without its own. */}
-                  <CollapsiblePanel animate={false}>
-                    <div className="space-y-4 pt-4">
-                      <ProviderOptionGrid
-                        options={extraChoices}
-                        value={selectedChoice}
-                        disabled={isPreparingRegistryAgent}
-                        onValueChange={(id) => {
-                          const preset = availablePresets.find((candidate) => candidate.id === id);
-                          if (preset) configureLocalPreset(preset);
-                          else if (id === "doubao" || id === "deepseek") {
-                            selectDriver("claudeAgent");
-                            setGateway(id);
-                          } else selectDriver(id);
+              {!registryFirst && providerChoices}
+              {wizardStep === 0 &&
+                acpRegistryAllowed &&
+                (!guided || showMoreProviders || registryFirst) && (
+                  <div className={cn("space-y-3", !registryFirst && "mt-3 border-t pt-4")}>
+                    {guided ? (
+                      <Button
+                        size="sm"
+                        variant="ghost-muted"
+                        aria-expanded={browseRegistry}
+                        onClick={() => {
+                          if (!browseRegistry) setPicked(false);
+                          setBrowseRegistry(!browseRegistry);
                         }}
-                        aria-label={translateWebSource(translationLocale, "More providers")}
-                      />
-                    </div>
-                  </CollapsiblePanel>
-                </Collapsible>
-              ) : null}
-
-              {wizardStep === 0 && acpRegistryAllowed && (
-                <div className="mt-3 space-y-3 border-t pt-4">
-                  <h3 className="text-sm font-medium">
-                    {translateWebSource(translationLocale, "Download an ACP adapter")}
-                  </h3>
-                  {isAcpRegistry && isManualAcpConfiguration ? (
-                    <div className="grid gap-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 className="text-sm font-medium text-foreground">
-                            {isLocalAcp
-                              ? translateWebSource(translationLocale, "Local ACP command")
-                              : translateWebSource(translationLocale, "Enter manually")}
-                          </h3>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {isLocalAcp
-                              ? t("providers.add.localAcpDescription", {
-                                  environment: environmentLabel,
-                                })
-                              : translateWebSource(
-                                  translationLocale,
-                                  "Enter an official registry ID and any local executable or auth override.",
-                                )}
-                          </p>
+                      >
+                        {translateWebSource(translationLocale, "Download an ACP adapter")}
+                      </Button>
+                    ) : (
+                      <h3 className="text-sm font-medium">
+                        {translateWebSource(translationLocale, "Download an ACP adapter")}
+                      </h3>
+                    )}
+                    {isAcpRegistry && isManualAcpConfiguration ? (
+                      <div className="grid gap-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 className="text-sm font-medium text-foreground">
+                              {isLocalAcp
+                                ? translateWebSource(translationLocale, "Local ACP command")
+                                : translateWebSource(translationLocale, "Enter manually")}
+                            </h3>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {isLocalAcp
+                                ? t("providers.add.localAcpDescription", {
+                                    environment: environmentLabel,
+                                  })
+                                : translateWebSource(
+                                    translationLocale,
+                                    "Enter an official registry ID and any local executable or auth override.",
+                                  )}
+                            </p>
+                          </div>
+                          <Button
+                            onClick={() => {
+                              setIsManualAcpConfiguration(false);
+                              setBrowseRegistry(true);
+                              setHasAttemptedSubmit(false);
+                            }}
+                            size="xs"
+                            variant="ghost"
+                          >
+                            {translateWebSource(translationLocale, "Search registry")}
+                          </Button>
                         </div>
-                        <Button
-                          onClick={() => {
-                            setIsManualAcpConfiguration(false);
-                            setHasAttemptedSubmit(false);
-                          }}
-                          size="xs"
-                          variant="ghost"
-                        >
-                          {translateWebSource(translationLocale, "Search registry")}
-                        </Button>
-                      </div>
-                      <SettingsGroup variant="plain">
-                        <ProviderSettingsForm
-                          definition={driverOption}
-                          value={configDraft}
-                          idPrefix="add-provider-acpRegistry-manual"
-                          variant="settings"
-                          onChange={setConfigDraft}
-                          environmentId={environmentId}
-                        />
-                        {isLocalAcp ? (
-                          <ProviderEnvironmentSection
-                            environment={localEnvironment}
-                            onChange={setLocalEnvironment}
-                            secretSources={secretSources}
+                        <SettingsGroup variant="plain">
+                          <ProviderSettingsForm
+                            definition={driverOption}
+                            value={configDraft}
+                            idPrefix="add-provider-acpRegistry-manual"
+                            variant="settings"
+                            onChange={setConfigDraft}
                             environmentId={environmentId}
                           />
+                          {isLocalAcp ? (
+                            <ProviderEnvironmentSection
+                              environment={localEnvironment}
+                              onChange={setLocalEnvironment}
+                              secretSources={secretSources}
+                              environmentId={environmentId}
+                            />
+                          ) : null}
+                        </SettingsGroup>
+                        {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
+                          <p className="text-2xs text-destructive">{acpSelectionError}</p>
                         ) : null}
-                      </SettingsGroup>
-                      {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                        <p className="text-2xs text-destructive">{acpSelectionError}</p>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <>
-                      <AcpRegistrySearchStep
-                        environmentId={environmentId}
-                        registry={registry}
-                        providerInstances={settings.providerInstances}
-                        onPrepared={handleAcpPrepared}
-                        onManualConfiguration={handleManualAcpConfiguration}
-                        onLocalConfiguration={handleLocalAcpConfiguration}
-                      />
-                      {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                        <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>
-                      ) : null}
-                    </>
-                  )}
-                </div>
-              )}
+                      </div>
+                    ) : (
+                      <>
+                        {browseRegistry && (
+                          <AcpRegistrySearchStep
+                            environmentId={environmentId}
+                            registry={registry}
+                            providerInstances={settings.providerInstances}
+                            onPrepared={handleAcpPrepared}
+                            onManualConfiguration={handleManualAcpConfiguration}
+                            onLocalConfiguration={handleLocalAcpConfiguration}
+                          />
+                        )}
+                        {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
+                          <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                )}
+
+              {registryFirst && providerChoices}
 
               {isAcpRegistry && wizardStep === 1 && selectedAcp ? (
                 <div className="mb-4 flex items-start justify-between gap-3 border-b border-border/70 pb-3">
@@ -781,90 +910,18 @@ export function AddProviderInstanceDialog({
                 </div>
               ) : null}
 
-              <SettingsGroup
-                variant="plain"
-                className={cn(wizardStep !== identityStep && "hidden")}
-              >
-                <SettingsRow
-                  title={
-                    <label htmlFor="add-provider-label">
-                      {translateWebSource(translationLocale, "Label")}
-                    </label>
-                  }
-                  description={
-                    <span id="add-provider-label-description">
-                      {translateWebSource(translationLocale, "Shown in the provider list.")}
-                    </span>
-                  }
-                  control={
-                    <Input
-                      id="add-provider-label"
-                      aria-describedby="add-provider-label-description"
-                      size="sm"
-                      className="w-full @min-[32rem]/settings-row:w-56"
-                      placeholder={t("providers.add.labelPlaceholder")}
-                      value={label}
-                      onChange={(event) => setIdentityDraft({ label: event.target.value })}
-                    />
-                  }
-                />
-                <SettingsRow
-                  title={
-                    <label htmlFor="add-provider-instance-id">
-                      {translateWebSource(translationLocale, "Instance ID")}
-                    </label>
-                  }
-                  description={
-                    <span id="add-provider-instance-id-description">
-                      {translateWebSource(translationLocale, "Letters, digits, '-', or '_'.")}
-                    </span>
-                  }
-                  status={
-                    showInstanceIdError ? (
-                      <span
-                        id="add-provider-instance-id-error"
-                        role="alert"
-                        className="text-destructive"
-                      >
-                        {instanceIdError}
-                      </span>
-                    ) : undefined
-                  }
-                  control={
-                    <Input
-                      id="add-provider-instance-id"
-                      aria-describedby={
-                        showInstanceIdError
-                          ? "add-provider-instance-id-description add-provider-instance-id-error"
-                          : "add-provider-instance-id-description"
-                      }
-                      size="sm"
-                      className="w-full @min-[32rem]/settings-row:w-56"
-                      placeholder={`${driver}_work`}
-                      value={instanceId}
-                      onChange={(event) => {
-                        setIdentityDraft({ instanceIdOverride: event.target.value });
-                      }}
-                      aria-invalid={showInstanceIdError}
-                    />
-                  }
-                />
-                <SettingsRow
-                  title={translateWebSource(translationLocale, "Accent color")}
-                  description={translateWebSource(
-                    translationLocale,
-                    "Optional marker shown in the picker.",
-                  )}
-                  control={
-                    <ProviderAccentColorPicker
-                      displayName={label || driverOption.label}
-                      value={accentColor || undefined}
-                      onCommit={(value) => setIdentityDraft({ accentColor: value })}
-                      layout="inline"
-                    />
-                  }
-                />
-              </SettingsGroup>
+              {wizardStep === identityStep && identityFields}
+              {guided && !isAcpRegistry && wizardStep === 2 && (
+                <SettingsDisclosure
+                  className="rounded-lg border px-3 py-2"
+                  label={translationLocale === "zh-CN" ? "可选配置" : "Optional configuration"}
+                >
+                  <div className="mt-2">
+                    {identityFields}
+                    {!gateway && driverSettingsFields.length > 0 && runtimeFields}
+                  </div>
+                </SettingsDisclosure>
+              )}
 
               {gateway ? (
                 wizardStep === 2 && (
@@ -881,21 +938,12 @@ export function AddProviderInstanceDialog({
                     />
                   </div>
                 )
-              ) : !isAcpRegistry && driverSettingsFields.length > 0 ? (
-                <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
-                  <ProviderSettingsForm
-                    definition={driverOption}
-                    value={configDraft}
-                    idPrefix={`add-provider-${driver}`}
-                    variant="settings"
-                    onChange={setConfigDraft}
-                    managed={
-                      driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
-                    }
-                    environmentId={environmentId}
-                  />
-                </SettingsGroup>
-              ) : !isAcpRegistry && wizardStep === 2 ? (
+              ) : !guided &&
+                !isAcpRegistry &&
+                driverSettingsFields.length > 0 &&
+                wizardStep === 2 ? (
+                runtimeFields
+              ) : !isAcpRegistry && wizardStep === 2 && !guided ? (
                 <div className="grid gap-2">
                   <p className="text-sm text-muted-foreground">
                     {translateWebSource(
@@ -917,16 +965,22 @@ export function AddProviderInstanceDialog({
                     onOpenChange(false);
                     return;
                   }
-                  setWizardStep((step) => Math.max(0, step - 1));
+                  setWizardStep((step) =>
+                    guided && !isAcpRegistry && step === 2 ? 0 : Math.max(0, step - 1),
+                  );
                 }}
               >
                 {wizardStep === 0
                   ? translateWebSource(translationLocale, "Cancel")
                   : translateWebSource(translationLocale, "Back")}
               </Button>
-              {wizardStep === 0 && driver === "codex" ? (
+              {wizardStep === 0 && !picked ? null : wizardStep === 0 && driver === "codex" ? (
                 <>
-                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigateToStep(guided ? 2 : 1)}
+                  >
                     {translateWebSource(translationLocale, "Configure manually")}
                   </Button>
                   {driverLocks?.configKeys.has("setupMode") ? null : (
@@ -940,7 +994,11 @@ export function AddProviderInstanceDialog({
                 <Button
                   size="sm"
                   disabled={isPreparingRegistryAgent}
-                  onClick={() => navigateToStep(wizardStep + 1)}
+                  onClick={() =>
+                    navigateToStep(
+                      guided && !isAcpRegistry && wizardStep === 0 ? 2 : wizardStep + 1,
+                    )
+                  }
                 >
                   {translateWebSource(translationLocale, "Next")}
                 </Button>

@@ -402,8 +402,15 @@ export const make = Effect.gen(function* () {
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
       yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+      const additionalFolders =
+        input.additionalFolders === undefined
+          ? undefined
+          : yield* Effect.forEach(input.additionalFolders, (folder) =>
+              normalizeWorkspaceRoot({ projectId: input.projectId, workspaceRoot: folder }),
+            );
       yield* commit({
         type: "project.create",
+        ...(additionalFolders === undefined ? {} : { additionalFolders }),
         commandId: input.commandId,
         projectId: input.projectId,
         title: input.title,

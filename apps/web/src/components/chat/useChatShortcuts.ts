@@ -32,11 +32,11 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
-   * A side chat inside another chat leaves the window to the outer chat. It runs only
-   * composer chords, for keys pressed inside `composerElement`.
+   * Embedded chats handle composer and tool chords inside their own workspace.
    */
   readonly embedded?: boolean;
   readonly composerElement?: HTMLElement | null;
+  readonly workspaceElement?: HTMLElement | null;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly scriptKeybindings: ResolvedKeybindingsConfig;
   readonly getShortcutContext: (target: EventTarget | null) => ShortcutMatchContext & {
@@ -60,6 +60,7 @@ interface ChatShortcutsInput {
 export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
+  const workspaceElement = embedded ? (input.workspaceElement ?? null) : null;
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const { keybindings } = input;
     if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
@@ -93,6 +94,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context: shortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (
+      inSideChatPane &&
+      command !== "rightPanel.toggleMaximized" &&
+      event.target instanceof Element &&
+      event.target.closest('[data-discussion-tool-open="true"]')
+    )
+      return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
@@ -129,13 +137,38 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.preventDefault();
     event.stopPropagation();
   });
+  const handleDiscussionToolShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!input.enabled || event.defaultPrevented || isCommandPaletteOpen()) return;
+    const context = input.getShortcutContext(event.target);
+    const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
+      context,
+    });
+    if (
+      !command ||
+      !(
+        command.startsWith("terminal.") ||
+        command === "diff.toggle" ||
+        (context.rightPanelOpen &&
+          (command === "rightPanel.toggle" || command === "rightPanel.close"))
+      )
+    )
+      return;
+    const run = input.commands[command];
+    if (!run || run({ event, terminalFocusOwner: getTerminalFocusOwner() }) === false) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches keydown listeners for chat shortcuts and find dismissal: on the window, or on an embedded chat's composer
   useEffect(() => {
     if (embedded) {
-      if (composerElement === null) return;
+      const onToolKeyDown = (event: KeyboardEvent) => handleDiscussionToolShortcut(event);
+      workspaceElement?.addEventListener("keydown", onToolKeyDown, true);
       const onComposerKeyDown = (event: KeyboardEvent) => handleComposerShortcut(event);
-      composerElement.addEventListener("keydown", onComposerKeyDown, true);
-      return () => composerElement.removeEventListener("keydown", onComposerKeyDown, true);
+      composerElement?.addEventListener("keydown", onComposerKeyDown, true);
+      return () => {
+        workspaceElement?.removeEventListener("keydown", onToolKeyDown, true);
+        composerElement?.removeEventListener("keydown", onComposerKeyDown, true);
+      };
     }
     const onKeyDownCapture = (event: KeyboardEvent) => handleShortcut(event);
     const onKeyDown = (event: KeyboardEvent) => dismissFind(event);
@@ -145,5 +178,5 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       window.removeEventListener("keydown", onKeyDownCapture, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [composerElement, embedded]);
+  }, [composerElement, embedded, workspaceElement]);
 }

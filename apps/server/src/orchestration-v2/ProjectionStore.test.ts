@@ -3892,6 +3892,33 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const replaced = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(replaced.providerTurns[0]?.tokenUsage, replacementUsage);
+
+      // Older ordinal can win by actual time; equal instants across offsets break on ordinal.
+      for (const [ordinal, updatedAt, usedTokens] of [
+        [2, "2026-08-29T14:00:01.000+02:00", 20_000],
+        [3, "2026-08-29T16:00:00.000+05:00", 30_000],
+      ] as const) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:provider-usage-reload:${ordinal}`),
+          type: "provider-turn.updated",
+          threadId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            ...providerTurn,
+            id: ProviderTurnId.make(`provider-turn:provider-usage-reload:${ordinal}`),
+            ordinal,
+            tokenUsage: { ...initialUsage, updatedAt, usedTokens },
+          },
+        });
+      }
+      const listed = (yield* projectionStore.getShellSnapshot()).threads.find(
+        (item) => item.id === threadId,
+      );
+      for (const shell of [yield* projectionStore.getThreadShell(threadId), listed]) {
+        assert.deepEqual(shell?.contextWindowUsage, { usedTokens: 20_000, maxTokens: 200_000 });
+      }
     }),
   );
 
@@ -8398,6 +8425,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
         const candidate = candidates.find((row) => row.id === threadId);
         if (lastErrorClass === "usage_limit") {
+          const index = yield* store.listActiveShellIndex();
+          assert.isTrue(index.find((row) => row.id === threadId)?.mayBeLive);
           assert.deepEqual(candidate, {
             id: sqlShell.id,
             lineage: sqlShell.lineage,

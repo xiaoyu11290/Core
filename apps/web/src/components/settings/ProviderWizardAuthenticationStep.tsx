@@ -57,15 +57,21 @@ export function ProviderWizardAuthenticationStep({
     (query.isPending || !query.isSuccess);
   const canAuthenticate = (auth?.methods?.length ?? 0) > 0;
 
+  const hasAccountAction = Boolean(
+    provider?.installed &&
+    (canAuthenticate ||
+      signedIn ||
+      (provider.driver !== "acpRegistry" && provider.setup?.canAuthenticate)),
+  );
+
   return (
     <>
       <WizardPanel className="min-h-72">
         <SettingsGroup variant="plain">
-          {provider && <AgentConnectionActions environmentId={environmentId} provider={provider} />}
-          {provider && !provider.installed ? null : provider &&
-            (canAuthenticate ||
-              signedIn ||
-              (provider.driver !== "acpRegistry" && provider.setup?.canAuthenticate)) ? (
+          {provider && !hasAccountAction && (
+            <AgentConnectionActions environmentId={environmentId} provider={provider} />
+          )}
+          {provider && !provider.installed ? null : provider && hasAccountAction ? (
             <ProviderAuthenticationSection
               environmentId={environmentId}
               environmentLabel={environmentLabel}

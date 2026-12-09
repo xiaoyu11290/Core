@@ -1,3 +1,4 @@
+import { isSettingsPage } from "../components/sidebar/mainAppLocation";
 import { useI18n } from "../i18n/WebI18nContext";
 import { translateWebSource } from "../i18n/messages";
 import {
@@ -7,6 +8,7 @@ import {
   createRootRoute,
   type ErrorComponentProps,
   useLocation,
+  useMatches,
   useRouter,
 } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -33,7 +35,6 @@ import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
-import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -133,7 +134,7 @@ function RootRouteView() {
 }
 
 function RootRouteBranch() {
-  const pathname = useLocation({ select: (location) => location.pathname });
+  const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "/" });
   const { authGateState } = Route.useRouteContext();
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
@@ -189,8 +190,7 @@ function RootRouteBranch() {
   );
   const appShell = (
     <CommandPalette>
-      {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
+      <AppSidebarLayout showSidebar={!isWelcome && !isSettingsPage(pathname)}>
         <Outlet />
       </AppSidebarLayout>
     </CommandPalette>
@@ -214,7 +214,6 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
     </>
   );
 }

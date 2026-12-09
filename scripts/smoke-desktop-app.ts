@@ -61,8 +61,15 @@ try {
   step = "waiting for the first window";
   const page = await app.firstWindow({ timeout: STEP_TIMEOUT_MS });
   try {
+    step = "opening project discussions";
+    await page
+      .getByTestId("workspace-navigation")
+      .getByRole("button", { name: "Discussions", exact: true })
+      .click({ timeout: STEP_TIMEOUT_MS });
     step = `finding "${THREAD_TITLE}" in the project discussions`;
-    const thread = page.getByText(THREAD_TITLE, { exact: true }).first();
+    const thread = page
+      .getByRole("region", { name: "Discussions" })
+      .getByRole("link", { name: THREAD_TITLE, exact: true });
     await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
     step = "opening the thread";
     await thread.click();

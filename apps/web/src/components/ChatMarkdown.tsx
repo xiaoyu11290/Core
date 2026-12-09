@@ -1,4 +1,6 @@
 import { PluginChip } from "./chat/PluginChip";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import type { RootContent } from "mdast";
 import { codexPluginId } from "@t3tools/shared/codexPluginMentions";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import {
@@ -108,6 +110,7 @@ import { parseComposerContextHref } from "@t3tools/shared/composerContextReferen
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
+import { ProjectTaskLink, readProjectTaskHref } from "./chat/ProjectTaskLink";
 import { mathKind } from "@t3tools/shared/markdownMath";
 import remarkMath from "remark-math";
 import {
@@ -247,6 +250,7 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 interface ChatMarkdownProps {
   assistantReply?: boolean;
   renderInsights?: boolean;
+  renderDeliverables?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -503,6 +507,31 @@ function fileLinkSourcesKey(
     resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd),
   );
   return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
+}
+
+function collectDeliverables(text: string, cwd: string | undefined, baseDir: string | undefined) {
+  const files = new Map<string, MarkdownFileLinkMeta>();
+  const embedded = new Set<string>();
+  const key = (path: string) => (cwd ? resolveWorkspaceFilePath(path, cwd) : path);
+  const visit = (node: RootContent) => {
+    if (node.type === "link" || node.type === "image") {
+      const meta = resolveMarkdownFileLinkMeta(node.url, cwd, baseDir);
+      if (meta && meta.line === undefined) {
+        const path = key(meta.filePath);
+        if (node.type === "image") embedded.add(path);
+        else if (
+          mediaKindFromPath(path) === "image" ||
+          /\.(?:pdf|docx?|pptx?|xlsx?|csv|tsv|zip|html?|md|txt|mp4|mov|mp3|wav)$/iu.test(path)
+        ) {
+          files.set(path, meta);
+        }
+      }
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  fromMarkdown(renderCodexInlineDirectivesAsMarkdown(text)).children.forEach(visit);
+  for (const path of embedded) files.delete(path);
+  return [...files];
 }
 
 function resolveFileLinkSources(
@@ -926,6 +955,7 @@ function useChatMarkdownState({
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     mediaSource?: string,
+    card = false,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -963,16 +993,21 @@ function useChatMarkdownState({
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
-        label={fileLinkLabel(
-          {
-            path: fileLinkMeta.filePath,
-            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
-            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
-            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
-          },
-          fileLinkParentSuffixByPath,
-        )}
+        label={
+          card
+            ? fileLinkMeta.basename
+            : fileLinkLabel(
+                {
+                  path: fileLinkMeta.filePath,
+                  ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+                  ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+                  ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+                },
+                fileLinkParentSuffixByPath,
+              )
+        }
         copyMarkdown={copyMarkdown}
+        card={card}
         theme={resolvedTheme}
         threadRef={threadRef}
         onOpen={
@@ -1273,13 +1308,27 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
     }
+    const projectTask = href ? readProjectTaskHref(href) : null;
+    if (projectTask)
+      return (
+        <ProjectTaskLink
+          {...projectTask}
+          host={threadRef}
+          title={hastPlainTextDeep(node) || t("projectTasks.title")}
+        />
+      );
     const threadLink = href ? parseThreadLinkHref(href) : null;
     if (threadLink) {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
       const label = written && parseThreadLinkHref(written) === null ? written : null;
       return environmentId ? (
-        <MarkdownThreadLink environmentId={environmentId} link={threadLink} label={label} />
+        <MarkdownThreadLink
+          environmentId={environmentId}
+          host={threadRef}
+          link={threadLink}
+          label={label}
+        />
       ) : (
         <span>{label ?? translateWebSource(locale, "Thread")}</span>
       );
@@ -1955,6 +2004,7 @@ function ChatMarkdown({
   parseRawHtml = true,
   extraRemarkPlugins = EMPTY_REMARK_PLUGINS,
   renderInsights = false,
+  renderDeliverables,
   ...props
 }: ChatMarkdownProps) {
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
@@ -2005,6 +2055,12 @@ function ChatMarkdown({
     ? withExtraPlugins(baseRehypePlugins, ASSISTANT_READING_PLUGINS)
     : baseRehypePlugins;
   const blocks = streamingBlocks ?? [text];
+  const deliverableThread = renderDeliverables && !props.isStreaming ? props.threadRef : undefined;
+  const deliverables = deliverableThread
+    ? collectDeliverables(text, props.cwd, props.imageBaseDir ?? props.cwd)
+    : [];
+  const images = deliverables.filter(([path]) => mediaKindFromPath(path) === "image");
+  const files = deliverables.filter(([path]) => mediaKindFromPath(path) !== "image");
 
   return (
     <Root
@@ -2033,6 +2089,34 @@ function ChatMarkdown({
           />
         ))}
       </ChatMarkdownRendererContext>
+      {deliverableThread &&
+        images.map(([path, meta]) => (
+          <div key={path} className="mt-3" data-thread-find-ignore>
+            <ChatMarkdownAssetImage
+              environmentId={deliverableThread.environmentId}
+              resource={{ _tag: "media-file", threadId: deliverableThread.threadId, path }}
+              alt={meta.basename}
+              standalone
+              workspaceRoot={props.cwd}
+              workspaceMutationId={props.workspaceMutationId}
+              onImageExpand={componentState.expandMedia}
+            />
+          </div>
+        ))}
+      {files.length > 0 && (
+        <div
+          aria-label="Files"
+          data-thread-find-ignore
+          data-deliverable-files
+          className="mt-3 overflow-hidden rounded-xl border border-border divide-y divide-border"
+        >
+          {files.map(([path, meta]) => (
+            <React.Fragment key={path}>
+              {componentState.fileLinkChip(meta, "", undefined, true)}
+            </React.Fragment>
+          ))}
+        </div>
+      )}
       {localMediaPreview ? (
         <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
       ) : null}

@@ -213,7 +213,8 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
     case "assistant_message":
       return `- Assistant: ${compactText(item.text)}`;
     case "command_execution":
-      return `- Command: ${compactText(item.input)}`;
+      // A preview needs the outcome and source, not shell arguments (which may contain credentials).
+      return `- Command: ${item.status}; exit ${item.exitCode ?? "unknown"} [item=${item.id}]`;
     case "file_change":
       return `- File change: ${compactText(item.changes?.length ? item.changes.map((change) => change.path).join(", ") : item.fileName)}`;
     case "checkpoint":
@@ -231,19 +232,44 @@ function makeForkDeltaSummary(input: {
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
   readonly deltaItems: ReadonlyArray<OrchestrationV2TurnItem>;
 }): string {
-  const itemLines = input.deltaItems.flatMap((item) => {
-    const line = summarizeDeltaItem(item);
-    return line === null ? [] : [line];
-  });
-  return [
+  const lines = [
     "Merge-back context from forked conversation.",
     `Source thread: ${input.sourceThreadId}`,
     `Target thread: ${input.targetThreadId}`,
     `Covered fork runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}`,
     "",
     "Fork delta:",
-    ...(itemLines.length === 0 ? ["- No user-visible delta items."] : itemLines),
-  ].join("\n");
+  ];
+  let bytes = Buffer.byteLength(lines.join("\n"));
+  const included: string[] = [];
+  for (const item of input.deltaItems) {
+    const line = summarizeDeltaItem(item);
+    if (line == null) continue;
+    bytes += 1 + Buffer.byteLength(line);
+    if (bytes > 8_000) {
+      // This persisted preview is not a second transcript. Intact provider
+      // messages have their own budget and the source thread retains all items.
+      const items = input.deltaItems;
+      const anchors = new Set([
+        items.findIndex((it) => it.type === "user_message"),
+        items.findLastIndex((it) => it.type === "user_message"),
+        items.findLastIndex((it) => it.type === "assistant_message" && it.phase !== "commentary"),
+        items.findLastIndex((it) => it.type === "file_change"),
+      ]);
+      for (const i of [...anchors].filter((i) => i >= 0).sort((a, b) => a - b)) {
+        const item = items[i]!;
+        lines.push(`${summarizeDeltaItem(item)} [item=${item.id}]`);
+      }
+      lines.push(
+        `Condensed preview. Read thread ${input.sourceThreadId} with t3_thread_read for the complete source items, including earlier constraints and artifacts.`,
+      );
+      return lines.join("\n");
+    }
+    included.push(line);
+  }
+  return [...lines, ...(included.length ? included : ["- No user-visible delta items."])].join(
+    "\n",
+  );
 }
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;

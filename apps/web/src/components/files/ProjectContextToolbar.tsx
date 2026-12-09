@@ -154,7 +154,7 @@ function ProjectContextControls(props: ProjectContextToolbarProps) {
             placeholder={searchLabel}
             aria-label={searchLabel}
             onChange={(event) => props.onQueryChange(event.currentTarget.value)}
-            className="w-32 min-w-0"
+            className="w-[clamp(4rem,20cqi,8rem)] min-w-0"
           />
         ) : null}
         {props.query.length > 0 ? (
@@ -186,14 +186,18 @@ function ProjectContextControls(props: ProjectContextToolbarProps) {
                   >
                     <ListFilterIcon aria-hidden className="size-4" />
                     {filterLabel && (
-                      <span className="max-w-16 truncate text-xs">{filterLabel}</span>
+                      <span className="hidden max-w-16 truncate text-xs @min-[28rem]/panelbar:inline">
+                        {filterLabel}
+                      </span>
                     )}
                   </Button>
                 }
               />
             }
           />
-          <TooltipPopup side="bottom">{menuLabel}</TooltipPopup>
+          <TooltipPopup side="bottom">
+            {filterLabel ? menuLabel + " · " + filterLabel : menuLabel}
+          </TooltipPopup>
         </Tooltip>
         <MenuPopup align="end" className="w-44" aria-label={menuLabel}>
           <MenuRadioGroup value={props.filter} onValueChange={props.onFilterChange}>

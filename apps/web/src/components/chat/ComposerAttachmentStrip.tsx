@@ -742,6 +742,11 @@ export function ComposerAttachButton({
   const { t } = useI18n();
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const openFiles = () => inputRef.current?.click();
+  const attachmentLabel =
+    actions && window.desktopBridge?.corePickFilesAndFolders
+      ? t("coreMenu.files")
+      : t("composer.attachment.attachFiles");
   return (
     <>
       <input
@@ -766,12 +771,12 @@ export function ComposerAttachButton({
           scanning={!!scanning}
           refresh={() => openPlugins?.()}
           choose={selectPlugin}
-          files={() => inputRef.current?.click()}
           allowFiles={allowFiles}
           actions={actions}
           attach={(images) => addComposerAttachments(images, { requireImagesInDraft: true })}
         />
-      ) : (
+      ) : null}
+      {allowFiles && (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -780,15 +785,15 @@ export function ComposerAttachButton({
                 variant="ghost"
                 size="icon-sm"
                 onPointerDown={(event) => event.preventDefault()}
-                onClick={() => inputRef.current?.click()}
-                aria-label={t("composer.attachment.attachFiles")}
+                onClick={() => (actions ? actions.pickItems(openFiles) : openFiles())}
+                aria-label={attachmentLabel}
               />
             }
           >
             {/* The clip's weight sits in its upper loop; 1px down reads as centered on the row. */}
             <PaperclipIcon className="translate-y-px" />
           </TooltipTrigger>
-          <TooltipPopup>{t("composer.attachment.attachFiles")}</TooltipPopup>
+          <TooltipPopup>{attachmentLabel}</TooltipPopup>
         </Tooltip>
       )}
       {actions?.composingGoal && (

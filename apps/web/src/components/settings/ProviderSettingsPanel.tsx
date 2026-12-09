@@ -1,4 +1,5 @@
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { AgentConnectionActions } from "./AgentConnectionActions";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { translateWebSource } from "../../i18n/messages";
@@ -20,11 +21,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   defaultInstanceIdForDriver,
+  isManagedDriverAllowed,
   type EnvironmentId,
   type AcpRegistryUrlAuthAction,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
-  type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerProvider,
@@ -40,7 +41,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
-import { ArrowUpIcon, ArrowDownIcon, PlusIcon } from "lucide-react";
+import { ArrowLeftIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
@@ -96,16 +97,19 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
-import { useManagedPolicy } from "~/state/managedPolicy";
+import { managedInstanceLocks, useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
+import { duplicateAccountMarkers } from "../chat/ProviderModelPicker.logic";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
-import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
-import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
-import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
+import {
+  AddManagedCodexAccountDialog,
+  CodexSetupSection,
+  CodexManagedRuntimeFields,
+} from "./CodexSetupSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { providerClients } from "./providerDriverMeta";
 import { searchableSetting } from "./settingsSearch";
@@ -126,7 +130,6 @@ import {
 } from "./settingsLayout";
 import {
   buildProviderEnvironmentOptions,
-  buildProviderInstanceOverridePatch,
   classifyProviderEnvironmentAccess,
   isProviderSettingsEnvironmentAvailable,
   type ProviderEnvironmentAccess,
@@ -267,7 +270,7 @@ function ProviderSettingsPlaceholder({
   readonly children?: ReactNode;
 }) {
   return (
-    <SettingsSection {...searchableSetting("providers")} variant="plain">
+    <SettingsSection {...searchableSetting("providers")} variant="plain" hideTitle>
       {deviceTabs ? (
         <div className="flex min-h-11 min-w-0 items-center px-3 sm:px-4">{deviceTabs}</div>
       ) : null}
@@ -339,7 +342,6 @@ interface ProviderSettingsTarget {
   readonly instanceId?: ProviderInstanceId;
   readonly scoped?: boolean;
   readonly environmentIds?: readonly EnvironmentId[];
-  readonly projectIds?: readonly ProjectId[];
 }
 
 export function ProviderSettingsPanel(target: ProviderSettingsTarget) {
@@ -392,8 +394,8 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
   {
     if (
       !target.scoped &&
-      (searchTargetId === searchableSetting("provider-health-check-interval").id ||
-        searchTargetId === searchableSetting("usage-providers").id) &&
+      searchTargetId !== null &&
+      environmentOptionTargets.some((target) => target === searchTargetId) &&
       !selectedEnvironmentCanRenderSettings &&
       searchableEnvironmentId !== undefined
     ) {
@@ -491,7 +493,6 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
               ? target.instanceId
               : undefined
           }
-          projectIds={target.projectIds ?? []}
         />
       ) : null}
     </>
@@ -502,12 +503,10 @@ function RemoteSessionGatedProviderSettings({
   environment,
   deviceTabs,
   targetInstanceId,
-  projectIds,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly deviceTabs?: ReactNode;
   readonly targetInstanceId?: ProviderInstanceId | undefined;
-  readonly projectIds: readonly ProjectId[];
 }) {
   const sessionState = useEnvironmentSessionState(environment.environmentId);
   const operateAccess = resolveRemoteOperateAccess({
@@ -521,7 +520,6 @@ function RemoteSessionGatedProviderSettings({
       operateAccess={operateAccess}
       deviceTabs={deviceTabs}
       targetInstanceId={targetInstanceId}
-      projectIds={projectIds}
     />
   );
 }
@@ -531,13 +529,11 @@ function AccessGatedProviderSettings({
   operateAccess,
   deviceTabs,
   targetInstanceId,
-  projectIds,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly operateAccess: ProviderOperateAccess;
   readonly deviceTabs?: ReactNode;
   readonly targetInstanceId?: ProviderInstanceId | undefined;
-  readonly projectIds: readonly ProjectId[];
 }) {
   const access = classifyProviderEnvironmentAccess({
     connectionPhase: environment.connection.phase,
@@ -560,12 +556,15 @@ function AccessGatedProviderSettings({
       readOnly={access.kind === "read-only"}
       deviceTabs={deviceTabs}
       targetInstanceId={targetInstanceId}
-      projectIds={projectIds}
     />
   );
 }
 
-const NO_PROJECT_IDS: readonly ProjectId[] = [];
+const environmentOptionTargets = [
+  searchableSetting("usage-providers").id,
+  searchableSetting("provider-health-check-interval").id,
+  searchableSetting("compact-idle-threads").id,
+];
 const NO_FAVORITES: UnifiedSettings["favorites"] = [];
 
 export function EnvironmentProviderSettings({
@@ -574,13 +573,13 @@ export function EnvironmentProviderSettings({
   readOnly = false,
   deviceTabs,
   targetInstanceId,
-  projectIds = NO_PROJECT_IDS,
+  modelCatalog = false,
 }: {
+  readonly modelCatalog?: boolean;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly deviceTabs?: ReactNode;
   readonly targetInstanceId?: ProviderInstanceId | undefined;
-  readonly projectIds?: readonly ProjectId[];
   readonly readOnly?: boolean;
 }) {
   const { locale: translationLocale, t } = useI18n();
@@ -597,11 +596,6 @@ export function EnvironmentProviderSettings({
   const toggleModelFavorite = useToggleEnvironmentModelFavorite(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
-  // Hide overrides on older servers that silently ignore providerInstances patches.
-  const supportsProjectProviderOverrides = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
-  );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -615,9 +609,9 @@ export function EnvironmentProviderSettings({
   const acceptAcpRegistryUrlAuth = useAtomCommand(serverEnvironment.acceptAcpRegistryUrlAuth, {
     reportFailure: false,
   });
-  const [installationFilter, setInstallationFilter] = useState("all");
-  const [providerView, setProviderView] = useState<"connections" | "applications">("connections");
+  const [scanFailed, setScanFailed] = useState(false);
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
+  const [addingCodexAccount, setAddingCodexAccount] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
@@ -687,14 +681,16 @@ export function EnvironmentProviderSettings({
       return;
     refreshingRef.current = true;
     setIsRefreshingProviders(true);
+    setScanFailed(false);
     void (async () => {
       const result = await refreshServerProviders({
         environmentId,
-        input: { refreshModels: true, reloadSecrets: true },
+        input: { discoverAgents: canManageProviders && !readOnly, reloadSecrets: true },
       });
       refreshingRef.current = false;
       setIsRefreshingProviders(false);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        setScanFailed(true);
         console.warn("Failed to refresh providers", {
           operation: "refresh-providers",
           environmentId,
@@ -788,15 +784,7 @@ export function EnvironmentProviderSettings({
     const explicitInstance = settings.providerInstances?.[defaultInstanceId];
     const isDirty = explicitInstance !== undefined;
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
-    if (
-      hasDefaultSlot &&
-      !settings.removedDefaultProviderInstances?.includes(defaultInstanceId) &&
-      (driver === "codex" ||
-        driver === "claudeAgent" ||
-        isDirty ||
-        resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
-        defaultInstanceId === targetInstanceId)
-    ) {
+    if (hasDefaultSlot && !settings.removedDefaultProviderInstances?.includes(defaultInstanceId)) {
       rows.push({
         instanceId: defaultInstanceId,
         explicitInstance,
@@ -833,39 +821,38 @@ export function EnvironmentProviderSettings({
       (ranks.get(a.instanceId) ?? Number.MAX_SAFE_INTEGER) -
       (ranks.get(b.instanceId) ?? Number.MAX_SAFE_INTEGER),
   );
-  function moveInstance(index: number, direction: number) {
-    const order = rows.map((row) => row.instanceId);
-    const destination = index + direction;
-    if (!canWriteSettings || readOnly || destination < 0 || destination >= order.length) return;
-    [order[index], order[destination]] = [order[destination]!, order[index]!];
-    updateSettings({ providerInstanceOrder: order });
-  }
   const targetInstanceMissing =
     targetInstanceId !== undefined &&
     selectedInstanceId === targetInstanceId &&
     !rows.some((row) => row.instanceId === targetInstanceId);
   const reported = new Map(serverProviders.map((provider) => [provider.instanceId, provider]));
-  const installationState = (row: InstanceRow) => {
+  const zh = translationLocale === "zh-CN";
+  const connected: InstanceRow[] = [];
+  const unfinished: InstanceRow[] = [];
+  const available: InstanceRow[] = [];
+  for (const row of rows) {
     const provider = reported.get(row.instanceId);
-    if (provider?.installed) return "installed";
-    return provider?.enabled ? "missing" : "unknown";
-  };
-  const filteredRows =
-    installationFilter === "all"
-      ? rows
-      : rows.filter((row) => installationState(row) === installationFilter);
-  const filterLabels =
-    translationLocale === "zh-CN"
-      ? { all: "全部 Agent", installed: "已安装", missing: "未检测到安装", unknown: "未确认" }
-      : {
-          all: "All agents",
-          installed: "Installed",
-          missing: "Installation not detected",
-          unknown: "Unverified",
-        };
-  const selectedRow =
-    filteredRows.find((row) => row.instanceId === selectedInstanceId) ??
-    (targetInstanceMissing ? null : (filteredRows[0] ?? null));
+    const enabled = resolveProjectProviderInstanceEnabled(settings, null, row.instanceId);
+    if (enabled && provider && welcomeAgentState(provider, null) === "ready") {
+      connected.push(row);
+    } else if (provider?.installed || (enabled && row.explicitInstance)) {
+      unfinished.push(row);
+    } else if (row.explicitInstance || isManagedDriverAllowed(managedPolicy, row.driver)) {
+      available.push(row);
+    }
+  }
+  const codexDriver = ProviderDriverKind.make("codex");
+  const canAddCodexAccount =
+    canAddProvider &&
+    canManageProviders &&
+    connected.some((row) => row.driver === codexDriver) &&
+    isManagedDriverAllowed(managedPolicy, codexDriver) &&
+    !managedInstanceLocks(managedPolicy, codexDriver, t)?.configKeys.has("setupMode");
+  const selectedRow = rows.find((row) => row.instanceId === selectedInstanceId);
+  const availablePreview = available
+    .slice(0, 3)
+    .map((row) => providerInstanceName(row.explicitInstance ?? { driver: row.driver }))
+    .join(zh ? "、" : ", ");
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,
@@ -1006,19 +993,6 @@ export function EnvironmentProviderSettings({
     }
   });
 
-  const writeProjectOverride = useStableCallback(
-    (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      updateSettings({
-        projectSettingsOverrides: buildProviderInstanceOverridePatch(
-          settings,
-          projectIds,
-          instanceId,
-          next,
-        ),
-      });
-    },
-  );
-
   const stableUpdateModelPreferences = useStableCallback(updateModelPreferences);
   const stableToggleModelFavorite = useStableCallback(toggleModelFavorite);
   const actions: ProviderInstanceRowActions = {
@@ -1028,7 +1002,6 @@ export function EnvironmentProviderSettings({
     enableInstance,
     deleteInstance,
     resetDefaultInstance,
-    writeProjectOverride,
     updateModelPreferences: stableUpdateModelPreferences,
     toggleModelFavorite: stableToggleModelFavorite,
     selectInstance: setSelectedInstanceId,
@@ -1036,11 +1009,13 @@ export function EnvironmentProviderSettings({
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
 
-  const representativeProjectId = projectIds[0];
-  const renderProviderInstance = (row: InstanceRow, mode: "list" | "editor") => {
-    const showProjectOverride =
-      representativeProjectId !== undefined && supportsProjectProviderOverrides;
-    return (
+  const labeledAccounts = rows.map((row) => ({
+    instanceId: row.instanceId,
+    displayName: providerInstanceName(row.explicitInstance ?? { driver: row.driver }),
+  }));
+  const accountMarkers = duplicateAccountMarkers(labeledAccounts);
+  const renderProviderInstance = (row: InstanceRow, mode: "list" | "editor" | "models") => {
+    const card = (
       <ProviderInstanceRow
         key={row.instanceId}
         environmentId={environmentId}
@@ -1056,99 +1031,32 @@ export function EnvironmentProviderSettings({
         canWriteSettings={canWriteSettings}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
-        showProjectOverride={showProjectOverride}
-        projectOverrideValue={
-          showProjectOverride
-            ? settings.projectSettingsOverrides[representativeProjectId]?.providerInstances?.[
-                row.instanceId
-              ]?.enabled
-            : undefined
-        }
-        projectOverrideEffectiveEnabled={
-          showProjectOverride
-            ? resolveProjectProviderInstanceEnabled(
-                settings,
-                representativeProjectId,
-                row.instanceId,
-              )
-            : false
-        }
         modelPreferences={settings.providerModelPreferences?.[row.instanceId]}
         favorites={favorites}
         actions={actions}
       />
     );
+    const marker = accountMarkers.get(row.instanceId);
+    if (!marker) return card;
+    const label = providerInstanceName(row.explicitInstance ?? { driver: row.driver });
+    return (
+      <div key={row.instanceId} role="group" aria-label={`${label} ${marker}`}>
+        <div className="px-4 pt-2 font-mono text-xs text-muted-foreground">
+          <span>{marker}</span>
+        </div>
+        {card}
+      </div>
+    );
   };
+
+  if (modelCatalog) {
+    const catalogRow = rows.find((row) => row.instanceId === targetInstanceId);
+    return catalogRow ? renderProviderInstance(catalogRow, "models") : null;
+  }
 
   return (
     <>
-      <SettingsSection
-        {...searchableSetting("providers")}
-        variant="plain"
-        titleAction={
-          canAddProvider ? (
-            <Button size="xs" variant="outline" onClick={() => setIsAddInstanceDialogOpen(true)}>
-              <PlusIcon />
-              {translateWebSource(translationLocale, "Add provider")}
-            </Button>
-          ) : null
-        }
-        headerAction={
-          // The ghost button's padding would inset its label, so pull the text to the card edge.
-          <div className="-me-2 flex min-w-0 items-center gap-2">
-            {canWriteSettings &&
-              !readOnly &&
-              settings.removedDefaultProviderInstances?.includes(
-                defaultInstanceIdForDriver(ProviderDriverKind.make("claudeAgent")),
-              ) && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={async () => {
-                    const driver = ProviderDriverKind.make("claudeAgent");
-                    const instanceId = defaultInstanceIdForDriver(driver);
-                    const result = await persistProviderInstance({
-                      operation: "create",
-                      instanceId,
-                      instance: { driver, enabled: true },
-                    });
-                    if (result._tag === "Success") {
-                      setInstallationFilter("all");
-                      setSelectedInstanceId(instanceId);
-                    }
-                  }}
-                >
-                  {translationLocale === "zh-CN" ? "重新添加 Claude" : "Add Claude again"}
-                </Button>
-              )}
-            <ProviderUpdatesAction />
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="xs"
-                    variant="ghost-muted"
-                    disabled={isRefreshingProviders || !canRefreshProviders}
-                    aria-busy={isRefreshingProviders}
-                    onClick={() => void refreshProviders()}
-                  >
-                    <RefreshIcon refreshing={isRefreshingProviders} />
-                    <span className="sr-only">{t("providers.action.refresh")}</span>
-                    <span className="hidden min-w-0 truncate sm:inline">
-                      {isRefreshingProviders ? (
-                        t("providers.status.checking")
-                      ) : (
-                        <ProviderLastChecked environmentId={environmentId} />
-                      )}
-                    </span>
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">{t("providers.action.refresh")}</TooltipPopup>
-            </Tooltip>
-          </div>
-        }
-      >
+      <SettingsSection {...searchableSetting("providers")} variant="plain" hideTitle>
         {deviceTabs ? (
           <div className="flex min-h-11 min-w-0 items-center gap-2 px-3 sm:px-4">{deviceTabs}</div>
         ) : null}
@@ -1162,322 +1070,224 @@ export function EnvironmentProviderSettings({
             />
           </SettingsGroup>
         ) : null}
-        <ToggleGroup
-          aria-label={translationLocale === "zh-CN" ? "Agent 接入视图" : "Agent connection views"}
-          variant="segmented"
-          value={[providerView]}
-          onValueChange={([value]) => {
-            if (value === "connections" || value === "applications") setProviderView(value);
-          }}
-        >
-          <Toggle value="connections">
-            {translationLocale === "zh-CN" ? "连接与模型" : "Connections and models"}
-          </Toggle>
-          <Toggle value="applications">
-            {translationLocale === "zh-CN" ? "Agent 应用" : "Agent applications"}
-          </Toggle>
-        </ToggleGroup>
-        <div hidden={providerView !== "connections"}>
-          <SettingsGroup
-            divided={false}
-            className={cn(
-              providerCardHeightClassName,
-              "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]",
+        {selectedRow ? (
+          <div data-provider-detail={selectedRow.instanceId} className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <Button variant="ghost-muted" size="sm" onClick={() => setSelectedInstanceId(null)}>
+                <ArrowLeftIcon />
+                {zh ? "全部 Agent" : "All agents"}
+              </Button>
+            </div>
+            {renderProviderInstance(selectedRow, "editor")}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {targetInstanceMissing && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t("providers.instance.missing")}
+              </p>
             )}
-          >
-            <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
-              <div className="border-b border-border/50 px-3 py-2">
-                <Select
-                  value={installationFilter}
-                  onValueChange={(value) => value && setInstallationFilter(value)}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label={
-                      translationLocale === "zh-CN"
-                        ? "按安装状态筛选"
-                        : "Filter by installation status"
-                    }
-                  >
-                    <SelectValue>
-                      {filterLabels[installationFilter as keyof typeof filterLabels]} ·{" "}
-                      {filteredRows.length}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {Object.entries(filterLabels).map(([value, label]) => (
-                      <SelectItem key={value} value={value}>
-                        {label} ·{" "}
-                        {value === "all"
-                          ? rows.length
-                          : rows.filter((row) => installationState(row) === value).length}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
-              <ScrollArea
-                scrollFade
-                chainVerticalScroll
-                className="@min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1"
-              >
-                <div className="divide-y divide-border/50">
-                  {filteredRows.map((row) => renderProviderInstance(row, "list"))}
-                </div>
-              </ScrollArea>
-              {installationFilter === "all" &&
-                selectedRow &&
-                !readOnly &&
-                canWriteSettings &&
-                rows.length > 1 && (
-                  <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
-                    <span>{translateWebSource(translationLocale, "List order")}</span>
-                    <Button
-                      variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={translateWebSource(translationLocale, "Move up")}
-                      disabled={selectedRow === rows[0]}
-                      onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
-                    >
-                      <ArrowUpIcon />
+            <section aria-labelledby="agent-connected-title">
+              <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
+                <h2 id="agent-connected-title" className="text-sm font-semibold">
+                  {zh ? "已接入" : "Connected agents"}{" "}
+                  <span className="font-normal text-muted-foreground">{connected.length}</span>
+                </h2>
+                <div className="flex items-center gap-2">
+                  <span className="hidden text-xs text-muted-foreground sm:inline" role="status">
+                    {scanFailed ? (
+                      zh ? (
+                        "检测失败，请重试"
+                      ) : (
+                        "Check failed. Try again."
+                      )
+                    ) : (
+                      <ProviderLastChecked environmentId={environmentId} />
+                    )}
+                  </span>
+                  {canAddCodexAccount && (
+                    <Button variant="outline" size="sm" onClick={() => setAddingCodexAccount(true)}>
+                      <PlusIcon />
+                      {translateWebSource(translationLocale, "Add ChatGPT account")}
                     </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isRefreshingProviders || !canRefreshProviders}
+                    aria-busy={isRefreshingProviders}
+                    onClick={refreshProviders}
+                  >
+                    <RefreshIcon refreshing={isRefreshingProviders} />
+                    {isRefreshingProviders
+                      ? zh
+                        ? "正在检测"
+                        : "Checking"
+                      : zh
+                        ? "检测 Agent"
+                        : "Detect agents"}
+                  </Button>
+                </div>
+              </div>
+              <SettingsGroup>
+                {connected.length ? (
+                  connected.map((row) => renderProviderInstance(row, "list"))
+                ) : (
+                  <p className="px-4 py-4 text-sm text-muted-foreground">
+                    {zh
+                      ? "接入第一个 Agent 后，就可以在项目里开始对话。"
+                      : "Connect your first agent to start a chat in a project."}
+                  </p>
+                )}
+              </SettingsGroup>
+            </section>
+            {unfinished.length > 0 && (
+              <section aria-labelledby="agent-incomplete-title">
+                <h2 id="agent-incomplete-title" className="mb-2 text-sm font-semibold">
+                  {zh ? "待接入" : "Available to connect"}
+                </h2>
+                <SettingsGroup>
+                  {unfinished.map((row) => renderProviderInstance(row, "list"))}
+                </SettingsGroup>
+              </section>
+            )}
+            {(available.length > 0 || canAddProvider) && (
+              <FoldedSettingsSection
+                id="agent-connection-choices"
+                title={
+                  readOnly
+                    ? zh
+                      ? "可接入的 Agent"
+                      : "Available agents"
+                    : zh
+                      ? "添加 Agent"
+                      : "Add agent"
+                }
+                summary={availablePreview || null}
+              >
+                <div className="grid divide-y divide-border/50 @min-[38rem]/providers:grid-cols-2">
+                  {available.map((row) => renderProviderInstance(row, "list"))}
+                </div>
+                {canAddProvider && canManageProviders && (
+                  <div className="border-t border-border/50 p-2">
                     <Button
                       variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={translateWebSource(translationLocale, "Move down")}
-                      disabled={selectedRow === rows.at(-1)}
-                      onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
+                      size="sm"
+                      onClick={() => setIsAddInstanceDialogOpen(true)}
                     >
-                      <ArrowDownIcon />
+                      <PlusIcon />
+                      {zh
+                        ? "更多 AI、其他账户与自定义接入"
+                        : "More AI, additional accounts and custom agents"}
                     </Button>
                   </div>
                 )}
-            </div>
-
-            <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
-              {selectedRow ? (
-                <ScrollArea
-                  scrollFade
-                  chainVerticalScroll
-                  className="@min-[48rem]/providers:h-full"
-                >
-                  {/* Flat sections run dividers edge to edge and inset text like the list beside them. */}
-                  <div className="space-y-6 py-4">
-                    {renderProviderInstance(selectedRow, "editor")}
-                  </div>
-                </ScrollArea>
-              ) : (
-                <div className="p-6 text-sm text-muted-foreground">
-                  {targetInstanceMissing
-                    ? t("providers.instance.missing")
-                    : installationFilter !== "all"
-                      ? translationLocale === "zh-CN"
-                        ? "此状态下没有 Agent。"
-                        : "No agents with this status."
-                      : t("providers.models.empty")}
-                </div>
-              )}
-            </div>
-          </SettingsGroup>
-        </div>
-        {providerView === "applications" && (
-          <div>
-            {(["installed", "missing", "unknown"] as const).map((status) => {
-              const members = rows.filter((row) => installationState(row) === status);
-              if (!members.length) return null;
-              const zh = translationLocale === "zh-CN";
-              return (
-                <div key={status} className="mb-4">
-                  <h3 className="mb-2 px-1 text-sm font-medium text-muted-foreground">
-                    {filterLabels[status]} · {members.length}
-                  </h3>
-                  <SettingsGroup>
-                    {members.map((row) => {
-                      const provider = reported.get(row.instanceId);
-                      const instance = row.explicitInstance ?? { driver: row.driver };
-                      const path =
-                        providerConfigString(instance.config, "commandPath") ??
-                        configuredBinaryPath(instance.config);
-                      const version = provider?.installedVersion ?? provider?.version;
-                      const candidate =
-                        provider && isProviderSettingsUpdateCandidate(provider) ? provider : null;
-                      const updating =
-                        updatingProviderInstanceIds.has(row.instanceId) ||
-                        (provider && isProviderUpdateActive(provider));
-                      const nextVersion = candidate?.versionAdvisory.latestVersion;
-                      return (
-                        <SettingsRow
-                          key={row.instanceId}
-                          title={providerInstanceName(instance)}
-                          description={
-                            <span className="flex flex-wrap gap-x-2">
-                              <span>
-                                {row.driver === "acpRegistry"
-                                  ? "ACP"
-                                  : zh
-                                    ? "原生接入"
-                                    : "Native integration"}
-                              </span>
-                              {version && <span className="font-mono">{version}</span>}
-                              {nextVersion && nextVersion !== version && (
-                                <span>
-                                  {zh ? "可更新至" : "Update available"} {nextVersion}
-                                </span>
-                              )}
-                              {path && <code className="break-all">{path}</code>}
-                            </span>
-                          }
-                          control={
-                            <div className="flex flex-wrap justify-end gap-2">
-                              {candidate && canManageProviders && !readOnly && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={Boolean(updating)}
-                                  onClick={() => void runProviderUpdate(candidate)}
-                                >
-                                  {updating
-                                    ? zh
-                                      ? "正在升级"
-                                      : "Updating"
-                                    : zh
-                                      ? "升级"
-                                      : "Update"}
-                                </Button>
-                              )}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                  setInstallationFilter("all");
-                                  setSelectedInstanceId(row.instanceId);
-                                  setProviderView("connections");
-                                }}
-                              >
-                                {status === "installed" || readOnly
-                                  ? zh
-                                    ? "管理连接"
-                                    : "Manage connection"
-                                  : zh
-                                    ? "查看接入选项"
-                                    : "View setup options"}
-                              </Button>
-                            </div>
-                          }
-                        />
-                      );
-                    })}
-                  </SettingsGroup>
-                </div>
-              );
-            })}
-            {!rows.length && (
-              <p className="p-4 text-sm text-muted-foreground">{t("providers.models.empty")}</p>
+              </FoldedSettingsSection>
             )}
           </div>
         )}
       </SettingsSection>
 
-      <UsageProviderSettings
-        key={environmentId}
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        sources={settings.usageLimitSources}
-        readOnly={readOnly}
-      />
+      <FoldedSettingsSection
+        id="provider-environment-options"
+        title={zh ? "高级接入设置" : "Advanced connection settings"}
+        headerPlacement="outside"
+        revealTargets={environmentOptionTargets}
+      >
+        <div className="space-y-5 px-3 py-4 sm:px-4">
+          <ProviderUpdatesAction />
+          <SettingsSection title="Advanced">
+            <SettingsRow
+              id={searchableSetting("provider-health-check-interval").id}
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  {translateWebSource(
+                    translationLocale,
+                    searchableSetting("provider-health-check-interval").title,
+                  )}
+                  <PolicyTooltip>
+                    {translateWebSource(
+                      translationLocale,
+                      "This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.",
+                    )}
+                  </PolicyTooltip>
+                </span>
+              }
+              description="Refresh provider status, versions, and models in the background. Set to 0 to disable."
+              resetAction={
+                providerHealthRefreshIntervalSeconds !==
+                defaultProviderHealthRefreshIntervalSeconds ? (
+                  <span
+                    inert={!canWriteSettings}
+                    className={!canWriteSettings ? "opacity-50" : undefined}
+                  >
+                    <SettingResetButton
+                      label="provider health check interval"
+                      onClick={() =>
+                        updateSettings(
+                          backgroundActivityOverrideSettings(
+                            settings.backgroundActivity,
+                            resolvedBackgroundActivity,
+                            { providerHealthRefreshInterval: undefined },
+                          ),
+                        )
+                      }
+                    />
+                  </span>
+                ) : null
+              }
+              control={
+                <div
+                  inert={!canWriteSettings}
+                  aria-disabled={!canWriteSettings || undefined}
+                  className={cn(
+                    "flex shrink-0 items-center gap-2",
+                    !canWriteSettings && "opacity-50 select-none",
+                  )}
+                >
+                  <IntervalSecondsField
+                    label="provider health check interval"
+                    value={providerHealthRefreshIntervalSeconds}
+                    min={0}
+                    step={PROVIDER_HEALTH_INTERVAL_STEP_SECONDS}
+                    onCommit={(seconds, options) =>
+                      updateSettings(
+                        backgroundActivityOverrideSettings(
+                          settings.backgroundActivity,
+                          resolvedBackgroundActivity,
+                          { providerHealthRefreshInterval: Duration.seconds(seconds) },
+                        ),
+                        options,
+                      )
+                    }
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {t("providers.healthCheck.seconds")}
+                  </span>
+                </div>
+              }
+            />
+            <CompactIdleThreadsRow />
+          </SettingsSection>
+        </div>
+      </FoldedSettingsSection>
 
-      {/* The server drops text generators under a provider allow-list. */}
-      {managedPolicy?.limits?.providers?.allowedDrivers === undefined ? (
-        <TextGeneratorsSettings
-          key={`text-generators:${environmentId}`}
+      {addingCodexAccount && canAddCodexAccount && (
+        <AddManagedCodexAccountDialog
+          key={environmentId}
           environmentId={environmentId}
-          environmentLabel={environmentLabel}
-          providers={serverProviders}
-          readOnly={readOnly}
+          onClose={() => setAddingCodexAccount(false)}
+          onAccountCreated={(id) => setSelectedInstanceId(id)}
         />
-      ) : null}
-
-      <SettingsSection title="Advanced">
-        <SettingsRow
-          id={searchableSetting("provider-health-check-interval").id}
-          title={
-            <span className="inline-flex items-center gap-1.5">
-              {translateWebSource(
-                translationLocale,
-                searchableSetting("provider-health-check-interval").title,
-              )}
-              <PolicyTooltip>
-                {translateWebSource(
-                  translationLocale,
-                  "This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.",
-                )}
-              </PolicyTooltip>
-            </span>
-          }
-          description="Refresh provider status, versions, and models in the background. Set to 0 to disable."
-          resetAction={
-            providerHealthRefreshIntervalSeconds !== defaultProviderHealthRefreshIntervalSeconds ? (
-              <span
-                inert={!canWriteSettings}
-                className={!canWriteSettings ? "opacity-50" : undefined}
-              >
-                <SettingResetButton
-                  label="provider health check interval"
-                  onClick={() =>
-                    updateSettings(
-                      backgroundActivityOverrideSettings(
-                        settings.backgroundActivity,
-                        resolvedBackgroundActivity,
-                        { providerHealthRefreshInterval: undefined },
-                      ),
-                    )
-                  }
-                />
-              </span>
-            ) : null
-          }
-          control={
-            <div
-              inert={!canWriteSettings}
-              aria-disabled={!canWriteSettings || undefined}
-              className={cn(
-                "flex shrink-0 items-center gap-2",
-                !canWriteSettings && "opacity-50 select-none",
-              )}
-            >
-              <IntervalSecondsField
-                label="provider health check interval"
-                value={providerHealthRefreshIntervalSeconds}
-                min={0}
-                step={PROVIDER_HEALTH_INTERVAL_STEP_SECONDS}
-                onCommit={(seconds, options) =>
-                  updateSettings(
-                    backgroundActivityOverrideSettings(
-                      settings.backgroundActivity,
-                      resolvedBackgroundActivity,
-                      { providerHealthRefreshInterval: Duration.seconds(seconds) },
-                    ),
-                    options,
-                  )
-                }
-              />
-              <span className="text-xs text-muted-foreground">
-                {t("providers.healthCheck.seconds")}
-              </span>
-            </div>
-          }
-        />
-        <CompactIdleThreadsRow />
-      </SettingsSection>
-
+      )}
       {isAddInstanceDialogOpen && !readOnly ? (
         <AddProviderInstanceDialog
+          guided
           open
           environmentId={environmentId}
           environmentLabel={environmentLabel}
           onOpenChange={setIsAddInstanceDialogOpen}
           onCreated={(id) => {
-            setInstallationFilter("all");
             setSelectedInstanceId(id);
           }}
         />
@@ -1509,10 +1319,6 @@ interface ProviderInstanceRowActions {
     instance: ProviderInstanceConfig,
   ) => Promise<void>;
   readonly resetDefaultInstance: (driverKind: ProviderDriverKind) => Promise<void>;
-  readonly writeProjectOverride: (
-    instanceId: ProviderInstanceId,
-    next: boolean | undefined,
-  ) => void;
   readonly updateModelPreferences: ReturnType<typeof useUpdateEnvironmentModelPreferences>;
   readonly toggleModelFavorite: ReturnType<typeof useToggleEnvironmentModelFavorite>;
   readonly selectInstance: (instanceId: ProviderInstanceId) => void;
@@ -1535,9 +1341,6 @@ function ProviderInstanceRow({
   canWriteSettings,
   liveProvider,
   isUpdateDispatching,
-  showProjectOverride,
-  projectOverrideValue,
-  projectOverrideEffectiveEnabled,
   modelPreferences,
   favorites,
   actions,
@@ -1549,15 +1352,12 @@ function ProviderInstanceRow({
   readonly explicitInstance: ProviderInstanceConfig | undefined;
   readonly isDefault: boolean;
   readonly isDirty: boolean;
-  readonly mode: "list" | "editor";
+  readonly mode: "list" | "editor" | "models";
   readonly selected: boolean;
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
   readonly liveProvider: ServerProvider | undefined;
   readonly isUpdateDispatching: boolean;
-  readonly showProjectOverride: boolean;
-  readonly projectOverrideValue: boolean | undefined;
-  readonly projectOverrideEffectiveEnabled: boolean;
   readonly modelPreferences:
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
@@ -1585,14 +1385,6 @@ function ProviderInstanceRow({
     favorite.provider === instanceId ? Result.succeed(favorite.model) : Result.failVoid,
   );
   const resetLabel = driverOption?.label ?? String(driver);
-  const projectOverride = showProjectOverride
-    ? {
-        value: projectOverrideValue,
-        effectiveEnabled: projectOverrideEffectiveEnabled,
-        onChange: (next: boolean) => actions.writeProjectOverride(instanceId, next),
-        onReset: () => actions.writeProjectOverride(instanceId, undefined),
-      }
-    : undefined;
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
   const canInstallRecommended =
@@ -1607,7 +1399,6 @@ function ProviderInstanceRow({
       environmentId={environmentId}
       secretSources={secretSources}
       acpProjects={acpProjects}
-      projectOverride={projectOverride}
       onAcceptUrlAuth={
         readOnly ? undefined : (action) => actions.acceptUrlAuthentication(instanceId, action)
       }
@@ -1666,23 +1457,33 @@ function ProviderInstanceRow({
           />
         ) : mode === "editor" && !readOnly && liveProvider ? (
           <>
-            <AgentConnectionActions environmentId={environmentId} provider={liveProvider} />
             {liveProvider.installed &&
             (liveProvider.setup?.canAuthenticate || liveProvider.driver === "acpRegistry") ? (
-              <ProviderAuthenticationSection
-                key={`${environmentId}:${instanceId}`}
-                environmentId={environmentId}
-                environmentLabel={environmentLabel}
-                instanceId={instanceId}
-                provider={liveProvider}
-                readOnly={readOnly}
-              />
-            ) : driver === "cursor" && liveProvider?.setup?.canAuthenticate === false ? (
-              <SettingsRow
-                title="Cursor account"
-                description="Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in."
-              />
-            ) : null}
+              <>
+                <ProviderAuthenticationSection
+                  key={`${environmentId}:${instanceId}`}
+                  environmentId={environmentId}
+                  environmentLabel={environmentLabel}
+                  instanceId={instanceId}
+                  provider={liveProvider}
+                  readOnly={readOnly}
+                />
+                {liveProvider.auth.status !== "authenticated" &&
+                  liveProvider.status !== "ready" && (
+                    <AgentConnectionActions environmentId={environmentId} provider={liveProvider} />
+                  )}
+              </>
+            ) : (
+              <>
+                <AgentConnectionActions environmentId={environmentId} provider={liveProvider} />
+                {driver === "cursor" && liveProvider?.setup?.canAuthenticate === false ? (
+                  <SettingsRow
+                    title="Cursor account"
+                    description="Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in."
+                  />
+                ) : null}
+              </>
+            )}
           </>
         ) : null
       }

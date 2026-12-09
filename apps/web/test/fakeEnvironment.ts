@@ -108,11 +108,12 @@ const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   projectRoots: Readonly<Record<string, ThreadId>> = {},
   projectOrganization = false,
+  coreProjectTasks = false,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, projectOrganization },
+      capabilities: { ...descriptor.capabilities, projectOrganization, coreProjectTasks },
     },
     auth,
     cwd: "/workspace/render",
@@ -239,6 +240,8 @@ function run(
 }
 
 export interface FakeThread {
+  readonly worktreePath?: string;
+  readonly coreTaskRole?: "worker" | "manager";
   readonly workerOf?: ThreadId;
   readonly quotaStop?: { parentThreadId: ThreadId; resetAt: string };
   readonly projectId?: ProjectId;
@@ -339,7 +342,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
-    worktreePath: null,
+    worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     lineage: {
       rootThreadId:
@@ -347,6 +350,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
       parentThreadId:
         thread.workerOf ?? thread.quotaStop?.parentThreadId ?? thread.sideChatOf ?? null,
       relationshipToParent: thread.workerOf || thread.quotaStop ? "subagent" : null,
+      ...(thread.coreTaskRole ? { coreTaskRole: thread.coreTaskRole } : {}),
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
     forkedFrom: null,
@@ -468,6 +472,7 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     }),
   );
 
+const shellSubscribers = new Set<Queue.Queue<OrchestrationV2ShellStreamItem>>();
 const configSubscribers = new Set<Queue.Queue<ServerConfigStreamSnapshotEvent>>();
 const configSnapshot = (): ServerConfigStreamSnapshotEvent => ({
   version: 1,
@@ -509,19 +514,27 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-    subscribe<OrchestrationV2ShellStreamItem>([
-      {
-        kind: "snapshot",
-        snapshot: {
-          schemaVersion: 1,
-          snapshotSequence: sequence,
-          projects,
-          threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
-          archivedThreads: [],
+    subscribe<OrchestrationV2ShellStreamItem>(
+      [
+        {
+          kind: "snapshot",
+          snapshot: {
+            schemaVersion: 1,
+            snapshotSequence: sequence,
+            projects,
+            threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
+            archivedThreads: [],
+          },
         },
+        { kind: "synchronized" },
+      ],
+      (queue) => {
+        shellSubscribers.add(queue);
+        return () => {
+          shellSubscribers.delete(queue);
+        };
       },
-      { kind: "synchronized" },
-    ]),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
@@ -614,6 +627,7 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly projectOrganization?: boolean;
+    readonly coreProjectTasks?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<
       Pick<OrchestrationProjectShell, "id" | "title" | "pinnedAt">
@@ -631,6 +645,7 @@ export function installFakeEnvironment(
       options?.providers ?? [CODEX_PROVIDER],
       options?.projectRoots,
       options?.projectOrganization,
+      options?.coreProjectTasks,
     ),
     ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
@@ -739,6 +754,21 @@ export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): 
 /** Whether the app holds a live subscription to the thread, so events reach it. */
 export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
+}
+
+/** Push a synthetic server shell update (e.g. an acknowledged pin or a completed run). */
+export async function emitShellThreadUpdate(
+  thread: FakeThread,
+  changes: Partial<Pick<OrchestrationV2ThreadShell, "pinnedAt" | "pinOrderKey" | "updatedAt">>,
+): Promise<void> {
+  if (!shellSubscribers.size) throw new Error("No live shell subscription");
+  const item: OrchestrationV2ShellStreamItem = {
+    kind: "thread.updated",
+    sequence: ++sequence,
+    location: "active",
+    thread: { ...shellOf(thread), ...changes },
+  };
+  for (const queue of shellSubscribers) await Effect.runPromise(Queue.offer(queue, item));
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */

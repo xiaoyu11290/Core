@@ -11,6 +11,7 @@ import {
   codeBuddyConnectionKind,
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
+  projectExcludedModels,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
@@ -50,6 +51,7 @@ export interface ProviderInstanceEntry {
   readonly isDefault: boolean;
   readonly isAvailable: boolean;
   readonly snapshot: ServerProvider;
+  readonly excludedModels?: readonly string[];
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
@@ -133,10 +135,18 @@ export function applyProviderInstanceSettings(
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
     const enabled = resolveProjectProviderInstanceEnabled(settings, projectId, entry.instanceId);
-    return applyProviderInstanceBranding(
-      enabled === entry.enabled ? entry : { ...entry, enabled },
-      settings,
-    );
+    const excludedModels = projectExcludedModels(settings, projectId, entry.instanceId);
+    const scoped = excludedModels.length
+      ? {
+          ...entry,
+          enabled,
+          excludedModels,
+          models: entry.models.filter((model) => !excludedModels.includes(model.slug)),
+        }
+      : enabled === entry.enabled
+        ? entry
+        : { ...entry, enabled };
+    return applyProviderInstanceBranding(scoped, settings);
   });
 }
 
@@ -312,13 +322,19 @@ export function resolveProjectDefaultProviderModelSelection(
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const entries = providerInstanceEntriesFor(providers, settings, projectId).filter(
+    (candidate) => !candidate.excludedModels?.length || candidate.models.length > 0,
+  );
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(
       entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
       undefined,
     ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
-  const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
+  const model = entry?.excludedModels?.length
+    ? (entry.models.find((item) => item.isDefault)?.slug ?? entry.models[0]?.slug)
+    : entry
+      ? getDefaultProviderInstanceModel(providers, entry.instanceId)
+      : undefined;
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

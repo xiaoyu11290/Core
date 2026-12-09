@@ -1,6 +1,7 @@
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
@@ -16,6 +17,40 @@ import {
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
 
+const quotedId = (id: string) => JSON.stringify(id);
+
+// A retried transfer can contribute the same recovery text more than once. Do not
+// merge equal prose across distinct accounts, source ranges, runs or destinations.
+function uniqueHandoffRecords(
+  records: ReadonlyArray<OrchestrationV2ContextHandoff>,
+  render: (record: OrchestrationV2ContextHandoff) => string,
+) {
+  const seen = new Map<
+    string,
+    { record: OrchestrationV2ContextHandoff; text: string; recordIds: string[] }
+  >();
+  for (const record of records) {
+    const text = render(record);
+    const key = JSON.stringify([
+      record.threadId,
+      record.targetRunId,
+      record.transferId,
+      record.fromProviderThreadIds,
+      record.toProviderThreadId,
+      record.createdByProviderInstanceId,
+      record.summaryMessageId,
+      record.strategy,
+      record.coveredRunOrdinals.from,
+      record.coveredRunOrdinals.to,
+      text,
+    ]);
+    const group = seen.get(key);
+    if (group) group.recordIds.push(record.id);
+    else seen.set(key, { record, text, recordIds: [record.id] });
+  }
+  return Array.from(seen.values());
+}
+
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
   function* <InjectError = never, PersistError = never, BudgetError = never>(input: {
@@ -23,6 +58,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
+    /** Exact, readable summary in the recipient's own app thread; absence is never a usable reference. */
+    readonly resolveLegacyItem?: (
+      record: OrchestrationV2ContextHandoff,
+    ) => Effect.Effect<TurnItemId | undefined>;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
@@ -39,14 +78,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     if (pending.length === 0 || (input.deferInline && input.inject === undefined))
       return { context: "", delivered: Effect.void, unsent: Effect.void };
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
-    let coverage = pending
-      .map(
-        (handoff) =>
-          `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${
-            handoff.history?.coverage ??
-            `From thread ${handoff.threadId}, runs ${handoff.coveredRunOrdinals.from}-${handoff.coveredRunOrdinals.to}. Recover history with t3_thread_read, view=activity, afterPosition=-1; paginate with afterPosition=nextPosition, and use itemId/textOffset for long items.`
-          }`,
-      )
+    let coverage = uniqueHandoffRecords(
+      pending,
+      (handoff) =>
+        `Context handoff (${handoff.strategy === "fork_delta_summary" ? "merge_back / fork_delta_summary" : handoff.strategy}):\n${
+          handoff.history?.coverage ??
+          `From thread ${handoff.threadId}, runs ${handoff.coveredRunOrdinals.from}-${handoff.coveredRunOrdinals.to}. Recover history with t3_thread_read, view=activity, afterPosition=-1; paginate with afterPosition=nextPosition, and use itemId/textOffset for long items.`
+        }`,
+    )
+      .map(({ text }) => text)
       .join("\n");
     if (historyCost([], coverage) > Math.min(4_000, budget / 2)) {
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
@@ -60,24 +100,53 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         seen.add(message.itemId);
         return true;
       });
-    const oldContext = pending
-      .filter((handoff) => handoff.history === undefined)
-      .map((handoff) => handoff.summaryText)
-      .join("\n\n");
-    const fullCoverage =
-      oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
-        ? `${coverage}\n${oldContext}`
-        : coverage;
-    const selected = selectHistory({
-      messages,
-      coverage: fullCoverage,
-      omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
-      omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
-      budget,
-    });
-    if (historyCost(selected.messages, selected.context) > budget) {
-      if (input.deferInline) return { context: "", delivered: Effect.void, unsent: Effect.void };
-      return yield* new ContextHandoffBudgetError();
+    const legacy = uniqueHandoffRecords(
+      pending.filter((record) => record.history === undefined && record.summaryText !== ""),
+      (record) => record.summaryText,
+    );
+    const select = (coverage: string) =>
+      selectHistory({
+        messages,
+        coverage,
+        omittedItems: pending.reduce(
+          (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
+          0,
+        ),
+        omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+        budget,
+      });
+    const noRoom = (reason?: "unreadable_summary") =>
+      input.deferInline
+        ? Effect.succeed({ context: "", delivered: Effect.void, unsent: Effect.void })
+        : Effect.fail(new ContextHandoffBudgetError(reason ? { reason } : {}));
+    const omittedLegacyItem = new Map<string, TurnItemId>();
+    let selected = select(coverage);
+    if (historyCost(selected.messages, selected.context) > budget) return yield* noRoom();
+    if (legacy.length > 0) {
+      const full =
+        legacy.reduce((length, record) => length + record.text.length, 0) <= budget
+          ? select(coverage + "\n" + legacy.map(({ text }) => text).join("\n\n"))
+          : undefined;
+      if (full && historyCost(full.messages, full.context) <= budget) {
+        selected = full;
+      } else {
+        // Unlike structured omissions, a legacy summary might be the only surviving copy.
+        // Link every omitted summary to a checked local timeline item, or send nothing.
+        const threadId = input.providerThread.appThreadId;
+        if (!threadId || !input.resolveLegacyItem) return yield* noRoom("unreadable_summary");
+        let marker = `\n${legacy.length} legacy ${legacy.length === 1 ? "summary" : "summaries"} omitted; read these activity items for the full text before relying on their contents. t3_thread_read({threadId:${quotedId(threadId)},view:"activity",itemId:<ID>}); continue with textOffset=nextTextOffset until null. Item IDs:`;
+        for (const { record, recordIds } of legacy) {
+          if (record.threadId !== threadId || record.toProviderThreadId !== input.providerThread.id)
+            return yield* noRoom("unreadable_summary");
+          const id = yield* input.resolveLegacyItem(record);
+          if (!id) return yield* noRoom("unreadable_summary");
+          for (const recordId of recordIds) omittedLegacyItem.set(recordId, id);
+          marker += " " + quotedId(id);
+          if (historyCost([], coverage + marker) > budget) return yield* noRoom();
+        }
+        selected = select(coverage + marker + "\nThe counts below are for structured items only.");
+        if (historyCost(selected.messages, selected.context) > budget) return yield* noRoom();
+      }
     }
     const omittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
@@ -94,6 +163,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                     status,
                     omittedItemIds: [
                       ...(handoff.history?.omittedItemIds ?? []),
+                      ...(omittedLegacyItem.has(handoff.id)
+                        ? [omittedLegacyItem.get(handoff.id)!]
+                        : []),
                       ...(handoff.history?.messages ?? [])
                         .filter((message) => omittedItemIds.has(message.itemId))
                         .map((message) => message.itemId),

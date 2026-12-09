@@ -41,7 +41,7 @@ export const THEME_CSS_HOOKS = [
   { selector: "[data-thread-item]", styles: "sidebar thread row" },
   {
     selector: '[data-slot="project-monogram"]',
-    styles: "project icon with letters; its svg holds the tile",
+    styles: "sidebar project icon (legacy selector); its child svg is the folder glyph",
   },
   { selector: "[data-chat-header]", styles: "chat header" },
   { selector: '[data-workspace-area="conversation"]', styles: "chat area, behind the messages" },
@@ -89,5 +89,5 @@ export const THEME_GUIDE = [
   ...THEME_CSS_HOOKS.map((hook) => `- ${hook.selector}: ${hook.styles}`),
   "",
   "You cannot see the result. Make small changes, then ask the user how it looks.",
-  "To undo, set a built-in theme: t3-chat, grove, ocean, ember, or iris.",
+  "To undo, set a built-in theme: core-forest, core-parchment, t3-chat, grove, ocean, ember, or iris.",
 ].join("\n");

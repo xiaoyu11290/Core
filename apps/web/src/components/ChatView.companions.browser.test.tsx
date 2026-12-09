@@ -3,10 +3,16 @@ import {
   companionPoseCount,
 } from "@t3tools/client-runtime/composer-companions";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  ProviderDriverKind,
+  ProviderThreadId,
+  type ModelSelection,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -25,6 +31,7 @@ import {
   runningRun,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
@@ -37,6 +44,40 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
+function withContextUsage(
+  thread: FakeThread,
+  provider: typeof CODEX_PROVIDER,
+  usedTokens: number,
+): FakeThread {
+  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  return {
+    ...thread,
+    providerThreads: [
+      {
+        id: ProviderThreadId.make(thread.id + "-provider"),
+        driver: ProviderDriverKind.make(provider.driver),
+        providerInstanceId: ProviderInstanceId.make(provider.instanceId),
+        providerSessionId: null,
+        appThreadId: thread.id,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [],
+        contextUsage: { usedTokens, maxTokens: 100_000 },
+        nativeMetadata: null,
+        goal: null,
+        createdAt: at,
+        updatedAt: at,
+      },
+    ],
+  };
+}
+
 it("shows active workers beside the selected model and follows effort, clicks and navigation", async () => {
   await page.viewport(1200, 800);
   const codex = ProviderInstanceId.make("codex");
@@ -45,7 +86,11 @@ it("shows active workers beside the selected model and follows effort, clicks an
     model: "gpt-6.2-sol",
     options: [{ id: "reasoningEffort", value: "low" }],
   };
-  const root = threadWithHistory("companion-root", 1, rootModel);
+  const root = withContextUsage(
+    threadWithHistory("companion-root", 1, rootModel),
+    CODEX_PROVIDER,
+    12_000,
+  );
   const worker = (title: string, selection: ModelSelection) => {
     const thread = threadWithHistory(title, 0, selection);
     return {
@@ -61,11 +106,15 @@ it("shows active workers beside the selected model and follows effort, clicks an
       ],
     };
   };
-  const claude = worker("Literature review", {
-    instanceId: ProviderInstanceId.make("claudeAgent"),
-    model: "claude-opus-4-6",
-    options: [{ id: "reasoningEffort", value: "xhigh" }],
-  });
+  const claude = withContextUsage(
+    worker("Literature review", {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-4-6",
+      options: [{ id: "reasoningEffort", value: "xhigh" }],
+    }),
+    CLAUDE_PROVIDER,
+    80_000,
+  );
   const luna = worker("Build figures", { instanceId: codex, model: "gpt-6-luna" });
   const neonModel = "gemini-pro-orchestrator-neon";
   const neon = worker("Check integration", {
@@ -166,7 +215,40 @@ it("shows active workers beside the selected model and follows effort, clicks an
   const workerLink = row.getByRole("link", { name: claude.title, exact: true });
   await expect.element(own).toBeVisible();
   await expect.element(workerLink).toBeVisible();
-  await screen.getByRole("button", { name: "View context usage" }).click();
+  const meterFor = (companion: Element) =>
+    page
+      .elementLocator(companion.closest('[data-slot="composer-shell"]')!)
+      .getByRole("button", { name: "View context usage" });
+  const expectMeterBelowInput = (meter: Element) => {
+    const rect = meter.getBoundingClientRect();
+    const card = meter
+      .closest('[data-slot="composer-shell"]')!
+      .querySelector('[data-slot="composer-host"]')!
+      .getBoundingClientRect();
+    expect(rect.top).toBeGreaterThanOrEqual(card.bottom - 1);
+    expect(rect.left).toBeGreaterThan((card.left + card.right) / 2);
+    expect(rect.right).toBeLessThanOrEqual(Math.min(card.right, window.innerWidth) + 1);
+  };
+  const form = own.element().closest("form")!;
+  const handle = form.querySelector<HTMLElement>("[data-composer-height-handle]")!;
+  const editor = form.querySelector<HTMLElement>('[data-testid="composer-editor"]')!;
+  const originalHeight = Math.round(editor.getBoundingClientRect().height);
+  await expect.element(page.elementLocator(editor)).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(page.elementLocator(handle)).toHaveFocus();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect
+    .element(page.elementLocator(handle))
+    .toHaveAttribute("aria-valuenow", String(originalHeight + 16));
+  expect(Math.round(editor.getBoundingClientRect().height)).toBe(originalHeight + 16);
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.elementLocator(handle))
+    .toHaveAttribute("aria-valuenow", String(originalHeight));
+  const parentMeter = meterFor(own.element());
+  await expect.element(parentMeter).toHaveTextContent("12%");
+  expectMeterBelowInput(parentMeter.element());
+  await parentMeter.click();
   await expect.element(page.getByRole("dialog", { name: "Context used" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
 
@@ -238,7 +320,11 @@ it("shows active workers beside the selected model and follows effort, clicks an
 
   expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 
-  await page.getByRole("button", { name: "Reasoning effort", exact: true }).click();
+  const composer = own.element().closest('[data-slot="composer-shell"]')!;
+  const modelPicker = page.elementLocator(
+    composer.querySelector<HTMLButtonElement>('[data-composer-shortcut~="composer.effort"]')!,
+  );
+  await modelPicker.click();
   await expect.element(page.getByRole("slider", { name: "Reasoning effort" })).toHaveFocus();
   await userEvent.keyboard("{End}");
   const evolved = own.getByTestId("composer-companion-art");
@@ -254,6 +340,12 @@ it("shows active workers beside the selected model and follows effort, clicks an
   await workerLink.click();
   const child = screen.getByRole("button", { name: "Transform Claude Opus companion" });
   await expect.element(child).toHaveAttribute("data-companion-frame", "working");
+  const childMeter = meterFor(child.element());
+  await expect.element(childMeter).toHaveTextContent("80%");
+  await page.viewport(390, 844);
+  await expect.element(childMeter).toBeVisible();
+  expectMeterBelowInput(childMeter.element());
+  await page.viewport(1200, 800);
   await expect
     .element(child.getByTestId("composer-companion-art"))
     .toHaveAttribute("data-companion-effort", "expert");

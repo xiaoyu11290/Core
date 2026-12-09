@@ -1,4 +1,12 @@
-export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris"] as const;
+export const BUILT_IN_THEME_IDS = [
+  "core-forest",
+  "core-parchment",
+  "t3-chat",
+  "grove",
+  "ocean",
+  "ember",
+  "iris",
+] as const;
 
 export const MOBILE_DEFAULT_THEME_ID = "t3-code";
 
@@ -910,8 +918,154 @@ export const IRIS_THEME: ThemeDefinition = {
   sidebarArtwork: true,
 };
 
-export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
+function paperPalette(
+  appearance: ThemeAppearance,
+  colors: Pick<
+    ThemeColors,
+    | "canvas"
+    | "surface"
+    | "surfaceRaised"
+    | "text"
+    | "textMuted"
+    | "border"
+    | "input"
+    | "sidebar"
+    | "sidebarRowSelected"
+    | "muted"
+    | "accent"
+    | "accentForeground"
+    | "messageActionHover"
+    | "accentSurface"
+    | "accentSurfaceForeground"
+    | "terminalSelection"
+  > &
+    Partial<
+      Pick<ThemeColors, "chrome" | "messageSurface" | "messageForeground" | "sidebarForeground">
+    >,
+): ThemeColors {
+  return {
+    ...(appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS),
+    ...colors,
+    chrome: colors.chrome ?? colors.canvas,
+    toolbar: colors.canvas,
+    toolbarForeground: colors.text,
+    toolbarBorder: colors.border,
+    toolbarControl: colors.surface,
+    toolbarControlForeground: colors.text,
+    toolbarControlHover: colors.muted,
+    surfaceOverlay: colors.surfaceRaised,
+    focus: colors.accent,
+    secondary: colors.muted,
+    secondaryForeground: colors.text,
+    mutedForeground: colors.textMuted,
+    placeholder: colors.textMuted,
+    secondaryLabel: colors.textMuted,
+    iconMuted: colors.textMuted,
+    update: colors.accent,
+    updateForeground: colors.accentSurfaceForeground,
+    updateSurface: colors.accentSurface,
+    messageSurface: colors.messageSurface ?? colors.accentSurface,
+    messageForeground: colors.messageForeground ?? colors.accentSurfaceForeground,
+    messageAction: colors.accent,
+    messageActionForeground: colors.accentForeground,
+    codeBackground: colors.muted,
+    codeForeground: colors.text,
+    sidebarForeground: colors.sidebarForeground ?? colors.text,
+    sidebarMutedForeground: colors.textMuted,
+    sidebarControlSurface: colors.surface,
+    sidebarRowHover: colors.muted,
+    sidebarRowActive: colors.sidebarRowSelected,
+    sidebarBorder: colors.border,
+    terminalBackground: colors.canvas,
+    terminalForeground: colors.text,
+    terminalCursor: colors.accent,
+    terminalScrollbar: colors.input,
+    terminalScrollbarHover: colors.textMuted,
+  };
+}
+
+/** Keep the original id so persisted Forest preferences adopt the adaptive Core palette. */
+export const CORE_ADAPTIVE_THEME: ThemeDefinition = {
+  id: "core-forest",
+  label: "Core",
+  appearance: "light",
+  colors: paperPalette("light", {
+    canvas: "#ffffff",
+    chrome: "#f7f8f9",
+    surface: "#ffffff",
+    surfaceRaised: "#ffffff",
+    text: "#1a1c1f",
+    textMuted: "#646a70",
+    border: "#e4e6e8",
+    input: "#b9bdc2",
+    sidebar: "#f7f8f9",
+    sidebarForeground: "#44484b",
+    sidebarRowSelected: "#ebeeef",
+    muted: "#f1f3f4",
+    accent: "#2c67c5",
+    accentForeground: "#ffffff",
+    messageActionHover: "#2456a5",
+    accentSurface: "#eef1f3",
+    accentSurfaceForeground: "#1a1c1f",
+    messageSurface: "#e8f3fe",
+    messageForeground: "#0c274a",
+    terminalSelection: "#cde4fd",
+  }),
+  variants: { dark: T3_CODE_DARK_THEME_COLORS },
+};
+
+const PARCHMENT_THEME: ThemeDefinition = {
+  id: "core-parchment",
+  label: "Parchment",
+  appearance: "light",
+  colors: paperPalette("light", {
+    canvas: "#fdfcfa",
+    surface: "#faf9f6",
+    surfaceRaised: "#fffffe",
+    text: "#382e26",
+    textMuted: "#706257",
+    border: "#e5e1d9",
+    input: "#b9aa9e",
+    sidebar: "#f3efe8",
+    sidebarRowSelected: "#e8ded2",
+    muted: "#eee9e1",
+    accent: "#c96442",
+    accentForeground: "#190c07",
+    messageActionHover: "#d47452",
+    accentSurface: "#f2e5d9",
+    accentSurfaceForeground: "#733b2a",
+    terminalSelection: "#e3c9b8",
+  }),
+  variants: {
+    dark: paperPalette("dark", {
+      canvas: "#28221d",
+      surface: "#302923",
+      surfaceRaised: "#3a312a",
+      text: "#f1e9df",
+      textMuted: "#bfae9e",
+      border: "#4a4037",
+      input: "#776452",
+      sidebar: "#211c18",
+      sidebarRowSelected: "#48392e",
+      muted: "#392f28",
+      accent: "#e69b78",
+      accentForeground: "#29180f",
+      messageActionHover: "#f0b294",
+      accentSurface: "#4d362a",
+      accentSurfaceForeground: "#f1d6c3",
+      terminalSelection: "#624837",
+    }),
+  },
+};
+
+export const SELECTABLE_THEME_PALETTES: ReadonlyArray<ThemeDefinition> = [
+  CORE_ADAPTIVE_THEME,
+  PARCHMENT_THEME,
   T3_CHAT_THEME,
+];
+
+export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
+  ...SELECTABLE_THEME_PALETTES,
   GROVE_THEME,
   OCEAN_THEME,
   EMBER_THEME,

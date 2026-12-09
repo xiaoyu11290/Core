@@ -9,8 +9,8 @@ const base = {
 };
 
 describe("resolveComposerControlsOwnership", () => {
-  it("hides the chip at the default and lets the model picker answer composer.mode", () => {
-    const result = resolveComposerControlsOwnership(base);
+  it("keeps the default permissions in the model picker when the mobile composer collapses", () => {
+    const result = resolveComposerControlsOwnership({ ...base, collapsed: true });
     expect(result).toMatchObject({
       accessDisplay: "hidden",
       showModeBlock: false,
@@ -19,14 +19,17 @@ describe("resolveComposerControlsOwnership", () => {
     });
   });
 
-  it("shows a labelled chip that owns composer.mode when the mode differs", () => {
-    const result = resolveComposerControlsOwnership({ ...base, matchesDefault: false });
-    expect(result).toMatchObject({
-      accessDisplay: "label",
-      showModeBlock: true,
-      pickerOwnsModeShortcut: false,
-    });
-  });
+  it.each([false, true])(
+    "shows the expanded chip even when matchesDefault is %s",
+    (matchesDefault) => {
+      const result = resolveComposerControlsOwnership({ ...base, matchesDefault });
+      expect(result).toMatchObject({
+        accessDisplay: "label",
+        showModeBlock: true,
+        pickerOwnsModeShortcut: false,
+      });
+    },
+  );
 
   it("gives an overflowed chip's Permissions to the overflow menu", () => {
     const result = resolveComposerControlsOwnership({

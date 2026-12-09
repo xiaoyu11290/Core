@@ -1,7 +1,7 @@
-import { CheckIcon, LayersIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { BoxesIcon, NotebookPenIcon, PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { useI18n } from "../../i18n/WebI18nContext";
-import { ProjectFavicon } from "../ProjectFavicon";
-import { projectScopeMenuGroups, settingsScopeCheckoutLabel } from "./settingsScopeAxis";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useGT } from "gt-react";
 import {
   coreModelGuidance,
@@ -13,20 +13,36 @@ import {
 import {
   CORE_CONFIRMATION_SECONDS,
   AuthSettingsWriteScope,
+  AuthProvidersManageScope,
+  isManagedDriverAllowed,
+  disallowedProviderMessage,
+  projectExcludedModels,
+  type EnvironmentId,
+  type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ProjectCoordinator,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { configuredProviderIcon } from "../../providerInstances";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { duplicateAccountMarkers } from "../chat/ProviderModelPicker.logic";
 import { projectModelName, isHarnessConfig } from "../../deepSeekHarness";
 import { useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { useUpdateEnvironmentModelPreferences } from "../../hooks/useSettings";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Checkbox } from "../ui/checkbox";
+import { Switch } from "../ui/switch";
+import { buildProviderInstanceOverridePatch } from "./ProviderSettingsPanel.logic";
+import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 import { useEnvironmentProviders } from "../../state/environments";
 import { Input } from "../ui/input";
 import { serverEnvironment } from "../../state/server";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -71,7 +87,59 @@ function Choice({
   );
 }
 
-function CollaborationSettings({ target, title }: { target: ScopedSettingsTarget; title: string }) {
+function RefreshModelList({
+  environmentId,
+  instanceId,
+}: {
+  environmentId: EnvironmentId;
+  instanceId?: ProviderInstanceId;
+}) {
+  const { t } = useI18n();
+  const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: true,
+  });
+  const [pending, setPending] = useState(false);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={!canRefresh || !canManage || pending}
+      aria-busy={pending}
+      onClick={async () => {
+        setPending(true);
+        try {
+          const result = await refreshProviders({
+            environmentId,
+            input: { refreshModels: true, ...(instanceId ? { instanceId } : {}) },
+          });
+          if (result._tag === "Success")
+            toastManager.add({ type: "success", title: t("models.refreshed") });
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <RefreshCwIcon aria-hidden className={pending ? "motion-safe:animate-spin" : undefined} />
+      {t(pending ? "models.refreshing" : "models.refresh")}
+    </Button>
+  );
+}
+
+function CollaborationSettings({
+  modelsOnly = false,
+  defaultNotesOnly = false,
+  target,
+  title,
+  initialProvider,
+}: {
+  target: ScopedSettingsTarget;
+  title: string;
+  initialProvider?: string | undefined;
+  modelsOnly?: boolean;
+  defaultNotesOnly?: boolean;
+}) {
   const gt = useGT();
   const policies = [
     { value: "mixed", label: gt("Choose by task") },
@@ -89,7 +157,16 @@ function CollaborationSettings({ target, title }: { target: ScopedSettingsTarget
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
   const editingProjectNotes = projectId !== null;
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [editing, setEditing] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<ProviderInstanceId | null>(null);
+  const capabilities = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities,
+  );
+  const manageModels = useUpdateEnvironmentModelPreferences(environmentId);
+  const manageAgents = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const managedPolicy = useManagedPolicy(environmentId);
+  const { locale } = useI18n();
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
@@ -112,335 +189,701 @@ function CollaborationSettings({ target, title }: { target: ScopedSettingsTarget
   function forProject(patch: ProjectCoordinator) {
     return projectId !== null && save({ projectCoordinators: { [projectId]: patch } });
   }
+  const zh = locale === "zh-CN";
+  const needle = search.trim().toLowerCase();
+  function routingNote(instanceId: ProviderInstanceId, model: string) {
+    const shared = settings.coreModelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
+    const own = project?.modelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
+    return { shared, own, effective: own || shared };
+  }
+  const accounts = providers
+    .filter(
+      (provider) =>
+        provider.installed || Object.hasOwn(settings.providerInstances, provider.instanceId),
+    )
+    .map((provider) => ({
+      provider,
+      instanceId: provider.instanceId,
+      displayName: provider.displayName ?? provider.instanceId,
+    }));
+  // Filtering a note or model must not remove the identity hint from a surviving row.
+  const accountMarkers = duplicateAccountMarkers(accounts);
+  const matches = accounts
+    .flatMap(({ provider, displayName }) => {
+      const marker = accountMarkers.get(provider.instanceId);
+      const name = marker ? `${displayName} ${marker}` : displayName;
+      const nativeHarness = isHarnessConfig(
+        settings.providerInstances[provider.instanceId]?.config,
+      );
+      const displayModel = (model: (typeof provider.models)[number]) =>
+        projectModelName(model.slug, model.name);
+      const hidden = settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? [];
+      const models = provider.models.filter(
+        (model) =>
+          (!editingProjectNotes || coreModelVisible(model, hidden)) &&
+          ([name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle) ||
+            (!modelsOnly &&
+              routingNote(provider.instanceId, model.slug)
+                .effective.toLowerCase()
+                .includes(needle))),
+      );
+      return models.length || name.toLowerCase().includes(needle)
+        ? [{ provider, name, displayName, marker, nativeHarness, displayModel, models, hidden }]
+        : [];
+    })
+    .sort(
+      (a, b) =>
+        Number(b.provider.instanceId === initialProvider) -
+        Number(a.provider.instanceId === initialProvider),
+    );
+  function updateAgent(
+    instanceId: ProviderInstanceId,
+    value: boolean | undefined | readonly string[],
+  ) {
+    if (projectId)
+      void save({
+        projectSettingsOverrides: buildProviderInstanceOverridePatch(
+          settings,
+          [projectId],
+          instanceId,
+          value,
+        ),
+      });
+  }
+  function chooseDefault(instanceId: ProviderInstanceId, model: string) {
+    const selected = settings.defaultModelSelection;
+    const next =
+      selected?.instanceId === instanceId && selected.model === model
+        ? null
+        : { instanceId, model };
+    if (projectId)
+      void save({
+        projectSettingsOverrides: {
+          [projectId]: {
+            ...settings.projectSettingsOverrides[projectId],
+            defaultModelSelection: next,
+          },
+        },
+      });
+    else void save({ defaultModelSelection: next });
+  }
+  if (catalog)
+    return (
+      <>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button size="sm" variant="ghost-muted" onClick={() => setCatalog(null)}>
+            {zh ? "返回模型列表" : "Back to models"}
+          </Button>
+          <RefreshModelList
+            key={environmentId + catalog}
+            environmentId={environmentId}
+            instanceId={catalog}
+          />
+        </div>
+        <EnvironmentProviderSettings
+          key={catalog}
+          environmentId={environmentId}
+          environmentLabel={target.label}
+          targetInstanceId={catalog}
+          modelCatalog
+          readOnly={!manageAgents}
+        />
+      </>
+    );
   const defaultPolicyLabel = policies.find((item) => item.value === defaultPolicy)!.label;
   return (
     <>
-      <SettingsSection id="core-model-notes" title={title}>
-        <div className="space-y-3 px-4 py-3">
-          {!editingProjectNotes && (
-            <CoreWorkProfileSelect
-              value={settings.coreWorkProfile ?? "general"}
-              disabled={disabled}
-              onChange={(coreWorkProfile) => void save({ coreWorkProfile })}
+      {(modelsOnly || editingProjectNotes || defaultNotesOnly) && (
+        <SettingsSection
+          id={
+            modelsOnly
+              ? "core-enabled-models"
+              : defaultNotesOnly
+                ? "core-default-model-notes"
+                : "core-model-notes"
+          }
+          title={title}
+          icon={modelsOnly ? <BoxesIcon /> : <NotebookPenIcon />}
+          headerAction={
+            modelsOnly && <RefreshModelList key={environmentId} environmentId={environmentId} />
+          }
+        >
+          <div className="space-y-3 px-4 py-3">
+            {defaultNotesOnly && (
+              <CoreWorkProfileSelect
+                value={settings.coreWorkProfile ?? "general"}
+                disabled={disabled}
+                onChange={(coreWorkProfile) => void save({ coreWorkProfile })}
+              />
+            )}
+            <p className="text-sm text-muted-foreground">
+              {modelsOnly
+                ? zh
+                  ? "勾选后，模型会出现在对话的模型选择器中。"
+                  : "Selected models appear in the chat model picker."
+                : editingProjectNotes
+                  ? zh
+                    ? "勾选可用模型，点星标设为默认。主对话和任务经理参考备注分工；项目备注优先，留空则沿用默认备注。"
+                    : "Choose available models and star a default. The project lead and task managers use notes when assigning work. An empty project note inherits the default."
+                  : zh
+                    ? "主对话和任务经理参考备注分工。这些默认备注适用于此环境的所有项目，也可在项目内覆盖。"
+                    : "The project lead and task managers use these notes when assigning work. Defaults apply to all projects in this environment unless a project overrides them."}
+            </p>
+            <Input
+              aria-label={
+                modelsOnly
+                  ? gt("Find models")
+                  : zh
+                    ? "搜索模型或分工备注"
+                    : "Find models or routing notes"
+              }
+              placeholder={
+                modelsOnly
+                  ? gt("Find a model or provider")
+                  : zh
+                    ? "搜索模型、接入或备注中的专长"
+                    : "Find a model, provider, or specialty in a note"
+              }
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
             />
-          )}
-          <p className="text-sm text-muted-foreground">
-            {editingProjectNotes
-              ? gt("This project can override shared reasoning preferences and model notes.")
-              : gt("The main chat uses these preferences for all projects in this environment.")}
-          </p>
-          <Input
-            aria-label={gt("Find models")}
-            placeholder={gt("Find a model or provider")}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {providers
-            .filter(
-              (provider) =>
-                (provider.installed ||
-                  Object.hasOwn(settings.providerInstances, provider.instanceId)) &&
-                resolveProjectProviderInstanceEnabled(
-                  settings,
-                  editingProjectNotes ? projectId : null,
-                  provider.instanceId,
-                ),
-            )
-            .map((provider) => {
-              const name = provider.displayName ?? provider.instanceId;
-              const nativeHarness = isHarnessConfig(
-                settings.providerInstances[provider.instanceId]?.config,
-              );
-              const displayModel = (model: (typeof provider.models)[number]) =>
-                projectModelName(model.slug, model.name);
-              const hidden =
-                settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? [];
-              const models = provider.models.filter(
-                (model) =>
-                  coreModelVisible(model, hidden) &&
-                  [name, displayModel(model), model.slug]
-                    .join(" ")
-                    .toLowerCase()
-                    .includes(search.trim().toLowerCase()),
-              );
-              if (!models.length) return null;
+            {!matches.length && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground"
+              >
+                {search.trim()
+                  ? locale === "zh-CN"
+                    ? "没有匹配的模型。"
+                    : "No matching models."
+                  : locale === "zh-CN"
+                    ? "此环境还没有可用的 Agent。"
+                    : "No agents are available in this environment."}
+                {!search.trim() && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    render={
+                      <Link
+                        to="/settings/providers"
+                        search={(previous) => ({
+                          machine: environmentId,
+                          project: previous.project,
+                          checkout: previous.checkout,
+                        })}
+                      />
+                    }
+                  >
+                    {locale === "zh-CN" ? "查看 Agent 接入" : "View agent connections"}
+                  </Button>
+                )}
+              </div>
+            )}
+            {matches.map((match) => {
+              const {
+                provider,
+                name,
+                displayName,
+                marker,
+                nativeHarness,
+                displayModel,
+                models,
+                hidden,
+              } = match;
+              const id = provider.instanceId;
+              const allowed = isManagedDriverAllowed(managedPolicy, provider.driver);
+              const enabled =
+                allowed && resolveProjectProviderInstanceEnabled(settings, projectId, id);
+              const ownOverride = projectId
+                ? settings.projectSettingsOverrides[projectId]?.providerInstances?.[id]
+                : undefined;
+              const excluded = projectExcludedModels(settings, projectId, id);
+              const agentSwitch = zh ? `在此项目启用 ${name}` : `Enable ${name} in this project`;
+              const renderNote = (model: (typeof models)[number]) => {
+                const key = JSON.stringify([projectId, provider.instanceId, model.slug]);
+                const hintId = `note-hint-${encodeURIComponent(key)}`;
+                const guidance = coreModelGuidance(
+                  provider.driver,
+                  model,
+                  nativeHarness,
+                  settings.coreWorkProfile,
+                  gt,
+                );
+                const descriptor = coreReasoningDescriptor(model);
+                const sharedEffort = coreReasoningSelection(
+                  model,
+                  settings.coreModelReasoning?.[provider.instanceId]?.[model.slug],
+                );
+                const ownEffort = coreReasoningSelection(
+                  model,
+                  project?.modelReasoning?.[provider.instanceId]?.[model.slug],
+                );
+                const effort = editingProjectNotes ? ownEffort : sharedEffort;
+                const inherited =
+                  (editingProjectNotes && sharedEffort) || coreWorkerReasoning(model);
+                const levels =
+                  descriptor?.type === "select"
+                    ? descriptor.options.map((option) => ({
+                        value: option.id,
+                        label: gt(option.label),
+                      }))
+                    : [];
+                const defaultLabel = editingProjectNotes
+                  ? gt("Use shared setting")
+                  : gt("Automatic");
+                const inheritedLabel = levels.find(
+                  (level) => level.value === inherited?.value,
+                )?.label;
+                const { shared, own } = routingNote(provider.instanceId, model.slug);
+                const saved = editingProjectNotes ? own : shared;
+                const value = noteDrafts[key] ?? saved;
+                async function saveNote(text: string) {
+                  const notes = {
+                    [provider.instanceId]: { [model.slug]: text.trim() || null },
+                  };
+                  const success = editingProjectNotes
+                    ? await forProject({ modelUsageNotes: notes })
+                    : await save({ coreModelUsageNotes: notes });
+                  if (success)
+                    setNoteDrafts((old) => {
+                      const next = { ...old };
+                      delete next[key];
+                      return next;
+                    });
+                }
+                return (
+                  <div key={key} className="grid gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <label htmlFor={key} className="min-w-0 text-sm">
+                        {displayModel(model)}{" "}
+                        {editingProjectNotes && (
+                          <small className="text-muted-foreground">
+                            {own ? gt("Project override") : gt("Use shared setting")}
+                          </small>
+                        )}{" "}
+                        <small className="text-muted-foreground">
+                          {!nativeHarness && model.name !== model.slug && model.slug}
+                        </small>
+                      </label>
+                      {levels.length > 0 && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">
+                            {gt("Suggested effort")}
+                          </span>
+                          <Choice
+                            label={gt("{model} suggested effort", {
+                              model: displayModel(model),
+                            })}
+                            value={effort?.value ?? ""}
+                            disabled={disabled}
+                            items={[
+                              {
+                                value: "",
+                                label: inheritedLabel
+                                  ? `${defaultLabel} (${inheritedLabel})`
+                                  : defaultLabel,
+                              },
+                              ...levels,
+                            ]}
+                            onChange={(value) => {
+                              const patch = {
+                                [provider.instanceId]: { [model.slug]: value || null },
+                              };
+                              if (editingProjectNotes) void forProject({ modelReasoning: patch });
+                              else void save({ coreModelReasoning: patch });
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div className="grid gap-2">
+                      {editingProjectNotes && !own && shared && (
+                        <p className="text-xs text-muted-foreground">
+                          {zh ? "默认备注 · " : "Default note · "}
+                          {shared}
+                        </p>
+                      )}
+                      {guidance && (
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          {zh ? "内置能力参考 · " : "Built-in guidance · "}
+                          {guidance}
+                        </p>
+                      )}
+                      <p
+                        id={hintId}
+                        className="space-y-1 text-xs leading-relaxed text-muted-foreground"
+                      >
+                        <span className="block">
+                          {zh
+                            ? "有权限的项目主对话和任务经理可参考这条备注派单。它不会自动附给执行者。不要填密码或 API 密钥。"
+                            : "Authorized project leads and task managers can use this note to assign work. It isn’t automatically sent to workers. Don’t include passwords or API keys."}
+                        </span>
+                        <span className="block">
+                          {zh
+                            ? "例如：核对图表数值，返回差异清单；版式另派。具体输入写在任务里。"
+                            : "Example: audit chart values and list discrepancies; leave layout to another agent. Put this run’s inputs in the task."}
+                        </span>
+                      </p>
+                      <Textarea
+                        rows={2}
+                        id={key}
+                        aria-describedby={hintId}
+                        value={value}
+                        maxLength={240}
+                        disabled={disabled}
+                        placeholder={
+                          editingProjectNotes && shared
+                            ? zh
+                              ? "留空时沿用默认备注"
+                              : "Leave empty to inherit the default note"
+                            : zh
+                              ? "例如：核验图表数据时选它，交付差异清单；不做版式设计。"
+                              : "Example: audit chart values and return a discrepancy list; not for layout."
+                        }
+                        onChange={(event) =>
+                          setNoteDrafts({ ...noteDrafts, [key]: event.target.value })
+                        }
+                      />
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={disabled || value.trim() === saved}
+                          onClick={() => void saveNote(value)}
+                        >
+                          {gt("Save")}
+                        </Button>
+                        {editingProjectNotes && own && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={disabled}
+                            onClick={() => void saveNote("")}
+                          >
+                            {gt("Restore shared setting")}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              };
               return (
-                <details
-                  key={provider.instanceId}
-                  open={!!expanded[provider.instanceId]}
-                  onToggle={(event) => {
-                    const open = event.currentTarget.open;
-                    setExpanded((previous) =>
-                      previous[provider.instanceId] === open
-                        ? previous
-                        : { ...previous, [provider.instanceId]: open },
-                    );
-                  }}
-                  className="border-b pb-2"
+                <section
+                  key={id}
+                  data-collaboration-agent={id}
+                  aria-label={name}
+                  className="overflow-hidden rounded-xl border border-border/70"
                 >
-                  <summary className="cursor-pointer py-1 text-sm font-medium">
+                  <div className="flex min-h-11 items-center gap-2.5 bg-muted/30 px-3 sm:px-4">
                     <ProviderInstanceIcon
                       driverKind={provider.driver}
-                      instanceId={provider.instanceId}
-                      displayName={name}
+                      instanceId={id}
+                      displayName={displayName}
                       acpRegistryIconUrl={
-                        configuredProviderIcon(settings.providerInstances[provider.instanceId]) ??
-                        provider.iconUrl
+                        configuredProviderIcon(settings.providerInstances[id]) ?? provider.iconUrl
                       }
-                      className="mr-1.5 align-text-bottom"
                       iconClassName="size-4"
                     />
-                    {name} · {models.length}
-                  </summary>
-                  {expanded[provider.instanceId] &&
-                    models.map((model) => {
-                      const key = JSON.stringify([projectId, provider.instanceId, model.slug]);
-                      const guidance = coreModelGuidance(
-                        provider.driver,
-                        model,
-                        nativeHarness,
-                        settings.coreWorkProfile,
-                        gt,
-                      );
-                      const descriptor = coreReasoningDescriptor(model);
-                      const sharedEffort = coreReasoningSelection(
-                        model,
-                        settings.coreModelReasoning?.[provider.instanceId]?.[model.slug],
-                      );
-                      const ownEffort = coreReasoningSelection(
-                        model,
-                        project?.modelReasoning?.[provider.instanceId]?.[model.slug],
-                      );
-                      const effort = editingProjectNotes ? ownEffort : sharedEffort;
-                      const inherited =
-                        (editingProjectNotes && sharedEffort) || coreWorkerReasoning(model);
-                      const levels =
-                        descriptor?.type === "select"
-                          ? descriptor.options.map((option) => ({
-                              value: option.id,
-                              label: gt(option.label),
-                            }))
-                          : [];
-                      const defaultLabel = editingProjectNotes
-                        ? gt("Use shared setting")
-                        : gt("Automatic");
-                      const inheritedLabel = levels.find(
-                        (level) => level.value === inherited?.value,
-                      )?.label;
-                      const configured =
-                        settings.coreModelUsageNotes?.[provider.instanceId]?.[model.slug];
-                      const shared =
-                        configured === undefined ? (guidance ?? "") : (configured ?? "");
-                      const own =
-                        project?.modelUsageNotes?.[provider.instanceId]?.[model.slug] ?? "";
-                      const saved = editingProjectNotes && own ? own : shared;
-                      const value = noteDrafts[key] ?? saved;
-                      async function saveNote(text: string) {
-                        const notes = {
-                          [provider.instanceId]: { [model.slug]: text.trim() || null },
-                        };
-                        const success = editingProjectNotes
-                          ? await forProject({ modelUsageNotes: notes })
-                          : await save({ coreModelUsageNotes: notes });
-                        if (success)
-                          setNoteDrafts((old) => {
-                            const next = { ...old };
-                            delete next[key];
-                            return next;
-                          });
-                      }
+                    <h3
+                      aria-label={name}
+                      className="flex min-w-0 flex-1 items-baseline gap-1.5 text-sm font-medium"
+                    >
+                      <span className="truncate">{displayName}</span>
+                      {marker && (
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                          {marker}
+                        </span>
+                      )}
+                    </h3>
+                    {projectId ? (
+                      <>
+                        {ownOverride?.enabled !== undefined && (
+                          <Button
+                            size="xs"
+                            variant="ghost-muted"
+                            disabled={disabled}
+                            onClick={() => updateAgent(id, undefined)}
+                          >
+                            {zh ? "恢复继承" : "Use device setting"}
+                          </Button>
+                        )}
+                        <Switch
+                          aria-label={agentSwitch}
+                          disabled={
+                            disabled || !allowed || !capabilities?.projectProviderInstanceOverrides
+                          }
+                          checked={enabled}
+                          onCheckedChange={(value) => updateAgent(id, value)}
+                        />
+                      </>
+                    ) : modelsOnly ? (
+                      <Button size="xs" variant="ghost-muted" onClick={() => setCatalog(id)}>
+                        {zh ? "自定义与排序" : "Customize and sort"}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {!allowed && (
+                    <p className="px-4 py-2 text-xs text-muted-foreground">
+                      {disallowedProviderMessage(managedPolicy?.organization, name)}
+                    </p>
+                  )}
+                  {models.length === 0 && (
+                    <p className="px-4 py-3 text-xs text-muted-foreground">
+                      {zh ? "这个 Agent 暂未报告模型。" : "This agent has not reported any models."}
+                    </p>
+                  )}
+                  <ul className="divide-y divide-border/55">
+                    {models.map((model) => {
+                      const key = JSON.stringify([projectId, id, model.slug]);
+                      const label = displayModel(model);
+                      const note = modelsOnly ? undefined : routingNote(id, model.slug);
+                      const checked = projectId
+                        ? !excluded.includes(model.slug)
+                        : coreModelVisible(model, hidden);
+                      const isDefault =
+                        settings.defaultModelSelection?.instanceId === id &&
+                        settings.defaultModelSelection.model === model.slug;
+                      const preferredLabel = zh
+                        ? `将 ${label} 设为默认模型`
+                        : `Use ${label} by default`;
                       return (
-                        <div key={key} className="grid gap-1 py-2">
-                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                            <label htmlFor={key} className="min-w-0 text-sm">
-                              {displayModel(model)}{" "}
-                              {editingProjectNotes && (
-                                <small className="text-muted-foreground">
-                                  {own ? gt("Project override") : gt("Use shared setting")}
-                                </small>
-                              )}{" "}
-                              <small className="text-muted-foreground">
-                                {!nativeHarness && model.name !== model.slug && model.slug}
-                              </small>
-                            </label>
-                            {levels.length > 0 && (
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs text-muted-foreground">
-                                  {gt("Suggested effort")}
-                                </span>
-                                <Choice
-                                  label={gt("{model} suggested effort", {
-                                    model: displayModel(model),
-                                  })}
-                                  value={effort?.value ?? ""}
-                                  disabled={disabled}
-                                  items={[
-                                    {
-                                      value: "",
-                                      label: inheritedLabel
-                                        ? `${defaultLabel} (${inheritedLabel})`
-                                        : defaultLabel,
-                                    },
-                                    ...levels,
-                                  ]}
-                                  onChange={(value) => {
-                                    const patch = {
-                                      [provider.instanceId]: { [model.slug]: value || null },
-                                    };
-                                    if (editingProjectNotes)
-                                      void forProject({ modelReasoning: patch });
-                                    else void save({ coreModelReasoning: patch });
-                                  }}
-                                />
-                              </div>
+                        <li key={model.slug} data-model-slug={model.slug}>
+                          <div className="flex min-h-10 items-center gap-3 px-3 sm:px-4">
+                            {!defaultNotesOnly && (
+                              <Checkbox
+                                aria-label={zh ? `启用模型 ${label}` : `Enable model ${label}`}
+                                checked={checked}
+                                disabled={
+                                  disabled ||
+                                  !enabled ||
+                                  (projectId
+                                    ? !capabilities?.projectModelExclusions
+                                    : model.isCustom)
+                                }
+                                onCheckedChange={(on) => {
+                                  if (projectId)
+                                    updateAgent(
+                                      id,
+                                      on
+                                        ? excluded.filter((slug) => slug !== model.slug)
+                                        : [...excluded, model.slug],
+                                    );
+                                  else
+                                    void manageModels({
+                                      setModelsHidden: [
+                                        { provider: id, model: model.slug, hidden: !on },
+                                      ],
+                                    });
+                                }}
+                              />
                             )}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Input
-                              id={key}
-                              value={value}
-                              maxLength={240}
-                              disabled={disabled}
-                              placeholder={gt("For example, use for literature reviews")}
-                              onChange={(event) =>
-                                setNoteDrafts({ ...noteDrafts, [key]: event.target.value })
-                              }
-                            />
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={disabled || value.trim() === saved}
-                              onClick={() => void saveNote(value)}
-                            >
-                              {gt("Save")}
-                            </Button>
-                            {editingProjectNotes && own && (
+                            <div className="min-w-0 flex-1 py-2">
+                              <span className="block truncate text-sm">{label}</span>
+                              {note?.effective && (
+                                <p className="truncate text-xs text-muted-foreground">
+                                  <span>
+                                    {editingProjectNotes
+                                      ? note.own
+                                        ? gt("Project override")
+                                        : zh
+                                          ? "继承默认备注"
+                                          : "Inherited default"
+                                      : zh
+                                        ? "环境默认备注"
+                                        : "Environment default"}
+                                  </span>
+                                  {" · "}
+                                  <span>{note.effective}</span>
+                                </p>
+                              )}
+                            </div>
+                            {!modelsOnly && (
                               <Button
-                                size="sm"
-                                variant="ghost"
-                                disabled={disabled}
-                                onClick={() => void saveNote("")}
+                                size="xs"
+                                variant="ghost-muted"
+                                aria-label={
+                                  editingProjectNotes
+                                    ? zh
+                                      ? `${label} 的项目备注`
+                                      : `Project note for ${label}`
+                                    : zh
+                                      ? `${label} 的默认备注`
+                                      : `Default note for ${label}`
+                                }
+                                aria-expanded={editing === key}
+                                onClick={() => setEditing(editing === key ? null : key)}
                               >
-                                {gt("Restore shared setting")}
+                                <PencilIcon aria-hidden />
+                                {editingProjectNotes
+                                  ? zh
+                                    ? "项目备注"
+                                    : "Project note"
+                                  : zh
+                                    ? "默认备注"
+                                    : "Default note"}
                               </Button>
                             )}
+                            {editingProjectNotes && (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <button
+                                      type="button"
+                                      aria-label={preferredLabel}
+                                      aria-pressed={isDefault}
+                                      disabled={disabled || !enabled || !checked}
+                                      onClick={() => chooseDefault(id, model.slug)}
+                                      className="inline-grid size-7 shrink-0 place-content-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-ring disabled:opacity-30"
+                                    />
+                                  }
+                                >
+                                  <StarIcon
+                                    aria-hidden
+                                    className={
+                                      isDefault ? "size-3.5 fill-primary text-primary" : "size-3.5"
+                                    }
+                                  />
+                                </TooltipTrigger>
+                                <TooltipPopup side="top">
+                                  {isDefault
+                                    ? zh
+                                      ? "恢复自动选择"
+                                      : "Use automatic selection"
+                                    : preferredLabel}
+                                </TooltipPopup>
+                              </Tooltip>
+                            )}
                           </div>
-                        </div>
+                          {!modelsOnly && editing === key && (
+                            <div className="border-t border-border/50 bg-muted/15 px-4 py-3">
+                              {renderNote(model)}
+                            </div>
+                          )}
+                        </li>
                       );
                     })}
-                </details>
+                  </ul>
+                </section>
               );
             })}
-        </div>
-      </SettingsSection>
-      <SettingsSection
-        title={
-          projectId === null ? gt("Default assignment settings") : gt("Project assignment settings")
-        }
-      >
-        <SettingsRow
-          id="core-worker-policy"
-          title={gt("Worker model selection")}
-          description={gt(
-            "The main chat assigns work based on the task, model strengths and remaining quota.",
-          )}
-          control={
-            <Choice
-              label={gt("Worker model selection")}
-              disabled={disabled}
-              items={
-                projectId === null
-                  ? policies
-                  : [
-                      {
-                        value: "default",
-                        label: gt("Default ({value})", { value: defaultPolicyLabel }),
-                      },
-                      ...policies,
-                    ]
-              }
-              value={projectId === null ? defaultPolicy : (project?.workerPolicy ?? "default")}
-              onChange={(value) => {
-                const policy = policies.find((item) => item.value === value)?.value;
-                if (projectId !== null) void forProject({ workerPolicy: policy ?? null });
-                else if (policy) void save({ coreDefaultWorkerPolicy: policy });
-              }}
-            />
-          }
-        />
-        <SettingsRow
-          id="core-confirmation"
-          title={gt("Model confirmation time")}
-          description={gt(
-            "Before the timer ends, you can change the model, cancel or start immediately.",
-          )}
-          control={
-            <Choice
-              label={gt("Model confirmation time")}
-              disabled={disabled}
-              items={
-                projectId === null
-                  ? durations
-                  : [
-                      {
-                        value: "default",
-                        label: gt("Default ({value})", {
-                          value: gt("{seconds} seconds", { seconds: defaultSeconds }),
-                        }),
-                      },
-                      ...durations,
-                    ]
-              }
-              value={
-                projectId === null
-                  ? String(defaultSeconds)
-                  : String(project?.confirmationSeconds ?? "default")
-              }
-              onChange={(value) => {
-                const seconds = CORE_CONFIRMATION_SECONDS.find((item) => String(item) === value);
-                if (projectId !== null) void forProject({ confirmationSeconds: seconds ?? null });
-                else if (seconds) void save({ coreConfirmationSeconds: seconds });
-              }}
-            />
-          }
-        />
-      </SettingsSection>
-      {projectId !== null && (
-        <SettingsSection id="core-instructions" title={gt("Project instructions")}>
-          <div className="space-y-3 px-4 py-3">
-            <label
-              htmlFor="core-project-instructions"
-              className="block text-sm text-muted-foreground"
-            >
-              {gt(
-                "The main chat keeps these instructions and shares relevant details with workers.",
-              )}
-            </label>
-            <Textarea
-              id="core-project-instructions"
-              aria-label={gt("Project instructions")}
-              rows={3}
-              maxLength={4000}
-              placeholder={gt("For example, cite the file name and page number.")}
-              disabled={disabled}
-              value={draft ?? savedInstructions}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled || draft === null || draft.trim() === savedInstructions}
-                onClick={async () => {
-                  if (draft !== null && (await forProject({ instructions: draft.trim() })))
-                    setDraft(null);
-                }}
-              >
-                {gt("Save instructions")}
-              </Button>
-            </div>
           </div>
         </SettingsSection>
+      )}
+      {!modelsOnly && !defaultNotesOnly && (
+        <FoldedSettingsSection
+          id="core-assignment"
+          revealTargets={["core-worker-policy", "core-confirmation", "core-instructions"]}
+          title={
+            projectId === null
+              ? gt("Default assignment settings")
+              : gt("Project assignment settings")
+          }
+        >
+          <SettingsRow
+            id="core-worker-policy"
+            title={gt("Worker model selection")}
+            description={gt(
+              "The main chat assigns work based on the task, model strengths and remaining quota.",
+            )}
+            control={
+              <Choice
+                label={gt("Worker model selection")}
+                disabled={disabled}
+                items={
+                  projectId === null
+                    ? policies
+                    : [
+                        {
+                          value: "default",
+                          label: gt("Default ({value})", { value: defaultPolicyLabel }),
+                        },
+                        ...policies,
+                      ]
+                }
+                value={projectId === null ? defaultPolicy : (project?.workerPolicy ?? "default")}
+                onChange={(value) => {
+                  const policy = policies.find((item) => item.value === value)?.value;
+                  if (projectId !== null) void forProject({ workerPolicy: policy ?? null });
+                  else if (policy) void save({ coreDefaultWorkerPolicy: policy });
+                }}
+              />
+            }
+          />
+          <SettingsRow
+            id="core-confirmation"
+            title={gt("Model confirmation time")}
+            description={gt(
+              "Before the timer ends, you can change the model, cancel or start immediately.",
+            )}
+            control={
+              <Choice
+                label={gt("Model confirmation time")}
+                disabled={disabled}
+                items={
+                  projectId === null
+                    ? durations
+                    : [
+                        {
+                          value: "default",
+                          label: gt("Default ({value})", {
+                            value: gt("{seconds} seconds", { seconds: defaultSeconds }),
+                          }),
+                        },
+                        ...durations,
+                      ]
+                }
+                value={
+                  projectId === null
+                    ? String(defaultSeconds)
+                    : String(project?.confirmationSeconds ?? "default")
+                }
+                onChange={(value) => {
+                  const seconds = CORE_CONFIRMATION_SECONDS.find((item) => String(item) === value);
+                  if (projectId !== null) void forProject({ confirmationSeconds: seconds ?? null });
+                  else if (seconds) void save({ coreConfirmationSeconds: seconds });
+                }}
+              />
+            }
+          />
+          {projectId !== null && (
+            <SettingsSection id="core-instructions" title={gt("Project instructions")}>
+              <div className="space-y-3 px-4 py-3">
+                <label
+                  htmlFor="core-project-instructions"
+                  className="block text-sm text-muted-foreground"
+                >
+                  {gt(
+                    "The main chat keeps these instructions and shares relevant details with workers.",
+                  )}
+                </label>
+                <Textarea
+                  id="core-project-instructions"
+                  aria-label={gt("Project instructions")}
+                  rows={3}
+                  maxLength={4000}
+                  placeholder={gt("For example, cite the file name and page number.")}
+                  disabled={disabled}
+                  value={draft ?? savedInstructions}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+                <div className="flex justify-end">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={disabled || draft === null || draft.trim() === savedInstructions}
+                    onClick={async () => {
+                      if (draft !== null && (await forProject({ instructions: draft.trim() })))
+                        setDraft(null);
+                    }}
+                  >
+                    {gt("Save instructions")}
+                  </Button>
+                </div>
+              </div>
+            </SettingsSection>
+          )}
+        </FoldedSettingsSection>
       )}
       {!writable && (
         <p className="text-sm text-muted-foreground">
@@ -456,85 +899,63 @@ function CollaborationSettings({ target, title }: { target: ScopedSettingsTarget
   );
 }
 
-export function CoreSettings() {
+export function CoreSettings({
+  initialProvider,
+  modelsOnly = false,
+  defaultNotesOnly = false,
+}: {
+  initialProvider?: string | undefined;
+  modelsOnly?: boolean;
+  defaultNotesOnly?: boolean;
+}) {
   const gt = useGT();
-  const { t } = useI18n();
-  const { targets, scope, groups, search, selectScope } = useSettingsScope();
-  const target = targets[0];
+  const { locale } = useI18n();
+  const { targets, scope, environment } = useSettingsScope();
+  const selectedTarget = targets[0];
+  const target =
+    (modelsOnly || defaultNotesOnly) && selectedTarget?.projectId
+      ? environment?.serverConfig
+        ? { ...selectedTarget, projectId: null, settings: environment.serverConfig.settings }
+        : undefined
+      : selectedTarget;
   const selected = scope.kind === "checkout" || scope.kind === "project" ? scope.group : null;
-  const shared = !search.project;
   return (
     <SettingsPageContainer>
-      <SettingsSection title={t("coordination.notes")}>
-        <div className="space-y-3 p-4">
-          <p className="text-sm text-muted-foreground">{t("coordination.chooseNotesProject")}</p>
-          <div
-            role="group"
-            aria-label={t("coordination.notes")}
-            className="flex max-h-48 flex-wrap gap-2 overflow-y-auto p-1"
-          >
-            <Button
-              size="sm"
-              variant={shared ? "default" : "outline"}
-              aria-pressed={shared}
-              onClick={() => selectScope({ machine: search.machine })}
-            >
-              {shared ? <CheckIcon /> : <LayersIcon />}
-              {t("coordination.sharedNotes")}
-            </Button>
-            {projectScopeMenuGroups(groups, search).flatMap((group) => {
-              const members = group.memberProjects.filter(
-                (member) => !search.machine || member.environmentId === search.machine,
-              );
-              return members.map((member) => {
-                const active =
-                  selected?.projectKey === group.projectKey &&
-                  scope.members.length === 1 &&
-                  scope.members[0]?.physicalProjectKey === member.physicalProjectKey;
-                return (
-                  <Button
-                    key={member.physicalProjectKey}
-                    variant={active ? "default" : "outline"}
-                    size="sm"
-                    aria-pressed={active}
-                    title={member.workspaceRoot}
-                    onClick={() =>
-                      selectScope({
-                        project: group.projectKey,
-                        machine: member.environmentId,
-                        checkout: member.physicalProjectKey,
-                      })
-                    }
-                  >
-                    {active ? (
-                      <CheckIcon />
-                    ) : (
-                      <ProjectFavicon project={group} className="size-4 shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {group.displayName}
-                      {members.length > 1
-                        ? ` · ${settingsScopeCheckoutLabel(member, members)}`
-                        : ""}
-                    </span>
-                  </Button>
-                );
-              });
-            })}
-          </div>
-        </div>
-      </SettingsSection>
-      {scope.kind === "project" && scope.members.length > 1 ? (
-        <SettingsScopeNotice target="checkout">
+      {!modelsOnly && !defaultNotesOnly && !selected && (
+        <SettingsScopeNotice inline target="project">
+          {locale === "zh-CN"
+            ? "选择项目，设置它可用的 Agent 和模型。"
+            : "Choose a project to set its agents and models."}
+        </SettingsScopeNotice>
+      )}
+      {!modelsOnly && !defaultNotesOnly && scope.kind === "project" && scope.members.length > 1 ? (
+        <SettingsScopeNotice inline target="checkout">
           {gt("Choose a project directory.")}
         </SettingsScopeNotice>
       ) : target ? (
         <CollaborationSettings
-          key={JSON.stringify([target.environmentId, target.projectId])}
+          key={JSON.stringify([
+            target.environmentId,
+            target.projectId,
+            initialProvider,
+            modelsOnly,
+            defaultNotesOnly,
+          ])}
+          modelsOnly={modelsOnly}
+          defaultNotesOnly={defaultNotesOnly}
+          initialProvider={initialProvider}
           title={
-            selected
-              ? t("coordination.projectNotes", { project: selected.displayName })
-              : t("coordination.sharedNotes")
+            defaultNotesOnly
+              ? locale === "zh-CN"
+                ? "默认模型备注"
+                : "Default model notes"
+              : selected && !modelsOnly
+                ? locale === "zh-CN"
+                  ? `${selected.displayName}的 Agent 与模型`
+                  : `Agents and models for ${selected.displayName}`
+                : locale === "zh-CN"
+                  ? "可用模型"
+                  : "Available models"
           }
           target={target}
         />

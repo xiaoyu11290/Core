@@ -1,7 +1,9 @@
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { SETTINGS_NAV_GROUPS, SETTINGS_SECTION_LABELS } from "./settingsSearch";
@@ -13,9 +15,10 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
 }));
 
 it("ignores composing keys in the search", async () => {
+  await page.viewport(1280, 800);
   await using screen = await render(
     <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
+      <SettingsSidebarNav pathname="/settings/general" onBack={() => {}} />
     </SidebarProvider>,
     { router: "/settings/general" },
   );
@@ -51,7 +54,7 @@ it("ignores composing keys in the search", async () => {
 function renderNav() {
   return render(
     <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
+      <SettingsSidebarNav pathname="/settings/general" onBack={() => {}} />
     </SidebarProvider>,
     { router: "/settings/general" },
   );
@@ -79,29 +82,25 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
   }
 });
 
-it("moves Tab through every settings section", async () => {
+it("tabs through every visible settings section and opens its route", async () => {
   await page.viewport(1280, 800);
-  await using _screen = await renderNav();
+  await using screen = await renderNav();
   await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
 
-  const sections = SETTINGS_NAV_GROUPS.flatMap((group) => group.paths).map(
-    (to) => SETTINGS_SECTION_LABELS[to],
-  );
-  const tabbed: string[] = [];
-  for (let step = 0; step < sections.length; step += 1) {
+  for (const to of SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)) {
     await userEvent.tab();
-    const section = document.activeElement?.closest("[data-settings-section]");
-    if (!section) break;
-    tabbed.push(section.textContent ?? "");
+    const section = page.getByRole("button", { name: SETTINGS_SECTION_LABELS[to], exact: true });
+    await expect.element(section).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(to));
   }
-  expect(tabbed).toEqual(sections);
 });
 
 it.each([1280, 390])("names each group by a heading outside it at %ipx wide", async (width) => {
   await page.viewport(width, 800);
   await using _screen = await renderNav();
 
-  for (const name of ["Preferences", "Agents", "Projects & code", "System"]) {
+  for (const name of ["Preferences", "Agents", "Development", "Devices & connections", "System"]) {
     const heading = page.getByRole("heading", { name, level: 3 });
     await expect.element(heading).toBeInTheDocument();
     const group = page.getByRole("group", { name }).element();
@@ -118,4 +117,59 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
     expect(heading?.tagName, `the group starting at ${first} has no heading`).toBe("H3");
   }
   expect(page.getByRole("tree").query()).toBeNull();
+});
+
+it("keeps compact settings open when leaving search and navigates by touch", async () => {
+  await page.viewport(390, 844);
+  const onBack = vi.fn();
+  await using screen = await render(
+    <AppRouteModal label="Settings">
+      <SidebarProvider defaultOpen>
+        <SettingsSidebarNav pathname="/settings/general" onBack={onBack} />
+      </SidebarProvider>
+    </AppRouteModal>,
+    { router: "/settings/general" },
+  );
+  const trigger = page.getByRole("button", { name: "Search settings", exact: true });
+  await trigger.click();
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(trigger).toHaveFocus();
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-open");
+  await trigger.click();
+  await search.fill("theme");
+  await page.getByRole("button", { name: "Close settings search" }).click();
+  await expect.element(trigger).toHaveFocus();
+  await trigger.click();
+  await page.getByRole("button", { name: "Voice", exact: true }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/voice"));
+  await expect.element(trigger).toBeVisible();
+  await page.getByRole("button", { name: "Back to app" }).click();
+  expect(onBack).toHaveBeenCalledOnce();
+});
+
+it("keeps the back action and search visible while browsing the last group", async () => {
+  await page.viewport(1320, 800);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <div className="flex h-72 overflow-hidden">
+        <div className="relative flex min-h-0 shrink-0 flex-col">
+          <SettingsSidebarNav pathname="/settings/about" onBack={() => {}} />
+        </div>
+      </div>
+    </SidebarProvider>,
+    { router: "/settings/about" },
+  );
+  const search = screen.getByRole("combobox", { name: "Search settings" });
+  const back = screen.getByRole("button", { name: "Back to app" });
+  const viewport = screen.container.querySelector<HTMLElement>(
+    '[data-slot="scroll-area-viewport"]',
+  );
+  if (!viewport) throw Error("Missing navigation viewport");
+  const before = search.element().getBoundingClientRect().top;
+  viewport.scrollTop = viewport.scrollHeight;
+  expect(viewport.scrollTop).toBeGreaterThan(0);
+  expect(search.element().getBoundingClientRect().top).toBe(before);
+  expect(back.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(before);
 });

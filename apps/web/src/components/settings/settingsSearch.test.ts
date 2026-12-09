@@ -426,6 +426,9 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+    for (const page of ["skills", "mcp", "plugins", "prompts"]) {
+      expect(movedSettingsPath(`/settings/${page}`, "")).toBe("/settings/providers");
+    }
   });
 
   it("leaves current pages alone", () => {

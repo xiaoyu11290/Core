@@ -47,6 +47,7 @@ import type {
 
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   coreProjectMain: Schema.optional(Schema.Boolean),
+  coreTaskRole: Schema.optional(Schema.Literals(["manager", "worker"])),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),

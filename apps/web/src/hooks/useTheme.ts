@@ -62,7 +62,10 @@ export function readThemeHalvesRaw(): { light?: string; dark?: string } {
 function readStoredThemeHalves(): ThemeHalves | null {
   if (typeof window === "undefined") return null;
   try {
-    return parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
+    const halves = parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
+    const light = halves?.light && isKnownThemePreference(halves.light) ? halves.light : undefined;
+    const dark = halves?.dark && isKnownThemePreference(halves.dark) ? halves.dark : undefined;
+    return light || dark ? { ...(light ? { light } : {}), ...(dark ? { dark } : {}) } : null;
   } catch {
     return null;
   }
@@ -517,7 +520,7 @@ export function useRenderedAppearance() {
 }
 
 export function setTheme(next: Theme): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" || !isKnownThemePreference(next)) return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
     pipe(getStored(), readAppearanceModePreference, writeAppearanceModePreference);

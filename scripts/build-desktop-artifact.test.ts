@@ -18,6 +18,7 @@ import {
 // @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
@@ -68,6 +69,7 @@ import {
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
   stageBrowserSecret,
+  stageServerDist,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -267,6 +269,40 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
 });
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+  it.effect(
+    "packs offline assets into the ASAR without changing logical URLs or the build directory",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "dist");
+        const assets = path.join(source, "client/assets");
+        const stage = path.join(root, "stage");
+        yield* fs.makeDirectory(assets, { recursive: true });
+        const packed = "editor-abcdefgh.wasm";
+        const small = "small-abcdefgh.ttf";
+        const original = new Uint8Array(4096).fill(65);
+        const tiny = new Uint8Array([97]);
+        const html = `<a href="/assets/${packed}">Asset</a>`;
+        yield* fs.writeFile(path.join(assets, packed), original);
+        yield* fs.writeFile(path.join(assets, small), tiny);
+        yield* fs.writeFileString(path.join(source, "client/index.html"), html);
+        yield* stageServerDist(source, stage);
+        const archive = path.join(root, "server.asar");
+        yield* Effect.promise(() => createPackageWithOptions(stage, archive, {}));
+        const file = (name: string) => extractFile(archive, path.join("client", name));
+        assert.deepEqual(
+          new Uint8Array(NodeZlib.gunzipSync(file(path.join("assets", packed + ".gz")))),
+          original,
+        );
+        assert.deepEqual(new Uint8Array(file(path.join("assets", small))), tiny);
+        assert.equal(file("index.html").toString(), html);
+        assert.isFalse(yield* fs.exists(path.join(stage, "client/assets", packed)));
+        assert.deepEqual(yield* fs.readFile(path.join(assets, packed)), original);
+      }),
+  );
+
   it.effect("rejects overlapping builds from another process until restoration finishes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -973,6 +1009,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "**/*.map",
       ]);
       assert.deepStrictEqual(mac.dmg, {
+        format: "ULFO",
         title: "Core 1.2.3 Installer",
         background: "dmg/dmg-background-latest.png",
         window: { width: 640, height: 432 },

@@ -10,8 +10,12 @@ export function resolveThreadSidebarMinimumWidth(brandWidth: number): number {
 export function resolveThreadSidebarMaximumWidth(
   viewportWidth: number,
   minimumWidth = THREAD_SIDEBAR_MIN_WIDTH,
+  split = false,
 ): number {
-  return Math.max(minimumWidth, Math.floor(viewportWidth) - THREAD_MAIN_CONTENT_MIN_WIDTH);
+  const contentWidth = split
+    ? Math.max(THREAD_MAIN_CONTENT_MIN_WIDTH, Math.min(1024, viewportWidth * 0.8))
+    : THREAD_MAIN_CONTENT_MIN_WIDTH;
+  return Math.max(minimumWidth, Math.floor(viewportWidth - contentWidth));
 }
 
 export function clampThreadSidebarWidth(

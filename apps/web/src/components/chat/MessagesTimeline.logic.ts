@@ -421,6 +421,17 @@ export function isTimelineMinimapTurnVisible(
   );
 }
 
+export function firstTurnAtOrAfter(rowIndices: ReadonlyArray<number>, row: number) {
+  let low = 0;
+  let high = rowIndices.length;
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (rowIndices[mid]! < row) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 export function resolveTimelineMinimapCurrentIndex(input: {
   readonly visibleStart: number | null | undefined;
   readonly visibleEnd: number | null | undefined;
@@ -429,15 +440,10 @@ export function resolveTimelineMinimapCurrentIndex(input: {
   if (input.visibleStart == null || input.visibleEnd == null) {
     return null;
   }
-  let precedingIndex: number | null = null;
-  for (const [index, rowIndex] of input.rowIndices.entries()) {
-    if (rowIndex >= input.visibleStart) {
-      // Prefer the first visible user message, otherwise the turn being read.
-      return rowIndex <= input.visibleEnd ? index : precedingIndex;
-    }
-    precedingIndex = index;
-  }
-  return precedingIndex;
+  const next = firstTurnAtOrAfter(input.rowIndices, input.visibleStart);
+  const row = input.rowIndices[next];
+  if (row !== undefined && row <= input.visibleEnd) return next;
+  return next > 0 ? next - 1 : null;
 }
 
 function resolveTimelineSideGutter(viewportWidth: number, contentWidth: number): number {
@@ -648,6 +654,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "html-render";
+      runId: RunId | null;
       id: string;
       createdAt: string;
       htmlRender: HtmlRenderReference;
@@ -656,10 +663,12 @@ type MessagesTimelineRowContent =
       kind: "sent-message";
       id: string;
       createdAt: string;
+      runId: RunId | null;
       text: string;
     }
   | {
       kind: "mcp-app";
+      runId: RunId | null;
       id: string;
       createdAt: string;
       sourceThreadId: ThreadId;
@@ -2194,6 +2203,7 @@ export function deriveMessagesTimelineRows(input: {
     if (timelineEntry.kind === "html-render") {
       nextRows.push({
         kind: "html-render",
+        runId: timelineEntry.runId,
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         htmlRender: timelineEntry.htmlRender,
@@ -2206,6 +2216,7 @@ export function deriveMessagesTimelineRows(input: {
         kind: "sent-message",
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
+        runId: timelineEntry.runId,
         text: timelineEntry.text,
       });
       continue;
@@ -2214,6 +2225,7 @@ export function deriveMessagesTimelineRows(input: {
     if (timelineEntry.kind === "mcp-app") {
       nextRows.push({
         kind: "mcp-app",
+        runId: timelineEntry.runId,
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         sourceThreadId: timelineEntry.sourceThreadId,
@@ -2856,18 +2868,23 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "html-render": {
       // Tool updates rebuild entries; preserve frames for unchanged pages.
       const bh = b as typeof a;
-      return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
+      return (
+        a.runId === bh.runId &&
+        a.createdAt === bh.createdAt &&
+        htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender)
+      );
     }
 
     case "sent-message": {
       const bs = b as typeof a;
-      return a.createdAt === bs.createdAt && a.text === bs.text;
+      return a.createdAt === bs.createdAt && a.runId === bs.runId && a.text === bs.text;
     }
 
     case "mcp-app": {
       const bm = b as typeof a;
       return (
         a.createdAt === bm.createdAt &&
+        a.runId === bm.runId &&
         a.revision === bm.revision &&
         mcpAppReferencesEqual(a.mcpApp, bm.mcpApp)
       );

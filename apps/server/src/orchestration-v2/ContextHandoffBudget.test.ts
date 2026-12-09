@@ -183,6 +183,61 @@ describe("handoff budget", () => {
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
   });
 
+  it.each(["final_answer", undefined] as const)(
+    "retains the latest delivery and request ahead of trailing tools (phase %s)",
+    (phase) => {
+      const row = (
+        id: string,
+        role: "assistant" | "user",
+        text: string,
+        kind: string,
+        phase?: "commentary" | "final_answer",
+      ) => ({
+        ...message(id, role, text),
+        status: "completed",
+        kind,
+        ...(phase ? { phase } : {}),
+      });
+      const candidates = [
+        row("policy", "user", "No uploads.", "user_message"),
+        row(
+          "delivery",
+          "assistant",
+          "Revised artifacts/result.pdf; keep approved caption. " + "A".repeat(400),
+          "assistant_message",
+          phase,
+        ),
+        row("q", "user", "Revise the legend only.", "user_message"),
+        row("pro", "assistant", "Checking. " + "Y".repeat(400), "assistant_message", "commentary"),
+        row("cmd", "assistant", "Read fixture " + "X".repeat(400), "command_execution"),
+        row("err", "assistant", "Synthetic error. " + "E".repeat(400), "error"),
+      ];
+      const choose = (messages: typeof candidates) =>
+        selectHistory({
+          messages,
+          coverage: "thread:handoff; read omitted by item ID",
+          budget: 1900,
+        });
+      const result = choose(candidates);
+      assert.deepEqual(
+        result.messages.map((m) => m.itemId),
+        ["policy", "delivery", "q"],
+      );
+      assert.includeMembers(result.omittedItemIds, ["cmd", "err"]);
+      assert.isAtMost(historyCost(result.messages, result.context), 1900);
+      const fallback = choose(candidates.filter((m) => m.itemId !== "delivery"));
+      assert.include(
+        fallback.messages.map((m) => m.itemId),
+        TurnItemId.make("pro"),
+      );
+      const onlyTools = choose(candidates.filter((m) => m.kind !== "assistant_message"));
+      assert.include(
+        onlyTools.messages.map((m) => m.itemId),
+        TurnItemId.make("err"),
+      );
+    },
+  );
+
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
     const selected = selectHistory({
@@ -585,6 +640,7 @@ describe("handoff delivery", () => {
       const many = Array.from({ length: 100 }, (_, index) => ({
         ...handoff,
         id: ContextHandoffId.make(`handoff:retry:${index}`),
+        coveredRunOrdinals: { from: index + 1, to: index + 1 },
       }));
       let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
       const result = yield* deliverContextHandoffs({
@@ -607,6 +663,98 @@ describe("handoff delivery", () => {
       assert.isAtMost(historyCost(captured.messages, captured.context), 2_500);
       assert.isAbove(captured.messages.length, 0);
     }),
+  );
+
+  it.effect("does not spend the recovery budget repeating the same legacy summary", () =>
+    Effect.gen(function* () {
+      const { history: _history, ...legacy } = handoff;
+      const summaryText =
+        "Task: paper; stage: figures. Keep Figure 2 unchanged. Result: artifacts/check.pdf.";
+      const same = { ...legacy, summaryText };
+      const copies = Array.from({ length: 64 }, (_, i) => ({
+        ...same,
+        id: ContextHandoffId.make(`copy:${i}`),
+      }));
+      const second = {
+        ...same,
+        id: ContextHandoffId.make("second"),
+        fromProviderThreadIds: [ProviderThreadId.make("other-account-history")],
+      };
+      const changed = {
+        ...same,
+        id: ContextHandoffId.make("revision"),
+        summaryText: "Only correct Figure 3; retain the approved caption.",
+      };
+      const run = (handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>) =>
+        deliverContextHandoffs({
+          handoffs,
+          providerThread,
+          budget: 4_000,
+          alreadyDeliveredItemIds: new Set<string>(),
+          persist: () => Effect.void,
+        });
+      const single = yield* run([same]);
+      const retry = yield* run(copies);
+      assert.equal(retry.context, single.context);
+      assert.include(retry.context, summaryText);
+      const distinct = yield* run([...copies, second, changed]);
+      assert.equal(distinct.context.split(summaryText).length - 1, 2);
+      assert.include(distinct.context, changed.summaryText);
+    }),
+  );
+
+  it.effect(
+    "never marks a legacy-only summary delivered if its full text or a verified same-thread recovery item cannot fit",
+    () =>
+      Effect.gen(function* () {
+        const { history: _history, ...record } = handoff;
+        const text = "KEEP original.pdf; " + "界".repeat(4_000) + " END: do not publish.";
+        const legacy = { ...record, summaryText: text };
+        const itemId = TurnItemId.make("verified-full-summary");
+        let writes = 0;
+        let sends = 0;
+        const input = {
+          handoffs: [legacy],
+          providerThread,
+          budget: 2_065,
+          alreadyDeliveredItemIds: new Set<string>(),
+          persist: () =>
+            Effect.sync(() => {
+              writes++;
+            }),
+        };
+        const enough = yield* deliverContextHandoffs({ ...input, budget: 16_000 });
+        assert.include(enough.context, text);
+        writes = 0;
+        for (const record of [
+          legacy,
+          { ...legacy, threadId: ThreadId.make("foreign-thread") },
+          { ...legacy, toProviderThreadId: ProviderThreadId.make("other-receiver") },
+        ]) {
+          const result = yield* deliverContextHandoffs({
+            ...input,
+            handoffs: [record],
+            resolveLegacyItem: () => Effect.succeed(record === legacy ? undefined : itemId),
+            inject: () =>
+              Effect.sync(() => {
+                sends++;
+                return true;
+              }),
+          }).pipe(Effect.result);
+          assert.equal(result._tag, "Failure");
+        }
+        assert.equal(writes, 0);
+        assert.equal(sends, 0);
+        const delivered = yield* deliverContextHandoffs({
+          ...input,
+          resolveLegacyItem: () => Effect.succeed(itemId),
+        });
+        assert.include(delivered.context, "legacy summar");
+        assert.include(delivered.context, itemId);
+        assert.include(delivered.context, threadId);
+        assert.include(delivered.context, "structured items only");
+        assert.notInclude(delivered.context, "KEEP original.pdf");
+      }),
   );
 
   it.effect("does not redeliver after ambiguous injection failure", () =>

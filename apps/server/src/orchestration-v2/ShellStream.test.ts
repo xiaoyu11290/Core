@@ -174,6 +174,13 @@ describe("omitIdleSubagentShells", () => {
       row("idle", "root"),
       row("running", "root", { activityRunStatus: "running" }),
       row("queued", "root", { status: "queued" }),
+      row("limited", "root", { status: "failed", lastErrorClass: "usage_limit" }),
+      row("settled-limit", "root", {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        settledOverride: "settled",
+      }),
+      row("other-failure", "root", { status: "failed", lastErrorClass: "unknown" }),
       row("asking", "root", {
         pendingRuntimeRequest: {
           id: "request" as never,
@@ -192,6 +199,7 @@ describe("omitIdleSubagentShells", () => {
       "root",
       "running",
       "queued",
+      "limited",
       "asking",
       "background",
       "middle",

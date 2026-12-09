@@ -40,6 +40,7 @@ import {
   readModelEfforts,
   normalizeAcpRegistryLiveConfiguration,
   parseMiMoAccountStatus,
+  probeAcpRegistryConfiguration,
 } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -438,7 +439,7 @@ describe("acpRegistrySnapshotReadiness", () => {
     ]);
   });
 
-  it("preserves CodeBuddy model rates, including a free tier and a changed rate", () => {
+  it("distinguishes CodeBuddy models with the same name and preserves their rates", () => {
     const configuration = normalizeAcpRegistryLiveConfiguration(
       [
         {
@@ -449,6 +450,8 @@ describe("acpRegistrySnapshotReadiness", () => {
           currentValue: "glm-5.3",
           options: [
             { value: "hy4flash-free", name: "Hy4 flash", description: "x0.00 credits" },
+            { value: "hy3", name: "Hy3", description: "x0.00 credits" },
+            { value: "hy3-x", name: "Hy3", description: "x0.05 credits" },
             { value: "glm-5.3", name: "GLM-5.3", description: "x0.69 credits" },
             { value: "custom", name: "Custom" },
           ],
@@ -462,10 +465,14 @@ describe("acpRegistrySnapshotReadiness", () => {
         ],
       },
     );
-    expect(configuration.models.map(({ id, creditMultiplier }) => [id, creditMultiplier])).toEqual([
-      ["hy4flash-free", 0],
-      ["glm-5.3", 0.69],
-      ["custom", undefined],
+    expect(
+      configuration.models.map(({ id, name, creditMultiplier }) => [id, name, creditMultiplier]),
+    ).toEqual([
+      ["hy4flash-free", "Hy4 flash", 0],
+      ["hy3", "Hy3", 0],
+      ["hy3-x", "Hy3 · hy3-x", 0.05],
+      ["glm-5.3", "GLM-5.3", 0.69],
+      ["custom", "Custom", undefined],
     ]);
   });
 
@@ -977,8 +984,23 @@ const fakeAgentSource = `
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+const loadModelIds = () => JSON.parse(readFileSync(process.argv[2], "utf8"));
+const modelOptions = (modelIds, currentValue = modelIds[0]) => [{
+  id: "model", name: "Model", category: "model", type: "select", currentValue,
+  options: modelIds.map((value) => ({ value, name: value })),
+}];
+const sendCatalog = (modelIds) => send({
+  method: "session/update",
+  params: {
+    sessionId: "probe-session",
+    update: {
+      sessionUpdate: "config_option_update",
+      configOptions: modelOptions(modelIds),
+    },
+  },
+});
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
     send({
@@ -986,7 +1008,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
   } else if (method === "session/new") {
-    const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
+    const modelIds = loadModelIds();
     send({
       id,
       result: {
@@ -1004,6 +1026,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         update: { sessionUpdate: "available_commands_update", availableCommands: [] },
       },
     });
+    if (process.argv[3] === "codebuddy") sendCatalog(modelIds);
+  } else if (method === "_codebuddy.ai/getUserInfo") {
+    sendCatalog([loadModelIds()[0], "minimax-m4"]);
+    send({ id, result: { userInfo: { userId: "test" } } });
+  } else if (method === "session/set_config_option" && process.argv[3] === "codebuddy") {
+    send({ id, result: { configOptions: modelOptions([loadModelIds()[0], "minimax-m4"], params.value) } });
   } else {
     send({ id, result: {} });
   }
@@ -1024,6 +1052,40 @@ const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
 );
 
 it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) => {
+  it.effect("uses CodeBuddy's updated model catalog after a populated startup list", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-codebuddy-" });
+      const agentPath = path.join(directory, "agent.mjs");
+      const modelsPath = path.join(directory, "models.json");
+      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
+      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["hy4-preview", "minimax-m3"]));
+
+      const result = yield* probeAcpRegistryConfiguration({
+        instanceId: identity.instanceId,
+        settings: decodeSettings({
+          source: "local",
+          commandPath: "codebuddy",
+          commandArgs: ["--acp"],
+        }),
+        cwd: directory,
+        environment: {},
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({ status: "unconfigured" }),
+          resolve: () =>
+            Effect.succeed({
+              distribution: "local" as const,
+              spawn: { command: process.execPath, args: [agentPath, modelsPath, "codebuddy"] },
+            }),
+        }),
+      );
+      expect(result.accountAuthenticated).toBe(true);
+      expect(result.probe.models.map((model) => model.id)).toEqual(["hy4-preview", "minimax-m4"]);
+    }),
+  );
+
   it.effect("creates without inspecting the agent, which may fetch the registry", () =>
     Effect.gen(function* () {
       const instance = yield* AcpRegistryDriver.create({
@@ -1103,12 +1165,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       );
       yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["old-model", "new-model"]));
 
-      const refreshed = yield* waitForModels(["old-model", "new-model"]).pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
       yield* instance.invalidateCaches ?? Effect.void;
-      yield* instance.snapshot.refresh;
-      expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
+      const refreshModels = instance.refreshModels;
+      expect(refreshModels).toBeDefined();
+      yield* refreshModels!();
+      const refreshed = yield* instance.snapshot.refresh;
+      expect(refreshed.models.map((model) => model.slug)).toEqual(["old-model", "new-model"]);
     }),
   );
 

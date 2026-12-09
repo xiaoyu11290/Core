@@ -14,6 +14,7 @@ import {
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  RuntimeAnswerAuthor,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -100,6 +101,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated-question.answer"),
+    answerAuthor: Schema.optional(RuntimeAnswerAuthor),
     childThreadId: ThreadId,
     requestId: RuntimeRequestId,
     answers: ProviderUserInputAnswers,

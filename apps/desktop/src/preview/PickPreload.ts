@@ -154,6 +154,7 @@ interface SelectedElement {
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
+  badge: HTMLSpanElement;
   baselineStyles: Map<string, string>;
 }
 
@@ -398,6 +399,20 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
     }
   }
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+function createMarkBadge(): HTMLSpanElement {
+  const badge = document.createElement("span");
+  badge.setAttribute(OVERLAY_ATTRIBUTE, "");
+  badge.dataset.previewMark = "";
+  badge.style.cssText = [
+    "position:absolute;left:0;top:0;pointer-events:none;display:inline-grid;place-items:center",
+    "min-width:18px;height:18px;padding:0 3px;box-sizing:border-box;border-radius:999px",
+    "font:600 11px/1 system-ui;font-variant-numeric:tabular-nums;white-space:nowrap",
+    "color:var(--t3-primary-foreground,white);background:var(--t3-primary,#2563eb)",
+    "box-shadow:0 0 0 1px var(--t3-background,white)",
+  ].join(";");
+  return badge;
 }
 
 function createLabel(): HTMLDivElement {
@@ -920,7 +935,35 @@ function startAnnotation(
     sendVoice("sync");
   });
 
+  const shapeBadges = new Map<string, HTMLSpanElement>();
+  const updateMarkNumbers = (): void => {
+    // Match the separate element, region and drawing lists in provider context.
+    let ordinal = 0;
+    for (const target of selected.values()) target.badge.textContent = String(++ordinal);
+    const remaining = new Set(shapeBadges.keys());
+    const showShape = (id: string, label: string, bounds: PreviewAnnotationRect): void => {
+      remaining.delete(id);
+      let badge = shapeBadges.get(id);
+      if (!badge) {
+        badge = createMarkBadge();
+        badge.style.position = "fixed";
+        badge.style.zIndex = String(CONTENT_LAYER_Z_INDEX);
+        root.appendChild(badge);
+        shapeBadges.set(id, badge);
+      }
+      badge.textContent = label;
+      badge.style.transform = `translate(${bounds.x}px, ${bounds.y}px)`;
+    };
+    regions.forEach((target, index) => showShape(target.id, `R${index + 1}`, target.rect));
+    strokes.forEach((target, index) => showShape(target.id, `D${index + 1}`, target.bounds));
+    for (const id of remaining) {
+      shapeBadges.get(id)?.remove();
+      shapeBadges.delete(id);
+    }
+  };
+
   const updateStatus = (): void => {
+    updateMarkNumbers();
     const hasTargets = selected.size > 0 || regions.length > 0 || strokes.length > 0;
     if (!hasTargets && voiceBusy) {
       pendingVoiceSubmission = null;
@@ -972,9 +1015,11 @@ function startAnnotation(
       element,
       outline: createBox(PRIMARY, PRIMARY_FILL),
       label: createLabel(),
+      badge: createMarkBadge(),
       baselineStyles: new Map(),
     };
     selected.set(element, target);
+    target.outline.appendChild(target.badge);
     root.append(target.outline, target.label);
     updateSelectedVisual(target);
     if (editorExpanded) {
@@ -1722,11 +1767,18 @@ function startAnnotation(
     submit.textContent = messages.capturing;
     // Snapshot the submitted comment before context lookup lets the user edit it.
     const submittedComment = comment.value.trim();
+    const submittedViewport = {
+      width: document.documentElement.clientWidth,
+      height: document.documentElement.clientHeight,
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+    };
     const submittedRegions = [...regions];
     const submittedStrokes = [...strokes];
     const submittedStyleChanges = Array.from(styleChanges.values(), (change) => ({ ...change }));
     void Promise.all(
       Array.from(selected.values()).map(async (target) => {
+        const rect = rectFromDomRect(target.element.getBoundingClientRect());
         const element = await captureElement(target.element);
         for (const change of submittedStyleChanges) {
           if (change.targetId === target.id && element.selector !== null) {
@@ -1736,7 +1788,7 @@ function startAnnotation(
         return {
           id: target.id,
           element,
-          rect: rectFromDomRect(target.element.getBoundingClientRect()),
+          rect,
         };
       }),
     )
@@ -1748,6 +1800,7 @@ function startAnnotation(
           pageUrl: location.href,
           pageTitle: document.title?.trim() || null,
           comment: submittedComment,
+          viewport: submittedViewport,
           elements,
           regions: submittedRegions,
           strokes: submittedStrokes,

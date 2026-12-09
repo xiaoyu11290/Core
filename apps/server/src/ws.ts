@@ -31,6 +31,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthProvidersManageScope,
   AuthOrchestrationOperateScope,
   type AuthEnvironmentScope,
   type ScheduledTaskListResult,
@@ -2435,6 +2436,12 @@ export const layerWsRpc = (
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
+            if (input.discoverAgents && input.instanceId === undefined) {
+              yield* authorizeEffect(
+                AuthProvidersManageScope,
+                serverSettings.rescanInstalledAgents,
+              );
+            }
             if (input.modelCatalogOnly === true) {
               yield* providerRegistry.refreshModelCatalog;
               return { providers: [] };
@@ -2665,6 +2672,7 @@ export const layerWsRpc = (
         [WS_METHODS.coreProposals]: ({ threadId }) => core.watch(threadId),
         [WS_METHODS.coreDecision]: (input) => core.decide(input),
         [WS_METHODS.coreMemorySearch]: (input) => core.searchMemory(input),
+        [WS_METHODS.coreTaskBoard]: (input) => core.taskBoard(input),
         [WS_METHODS.coreMemoryLookup]: (input) => core.lookupMemory(input),
         [WS_METHODS.peerLinksAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -2982,8 +2990,7 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [WS_METHODS.projectsProbeMcp]: (input) => workspaceFileSystem.probeMcp(input),
-        [WS_METHODS.projectsAssignSkill]: (input) => workspaceFileSystem.assignSkill(input),
+        [WS_METHODS.agentDataTransfer]: (input) => workspaceFileSystem.transferAgentData(input),
         [WS_METHODS.projectsWriteFile]: (input) =>
           workspaceFileSystem.writeFile(input).pipe(
             Effect.mapError(
@@ -2995,6 +3002,15 @@ export const layerWsRpc = (
                   cause,
                 }),
             ),
+          ),
+        [WS_METHODS.projectsWriteOfficeFile]: (input) =>
+          workspaceFileSystem.writeOfficeFile(input).pipe(
+            Effect.mapError((cause) => new ProjectWriteFileError({
+              cwd: input.cwd,
+              relativePath: input.relativePath,
+              ...projectFileFailureContext(cause),
+              cause,
+            })),
           ),
         [WS_METHODS.projectsModifyFolder]: (input) =>
           workspaceFileSystem.modifyFolder(input).pipe(

@@ -180,23 +180,27 @@ it("keeps each registry image when adding a model from another ACP agent", async
   await vi.waitFor(() => expect(imageWidths()).toEqual([11, 17]));
 });
 
-it("keeps a docked picker open after a pick and hands focus to that model's effort", async () => {
+it("chooses a model, edits its options and opens its settings from one composer picker", async () => {
   const instanceId = ProviderInstanceId.make("codex");
-  const entries = deriveProviderInstanceEntries([
-    {
-      instanceId,
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00.000Z",
-      models: [],
-      slashCommands: [],
-      skills: [],
-    },
-  ]);
+  const otherId = ProviderInstanceId.make("second-provider");
+  const entries = deriveProviderInstanceEntries(
+    [instanceId, otherId].map(
+      (id) =>
+        ({
+          instanceId: id,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        }) as const,
+    ),
+  );
   const options = new Map([
     [
       instanceId,
@@ -206,6 +210,7 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
         { slug: "plain", name: "Plain model" },
       ],
     ],
+    [otherId, [{ slug: "other", name: "Another provider model" }]],
   ]);
   // The last level is the selected one; "plain" has no effort to pick.
   const levels: Record<string, ReadonlyArray<string>> = {
@@ -214,6 +219,7 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
     plain: [],
   };
 
+  const manageModels = vi.fn();
   function Picker() {
     const [model, setModel] = useState("original");
     return (
@@ -225,40 +231,65 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
         instanceEntries={entries}
         modelOptionsByInstance={options}
         triggerAriaLabel="Choose model"
+        onOpenProviderSetup={manageModels}
         onInstanceModelChange={(_, selected) => setModel(selected)}
-        effortColumn={(levels[model] ?? []).map((level, index, all) => (
-          <button
-            key={level}
-            type="button"
-            role="radio"
-            aria-checked={index === all.length - 1}
-            data-effort-row
-            data-effort-level
-          >
-            {level}
-          </button>
-        ))}
+        renderEffortColumn={(modelButton) => (
+          <>
+            {modelButton}
+            {(levels[model] ?? []).map((level, index, all) => (
+              <button
+                key={level}
+                type="button"
+                role="radio"
+                aria-checked={index === all.length - 1}
+                data-effort-row
+                data-effort-level
+              >
+                {level}
+              </button>
+            ))}
+          </>
+        )}
       />
     );
   }
 
-  await using screen = await render(<Picker />);
+  await using screen = await render(
+    <div style={{ position: "fixed", bottom: 16, insetInlineStart: "50%" }}>
+      <Picker />
+    </div>,
+  );
   await screen.getByRole("button", { name: "Choose model" }).click();
   const search = page.getByPlaceholder("Search models...");
+  await expect.element(page.getByRole("radio", { name: "High" })).toHaveFocus();
+  await page.getByRole("button", { name: /Models.*Original model/i }).click();
   await expect.element(search).toHaveFocus();
+  await expect.element(page.getByRole("option", { name: /Another provider model/ })).toBeVisible();
+  await search.fill("Another provider");
+  await expect.element(page.getByRole("option", { name: /Another provider model/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Second model/ })).not.toBeInTheDocument();
+  await search.fill("");
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(page.getByRole("radio", { name: "High" })).toHaveFocus();
   await userEvent.keyboard("{ArrowLeft}");
   await expect.element(search).toHaveFocus();
 
   await page.getByRole("option", { name: /Second model/ }).click();
+  await expect.element(search).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(search).toHaveFocus();
+  await page.getByRole("button", { name: "Manage models" }).click();
+  expect(manageModels).toHaveBeenCalledWith(instanceId, "models");
+  await expect.element(search).not.toBeInTheDocument();
 
-  await page.getByRole("option", { name: /Plain model/ }).click();
-  await page.getByRole("option", { name: /Second model/ }).click();
+  const trigger = screen.getByRole("button", { name: "Choose model" });
+  (trigger.element() as HTMLElement).dataset.openToEffort = "true";
+  await trigger.click();
   await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
 });
 
 it.each([

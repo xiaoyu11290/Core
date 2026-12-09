@@ -35,6 +35,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -81,6 +82,7 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     input: UsageSummaryInput,
   ) => Effect.Effect<void, UsageReadError> = () => Effect.void,
   sources: (input: UsageSummaryInput) => readonly UsageSource[] = () => [],
+  store: typeof EnvironmentQueryStore.Service = null,
 ) {
   const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
   let settings = DEFAULT_SERVER_SETTINGS;
@@ -171,9 +173,10 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     clear: () => Effect.void,
   });
   const runtime = Atom.runtime(
-    Layer.merge(
+    Layer.mergeAll(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
       Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+      Layer.succeed(EnvironmentQueryStore, store),
     ),
   );
   const initialConfigValueAtom = Atom.make(CONFIG);
@@ -315,6 +318,48 @@ it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
     });
     yield* waitForCost(harness.registry, summary, 5);
     expect(harness.inputs()[3]?.provisional).toBeUndefined();
+    unmount();
+  }),
+);
+
+it.effect("restores the dashboard while refreshing and keeps priced queries out of its cache", () =>
+  Effect.gen(function* () {
+    const rows = new Map<string, string>();
+    const saved = yield* Deferred.make<void>();
+    const store: NonNullable<typeof EnvironmentQueryStore.Service> = {
+      load: (env, key) => Effect.succeed(Option.fromNullishOr(rows.get(env + key))),
+      save: (env, key, payload) => {
+        rows.set(env + key, payload);
+        return Deferred.succeed(saved, undefined).pipe(Effect.asVoid);
+      },
+    };
+    const input = { ...INPUT, attributedProjectsOnly: true, pricingMode: "cached" } as const;
+    const first = yield* makeHarness(undefined, undefined, store);
+    const initial = yield* settledSummary(first.registry, first.summary(input));
+    yield* Deferred.await(saved);
+    yield* settledSummary(first.registry, first.summary());
+    expect(rows.size).toBe(1);
+
+    const reading = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const next = yield* makeHarness(
+      () => Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      () => [cursorSource(false)],
+      store,
+    );
+    const summary = next.summary(input);
+    const unmount = next.registry.mount(summary);
+    yield* Deferred.await(reading);
+    const result = next.registry.get(summary);
+    expect(Option.getOrThrow(AsyncResult.value(result)).buckets).toEqual(initial.buckets);
+    yield* Deferred.succeed(resume, undefined);
+    yield* AtomRegistry.toStream(next.registry, summary).pipe(
+      Stream.filter(
+        (result) =>
+          AsyncResult.isSuccess(result) && !result.waiting && result.value.sources.length === 1,
+      ),
+      Stream.runHead,
+    );
     unmount();
   }),
 );

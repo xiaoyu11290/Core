@@ -139,7 +139,7 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(panel.button);
   });
 
-  it("moves only between the areas of an open Settings modal", () => {
+  it("moves only between the areas of an open route dialog", () => {
     using fixture = setup();
     fixture.area("sidebar", 0);
     fixture.area("composer", 2);

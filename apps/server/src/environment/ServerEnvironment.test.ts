@@ -117,8 +117,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           settledWorktreeCleanup: true,
           storageCleanupRun: true,
           projectWorktreeCleanup: true,
-          projectAgentMcpProbe: true,
-          projectAgentResourceSafeWrites: true,
+          agentDataImport: true,
+          projectCreateFolders: true,
           worktreesDirectory: true,
           threadAutoSettlementScope: true,
         });

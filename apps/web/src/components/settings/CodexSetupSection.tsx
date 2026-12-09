@@ -1,3 +1,4 @@
+import { SettingsDisclosure } from "./SettingsDisclosure";
 import {
   providerAuthFailureValue,
   translateProviderAuthMessage,
@@ -804,14 +805,13 @@ function ManagedCodexSetup({
           </div>
         ) : null}
         {handoffUrl ? (
-          <details>
-            <summary className="cursor-pointer">
-              {translateWebSource(translationLocale, "Other ways to connect")}
-            </summary>
+          <SettingsDisclosure
+            label={translateWebSource(translationLocale, "Other ways to connect")}
+          >
             <Button className="mt-2" size="sm" variant="outline" render={<a href={handoffUrl} />}>
               {translateWebSource(translationLocale, "Use T3 desktop for automatic return")}
             </Button>
-          </details>
+          </SettingsDisclosure>
         ) : null}
       </div>
     ) : null;
