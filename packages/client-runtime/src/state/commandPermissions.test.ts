@@ -88,6 +88,21 @@ describe("command permissions", () => {
       );
       expect(registry.get(refresh.permissionAtom(env))).toBe(true);
       yield* refresh.authorize(registry, env);
+      const active = { reloadSecrets: true };
+      expect(registry.get(refresh.permissionAtom(env, active))).toBe(false);
+      expect(yield* refresh.authorize(registry, env, active).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: AuthProvidersManageScope,
+      });
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(false),
+          scopes: [AuthOrchestrationReadScope, AuthProvidersManageScope],
+          permissions: [AuthOrchestrationReadScope, AuthProvidersManageScope],
+        }),
+      );
+      expect(registry.get(refresh.permissionAtom(env, active))).toBe(true);
+      yield* refresh.authorize(registry, env, active);
       registry.set(sessions(other), AsyncResult.success(grant(false)));
       expect(registry.get(refresh.permissionAtom(other))).toBe(false);
       expect((yield* refresh.authorize(registry, other).pipe(Effect.flip))._tag).toBe(

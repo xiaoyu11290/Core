@@ -53,7 +53,7 @@ export function AgentConnectionActions({
   const check = async () => {
     const result = await refresh({
       environmentId,
-      input: { ...input, reloadSecrets: true, refreshModels: true },
+      input: canManage ? { ...input, reloadSecrets: true, refreshModels: true } : input,
     });
     if (result._tag === "Success") {
       refreshAuth();

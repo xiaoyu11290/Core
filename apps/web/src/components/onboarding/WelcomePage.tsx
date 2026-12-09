@@ -750,7 +750,10 @@ export function AgentsSection({
           onCommandFinished={() =>
             refreshProviders({
               environmentId,
-              input: { instanceId: terminalSession.providerInstanceId, reloadSecrets: true },
+              input: {
+                instanceId: terminalSession.providerInstanceId,
+                ...(canManageProviders ? { reloadSecrets: true } : {}),
+              },
             }).then((result) => {
               if (result._tag === "Success") {
                 onImportSourceEnabled?.();

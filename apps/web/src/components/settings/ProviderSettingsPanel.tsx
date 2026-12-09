@@ -677,6 +677,7 @@ export function EnvironmentProviderSettings({
   );
   const defaultProviderHealthRefreshIntervalSeconds = durationToSeconds(providerHealthPreset);
 
+  const canDetectAgents = canManageProviders && !readOnly;
   const refreshProviders = () => {
     if (refreshingRef.current || !readEnvironmentScope(environmentId, AuthOrchestrationReadScope))
       return;
@@ -686,7 +687,10 @@ export function EnvironmentProviderSettings({
     void (async () => {
       const result = await refreshServerProviders({
         environmentId,
-        input: { discoverAgents: canManageProviders && !readOnly, reloadSecrets: true },
+        input:
+          canDetectAgents && readEnvironmentScope(environmentId, AuthProvidersManageScope)
+            ? { discoverAgents: true, reloadSecrets: true }
+            : {},
       });
       refreshingRef.current = false;
       setIsRefreshingProviders(false);
@@ -835,6 +839,13 @@ export function EnvironmentProviderSettings({
     !rows.some((row) => row.instanceId === targetInstanceId);
   const reported = new Map(serverProviders.map((provider) => [provider.instanceId, provider]));
   const zh = translationLocale === "zh-CN";
+  const refreshLabel = canDetectAgents
+    ? zh
+      ? "检测 Agent"
+      : "Detect agents"
+    : zh
+      ? "刷新状态"
+      : "Refresh status";
   const installationState = (row: InstanceRow) => {
     const provider = reported.get(row.instanceId);
     if (provider?.installed) return "installed";
@@ -1148,8 +1159,8 @@ export function EnvironmentProviderSettings({
                   <Button
                     variant="ghost-muted"
                     size="icon-sm"
-                    aria-label={zh ? "检测 Agent" : "Detect agents"}
-                    title={zh ? "检测 Agent" : "Detect agents"}
+                    aria-label={refreshLabel}
+                    title={refreshLabel}
                     disabled={isRefreshingProviders || !canRefreshProviders}
                     aria-busy={isRefreshingProviders}
                     onClick={refreshProviders}

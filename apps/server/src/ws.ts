@@ -32,6 +32,7 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthProvidersManageScope,
+  providerRefreshNeedsManagement,
   AuthOrchestrationOperateScope,
   type AuthEnvironmentScope,
   type ScheduledTaskListResult,
@@ -2438,11 +2439,12 @@ export const layerWsRpc = (
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
+            // Do not touch catalogs, vault caches, or provider instances before checking active refreshes.
+            if (providerRefreshNeedsManagement(input)) {
+              yield* authorizeEffect(AuthProvidersManageScope, Effect.void);
+            }
             if (input.discoverAgents && input.instanceId === undefined) {
-              yield* authorizeEffect(
-                AuthProvidersManageScope,
-                serverSettings.rescanInstalledAgents,
-              );
+              yield* serverSettings.rescanInstalledAgents;
             }
             if (input.modelCatalogOnly === true) {
               yield* providerRegistry.refreshModelCatalog;

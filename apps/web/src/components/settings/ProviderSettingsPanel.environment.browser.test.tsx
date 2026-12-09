@@ -1818,3 +1818,23 @@ it.each(["owned", "raw", "empty", "English"] as const)(
     expect(state.toast).toHaveBeenCalledTimes(1);
   },
 );
+
+it.each([
+  { manage: false, readOnly: false, label: "Refresh status", expected: {} },
+  { manage: true, readOnly: true, label: "Refresh status", expected: {} },
+  {
+    manage: true,
+    readOnly: false,
+    label: "Detect agents",
+    expected: { discoverAgents: true, reloadSecrets: true },
+  },
+])(
+  "chooses the refresh action allowed by panel mode and provider grant: $manage / $readOnly",
+  async ({ manage, readOnly, label, expected }) => {
+    await setup();
+    state.canManageProviders = manage;
+    await using screen = await render(panel({ readOnly }));
+    await screen.getByRole("button", { name: label, exact: true }).click();
+    expect(state.refresh).toHaveBeenCalledExactlyOnceWith({ environmentId, input: expected });
+  },
+);

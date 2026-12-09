@@ -15,7 +15,7 @@ import {
   type AuthEnvironmentScope,
 } from "./auth.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
-import { WS_METHODS } from "./rpc.ts";
+import { WS_METHODS, WsServerRefreshProvidersRpc } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
@@ -95,6 +95,21 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
+const decodeProviderRefresh = Schema.decodeUnknownSync(
+  Schema.toType(WsServerRefreshProvidersRpc.payloadSchema),
+);
+/** Passive status checks must not acquire the authority to re-read credentials or rescan installations. */
+export function providerRefreshNeedsManagement(input: {
+  reloadSecrets?: boolean | undefined;
+  discoverAgents?: boolean | undefined;
+  instanceId?: string | undefined;
+}) {
+  return (
+    input.reloadSecrets === true ||
+    (input.discoverAgents === true && input.instanceId === undefined)
+  );
+}
+
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 
@@ -102,6 +117,13 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (
+    method === WS_METHODS.serverRefreshProviders &&
+    input !== undefined &&
+    providerRefreshNeedsManagement(decodeProviderRefresh(input))
+  ) {
+    return [AuthOrchestrationReadScope, AuthProvidersManageScope];
+  }
   if (method === WS_METHODS.projectsAssignSkill) {
     return [AuthFilesystemReadScope, AuthFilesystemWriteScope];
   }

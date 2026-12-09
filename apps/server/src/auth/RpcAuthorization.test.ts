@@ -77,6 +77,59 @@ describe("RPC authorization scopes", () => {
     }),
   );
 
+  it.effect(
+    "separates provider status access from a managed refresh before entering any handler",
+    () =>
+      Effect.gen(function* () {
+        const method = WS_METHODS.serverRefreshProviders;
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> =>
+              tag !== method,
+          ),
+        );
+        let handled = 0;
+        const handler = group.toLayerHandler(method, () =>
+          Effect.sync(() => {
+            handled++;
+            return { providers: [] };
+          }),
+        );
+        const client = (
+          scopes: ReadonlyArray<
+            typeof AuthProvidersManageScope | typeof AuthOrchestrationReadScope
+          >,
+        ) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+          );
+        const reader = yield* client([AuthOrchestrationReadScope]);
+        const manager = yield* client([AuthOrchestrationReadScope, AuthProvidersManageScope]);
+        yield* reader[method]({});
+        yield* reader[method]({
+          instanceId: ProviderInstanceId.make("fake"),
+          reloadSecrets: false,
+        });
+        const requests = [
+          { reloadSecrets: true },
+          { instanceId: ProviderInstanceId.make("fake"), reloadSecrets: true },
+          { discoverAgents: true },
+        ] as const;
+        for (const input of requests) {
+          expect(clientRpcRequiredScopes(method, input)).toEqual([
+            AuthOrchestrationReadScope,
+            AuthProvidersManageScope,
+          ]);
+          expect(yield* reader[method](input).pipe(Effect.flip)).toMatchObject({
+            requiredPermission: AuthProvidersManageScope,
+          });
+        }
+        expect(handled).toBe(2);
+        for (const input of requests) yield* manager[method](input);
+        expect(handled).toBe(5);
+      }),
+  );
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,
