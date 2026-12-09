@@ -356,7 +356,9 @@ try {
     }
     await browse.click();
     const wizard = page.getByRole("dialog");
-    await wizard.getByRole("radio", { name: /Codex/i }).waitFor();
+    // Browse starts in the ACP catalog. Built-in providers are folded and none is selected.
+    await wizard.getByRole("button", { name: /^(Show more|显示更多)$/ }).click();
+    await wizard.getByRole("radio", { name: "Codex", exact: true }).click();
     await wizard.getByRole("button", { name: /^(Configure manually|手动配置)$/ }).click();
     await wizard.locator("#add-provider-label").fill("Windows acceptance Codex");
     await wizard.getByRole("button", { name: /^(Next|下一步)$/ }).click();
