@@ -128,7 +128,7 @@ const managedAccountsRootDir = Effect.fn("ManagedAccountSlot.managedAccountsRoot
   return path.resolve(stateDir, "providers", driverKind, "accounts");
 });
 
-const managedAccountSlotPath = Effect.fn("ManagedAccountSlot.managedAccountSlotPath")(function* (
+export const managedAccountSlotPath = Effect.fn("ManagedAccountSlot.managedAccountSlotPath")(function* (
   stateDir: string,
   driverKind: ProviderDriverKind,
   accountId: ProviderAccountId,
@@ -349,7 +349,13 @@ export const removeManagedAccountSlot = Effect.fn("ManagedAccountSlot.removeMana
     readonly slotPath: string;
   }) {
     const fs = yield* FileSystem.FileSystem;
-    const exists = yield* fs.exists(input.slotPath).pipe(Effect.orElseSucceed(() => false));
+    const exists = yield* fs
+      .exists(input.slotPath)
+      .pipe(
+        Effect.mapError(() =>
+          slotViolation("Could not inspect managed account slot before cleanup.", input.accountId),
+        ),
+      );
     if (!exists) return;
     const { realSlot } = yield* verifyManagedAccountSlot(input);
     yield* fs

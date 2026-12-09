@@ -7055,6 +7055,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
+      // Only an actual user resume can wake snoozed/settled work. The durable recovery
+      // queue rechecks this same decision once the snooze expires or the person returns.
+      const automaticAccountResume = command.messageId.startsWith("account-failover:");
+      const snoozed =
+        automaticAccountResume &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+          DateTime.toEpochMillis(yield* DateTime.now);
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
@@ -7066,8 +7074,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        (command.messageId.startsWith("account-failover:") &&
-          (yield* stopReachedRun(command, command.threadId, source.id))) ||
+        (automaticAccountResume &&
+          (snoozed ||
+            projection.thread.settledOverride === "settled" ||
+            projection.thread.providerInstanceId !== source.providerInstanceId ||
+            (yield* stopReachedRun(command, command.threadId, source.id)))) ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
         return yield* new OrchestratorDispatchError({

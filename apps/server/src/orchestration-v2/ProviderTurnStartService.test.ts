@@ -3557,7 +3557,8 @@ effectIt.effect(
   "re-dispatches a confirmed failure on a safe account switch and leaves risky turns as checkpoints",
   () =>
     Effect.gen(function* () {
-      for (const safeToResume of [true, false]) {
+      for (const scenario of ["safe", "unsafe", "snoozed"] as const) {
+        const safeToResume = scenario !== "unsafe";
         const binding = {
           accountId: ProviderAccountId.make("primary"),
           credentialRevision: 1,
@@ -3610,7 +3611,14 @@ effectIt.effect(
             const projection = harness.projection();
             harness.setProjection({
               ...projection,
-              thread: { ...projection.thread, archivedAt: null, deletedAt: null },
+              thread: {
+                ...projection.thread,
+                archivedAt: null,
+                deletedAt: null,
+                ...(scenario === "snoozed"
+                  ? { snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00Z") }
+                  : {}),
+              },
               ...(safeToResume
                 ? {}
                 : {
@@ -3635,7 +3643,7 @@ effectIt.effect(
         );
         yield* harness.start;
         expect(failover).toHaveBeenCalledWith(expect.objectContaining({ safeToResume }));
-        if (safeToResume) {
+        if (scenario === "safe") {
           expect(dispatch).toHaveBeenCalledWith(
             expect.objectContaining({
               threadId: harness.threadId,

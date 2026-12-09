@@ -14,6 +14,10 @@ import {
   type ProviderInstanceConfig,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import {
+  isManagedChatGptCodex,
+  MANAGED_CODEX_ACCOUNT_NOTE,
+} from "./ManagedCodexAccountBoundary.ts";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import { readOpenCodeGoUsageLimits } from "@t3tools/provider-opencode/server/usageLimits";
 import * as Clock from "effect/Clock";
@@ -43,6 +47,7 @@ import {
   ensureManagedAccountSlot,
   writeManagedSlotFile,
 } from "./ManagedAccountSlot.ts";
+import { activateCommittedToken } from "./ProviderAccountCredentialFile.ts";
 import {
   readAccountSecret,
   type ProviderAccountSecretPayload,
@@ -121,6 +126,13 @@ export class ProviderAccountProbeHooks extends Context.Service<
 >()("t3/provider/accounts/ProviderAccountAdapters/ProviderAccountProbeHooks") {}
 
 const encodeJsonUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeTokenObject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+export function validAccountTokenSnapshot(text: string): boolean {
+  const object = decodeTokenObject(text);
+  return Option.isSome(object) && Object.keys(object.value).length > 0;
+}
 const decodeJsonUnknown = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -175,6 +187,20 @@ export function capabilitiesForProvider(
 ): ProviderAccountCapabilities {
   switch (providerKind) {
     case "codex":
+      if (isManagedChatGptCodex(driverKind, config)) {
+        return {
+          canAddAccount: false,
+          canLoginOAuth: false,
+          canLoginDeviceCode: false,
+          canImportApiKey: false,
+          canImportProfile: false,
+          canSwitchActive: false,
+          canProbeQuota: false,
+          canContinueAcrossAccounts: false,
+          isolationMode: "external-opaque",
+          notes: MANAGED_CODEX_ACCOUNT_NOTE,
+        };
+      }
       return {
         canAddAccount: true,
         canLoginOAuth: true,
@@ -186,7 +212,7 @@ export function capabilitiesForProvider(
         canContinueAcrossAccounts: true,
         isolationMode: "home-dir",
         notes:
-          "Isolates each account in a managed CODEX_HOME slot (or managed ChatGPT clientId) with conflicting ambient OPENAI_* variables cleared.",
+          "Uses a separate CODEX_HOME per existing CLI account, with conflicting ambient credentials removed.",
       };
     case "claude":
       return {
@@ -495,6 +521,45 @@ export const buildAccountRuntimeInjection = Effect.fn(
       ? yield* readAccountSecret(account.secretRef, account.id)
       : Option.none<ProviderAccountSecretPayload>();
   const secret = Option.getOrUndefined(secretOpt);
+  if (
+    account.providerKind === "codex" &&
+    (isManagedChatGptCodex(account.driverKind, instanceConfig?.config) || secret?.managedClientId)
+  ) {
+    return yield* new ProviderAccountError({
+      code: "unsupported-operation",
+      instanceId: account.providerInstanceId,
+      accountId: account.id,
+      detail: MANAGED_CODEX_ACCOUNT_NOTE,
+    });
+  }
+  const managed = !account.isDefaultMigrated || !!account.profilePath || !!account.secretRef;
+  const unusable = () =>
+    new ProviderAccountError({
+      code: "secret-error",
+      accountId: account.id,
+      detail: "The selected account has no usable credentials. Import its credentials again.",
+    });
+  if (
+    (account.secretRef &&
+      !(
+        secret?.apiKey?.trim() ||
+        secret?.tokenSnapshotJson?.trim() ||
+        secret?.managedClientId?.trim()
+      )) ||
+    (managed && account.authMethod === "api-key" && !secret?.apiKey?.trim()) ||
+    (managed && account.authMethod === "token-snapshot" && !secret?.tokenSnapshotJson?.trim()) ||
+    (managed && !account.profilePath && !secret?.apiKey?.trim() && !secret?.managedClientId?.trim())
+  )
+    return yield* unusable();
+  if (
+    secret?.tokenSnapshotJson !== undefined &&
+    !validAccountTokenSnapshot(secret.tokenSnapshotJson)
+  )
+    return yield* unusable();
+  if (secret?.nativeActivationId) {
+    if (!secret.tokenSnapshotJson) return yield* unusable();
+    yield* activateCommittedToken(account, secret.nativeActivationId, secret.tokenSnapshotJson);
+  }
   const slotPath = account.profilePath ?? "";
 
   switch (account.providerKind) {
@@ -514,10 +579,9 @@ export const buildAccountRuntimeInjection = Effect.fn(
           ? { OPENAI_API_KEY: secret.apiKey }
           : {}),
       };
-      const configPatch: Record<string, unknown> = {
-        ...(slotPath ? { homePath: slotPath, shadowHomePath: "" } : {}),
-        ...(secret?.managedClientId ? { managedClientId: secret.managedClientId } : {}),
-      };
+      const configPatch: Record<string, unknown> = slotPath
+        ? { homePath: slotPath, shadowHomePath: "" }
+        : {};
       return {
         providerKind: "codex",
         envSet,

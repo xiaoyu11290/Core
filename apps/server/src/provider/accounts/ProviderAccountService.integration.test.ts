@@ -1,3 +1,5 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -41,6 +43,7 @@ import {
 } from "./ProviderAccountRuntimeResolver.ts";
 import { ProviderAccountProbeHooks } from "./ProviderAccountAdapters.ts";
 import { classifyAccountFailure } from "./ProviderAccountFailover.ts";
+import { makeProviderAccountSecretRef } from "./ProviderAccountSecretVault.ts";
 import * as ProviderAccountService from "./ProviderAccountService.ts";
 import * as ProviderAccountStore from "./ProviderAccountStore.ts";
 
@@ -130,7 +133,9 @@ function makeIntegrationLayer(options?: {
     Layer.provideMerge(resolverLayer),
   );
 
-  return serviceLayer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  return serviceLayer.pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 }
 
 const codex = ProviderInstanceId.make("codex");
@@ -172,6 +177,180 @@ const setupFailover = Effect.fn("setupFailover")(function* (ids: readonly string
 });
 
 describe("ProviderAccountService integration", () => {
+  it.effect(
+    "keeps the prior envelope, native login and route when the revision transaction fails",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const service = yield* ProviderAccountService.ProviderAccountService;
+        const sql = yield* SqlClient.SqlClient;
+        const accountId = ProviderAccountId.make("rotation-rollback");
+        const token = '{"fixture":"initial"}';
+        const initial = yield* service.addAccount({
+          instanceId: codex,
+          accountId,
+          label: "Fixture",
+          authMethod: "token-snapshot",
+          tokenSnapshotJson: token,
+          activate: true,
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const native = (yield* Path.Path).join(initial.account.profilePath!, "auth.json");
+        yield* sql`CREATE TRIGGER block_rotation BEFORE UPDATE ON provider_account_routes BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END`;
+        const result = yield* Effect.exit(
+          service.updateAccount({
+            instanceId: codex,
+            accountId,
+            tokenSnapshotJson: '{"fixture":"replacement"}',
+          }),
+        );
+        assert.isTrue(Exit.isFailure(result));
+        const persisted = Option.getOrThrow(
+          yield* (yield* ProviderAccountStore.ProviderAccountStore).getAccountById(accountId),
+        );
+        assert.strictEqual(persisted.credentialRevision, 1);
+        assert.strictEqual(persisted.secretRef, initial.account.secretRef);
+        assert.isTrue(
+          Option.isSome(
+            yield* (yield* ServerSecretStore.ServerSecretStore).getEncrypted!(persisted.secretRef!),
+          ),
+        );
+        assert.strictEqual(yield* fs.readFileString(native), token);
+        const route = (yield* service.listAccounts({ instanceId: codex })).instances[0]!.route;
+        assert.strictEqual(route.version, initial.route.version);
+      }).pipe(Effect.provide(makeIntegrationLayer())),
+  );
+
+  it.effect("retries only obsolete credential revisions after interrupted cleanup", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const service = yield* ProviderAccountService.ProviderAccountService;
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const vault = yield* ServerSecretStore.ServerSecretStore;
+      const instanceId = ProviderInstanceId.make("deepseek-gw");
+      const accountId = ProviderAccountId.make("durable-rotation-fixture");
+      const initial = yield* service.addAccount({
+        instanceId,
+        accountId,
+        label: "Fixture",
+        authMethod: "api-key",
+        apiKey: "synthetic-first",
+        activate: true,
+      });
+      const oldRef = initial.account.secretRef!;
+      const filename = path.join(config.secretsDir, oldRef + ".bin");
+      const oldBytes = yield* fs.readFile(filename);
+      // Simulate interruption after unlink but before acknowledgement; both journal entries remain.
+      yield* sql`CREATE TRIGGER interrupted_cleanup BEFORE DELETE ON provider_account_revision_cleanup
+        BEGIN SELECT RAISE(ABORT, 'unacknowledged simulated cleanup'); END`;
+      const rotation = yield* service.updateAccount({
+        instanceId,
+        accountId,
+        apiKey: "synthetic-second",
+      });
+      const liveRef = rotation.account!.secretRef!;
+      assert.notEqual(liveRef, oldRef);
+      const pending = () =>
+        sql<{ count: number }>`SELECT COUNT(*) AS count FROM provider_account_revision_cleanup`;
+      assert.strictEqual((yield* pending())[0]!.count, 2);
+      yield* sql`DROP TRIGGER interrupted_cleanup`;
+      // The vault now refuses removal: cleanup stays pending and never deletes the live revision.
+      yield* fs.makeDirectory(filename);
+      yield* fs.writeFileString(path.join(filename, "block"), "synthetic storage failure");
+      yield* service.listAccounts({ instanceId });
+      assert.strictEqual((yield* pending())[0]!.count, 1);
+      assert.isTrue(Option.isSome(yield* vault.getEncrypted!(liveRef)));
+      yield* fs.remove(filename, { recursive: true });
+      yield* fs.writeFile(filename, oldBytes);
+      yield* service.listAccounts({ instanceId });
+      assert.strictEqual((yield* pending())[0]!.count, 0);
+      assert.isTrue(Option.isNone(yield* vault.getEncrypted!(oldRef)));
+      assert.isTrue(Option.isSome(yield* vault.getEncrypted!(liveRef)));
+    }).pipe(Effect.provide(makeIntegrationLayer())),
+  );
+
+  it.effect(
+    "repairs an interrupted native-token activation before runtime and leaves CLI refreshes intact",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const service = yield* ProviderAccountService.ProviderAccountService;
+        const resolver = yield* ProviderAccountRuntimeResolver;
+        const accountId = ProviderAccountId.make("rotation-recovery");
+        const initial = yield* service.addAccount({
+          instanceId: codex,
+          accountId,
+          label: "Fixture",
+          authMethod: "token-snapshot",
+          tokenSnapshotJson: '{"fixture":"initial"}',
+          activate: true,
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const native = (yield* Path.Path).join(initial.account.profilePath!, "auth.json");
+        const replacement = '{"fixture":"replacement"}';
+        // Simulate an I/O failure after the transaction: the temporary test home cannot accept the atomic rename.
+        yield* fs.remove(native);
+        yield* fs.makeDirectory(native);
+        const rotation = yield* Effect.exit(
+          service.updateAccount({ instanceId: codex, accountId, tokenSnapshotJson: replacement }),
+        );
+        assert.isTrue(Exit.isFailure(rotation));
+        const persisted = Option.getOrThrow(
+          yield* (yield* ProviderAccountStore.ProviderAccountStore).getAccountById(accountId),
+        );
+        assert.strictEqual(persisted.credentialRevision, 2);
+        const resolve = resolver.resolveActiveOverride({
+          instanceId: codex,
+          instanceConfig: { driver: ProviderDriverKind.make("codex") },
+        });
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(resolve)));
+        yield* fs.remove(native, { recursive: true });
+        assert.isTrue(Option.isSome(yield* resolve));
+        assert.strictEqual(yield* fs.readFileString(native), replacement);
+        const refreshed = '{"fixture":"cli refreshed"}';
+        yield* fs.writeFileString(native, refreshed);
+        assert.isTrue(Option.isSome(yield* resolve));
+        assert.strictEqual(yield* fs.readFileString(native), refreshed);
+        // An already activated native login removed by the CLI is not implicitly recreated.
+        yield* fs.remove(native);
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(resolve)));
+      }).pipe(Effect.provide(makeIntegrationLayer())),
+  );
+
+  it.effect(
+    "keeps the legacy default, but does not fall back for a missing active account or encrypted API key",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const service = yield* ProviderAccountService.ProviderAccountService;
+        const resolver = yield* ProviderAccountRuntimeResolver;
+        const resolve = resolver.resolveActiveOverride({
+          instanceId: codex,
+          instanceConfig: { driver: ProviderDriverKind.make("codex") },
+        });
+        assert.isTrue(Option.isNone(yield* resolve));
+        yield* service.listAccounts({ instanceId: codex });
+        assert.isTrue(Option.isNone(yield* resolve));
+        const initial = yield* service.addAccount({
+          instanceId: codex,
+          label: "Fixture",
+          authMethod: "api-key",
+          apiKey: "fixture-only",
+          activate: true,
+        });
+        yield* (yield* ServerSecretStore.ServerSecretStore).remove(initial.account.secretRef!);
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(resolve)));
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE provider_account_routes SET active_account_id = 'missing'`;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(resolve)));
+        yield* sql`UPDATE provider_account_routes SET active_account_id = NULL`;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(resolve)));
+      }).pipe(Effect.provide(makeIntegrationLayer())),
+  );
+
   it.effect(
     "migrates SQLite 102, auto-seeds legacy settings instances, keeps secrets out of SQLite, and switches dual slots with runtime injection",
     () =>
@@ -303,6 +482,91 @@ describe("ProviderAccountService integration", () => {
           assert.isNull(slot2Entry?.quota);
         }).pipe(Effect.provide(makeIntegrationLayer({ rebuiltIds: rebuiltRef })));
       }),
+  );
+
+  it.effect(
+    "rolls back a failed account deletion and resumes only committed, owned-slot cleanup",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const service = yield* ProviderAccountService.ProviderAccountService;
+        const store = yield* ProviderAccountStore.ProviderAccountStore;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const sql = yield* SqlClient.SqlClient;
+        const accountId = ProviderAccountId.make("deletion-rollback");
+        const token = '{"fixture":"disposable-credential"}';
+        const added = yield* service.addAccount({
+          instanceId: codex,
+          accountId,
+          label: "Fixture",
+          authMethod: "token-snapshot",
+          tokenSnapshotJson: token,
+          activate: true,
+        });
+        const remove = service.removeAccount({ instanceId: codex, accountId });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const native = path.join(added.account.profilePath!, "auth.json");
+        yield* sql`CREATE TRIGGER fail_account_removal BEFORE UPDATE ON provider_account_routes BEGIN SELECT RAISE(ABORT,'synthetic delete failure'); END`;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(remove)));
+        assert.isTrue(Option.isSome(yield* store.getAccountById(accountId)));
+        assert.strictEqual(
+          (yield* service.listAccounts({ instanceId: codex })).instances[0]!.route.activeAccountId,
+          accountId,
+        );
+        assert.isTrue(Option.isSome(yield* secrets.getEncrypted!(added.account.secretRef!)));
+        assert.strictEqual(yield* fs.readFileString(native), token);
+        assert.isEmpty(yield* store.pendingRemovals({ id: accountId }));
+        yield* sql`DROP TRIGGER fail_account_removal`;
+        // A temporarily unavailable sentinel must not delete the directory or let a new
+        // account with this ID inherit it. Once restored, a fresh management read can finish.
+        const sentinel = path.join(added.account.profilePath!, ".core-managed-account");
+        const held = sentinel + ".fixture";
+        yield* fs.rename(sentinel, held);
+        yield* remove;
+        assert.isTrue(Option.isNone(yield* store.getAccountById(accountId)));
+        assert.lengthOf(yield* store.pendingRemovals({ id: accountId }), 1);
+        const reuse = service.addAccount({
+          instanceId: codex,
+          accountId,
+          label: "Reused",
+          authMethod: "api-key",
+          apiKey: "synthetic",
+        });
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(reuse)));
+        assert.strictEqual(yield* fs.readFileString(native), token);
+        yield* fs.rename(held, sentinel);
+        yield* service.listAccounts({ instanceId: codex });
+        assert.isEmpty(yield* store.pendingRemovals({ id: accountId }));
+        assert.isTrue(Option.isNone(yield* secrets.getEncrypted!(added.account.secretRef!)));
+        assert.isFalse(yield* fs.exists(native));
+        const readded = yield* reuse;
+        assert.strictEqual(readded.account.id, accountId);
+      }).pipe(Effect.provide(makeIntegrationLayer())),
+  );
+
+  it.effect("does not bind a paused account or recreate a deleted legacy route", () =>
+    Effect.gen(function* () {
+      const service = yield* setupFailover(["primary", "backup"]);
+      const primary = ProviderAccountId.make("primary");
+      const backup = ProviderAccountId.make("backup");
+      const legacy = ProviderAccountId.make("default-codex");
+      const board = service.listAccounts({ instanceId: codex });
+      const bind = service.bindThreadExecution({ threadId, instanceId: codex });
+      yield* service.updateAccount({ instanceId: codex, accountId: primary, paused: true });
+      assert.isNull((yield* board).instances[0]!.route.activeAccountId);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(bind)));
+      yield* service.switchAccount({ instanceId: codex, accountId: backup });
+      assert.strictEqual(Option.getOrThrow(yield* bind).accountId, backup);
+      yield* service.updateAccount({ instanceId: codex, accountId: legacy, paused: true });
+      const deleted = yield* service.removeAccount({ instanceId: codex, accountId: backup });
+      assert.isNull(deleted.route.activeAccountId);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(bind)));
+      yield* service.removeAccount({ instanceId: codex, accountId: primary });
+      yield* service.removeAccount({ instanceId: codex, accountId: legacy });
+      assert.isEmpty((yield* board).instances[0]!.accounts);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(bind)));
+    }).pipe(Effect.provide(makeIntegrationLayer({}))),
   );
 
   it.effect(
@@ -675,3 +939,122 @@ describe("ProviderAccountService integration", () => {
     assert.isTrue(Exit.isFailure(decodeSwitch({ instanceId: "codex", accountId: "../escape" })));
   });
 });
+
+it.effect(
+  "keeps managed ChatGPT login exclusive and refuses a saved CLI route before a turn opens",
+  () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const service = yield* ProviderAccountService.ProviderAccountService;
+      const resolver = yield* ProviderAccountRuntimeResolver;
+      const store = yield* ProviderAccountStore.ProviderAccountStore;
+      const environmentId = EnvironmentId.make("env-integration-1");
+      const driverKind = ProviderDriverKind.make("codex");
+      const config = { driver: driverKind, config: { setupMode: "managed" } };
+      const read = resolver.resolveActiveOverride({ instanceId: codex, instanceConfig: config });
+      const bind = service.bindThreadExecution({ threadId, instanceId: codex });
+      assert.isEmpty((yield* service.listAccounts({ instanceId: codex })).instances);
+      assert.isTrue(Option.isNone(yield* store.getRoute(environmentId, codex)));
+      assert.isTrue(Option.isNone(yield* read));
+      assert.isTrue(Option.isNone(yield* bind));
+      const add = yield* Effect.flip(
+        service.addAccount({
+          instanceId: codex,
+          label: "Not a native login",
+          authMethod: "api-key",
+          apiKey: "fixture-only",
+        }),
+      );
+      assert.strictEqual(add.code, "unsupported-operation");
+      // An unmodified placeholder from an older version remains a pass-through.
+      const seeded = yield* ProviderAccountStore.makeInitialMigratedAccount({
+        environmentId,
+        driverKind,
+        instanceId: codex,
+        providerKind: "codex",
+        label: "Original login",
+        authMethod: "cli-managed",
+      });
+      yield* store.upsertAccount(seeded.account);
+      yield* store.upsertRoute(seeded.route);
+      assert.isTrue(Option.isNone(yield* read));
+      assert.isTrue(Option.isNone(yield* bind));
+      const selected = {
+        ...seeded.account,
+        id: ProviderAccountId.make("other-profile"),
+        isDefaultMigrated: false,
+      };
+      yield* store.upsertAccount(selected);
+      yield* store.upsertRoute({
+        ...seeded.route,
+        activeAccountId: selected.id,
+        orderAccountIds: [selected.id],
+      });
+      assert.strictEqual((yield* Effect.flip(read)).code, "unsupported-operation");
+      assert.strictEqual((yield* Effect.flip(bind)).code, "unsupported-operation");
+      yield* store.upsertRoute({ ...seeded.route, activeAccountId: null });
+      assert.strictEqual((yield* Effect.flip(read)).code, "unsupported-operation");
+      assert.strictEqual((yield* Effect.flip(bind)).code, "unsupported-operation");
+    }).pipe(
+      Effect.provide(
+        makeIntegrationLayer({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [codex]: {
+                driver: ProviderDriverKind.make("codex"),
+                displayName: "Managed ChatGPT",
+                config: { setupMode: "managed" },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect("recovers a failed add before reusing its ID without adopting its native login", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const service = yield* ProviderAccountService.ProviderAccountService;
+    const store = yield* ProviderAccountStore.ProviderAccountStore;
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const before = (yield* service.listAccounts({ instanceId: codex })).instances[0]!.route;
+    const id = ProviderAccountId.make("failed-add-reused");
+    yield* sql`CREATE TRIGGER block_add_route BEFORE UPDATE ON provider_account_routes BEGIN SELECT RAISE(ABORT, 'synthetic add failure'); END`;
+    const failed = yield* Effect.exit(
+      service.addAccount({
+        instanceId: codex,
+        accountId: id,
+        label: "Aborted add",
+        authMethod: "token-snapshot",
+        tokenSnapshotJson: '{"fixture":"not-the-new-account"}',
+        activate: true,
+      }),
+    );
+    assert.isTrue(Exit.isFailure(failed));
+    assert.isTrue(Option.isNone(yield* store.getAccountById(id)));
+    const route = Option.getOrThrow(yield* store.getRoute(before.environmentId, codex));
+    assert.deepEqual(route, before);
+    const pending = yield* store.pendingRemovals({ id });
+    assert.lengthOf(pending, 1);
+    const native = path.join(pending[0]!.slotPath!, "auth.json");
+    assert.strictEqual(yield* fs.readFileString(native), '{"fixture":"not-the-new-account"}');
+    const ref = makeProviderAccountSecretRef(ProviderDriverKind.make("codex"), id, 1);
+    assert.isTrue(Option.isSome(yield* secrets.getEncrypted!(ref)));
+    yield* sql`DROP TRIGGER block_add_route`;
+    const fresh = yield* service.addAccount({
+      instanceId: codex,
+      accountId: id,
+      label: "Fresh account",
+      authMethod: "device-code",
+    });
+    assert.isTrue(Option.isNone(yield* secrets.getEncrypted!(ref)));
+    assert.isEmpty(yield* store.pendingRemovals({ id }));
+    assert.isFalse(yield* fs.exists(path.join(fresh.account.profilePath!, "auth.json")));
+    assert.strictEqual(fresh.account.status, "needs-reauth");
+  }).pipe(Effect.provide(makeIntegrationLayer())),
+);

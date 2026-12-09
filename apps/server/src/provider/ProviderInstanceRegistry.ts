@@ -322,8 +322,6 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     };
   }
 
-  const childScope = yield* Scope.fork(parentScope);
-
   const baseConfig =
     secrets.config.length === 0 ? typedConfig : withSettingsSecrets(typedConfig, secrets.config);
   let effectiveEnvironment = secrets.environment;
@@ -332,9 +330,24 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
 
   const accountResolverOpt = yield* Effect.serviceOption(ProviderAccountRuntimeResolver);
   if (Option.isSome(accountResolverOpt)) {
-    const activeOverrideOpt = yield* accountResolverOpt.value
-      .resolveActiveOverride({ instanceId, instanceConfig: entry })
-      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const resolvedAccount = yield* Effect.result(
+      accountResolverOpt.value.resolveActiveOverride({ instanceId, instanceConfig: entry }),
+    );
+    if (resolvedAccount._tag === "Failure") {
+      return {
+        kind: "unavailable" as const,
+        snapshot: yield* buildUnavailableProviderSnapshot({
+          driverKind: entry.driver,
+          instanceId,
+          displayName: entry.displayName,
+          accentColor: entry.accentColor,
+          // Do not propagate a provider or vault error (it can include credential material).
+          reason:
+            "The selected provider account is unavailable. Check or unlock its credentials, then refresh.",
+        }),
+      };
+    }
+    const activeOverrideOpt = resolvedAccount.success;
     if (Option.isSome(activeOverrideOpt)) {
       const applied = applyAccountOverrideToInstanceInputs({
         environment: secrets.environment,
@@ -351,6 +364,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     }
   }
 
+  const childScope = yield* Scope.fork(parentScope);
   const createEffect = driver
     .create({
       instanceId,

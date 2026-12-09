@@ -740,16 +740,24 @@ export const layer: Layer.Layer<
         return;
       }
       const inheritedBackgroundTurnItems = selectInheritedBackgroundItems(recoveryResult.success);
-      const launchAccount =
-        accountService === undefined
-          ? undefined
-          : Option.getOrUndefined(
-              yield* accountService.bindThreadExecution({
-                threadId: input.threadId,
-                instanceId: run.providerInstanceId,
-                persist: false,
-              }),
-            );
+      const routeResult =
+        accountService &&
+        (yield* Effect.result(
+          accountService.bindThreadExecution({
+            threadId: input.threadId,
+            instanceId: run.providerInstanceId,
+            persist: false,
+          }),
+        ));
+      if (routeResult?._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "provider-account-unavailable",
+          title: "Provider account unavailable",
+          error: routeResult.failure,
+        });
+        return;
+      }
+      const launchAccount = routeResult && Option.getOrUndefined(routeResult.success);
       const oldAccount =
         accountService === undefined || launchAccount === undefined
           ? undefined
@@ -889,7 +897,10 @@ export const layer: Layer.Layer<
             event?.resumedMode !== "automatic" ||
             !event.toAccountId ||
             !threadManagement ||
-            launchAccount.routeVersion === undefined
+            launchAccount.routeVersion === undefined ||
+            (current.thread.snoozedUntil != null &&
+              DateTime.toEpochMillis(current.thread.snoozedUntil) >
+                DateTime.toEpochMillis(yield* DateTime.now))
           )
             return;
           yield* threadManagement.dispatch(accountContinuationCommand(run, event.idempotencyKey));
@@ -2551,16 +2562,17 @@ export const layer: Layer.Layer<
           ? indexedSession
           : makeDeliverySession(indexedSession, startWithHandoffs);
       if (launchAccount && accountService) {
-        yield* accountService
-          .saveThreadExecutionBinding(input.threadId, launchAccount)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not persist provider account execution binding", {
-                runId,
-                cause,
-              }),
-            ),
-          );
+        const saved = yield* Effect.result(
+          accountService.saveThreadExecutionBinding(input.threadId, launchAccount),
+        );
+        if (saved._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "provider-account-binding-failed",
+            title: "Could not record the provider account for this turn",
+            error: saved.failure,
+          });
+          return;
+        }
       }
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),

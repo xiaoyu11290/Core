@@ -76,7 +76,14 @@ const openCode2Runtime = {
   connectToOpenCodeServer: () => reachedServer("connect"),
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 
+// Tests that do not explicitly supply credentials must not consult the developer's
+// real local auth file, SQLite account database, or shell account.
+const noHostAccount = Layer.succeed(HostProcess.Environment, {
+  OPENCODE_AUTH_CONTENT: "{}",
+  OPENCODE_DB: ":memory:",
+});
 const layer = Layer.mergeAll(
+  noHostAccount,
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
@@ -267,6 +274,30 @@ const lazyMiseShim = {
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
+  it.effect("probes with the selected account's scoped environment, not the server process", () =>
+    Effect.gen(function* () {
+      const seen: Array<string | undefined> = [];
+      const runtime = {
+        ...openCode2Runtime,
+        runOpenCodeCommand: (input) =>
+          Effect.sync(() => {
+            seen.push(input.environment?.T3_FIXTURE_ACCOUNT_SLOT);
+            return { stdout: "opencode v2.1.2\n", stderr: "", code: 0 };
+          }),
+      } as OpenCodeRuntime.OpenCodeRuntime["Service"];
+      const instance = yield* create(
+        { serverUrl: "http://127.0.0.1:4096" },
+        replayOpenCodeServer(OPENCODE_2_RESPONSES, ""),
+      ).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
+        Effect.provideService(HostProcess.Environment, { T3_FIXTURE_ACCOUNT_SLOT: "slot-b" }),
+      );
+      yield* instance.snapshot.refresh;
+      assert.isNotEmpty(seen);
+      assert.isTrue(seen.every((slot) => slot === "slot-b"));
+    }),
+  );
+
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
       serverStarts.length = 0;
@@ -1227,6 +1258,7 @@ const changingRuntime = {
   connectToOpenCodeServer: () => reachedServer("connect"),
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 const layerUpdate = Layer.mergeAll(
+  noHostAccount,
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
@@ -1284,13 +1316,8 @@ it.layer(Layer.mergeAll(layer, Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, op
     it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
       Effect.gen(function* () {
         const instance = yield* create({}, noHttp);
-        const ready = yield* instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.status === "ready"),
-          Stream.take(1),
-          Stream.runCollect,
-          Effect.forkChild,
-        );
-        yield* Fiber.join(ready);
+        const snapshot = yield* instance.snapshot.refresh;
+        assert.strictEqual(snapshot.status, "ready", snapshot.message ?? undefined);
         const slugsOf = (snapshot: { readonly models: ReadonlyArray<{ readonly slug: string }> }) =>
           snapshot.models.map((model) => model.slug).toSorted();
 

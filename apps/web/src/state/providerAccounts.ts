@@ -387,10 +387,9 @@ export function formatLoginInstructionCommand(
   instruction: ProviderAccountsLoginInstruction,
 ): string {
   const envPrefix = Object.entries(instruction.environmentOverrides)
-    .filter(([, value]) => value.length > 0)
     .map(([key, value]) => `${key}=${shellQuoteValue(value)}`)
     .join(" ");
-  const cmd = [instruction.command, ...instruction.args.map(shellQuoteValue)].join(" ");
+  const cmd = [instruction.command, ...instruction.args].map(shellQuoteValue).join(" ");
   return envPrefix ? `${envPrefix} ${cmd}` : cmd;
 }
 

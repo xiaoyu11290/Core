@@ -8633,6 +8633,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ]),
         [[original.id, "resume-pending"]],
       );
+      const wake = DateTime.add(now, { hours: 1 });
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.snoozedUntil', ${DateTime.formatIso(wake)})
+        WHERE thread_id = ${threadId}`;
+      assert.isEmpty(yield* store.getPendingAccountContinuations(now));
+      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(wake));
+      assert.lengthOf(yield* store.getPendingAccountContinuations(wake), 1);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.snoozedUntil', NULL) WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE provider_account_routes SET version = 3 WHERE scope_key = 'fixture:codex'`;
       assert.isEmpty(yield* store.getPendingAccountContinuations(now));
       const recoveryOptions = { now, autoResume: false, snooze: false };

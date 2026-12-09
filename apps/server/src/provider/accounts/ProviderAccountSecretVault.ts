@@ -15,6 +15,7 @@ export const ProviderAccountSecretPayload = Schema.Struct({
   apiKey: Schema.optional(Schema.String),
   tokenSnapshotJson: Schema.optional(Schema.String),
   managedClientId: Schema.optional(Schema.String),
+  nativeActivationId: Schema.optional(Schema.String),
 });
 export type ProviderAccountSecretPayload = typeof ProviderAccountSecretPayload.Type;
 
@@ -23,7 +24,7 @@ const decodePayload = Schema.decodeUnknownEffect(
 );
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(ProviderAccountSecretPayload));
 
-function makeProviderAccountSecretRef(
+export function makeProviderAccountSecretRef(
   driverKind: ProviderDriverKind,
   accountId: ProviderAccountId,
   revision: number,

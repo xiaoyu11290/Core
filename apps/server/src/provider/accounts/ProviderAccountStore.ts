@@ -198,7 +198,32 @@ function persistenceFailure(detail: string): ProviderAccountError {
   return new ProviderAccountError({ code: "persistence-error", detail });
 }
 
+export interface PendingAccountRemoval {
+  readonly accountId: ProviderAccountId;
+  readonly scope: string;
+  readonly driverKind: ProviderDriverKind;
+  readonly slotPath: string | null;
+  readonly secretRevision: number | null;
+}
+export interface PendingRevision {
+  readonly accountId: ProviderAccountId;
+  readonly scope: string;
+  readonly driverKind: ProviderDriverKind;
+  readonly revision: number;
+}
 export interface ProviderAccountStoreShape {
+  readonly enqueueRevision: (entry: PendingRevision) => Effect.Effect<void, ProviderAccountError>;
+  readonly pendingRevisions: (
+    scope: string,
+  ) => Effect.Effect<readonly PendingRevision[], ProviderAccountError>;
+  readonly finishRevision: (entry: PendingRevision) => Effect.Effect<void, ProviderAccountError>;
+  readonly enqueueRemoval: (
+    entry: PendingAccountRemoval,
+  ) => Effect.Effect<void, ProviderAccountError>;
+  readonly pendingRemovals: (
+    filter: { scope: string } | { id: ProviderAccountId },
+  ) => Effect.Effect<readonly PendingAccountRemoval[], ProviderAccountError>;
+  readonly finishRemoval: (id: ProviderAccountId) => Effect.Effect<void, ProviderAccountError>;
   readonly transaction: <A>(
     effect: Effect.Effect<A, ProviderAccountError>,
   ) => Effect.Effect<A, ProviderAccountError>;
@@ -549,6 +574,76 @@ const make = Effect.gen(function* () {
     );
 
   return ProviderAccountStore.of({
+    enqueueRevision: Effect.fn("ProviderAccountStore.enqueueRevision")((entry: PendingRevision) =>
+      sql`INSERT OR IGNORE INTO provider_account_revision_cleanup(account_id,scope_key,driver_kind,revision)
+        VALUES (${entry.accountId},${entry.scope},${entry.driverKind},${entry.revision})`.pipe(
+        Effect.asVoid,
+        Effect.mapError(() => persistenceFailure("Could not journal credential rotation.")),
+      ),
+    ),
+    pendingRevisions: Effect.fn("ProviderAccountStore.pendingRevisions")((scope: string) =>
+      sql<{
+        account_id: string;
+        driver_kind: string;
+        revision: number;
+      }>`SELECT account_id,driver_kind,revision
+        FROM provider_account_revision_cleanup WHERE scope_key=${scope} ORDER BY rowid LIMIT 16`.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            accountId: ProviderAccountId.make(row.account_id),
+            driverKind: ProviderDriverKind.make(row.driver_kind),
+            revision: row.revision,
+            scope,
+          })),
+        ),
+        Effect.mapError(() => persistenceFailure("Could not read credential rotation journal.")),
+      ),
+    ),
+    finishRevision: Effect.fn("ProviderAccountStore.finishRevision")((entry: PendingRevision) =>
+      sql`DELETE FROM provider_account_revision_cleanup WHERE account_id=${entry.accountId}
+        AND driver_kind=${entry.driverKind} AND revision=${entry.revision} AND scope_key=${entry.scope}`.pipe(
+        Effect.asVoid,
+        Effect.mapError(() => persistenceFailure("Could not finish credential rotation cleanup.")),
+      ),
+    ),
+    enqueueRemoval: Effect.fn("ProviderAccountStore.enqueueRemoval")(
+      (entry: PendingAccountRemoval) =>
+        sql`INSERT INTO provider_account_cleanup
+      (account_id, scope_key, driver_kind, slot_path, secret_revision)
+      VALUES (${entry.accountId}, ${entry.scope}, ${entry.driverKind}, ${entry.slotPath}, ${entry.secretRevision})`.pipe(
+          Effect.asVoid,
+          Effect.mapError(() => persistenceFailure("Could not enqueue account cleanup.")),
+        ),
+    ),
+    pendingRemovals: Effect.fn("ProviderAccountStore.pendingRemovals")(
+      (filter: { scope: string } | { id: ProviderAccountId }) =>
+        sql<{
+          account_id: string;
+          scope_key: string;
+          driver_kind: string;
+          slot_path: string | null;
+          secret_revision: number | null;
+        }>`
+      SELECT account_id, scope_key, driver_kind, slot_path, secret_revision FROM provider_account_cleanup
+      WHERE ${"id" in filter ? sql`account_id = ${filter.id}` : sql`scope_key = ${filter.scope}`} ORDER BY rowid LIMIT 16`.pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              accountId: ProviderAccountId.make(row.account_id),
+              scope: row.scope_key,
+              driverKind: ProviderDriverKind.make(row.driver_kind),
+              slotPath: row.slot_path,
+              secretRevision: row.secret_revision,
+            })),
+          ),
+          Effect.mapError(() => persistenceFailure("Could not read pending account cleanup.")),
+        ),
+    ),
+    finishRemoval: Effect.fn("ProviderAccountStore.finishRemoval")((id: ProviderAccountId) =>
+      sql`DELETE FROM provider_account_cleanup WHERE account_id = ${id}`.pipe(
+        Effect.asVoid,
+        Effect.mapError(() => persistenceFailure("Could not finish account cleanup.")),
+      ),
+    ),
     transaction: Effect.fn("ProviderAccountStore.transaction")(
       <A>(effect: Effect.Effect<A, ProviderAccountError>) =>
         sql.withTransaction(effect).pipe(

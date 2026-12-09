@@ -4881,6 +4881,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+            UNION ALL
+            SELECT NULL AS reset_at, json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+            FROM provider_account_failover_events f
+            JOIN provider_account_routes route ON route.scope_key = f.scope_key
+            JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+            WHERE f.resume_pending = 1
+              AND route.active_account_id = json_extract(f.payload_json, '$.toAccountId')
+              AND route.version = json_extract(f.payload_json, '$.targetRouteVersion')
+              AND t.deleted_at IS NULL AND t.archived_at IS NULL
+              AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(

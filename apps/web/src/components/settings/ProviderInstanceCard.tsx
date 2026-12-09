@@ -1418,7 +1418,18 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      {environmentId !== undefined && driverKind !== null && multiAccountProviderKind !== null ? (
+      {driverKind === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
+        <SettingsRow
+          title={locale === "zh-CN" ? "账号切换" : "Account switching"}
+          description={
+            locale === "zh-CN"
+              ? "此实例使用自己的 ChatGPT 登录。如需在多个账号之间切换，请使用现有 Codex CLI 实例。"
+              : "This instance uses its own ChatGPT login. Use an existing Codex CLI instance to switch between accounts."
+          }
+        />
+      ) : environmentId !== undefined &&
+        driverKind !== null &&
+        multiAccountProviderKind !== null ? (
         <ProviderAccountsSection
           environmentId={environmentId}
           instanceId={instanceId}

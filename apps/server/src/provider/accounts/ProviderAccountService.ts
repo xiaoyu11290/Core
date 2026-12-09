@@ -49,6 +49,11 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient } from "effect/http";
 
+import {
+  assertManagedCodexUsesInstanceLogin,
+  isManagedChatGptCodex,
+  MANAGED_CODEX_ACCOUNT_NOTE,
+} from "./ManagedCodexAccountBoundary.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -65,6 +70,7 @@ import {
   probeProviderAccountQuota,
   ProviderAccountProbeHooks,
   validateProviderAccount,
+  validAccountTokenSnapshot,
   type AccountRuntimeInjection,
 } from "./ProviderAccountAdapters.ts";
 import {
@@ -75,8 +81,13 @@ import {
   unavailableReason,
   resolveFailoverPolicy,
 } from "./ProviderAccountFailover.ts";
-import { removeManagedAccountSlot, writeManagedSlotFile } from "./ManagedAccountSlot.ts";
-import { removeAccountSecret, writeAccountSecret } from "./ProviderAccountSecretVault.ts";
+import { managedAccountSlotPath, removeManagedAccountSlot } from "./ManagedAccountSlot.ts";
+import { activateCommittedToken, prepareTokenFile } from "./ProviderAccountCredentialFile.ts";
+import {
+  makeProviderAccountSecretRef,
+  readAccountSecret,
+  writeAccountSecret,
+} from "./ProviderAccountSecretVault.ts";
 import * as ProviderAccountStore from "./ProviderAccountStore.ts";
 
 export interface ProviderAccountServiceShape {
@@ -240,7 +251,13 @@ const make = Effect.gen(function* () {
   const getEnvironmentId = Effect.gen(function* () {
     if (Option.isSome(envIdentity)) {
       return yield* envIdentity.value.getEnvironmentId.pipe(
-        Effect.orElseSucceed(() => EnvironmentId.make("local")),
+        Effect.mapError(
+          () =>
+            new ProviderAccountError({
+              code: "persistence-error",
+              detail: "Could not determine the environment for this provider account.",
+            }),
+        ),
       );
     }
     return EnvironmentId.make("local");
@@ -268,6 +285,13 @@ const make = Effect.gen(function* () {
         code: "instance-not-found",
         instanceId,
         detail: `Provider instance '${instanceId}' was not found.`,
+      });
+    }
+    if (isManagedChatGptCodex(entry.driver, entry.config)) {
+      return yield* new ProviderAccountError({
+        code: "unsupported-operation",
+        instanceId,
+        detail: MANAGED_CODEX_ACCOUNT_NOTE,
       });
     }
     const providerKind = classifyProviderAccountKind(entry.driver, entry.config);
@@ -305,7 +329,7 @@ const make = Effect.gen(function* () {
       );
       const existingRoute = yield* store.getRoute(input.environmentId, input.instanceId);
 
-      if (existingAccounts.length === 0) {
+      if (existingAccounts.length === 0 && Option.isNone(existingRoute)) {
         const seeded = yield* ProviderAccountStore.makeInitialMigratedAccount({
           environmentId: input.environmentId,
           instanceId: input.instanceId,
@@ -326,15 +350,17 @@ const make = Effect.gen(function* () {
 
       if (Option.isNone(existingRoute)) {
         const now = DateTime.formatIso(yield* DateTime.now);
-        const first = existingAccounts[0]!;
+        const first = existingAccounts.find((account) => account.status !== "paused");
         const route: ProviderAccountRoute = {
           scopeKey: ProviderAccountStore.routeScopeKey(input.environmentId, input.instanceId),
           environmentId: input.environmentId,
           providerInstanceId: input.instanceId,
           driverKind: input.driverKind,
-          activeAccountId: first.id,
+          activeAccountId: first?.id ?? null,
           orderAccountIds: existingAccounts.map((a) => a.id),
-          pausedAccountIds: [],
+          pausedAccountIds: existingAccounts
+            .filter((account) => account.status === "paused")
+            .map((account) => account.id),
           failoverPolicy: null,
           version: 1,
           updatedAt: now,
@@ -382,6 +408,78 @@ const make = Effect.gen(function* () {
       Effect.provideService(ProviderAccountProbeHooks, probeHooks),
     ) as never;
 
+  // Called under the account mutation lock. Incomplete cleanup blocks reuse of the same ID,
+  // and is retried on account management reads (indexed, bounded, no startup directory scan).
+  const finishRemoval = Effect.fn("ProviderAccountService.finishRemoval")(function* (
+    entry: ProviderAccountStore.PendingAccountRemoval,
+  ) {
+    if (Option.isSome(yield* store.getAccountById(entry.accountId))) {
+      return yield* new ProviderAccountError({
+        code: "slot-security-violation",
+        detail: "Refusing to clean an active account.",
+      });
+    }
+    if (entry.slotPath) {
+      yield* provideAdapterServices(
+        removeManagedAccountSlot({
+          stateDir: serverConfig.stateDir,
+          driverKind: entry.driverKind,
+          accountId: entry.accountId,
+          slotPath: entry.slotPath,
+        }),
+      );
+    }
+    if (entry.secretRevision !== null) {
+      yield* secretStore
+        .remove(
+          makeProviderAccountSecretRef(entry.driverKind, entry.accountId, entry.secretRevision),
+        )
+        .pipe(
+          Effect.mapError(
+            () =>
+              new ProviderAccountError({
+                code: "secret-error",
+                detail: "Could not remove the retired credential.",
+              }),
+          ),
+        );
+    }
+    yield* store.finishRemoval(entry.accountId);
+  });
+  const deferredCleanup = (entry: ProviderAccountStore.PendingAccountRemoval) =>
+    finishRemoval(entry).pipe(
+      Effect.catch(() =>
+        Effect.logWarning("Provider account removed; private storage cleanup deferred.", {
+          accountId: entry.accountId,
+        }),
+      ),
+    );
+
+  // Entries are journaled before staging a new envelope. On recovery the committed database
+  // reference determines the winner, whether we crashed before or after the route transaction.
+  // The mutation lock serializes the reference check with account creation, rotation and removal.
+  const reconcileRevision = (entry: ProviderAccountStore.PendingRevision) =>
+    Effect.gen(function* () {
+      const ref = makeProviderAccountSecretRef(entry.driverKind, entry.accountId, entry.revision);
+      const current = yield* store.getAccountById(entry.accountId);
+      if (Option.isNone(current) || current.value.secretRef !== ref) {
+        yield* secretStore.remove(ref).pipe(
+          Effect.mapError(
+            () =>
+              new ProviderAccountError({
+                code: "secret-error",
+                detail: "Could not retire an unused credential revision.",
+              }),
+          ),
+        );
+      }
+      yield* store.finishRevision(entry);
+    }).pipe(
+      Effect.catch(() =>
+        Effect.logWarning("Private credential cleanup deferred.", { accountId: entry.accountId }),
+      ),
+    );
+
   const listAccounts: ProviderAccountServiceShape["listAccounts"] = Effect.fn(
     "ProviderAccountService.listAccounts",
   )(function* (input) {
@@ -404,8 +502,23 @@ const make = Effect.gen(function* () {
     const includeQuotas = input.includeQuotas !== false;
     const instances: Array<ProviderAccountsInstanceSummary> = [];
     for (const entry of entries) {
+      // Listing a ChatGPT-only instance must never create a competing CLI account route.
+      if (isManagedChatGptCodex(entry.driverKind, entry.config.config)) continue;
       const { accounts, route } = yield* mutationLock.withPermit(
-        ensureInstanceSeeded({ environmentId, ...entry }),
+        store
+          .pendingRemovals({
+            scope: ProviderAccountStore.routeScopeKey(environmentId, entry.instanceId),
+          })
+          .pipe(
+            Effect.flatMap((rows) => Effect.forEach(rows, deferredCleanup, { discard: true })),
+            Effect.andThen(
+              store.pendingRevisions(
+                ProviderAccountStore.routeScopeKey(environmentId, entry.instanceId),
+              ),
+            ),
+            Effect.flatMap((rows) => Effect.forEach(rows, reconcileRevision, { discard: true })),
+            Effect.andThen(ensureInstanceSeeded({ environmentId, ...entry })),
+          ),
       );
       const pausedSet = new Set(route.pausedAccountIds);
       const orderIndex = new Map(route.orderAccountIds.map((id, idx) => [id, idx] as const));
@@ -452,6 +565,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const environmentId = yield* getEnvironmentId;
         const resolved = yield* resolveInstanceEntry(input.instanceId);
+        if (resolved.providerKind === "codex" && input.managedClientId !== undefined) {
+          return yield* new ProviderAccountError({
+            code: "unsupported-operation",
+            instanceId: input.instanceId,
+            detail: MANAGED_CODEX_ACCOUNT_NOTE,
+          });
+        }
         if (!resolved.capabilities.canAddAccount) {
           return yield* new ProviderAccountError({
             code: "unsupported-operation",
@@ -471,6 +591,16 @@ const make = Effect.gen(function* () {
         });
 
         const accountId = input.accountId ?? generateAccountId(resolved.providerKind);
+        const pendingRemovals = yield* store.pendingRemovals({ id: accountId });
+        const scope = ProviderAccountStore.routeScopeKey(environmentId, resolved.instanceId);
+        for (const pending of pendingRemovals) {
+          if (pending.scope !== scope)
+            return yield* new ProviderAccountError({
+              code: "account-already-exists",
+              detail: "Account ID is reserved for pending cleanup.",
+            });
+          yield* finishRemoval(pending);
+        }
         const existing = yield* store.getAccountById(accountId);
         if (Option.isSome(existing)) {
           return yield* new ProviderAccountError({
@@ -489,6 +619,48 @@ const make = Effect.gen(function* () {
                 ...(input.managedClientId ? { managedClientId: input.managedClientId } : {}),
               }
             : undefined;
+
+        if (input.authMethod === "profile-dir" && !input.sourceProfilePath?.trim()) {
+          return yield* new ProviderAccountError({
+            code: "invalid-input",
+            accountId,
+            detail: "Select a profile directory for this account.",
+          });
+        }
+        // Journal the exact Core-owned resources before any credential or profile write. The
+        // external profile supplied by a person must never be a cleanup target.
+        const slotPath =
+          input.authMethod === "profile-dir"
+            ? null
+            : (yield* provideAdapterServices(
+                managedAccountSlotPath(serverConfig.stateDir, resolved.driverKind, accountId),
+              )).slot;
+        if (slotPath !== null) {
+          const occupied = yield* fs.exists(slotPath).pipe(
+            Effect.mapError(
+              () =>
+                new ProviderAccountError({
+                  code: "slot-security-violation",
+                  accountId,
+                  detail: "Could not verify that the new account slot is unused.",
+                }),
+            ),
+          );
+          if (occupied) {
+            return yield* new ProviderAccountError({
+              code: "slot-security-violation",
+              accountId,
+              detail: "Account directory already exists; choose a new account ID.",
+            });
+          }
+        }
+        yield* store.enqueueRemoval({
+          accountId,
+          driverKind: resolved.driverKind,
+          scope,
+          slotPath,
+          secretRevision: secretPayload ? 1 : null,
+        });
 
         let secretRef: string | null = null;
         if (secretPayload) {
@@ -534,7 +706,6 @@ const make = Effect.gen(function* () {
           createdAt: now,
           updatedAt: now,
         };
-        yield* store.upsertAccount(account);
 
         const shouldActivate = input.activate === true || currentRoute.activeAccountId === null;
         const nextOrder = currentRoute.orderAccountIds.includes(accountId)
@@ -547,7 +718,16 @@ const make = Effect.gen(function* () {
           version: currentRoute.version + 1,
           updatedAt: now,
         };
-        yield* store.upsertRoute(nextRoute);
+        // A rejected/interrupted add keeps its reservation. Management reads or same-ID
+        // retry clean only the verified slot/envelope before the ID can be reused.
+        yield* store.transaction(
+          store
+            .upsertAccount(account)
+            .pipe(
+              Effect.andThen(store.upsertRoute(nextRoute)),
+              Effect.andThen(store.finishRemoval(accountId)),
+            ),
+        );
 
         if (shouldActivate) {
           yield* rebuildAndRefreshInstance(resolved.instanceId);
@@ -614,6 +794,10 @@ const make = Effect.gen(function* () {
 
         const now = DateTime.formatIso(yield* DateTime.now);
         let updatedAccount: ProviderAccount | undefined;
+        let stagedSecret: string | undefined;
+        const revisions: ProviderAccountStore.PendingRevision[] = [];
+        let nativeActivationId: string | undefined;
+
         let nextOrder = [...currentRoute.orderAccountIds];
         let nextPaused = new Set(currentRoute.pausedAccountIds);
         let nextActiveId = currentRoute.activeAccountId;
@@ -643,7 +827,11 @@ const make = Effect.gen(function* () {
 
         if (input.accountId !== undefined) {
           const targetOpt = yield* store.getAccountById(input.accountId);
-          if (Option.isNone(targetOpt) || targetOpt.value.providerInstanceId !== input.instanceId) {
+          if (
+            Option.isNone(targetOpt) ||
+            targetOpt.value.providerInstanceId !== input.instanceId ||
+            targetOpt.value.environmentId !== environmentId
+          ) {
             return yield* new ProviderAccountError({
               code: "account-not-found",
               instanceId: input.instanceId,
@@ -659,50 +847,65 @@ const make = Effect.gen(function* () {
 
           if (rotatingCredentials) {
             nextRevision = target.credentialRevision + 1;
-            const oldSecretRef = target.secretRef;
+            const supersededSecret = target.secretRef;
+            const previous = supersededSecret
+              ? Option.getOrUndefined(
+                  yield* readAccountSecret(supersededSecret, target.id).pipe(
+                    Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+                  ),
+                )
+              : undefined;
+            if (previous?.nativeActivationId && previous.tokenSnapshotJson) {
+              yield* activateCommittedToken(
+                target,
+                previous.nativeActivationId,
+                previous.tokenSnapshotJson,
+              );
+            }
+            if (input.tokenSnapshotJson !== undefined) {
+              if (!validAccountTokenSnapshot(input.tokenSnapshotJson))
+                return yield* new ProviderAccountError({
+                  code: "invalid-input",
+                  accountId: target.id,
+                  detail: "Expected a nonempty token snapshot object.",
+                });
+              nativeActivationId = yield* provideAdapterServices(
+                prepareTokenFile(serverConfig.stateDir, target),
+              );
+            }
+            const { nativeActivationId: _lastActivation, ...previousFields } = previous ?? {};
+            const payload = {
+              ...previousFields,
+              ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
+              ...(input.tokenSnapshotJson !== undefined
+                ? { tokenSnapshotJson: input.tokenSnapshotJson }
+                : {}),
+              ...(nativeActivationId ? { nativeActivationId } : {}),
+            };
+            if (target.authMethod === "api-key" && !payload.apiKey?.trim())
+              return yield* new ProviderAccountError({
+                code: "invalid-input",
+                accountId: target.id,
+                detail: "Expected a nonempty API key.",
+              });
+            const journal = (revision: number): ProviderAccountStore.PendingRevision => ({
+              accountId: target.id,
+              driverKind: target.driverKind,
+              scope: currentRoute.scopeKey,
+              revision,
+            });
+            revisions.push(journal(nextRevision));
+            if (target.secretRef) revisions.push(journal(target.credentialRevision));
+            yield* store.transaction(
+              Effect.forEach(revisions, store.enqueueRevision, { discard: true }),
+            );
             nextSecretRef = yield* writeAccountSecret({
               driverKind: resolved.driverKind,
               accountId: target.id,
               revision: nextRevision,
-              payload: {
-                ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
-                ...(input.tokenSnapshotJson !== undefined
-                  ? { tokenSnapshotJson: input.tokenSnapshotJson }
-                  : {}),
-              },
+              payload,
             }).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore));
-
-            if (oldSecretRef && oldSecretRef !== nextSecretRef) {
-              yield* removeAccountSecret(oldSecretRef).pipe(
-                Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
-              );
-            }
-
-            if (target.profilePath && input.tokenSnapshotJson !== undefined) {
-              const relativeTarget =
-                resolved.providerKind === "codex"
-                  ? "auth.json"
-                  : resolved.providerKind === "antigravity"
-                    ? path.join("antigravity-acp", "acp_token.json")
-                    : resolved.providerKind === "opencode"
-                      ? path.join("data", "opencode", "auth.json")
-                      : resolved.providerKind === "claude"
-                        ? ".credentials.json"
-                        : null;
-              if (relativeTarget) {
-                yield* provideAdapterServices(
-                  writeManagedSlotFile({
-                    stateDir: serverConfig.stateDir,
-                    driverKind: resolved.driverKind,
-                    accountId: target.id,
-                    slotPath: target.profilePath,
-                    relativePath: relativeTarget,
-                    content: input.tokenSnapshotJson,
-                  }),
-                );
-              }
-            }
-            yield* store.pruneStaleQuotas(target.id, nextRevision);
+            stagedSecret = nextSecretRef;
             if (currentRoute.activeAccountId === target.id) {
               shouldRebuild = true;
             }
@@ -710,6 +913,11 @@ const make = Effect.gen(function* () {
 
           if (input.paused === true) {
             nextPaused.add(target.id);
+            if (nextActiveId === target.id) {
+              // A pause must never implicitly charge a different identity. Let the person choose.
+              nextActiveId = null;
+              shouldRebuild = true;
+            }
           } else if (input.paused === false) {
             nextPaused.delete(target.id);
           }
@@ -730,13 +938,6 @@ const make = Effect.gen(function* () {
             ...(input.clearCooldown || rotatingCredentials ? { cooldownUntilMs: null } : {}),
             updatedAt: now,
           };
-          yield* store.transaction(
-            input.clearCooldown
-              ? store
-                  .deleteAllQuotasForAccount(target.id)
-                  .pipe(Effect.andThen(store.upsertAccount(target)))
-              : store.upsertAccount(target),
-          );
           updatedAccount = target;
         }
 
@@ -749,7 +950,34 @@ const make = Effect.gen(function* () {
           version: currentRoute.version + 1,
           updatedAt: now,
         };
-        yield* store.upsertRoute(nextRoute);
+        // Commit route, account reference and quota revision together. Until it commits the
+        // old native file/envelope stay usable. Roll back only a provably uncommitted envelope.
+        const account = updatedAccount;
+        yield* store
+          .transaction(
+            Effect.gen(function* () {
+              if (account) {
+                if (input.clearCooldown) yield* store.deleteAllQuotasForAccount(account.id);
+                else if (stagedSecret)
+                  yield* store.pruneStaleQuotas(account.id, account.credentialRevision);
+                yield* store.upsertAccount(account);
+              }
+              yield* store.upsertRoute(nextRoute);
+            }),
+          )
+          .pipe(
+            Effect.tapError(() => Effect.forEach(revisions, reconcileRevision, { discard: true })),
+          );
+        yield* Effect.forEach(revisions, reconcileRevision, { discard: true });
+        if (account && nativeActivationId && input.tokenSnapshotJson) {
+          // On failure the committed envelope stays intact; every runtime read retries before
+          // it can use this revision. Retire the old driver even when activation is blocked.
+          yield* activateCommittedToken(account, nativeActivationId, input.tokenSnapshotJson).pipe(
+            Effect.tapError(() =>
+              shouldRebuild ? rebuildAndRefreshInstance(resolved.instanceId) : Effect.void,
+            ),
+          );
+        }
 
         if (shouldRebuild) {
           yield* rebuildAndRefreshInstance(resolved.instanceId);
@@ -785,31 +1013,20 @@ const make = Effect.gen(function* () {
           });
         }
 
-        if (target.profilePath && target.authMethod !== "profile-dir") {
-          yield* provideAdapterServices(
-            removeManagedAccountSlot({
-              stateDir: serverConfig.stateDir,
-              driverKind: resolved.driverKind,
-              accountId: target.id,
-              slotPath: target.profilePath,
-            }),
-          );
-        }
-
-        if (target.secretRef) {
-          yield* removeAccountSecret(target.secretRef).pipe(
-            Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
-          );
-        }
-
-        yield* store.deleteAccount(target.id);
-
         const nextOrder = currentRoute.orderAccountIds.filter((id) => id !== target.id);
         const nextPaused = currentRoute.pausedAccountIds.filter((id) => id !== target.id);
         const pausedSet = new Set(nextPaused);
         const wasActive = currentRoute.activeAccountId === target.id;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const availableIds = new Set(
+          accounts
+            .filter(
+              (account) => account.status === "active" && (account.cooldownUntilMs ?? 0) <= nowMs,
+            )
+            .map((account) => account.id),
+        );
         const nextActive = wasActive
-          ? (nextOrder.find((id) => !pausedSet.has(id)) ?? nextOrder[0] ?? null)
+          ? (nextOrder.find((id) => !pausedSet.has(id) && availableIds.has(id)) ?? null)
           : currentRoute.activeAccountId;
 
         const now = DateTime.formatIso(yield* DateTime.now);
@@ -821,12 +1038,26 @@ const make = Effect.gen(function* () {
           version: currentRoute.version + 1,
           updatedAt: now,
         };
-        yield* store.upsertRoute(nextRoute);
-
+        const cleanup: ProviderAccountStore.PendingAccountRemoval = {
+          accountId: target.id,
+          driverKind: target.driverKind,
+          scope: currentRoute.scopeKey,
+          slotPath: target.authMethod === "profile-dir" ? null : (target.profilePath ?? null),
+          secretRevision: target.secretRef ? target.credentialRevision : null,
+        };
+        yield* store.transaction(
+          store
+            .enqueueRemoval(cleanup)
+            .pipe(
+              Effect.andThen(store.deleteAccount(target.id)),
+              Effect.andThen(store.upsertRoute(nextRoute)),
+            ),
+        );
         if (wasActive) {
           yield* rebuildAndRefreshInstance(resolved.instanceId);
         }
 
+        yield* deferredCleanup(cleanup);
         return {
           removedAccountId: target.id,
           route: nextRoute,
@@ -1004,15 +1235,32 @@ const make = Effect.gen(function* () {
     const map = yield* getConfigMap();
     const instanceConfig = map[instanceId];
     if (!instanceConfig) return Option.none();
+    if (isManagedChatGptCodex(instanceConfig.driver, instanceConfig.config)) {
+      yield* assertManagedCodexUsesInstanceLogin(store, environmentId, instanceId);
+      return Option.none();
+    }
     const providerKind = classifyProviderAccountKind(instanceConfig.driver, instanceConfig.config);
     if (providerKind === null) return Option.none();
     const routeOpt = yield* store.getRoute(environmentId, instanceId);
-    if (Option.isNone(routeOpt) || routeOpt.value.activeAccountId === null) {
-      return Option.none();
+    if (Option.isNone(routeOpt)) return Option.none();
+    const route = routeOpt.value;
+    const account =
+      route.activeAccountId === null
+        ? undefined
+        : Option.getOrUndefined(yield* store.getAccountById(route.activeAccountId));
+    if (
+      !account ||
+      account.providerInstanceId !== instanceId ||
+      account.environmentId !== environmentId ||
+      account.status === "paused" ||
+      route.pausedAccountIds.includes(account.id)
+    ) {
+      return yield* new ProviderAccountError({
+        code: "account-not-found",
+        instanceId,
+        detail: "The account route has no available active account.",
+      });
     }
-    const accountOpt = yield* store.getAccountById(routeOpt.value.activeAccountId);
-    if (Option.isNone(accountOpt)) return Option.none();
-    const account = accountOpt.value;
     const injection = yield* provideAdapterServices(
       buildAccountRuntimeInjection({ account, instanceConfig }),
     );
@@ -1026,6 +1274,10 @@ const make = Effect.gen(function* () {
     const map = yield* getConfigMap();
     const instanceConfig = map[input.instanceId];
     if (!instanceConfig) return Option.none();
+    if (isManagedChatGptCodex(instanceConfig.driver, instanceConfig.config)) {
+      yield* assertManagedCodexUsesInstanceLogin(store, environmentId, input.instanceId);
+      return Option.none();
+    }
     const providerKind = classifyProviderAccountKind(instanceConfig.driver, instanceConfig.config);
     if (
       providerKind === null ||
@@ -1045,7 +1297,18 @@ const make = Effect.gen(function* () {
       route.activeAccountId !== null
         ? accounts.find((a) => a.id === route.activeAccountId)
         : undefined;
-    if (!activeAccount) return Option.none();
+    if (
+      !activeAccount ||
+      activeAccount.status === "paused" ||
+      route.pausedAccountIds.includes(activeAccount.id)
+    ) {
+      return yield* new ProviderAccountError({
+        code: activeAccount ? "account-paused" : "account-not-found",
+        instanceId: input.instanceId,
+        detail:
+          "No active provider account is available. Select an unpaused account before starting a turn.",
+      });
+    }
 
     const binding: ProviderAccountExecutionBinding = {
       accountId: activeAccount.id,

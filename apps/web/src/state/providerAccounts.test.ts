@@ -205,6 +205,14 @@ describe("providerAccounts state helpers", () => {
     ).toBe('CODEX_HOME="/tmp/core slots/codex-1" CODEX_DISABLE_DAEMON=1 codex login --device-auth');
 
     expect(
+      formatLoginInstructionCommand({
+        command: "/A spaced path/opencode",
+        args: ["auth", "login"],
+        environmentOverrides: { OPENCODE_AUTH_CONTENT: "" },
+      }),
+    ).toBe('OPENCODE_AUTH_CONTENT="" "/A spaced path/opencode" auth login');
+
+    expect(
       supportedAuthMethodsForCapabilities("codex", {
         canAddAccount: true,
         canLoginOAuth: true,

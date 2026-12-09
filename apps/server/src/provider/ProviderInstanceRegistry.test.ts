@@ -1,3 +1,4 @@
+import { ProviderAccountRuntimeResolver } from "./accounts/ProviderAccountRuntimeResolver.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -13,6 +14,7 @@ import {
   type ClaudeSettings,
   type CodexSettings,
   ProviderDriverKind,
+  ProviderAccountError,
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
@@ -993,6 +995,31 @@ describe("ProviderInstanceRegistry secret environment", () => {
       ]);
     });
   });
+
+  it.effect(
+    "does not construct an ambient driver when the selected account's vault is unavailable",
+    () => {
+      const fixture = setup({ [secret.reference]: "fixture-ambient-credential" });
+      return Effect.gen(function* () {
+        const { registry } = yield* fixture.make.pipe(
+          Effect.provideService(ProviderAccountRuntimeResolver, {
+            resolveActiveOverride: () =>
+              Effect.fail(
+                new ProviderAccountError({
+                  code: "secret-error",
+                  detail: "sensitive detail must not escape",
+                }),
+              ),
+          }),
+        );
+        expect(yield* registry.getInstance(instanceId)).toBeUndefined();
+        expect(fixture.created).toEqual([]);
+        const [unavailable] = yield* registry.listUnavailable;
+        expect(unavailable?.unavailableReason).toContain("selected provider account");
+        expect(unavailable?.unavailableReason).not.toContain("sensitive detail");
+      });
+    },
+  );
 
   // An empty secret must not let a driver fall back to a credential the server inherited.
   it.effect.each([
