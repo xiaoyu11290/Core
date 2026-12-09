@@ -29,6 +29,12 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import {
+  applyAccountOverrideToInstanceInputs,
+  ProviderAccountRuntimeResolver,
+} from "./accounts/ProviderAccountRuntimeResolver.ts";
+import { applyAccountInjectionToEnv } from "./accounts/ProviderAccountAdapters.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 export class ProviderInstanceRegistry extends Context.Service<
@@ -316,21 +322,65 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     };
   }
 
-  const childScope = yield* Scope.fork(parentScope);
+  const baseConfig =
+    secrets.config.length === 0 ? typedConfig : withSettingsSecrets(typedConfig, secrets.config);
+  let effectiveEnvironment = secrets.environment;
+  let effectiveConfig = baseConfig;
+  let scopedHostEnvironment: NodeJS.ProcessEnv | undefined;
 
-  const createResult = yield* driver
+  const accountResolverOpt = yield* Effect.serviceOption(ProviderAccountRuntimeResolver);
+  if (Option.isSome(accountResolverOpt)) {
+    const resolvedAccount = yield* Effect.result(
+      accountResolverOpt.value.resolveActiveOverride({ instanceId, instanceConfig: entry }),
+    );
+    if (resolvedAccount._tag === "Failure") {
+      return {
+        kind: "unavailable" as const,
+        snapshot: yield* buildUnavailableProviderSnapshot({
+          driverKind: entry.driver,
+          instanceId,
+          displayName: entry.displayName,
+          accentColor: entry.accentColor,
+          // Do not propagate a provider or vault error (it can include credential material).
+          reason:
+            "The selected provider account is unavailable. Check or unlock its credentials, then refresh.",
+        }),
+      };
+    }
+    const activeOverrideOpt = resolvedAccount.success;
+    if (Option.isSome(activeOverrideOpt)) {
+      const applied = applyAccountOverrideToInstanceInputs({
+        environment: secrets.environment,
+        config: baseConfig,
+        injection: activeOverrideOpt.value.injection,
+      });
+      effectiveEnvironment = applied.environment;
+      effectiveConfig = applied.config;
+      const currentHostEnv = yield* HostProcess.Environment;
+      scopedHostEnvironment = applyAccountInjectionToEnv(
+        currentHostEnv,
+        activeOverrideOpt.value.injection,
+      );
+    }
+  }
+
+  const childScope = yield* Scope.fork(parentScope);
+  const createEffect = driver
     .create({
       instanceId,
       displayName: entry.displayName,
       accentColor: entry.accentColor,
-      environment: secrets.environment,
+      environment: effectiveEnvironment,
       enabled,
-      config:
-        secrets.config.length === 0
-          ? typedConfig
-          : withSettingsSecrets(typedConfig, secrets.config),
+      config: effectiveConfig,
     })
-    .pipe(Effect.provideService(Scope.Scope, childScope), Effect.result);
+    .pipe(Effect.provideService(Scope.Scope, childScope));
+
+  const createResult = yield* (
+    scopedHostEnvironment !== undefined
+      ? createEffect.pipe(Effect.provideService(HostProcess.Environment, scopedHostEnvironment))
+      : createEffect
+  ).pipe(Effect.result);
   if (createResult._tag === "Failure") {
     yield* Effect.logError("Failed to create provider instance", {
       instanceId: rawInstanceId,

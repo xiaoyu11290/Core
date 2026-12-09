@@ -511,6 +511,39 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
+  it.effect("consumes headless and private-FD vault overrides without exporting either key", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "core-vault-config-" });
+      const explicit = "ab".repeat(32);
+      const bootstrap = "cd".repeat(32);
+      const fd = yield* openBootstrapFd(
+        makeDesktopBootstrap({ secretMasterKeyHex: Redacted.make(bootstrap) }),
+      );
+      for (const [source, flags] of [
+        [explicit, minimalWebFlags(dir)],
+        [bootstrap, { ...minimalDesktopFlags(dir), bootstrapFd: Option.some(fd) }],
+      ] as const) {
+        const inherited: NodeJS.ProcessEnv = {
+          CORE_SECRET_MASTER_KEY_HEX: explicit,
+          KEEP_UNRELATED: "yes",
+        };
+        const config = yield* resolveServerConfig(flags, Option.none()).pipe(
+          Effect.provideService(HostProcess.Environment, inherited),
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              NetService.layer,
+            ),
+          ),
+        );
+        assert.deepEqual(inherited, { KEEP_UNRELATED: "yes" });
+        assert.isDefined(config.secretMasterKeyHex);
+        assert.equal(Redacted.value(config.secretMasterKeyHex!), source);
+        assert.notInclude(JSON.stringify(config), source);
+      }
+    }),
+  );
   it.effect("reports the desktop bootstrap as the source of endpoints it supplied", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

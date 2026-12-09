@@ -16,7 +16,6 @@ import {
   markdownSelection,
   markdownSelectionComment,
   safeMarkdownCopyPath,
-  replaceMarkdownText,
   type MarkdownSelection,
 } from "./markdownReview";
 
@@ -185,7 +184,7 @@ export function MarkdownWorkbench({
   path,
   contents,
   composerTarget,
-  onEdit,
+  editor,
   children,
   pending,
   readOnly,
@@ -193,13 +192,11 @@ export function MarkdownWorkbench({
   path: string;
   contents: string;
   composerTarget: ScopedThreadRef | DraftId;
-  onEdit?: ((next: string) => void) | undefined;
+  editor?: ReactNode;
   children: ReactNode;
   pending: boolean;
   readOnly: boolean;
 }) {
-  const { locale } = useI18n();
-  const zh = locale.startsWith("zh");
   const [chosen, setChosen] = useState<{ anchor: MarkdownSelection; version: string } | null>(null);
   const rendered = useRef<HTMLDivElement>(null);
   const anchor = chosen?.version === contents ? chosen.anchor : null;
@@ -234,40 +231,12 @@ export function MarkdownWorkbench({
       )}
       <div
         className={
-          onEdit
-            ? "flex min-h-0 flex-1 flex-col overflow-hidden @4xl:flex-row"
+          editor && children
+            ? "flex min-h-0 flex-1 flex-col divide-y divide-border/60 overflow-hidden @3xl:flex-row @3xl:divide-x @3xl:divide-y-0"
             : "flex min-h-0 flex-1 overflow-hidden"
         }
       >
-        {onEdit && (
-          <textarea
-            aria-label={zh ? "Markdown 源码" : "Markdown source"}
-            spellCheck
-            className="mx-auto min-h-0 w-full min-w-0 max-w-[72ch] flex-1 resize-none overflow-auto bg-background px-[clamp(1rem,5cqi,3rem)] py-6 font-sans text-base leading-[1.85] text-foreground caret-primary outline-none selection:bg-accent"
-            value={contents}
-            onChange={(e) => onEdit(replaceMarkdownText(contents, e.target.value))}
-            onSelect={(e) => {
-              const el = e.currentTarget;
-              const start = el.selectionStart,
-                end = el.selectionEnd;
-              const exact = el.value.slice(start, end);
-              if (!contents.includes("\r")) choose(markdownSelection(contents, exact, start));
-              else {
-                const raw = (n: number) => {
-                  let j = 0;
-                  for (let i = 0; i < n; i++) {
-                    if (contents[j] === "\r" && contents[j + 1] === "\n") j++;
-                    j++;
-                  }
-                  return j;
-                };
-                const a = raw(start),
-                  b = raw(end);
-                choose(markdownSelection(contents, contents.slice(a, b), a));
-              }
-            }}
-          />
-        )}
+        {editor}
         {children && (
           <div
             ref={rendered}
@@ -327,9 +296,7 @@ export function MarkdownPassageNote({
       role="group"
       aria-label={zh ? "选中文本" : "Selected passage"}
     >
-      <span className="max-w-40 truncate text-xs text-muted-foreground" title={anchor.quote}>
-        “{anchor.quote}”
-      </span>
+      <span className="max-w-40 truncate text-xs text-muted-foreground">“{anchor.quote}”</span>
       <input
         className={field + " flex-1"}
         value={note}
@@ -346,10 +313,9 @@ export function MarkdownPassageNote({
         <button
           className={control}
           disabled={pending || !note.trim()}
-          title={pending ? (zh ? "等待保存" : "Waiting for save") : undefined}
           onClick={() => attach("revise")}
         >
-          {zh ? "请求修改" : "Ask for changes"}
+          {pending ? (zh ? "等待保存" : "Waiting for save") : zh ? "请求修改" : "Ask for changes"}
         </button>
       )}
     </div>

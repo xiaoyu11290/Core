@@ -116,6 +116,7 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
   maximized?: boolean;
+  hasCompanionDiscussion?: boolean;
   open?: boolean;
   keybindings: ResolvedKeybindingsConfig;
   getShortcutContext: () => ShortcutMatchContext;
@@ -1063,6 +1064,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const compactNavigation = props.surfaces.some(
     (surface) => isPinnedProjectTab(surface) || surface.kind === "side-chat",
   );
+  const showsDiscussion = focusedSurface?.kind === "side-chat" || props.hasCompanionDiscussion;
   const addLabel =
     focusedSurface?.kind === "side-chat"
       ? locale === "zh-CN"
@@ -1464,10 +1466,8 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             </div>
           </ScrollArea>
         )}
-        {focusedSurface?.kind === "side-chat" && (
-          <div className="contents" ref={setDiscussionToolbarTarget} />
-        )}
-        {focusedSurface?.kind === "side-chat" && props.open !== false && (
+        {showsDiscussion && <div className="contents" ref={setDiscussionToolbarTarget} />}
+        {showsDiscussion && props.open !== false && (
           <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
         )}
 
@@ -1609,7 +1609,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        data-right-panel-surface-content
+        data-workspace-motion-pane={
+          !props.hasCompanionDiscussion &&
+          (focusedSurface?.kind === "file" || focusedSurface?.kind === "preview")
+            ? "file"
+            : undefined
+        }
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             onAddBrowser={props.onAddBrowser}

@@ -16,3 +16,18 @@ it("discards a closing panel when navigation leaves its thread", async () => {
   await screen.rerender(<Panel scope="first" open />);
   await expect.element(screen.getByRole("complementary")).toHaveTextContent("first");
 });
+
+it("keeps the last open payload without rendering again for fresh object identities", async () => {
+  function Payload({ open, label }: { open: boolean; label: string }) {
+    const panel = usePanelPresence(open, { label }, true, "scope", 400);
+    return panel.present ? <aside>{panel.value?.label}</aside> : null;
+  }
+  await using screen = await render(<Payload open label="first" />);
+  await screen.rerender(<Payload open label="last open" />);
+  const mounted = screen.getByRole("complementary").element();
+  await screen.rerender(<Payload open={false} label="should never appear" />);
+  expect(screen.getByRole("complementary").element()).toBe(mounted);
+  expect(mounted.textContent).toBe("last open");
+  await screen.rerender(<Payload open label="reopened" />);
+  await expect.element(screen.getByRole("complementary")).toHaveTextContent("reopened");
+});

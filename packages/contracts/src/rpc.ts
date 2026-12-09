@@ -180,6 +180,23 @@ import {
   ProviderUploadFeedbackInput,
   ProviderUploadFeedbackResult,
 } from "./provider.ts";
+import {
+  ProviderAccountError,
+  ProviderAccountsAddInput,
+  ProviderAccountsAddResult,
+  ProviderAccountsListInput,
+  ProviderAccountsListResult,
+  ProviderAccountsRefreshQuotaInput,
+  ProviderAccountsRefreshQuotaResult,
+  ProviderAccountsRemoveInput,
+  ProviderAccountsRemoveResult,
+  ProviderAccountsSwitchInput,
+  ProviderAccountsSwitchResult,
+  ProviderAccountsUpdateInput,
+  ProviderAccountsUpdateResult,
+  ProviderAccountsValidateInput,
+  ProviderAccountsValidateResult,
+} from "./providerAccounts.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
   GuestShareCreateError,
@@ -480,6 +497,14 @@ export const WS_METHODS = {
   providerAuthRemoveMethod: "provider.auth.removeMethod",
   providerAuthLogout: "provider.auth.logout",
   providerAuthSubscribe: "provider.auth.subscribe",
+  providerAccountsSubscribe: "provider.accounts.subscribe",
+  providerAccountsList: "provider.accounts.list",
+  providerAccountsAdd: "provider.accounts.add",
+  providerAccountsValidate: "provider.accounts.validate",
+  providerAccountsUpdate: "provider.accounts.update",
+  providerAccountsRemove: "provider.accounts.remove",
+  providerAccountsSwitch: "provider.accounts.switch",
+  providerAccountsRefreshQuota: "provider.accounts.refreshQuota",
   providerInstallStart: "provider.install.start",
   providerInstallCancel: "provider.install.cancel",
   providerInstallSubscribe: "provider.install.subscribe",
@@ -800,6 +825,60 @@ const WsProviderAuthSubscribeRpc = Rpc.make(WS_METHODS.providerAuthSubscribe, {
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
   stream: true,
+});
+
+const ProviderAccountsRpcError = Schema.Union([
+  ProviderAccountError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsProviderAccountsSubscribeRpc = Rpc.make(WS_METHODS.providerAccountsSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.Int,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsProviderAccountsListRpc = Rpc.make(WS_METHODS.providerAccountsList, {
+  payload: ProviderAccountsListInput,
+  success: ProviderAccountsListResult,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsAddRpc = Rpc.make(WS_METHODS.providerAccountsAdd, {
+  payload: ProviderAccountsAddInput,
+  success: ProviderAccountsAddResult,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsValidateRpc = Rpc.make(WS_METHODS.providerAccountsValidate, {
+  payload: ProviderAccountsValidateInput,
+  success: ProviderAccountsValidateResult,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsUpdateRpc = Rpc.make(WS_METHODS.providerAccountsUpdate, {
+  payload: ProviderAccountsUpdateInput,
+  success: ProviderAccountsUpdateResult,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsRemoveRpc = Rpc.make(WS_METHODS.providerAccountsRemove, {
+  payload: ProviderAccountsRemoveInput,
+  success: ProviderAccountsRemoveResult,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsSwitchRpc = Rpc.make(WS_METHODS.providerAccountsSwitch, {
+  payload: ProviderAccountsSwitchInput,
+  success: ProviderAccountsSwitchResult,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsRefreshQuotaRpc = Rpc.make(WS_METHODS.providerAccountsRefreshQuota, {
+  payload: ProviderAccountsRefreshQuotaInput,
+  success: ProviderAccountsRefreshQuotaResult,
+  error: ProviderAccountsRpcError,
 });
 
 const WsProviderInstallStartRpc = Rpc.make(WS_METHODS.providerInstallStart, {
@@ -2231,6 +2310,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderAuthRemoveMethodRpc,
   WsProviderAuthLogoutRpc,
   WsProviderAuthSubscribeRpc,
+  WsProviderAccountsSubscribeRpc,
+  WsProviderAccountsListRpc,
+  WsProviderAccountsAddRpc,
+  WsProviderAccountsValidateRpc,
+  WsProviderAccountsUpdateRpc,
+  WsProviderAccountsRemoveRpc,
+  WsProviderAccountsSwitchRpc,
+  WsProviderAccountsRefreshQuotaRpc,
   WsProviderInstallStartRpc,
   WsProviderInstallCancelRpc,
   WsProviderInstallSubscribeRpc,

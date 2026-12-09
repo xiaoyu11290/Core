@@ -5,7 +5,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -99,6 +99,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     refresh: vi.fn(),
   }),
   getOptimisticProjectFileQueryData: () => state.optimistic,
+  getProjectFileContents: () => (state.optimistic ?? state.file)?.contents,
   getUnsavedProjectFileQueryData: () => null,
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,
@@ -439,6 +440,88 @@ describe("rendered Markdown select all", () => {
 });
 
 describe("Markdown workbench", () => {
+  it("keeps one view control at 480px; keyboard opens the tools without squeezing the breadcrumb", async () => {
+    using _settings = setup();
+    localStorage.removeItem("t3code.renderMarkdown");
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await using screen = await render(
+      <div style={{ width: 480, height: 500, display: "flex" }}>
+        {markdownPreview(false, "# Draft")}
+      </div>,
+    );
+    const button = screen.getByRole("button", { name: "Markdown view: Write", exact: true });
+    await expect.element(button).toBeVisible();
+    const header = screen.container.querySelector<HTMLElement>("[data-surface-subheader]")!;
+    expect(
+      [...header.querySelectorAll("button")].filter((el) => el.getClientRects().length > 0),
+    ).toHaveLength(1);
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+    (button.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("menuitemradio", { name: "Write", exact: true }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect.element(page.getByRole("menuitemcheckbox", { name: "Word wrap" })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "New Markdown" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(document.activeElement).toBe(button.element()));
+    expect(screen.container.querySelector("textarea")).toBeNull();
+  });
+
+  it("keeps an in-flight edit and mixed line endings while switching between all three views", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.renderMarkdown", "false");
+    const original = "hello\r\nsecond\n尾巴\r\n";
+    const expected = "x" + original;
+    let finishSave!: () => void;
+    const save = new Promise<ReturnType<typeof AsyncResult.success<void>>>((resolve) => {
+      finishSave = () => resolve(AsyncResult.success(undefined));
+    });
+    state.writeFile.mockReturnValueOnce(save);
+    await using screen = await render(markdownPreview(false, original));
+    try {
+      const focus = screen.container.querySelector<HTMLElement>("[data-file-content-focus]")!;
+      focus.focus();
+      await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
+      const editorContent = deepActiveElement();
+      await userEvent.keyboard("x");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toBe(expected));
+      state.file = state.optimistic;
+      await screen.rerender(filePreview("tasks.md"));
+      const view = (name: string) =>
+        screen.getByRole("button", { name: "Markdown view: " + name, exact: true }).click();
+      const mode = (name: string) => page.getByRole("menuitemradio", { name, exact: true }).click();
+      await view("Write");
+      await mode("Write and preview");
+      await vi.waitFor(() => expect(deepActiveElement()).toBe(editorContent));
+      await expect.element(screen.getByText("xhello second 尾巴")).toBeVisible();
+      await view("Write and preview");
+      await mode("Preview");
+      expect(screen.getByRole("region", { name: "Markdown editor" }).query()).toBeNull();
+      await view("Preview");
+      await mode("Write");
+      await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
+      expect(state.optimistic?.contents).toBe(expected);
+      await vi.waitFor(() =>
+        expect(state.writeFile).toHaveBeenCalledExactlyOnceWith({
+          environmentId,
+          input: {
+            cwd: "/workspace",
+            relativePath: "tasks.md",
+            expectedContents: original,
+            contents: expected,
+          },
+        }),
+      );
+    } finally {
+      finishSave();
+      await save;
+    }
+  });
+
   it("attaches the exact rendered passage and question to the owning chat without editing", async () => {
     using _settings = setup();
     const source = "# Review\n\nKeep this claim and surrounding text unchanged.";
@@ -472,17 +555,29 @@ describe("Markdown workbench", () => {
       byteLength: source.length,
     };
     await using screen = await render(filePreview("conflict.md"));
-    await screen.getByRole("button", { name: "Write", exact: true }).click();
+    await screen.getByRole("button", { name: "Markdown view: Preview" }).click();
+    await page.getByRole("menuitemradio", { name: "Write", exact: true }).click();
     const renderedParagraph = screen.getByRole("paragraph").filter({ hasText: source });
     expect(renderedParagraph.query()).toBeNull();
-    await screen.getByRole("button", { name: "Split edit" }).click();
+    const surface = screen.getByRole("region", { name: "Markdown editor" });
+    const originalEditor = surface.element();
+    await screen.getByRole("button", { name: "Markdown view: Write", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Write and preview" }).click();
     await expect.element(renderedParagraph).toBeVisible();
-    await screen.getByRole("button", { name: "Write", exact: true }).click();
-    const editor = screen.getByRole("textbox", { name: "Markdown source" });
+    expect(surface.element()).toBe(originalEditor);
+    await screen.getByRole("button", { name: "Markdown view: Write and preview" }).click();
+    await page.getByRole("menuitemradio", { name: "Write", exact: true }).click();
+    expect(surface.element()).toBe(originalEditor);
     state.writeFile.mockResolvedValueOnce(
       AsyncResult.failure(Cause.fail({ failure: "changed_since_read" })),
     );
-    await editor.fill("My local draft 中文");
+    const focus = screen.container.querySelector<HTMLElement>("[data-file-content-focus]")!;
+    focus.focus();
+    await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    await userEvent.keyboard("My local draft 中文");
     await vi.waitFor(() => {
       const alert = screen.container.querySelector('[role="alert"]');
       expect(alert?.textContent).toContain("Autosave paused");

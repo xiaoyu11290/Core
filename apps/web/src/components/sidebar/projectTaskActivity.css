@@ -15,6 +15,17 @@
   padding: 0.625rem 0.75rem;
 }
 
+[data-task-journal] [data-task-handoff] {
+  border: 1px solid var(--border);
+  border-inline-start: 2px solid var(--primary);
+  background: var(--background);
+  padding: 0.5rem 0.625rem;
+}
+
+[data-task-journal] [data-task-handoff="instruction"] {
+  border-inline-start-color: var(--muted-foreground);
+}
+
 [data-task-journal] [data-task-event="delivery"] > [data-task-journal-entry] {
   background: color-mix(in oklab, var(--success) 6%, var(--card));
   border: 1px solid color-mix(in oklab, var(--success) 22%, var(--border));

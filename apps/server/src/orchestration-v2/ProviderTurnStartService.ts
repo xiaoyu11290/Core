@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - SHA-256 keeps isolated runtime session IDs stable and bounded.
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { CHAT_CHART_HINT, requestsInlineVisual } from "@t3tools/shared/chatChart";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
@@ -14,6 +15,8 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
+  ProviderSessionId,
+  type OrchestrationV2ProviderFailure,
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -45,6 +48,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -54,6 +58,12 @@ import { withTurnStartReservation, withWorkspaceLease } from "../workspace/works
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderAccountService from "../provider/accounts/ProviderAccountService.ts";
+import {
+  accountContinuationCommand,
+  classifyAccountFailure,
+} from "../provider/accounts/ProviderAccountFailover.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
 import * as EventSink from "./EventSink.ts";
@@ -211,6 +221,13 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const providerAccountsOpt = yield* Effect.serviceOption(
+      ProviderAccountService.ProviderAccountService,
+    );
+    const threadManagement = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadManagement.ThreadManagementService),
+    );
+    const accountService = Option.getOrUndefined(providerAccountsOpt);
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const managedMcp = Option.getOrUndefined(yield* Effect.serviceOption(McpProviderSessions));
@@ -552,10 +569,14 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const switchedModel = manualResume && continuationChangedModel(run, projection);
-      const nativeResume = manualResume && !switchedModel && unsentResumeMessage === undefined;
+      const nativeResume =
+        manualResume &&
+        !switchedModel &&
+        unsentResumeMessage === undefined &&
+        !message.id.startsWith("account-failover:");
       const providerMessage =
         unsentResumeMessage ??
-        (switchedModel && !message.text.trim()
+        ((switchedModel || message.id.startsWith("account-failover:")) && !message.text.trim()
           ? {
               ...message,
               text: "Continue the unfinished task from the conversation history. Check existing work before repeating any operation.",
@@ -567,6 +588,7 @@ export const layer: Layer.Layer<
           readonly title: string;
           readonly error: Error;
           readonly message?: string;
+          readonly failure?: OrchestrationV2ProviderFailure;
         }) {
           yield* settleRunBeforeStart({
             run,
@@ -581,11 +603,13 @@ export const layer: Layer.Layer<
             item: {
               type: "error",
               title: failed.title,
-              failure: makeProviderFailure({
-                cause: failed.error,
-                message: failed.message ?? startFailureMessage(failed.error),
-                class: "provider_error",
-              }),
+              failure:
+                failed.failure ??
+                makeProviderFailure({
+                  cause: failed.error,
+                  message: failed.message ?? startFailureMessage(failed.error),
+                  class: "provider_error",
+                }),
             },
           });
         },
@@ -716,7 +740,179 @@ export const layer: Layer.Layer<
         return;
       }
       const inheritedBackgroundTurnItems = selectInheritedBackgroundItems(recoveryResult.success);
-      const providerSessionId = providerThread.providerSessionId;
+      const routeResult =
+        accountService &&
+        (yield* Effect.result(
+          accountService.bindThreadExecution({
+            threadId: input.threadId,
+            instanceId: run.providerInstanceId,
+            persist: false,
+          }),
+        ));
+      if (routeResult?._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "provider-account-unavailable",
+          title: "Provider account unavailable",
+          error: routeResult.failure,
+        });
+        return;
+      }
+      const launchAccount = routeResult && Option.getOrUndefined(routeResult.success);
+      const oldAccount =
+        accountService === undefined || launchAccount === undefined
+          ? undefined
+          : Option.getOrUndefined(yield* accountService.getThreadExecutionBinding(input.threadId));
+      const accountChanged =
+        oldAccount?.providerInstanceId === launchAccount?.providerInstanceId &&
+        oldAccount !== undefined &&
+        launchAccount !== undefined &&
+        (oldAccount.accountId !== launchAccount.accountId ||
+          oldAccount.credentialRevision !== launchAccount.credentialRevision);
+      const sourceFailover =
+        accountService && run.manualContinuationOfRunId !== undefined
+          ? yield* accountService.getRunFailover(
+              run.providerInstanceId,
+              input.threadId,
+              run.manualContinuationOfRunId,
+            )
+          : undefined;
+      const originalSessionId = providerThread.providerSessionId;
+      const accountSessionKey =
+        launchAccount === undefined ||
+        (!launchAccount.managed &&
+          !accountChanged &&
+          !originalSessionId.startsWith("account-session:"))
+          ? undefined
+          : NodeCrypto.createHash("sha256")
+              .update(
+                `${providerThread.id}\0${launchAccount.accountId}\0${launchAccount.credentialRevision}`,
+              )
+              .digest("hex")
+              .slice(0, 32);
+      const providerSessionId =
+        accountSessionKey === undefined
+          ? originalSessionId
+          : ProviderSessionId.make(`account-session:${accountSessionKey}`);
+      const automaticDispatch = message.id.startsWith("account-failover:");
+      if (
+        automaticDispatch &&
+        (launchAccount === undefined ||
+          sourceFailover?.resumedMode !== "automatic" ||
+          sourceFailover.toAccountId !== launchAccount.accountId ||
+          sourceFailover.targetRouteVersion !== launchAccount.routeVersion ||
+          message.id !== `account-failover:${sourceFailover.idempotencyKey}`)
+      ) {
+        yield* settleStartFailure({
+          signal: "provider-account-route-moved",
+          title: "Account selection changed before continuation",
+          error: new Error(
+            "The account route changed. Resume this turn explicitly to use the selected account.",
+          ),
+          message:
+            "The account route changed. Resume this turn explicitly to use the selected account.",
+        });
+        return;
+      }
+      const portableAccountResume =
+        (accountChanged ||
+          (oldAccount === undefined && launchAccount?.managed === true) ||
+          (originalSessionId.startsWith("account-session:") &&
+            originalSessionId !== providerSessionId)) &&
+        providerThread.nativeThreadRef !== null &&
+        (!automaticDispatch || providerThread.driver !== "claudeAgent");
+      const prepareAccountFailure = Effect.fnUntraced(function* (
+        failure: OrchestrationV2ProviderFailure,
+      ) {
+        if (!accountService || !launchAccount) return failure;
+        const reason = classifyAccountFailure(failure);
+        if (!reason) return failure;
+        if (reason === "stale-token") return { ...failure, class: "credential_expired" as const };
+        const resetAtMs = yield* accountService
+          .failureRetryAt(
+            launchAccount,
+            failure.resetAt == null ? undefined : Date.parse(failure.resetAt),
+          )
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return {
+          ...failure,
+          class: "usage_limit" as const,
+          ...(resetAtMs === undefined
+            ? {}
+            : { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetAtMs)) }),
+        };
+      });
+      const onAccountFailure = Effect.fn("ProviderTurnStartService.onAccountFailure")(
+        function* (
+          failure: OrchestrationV2ProviderFailure,
+          failedThread: OrchestrationV2ProviderThread,
+        ) {
+          if (!accountService || !launchAccount) return;
+          const reason = classifyAccountFailure(failure);
+          if (!reason) return;
+          const current = yield* projectionStore.getTurnStartContext(input.threadId, run.id);
+          const failedRun = current.runs.find((item) => item.id === run.id);
+          if (failedRun?.status !== "failed" || failedRun.activeAttemptId !== attempt.id) return;
+          const rootRunId =
+            automaticDispatch && sourceFailover ? sourceFailover.rootRunId : failedRun.id;
+          const safeToResume =
+            threadManagement !== undefined &&
+            current.thread.archivedAt === null &&
+            current.thread.deletedAt === null &&
+            current.thread.settledOverride !== "settled" &&
+            current.thread.lineage.relationshipToParent !== "subagent" &&
+            !current.thread.delegatedFrom &&
+            !current.runs.some(
+              (item) => item.ordinal > failedRun.ordinal && item.status !== "cancelled",
+            ) &&
+            current.turnItems.every((item) =>
+              [
+                "user_message",
+                "assistant_message",
+                "reasoning",
+                "error",
+                "handoff",
+                "system_notice",
+              ].includes(item.type),
+            ) &&
+            !current.subagents.some((item) => item.runId === run.id) &&
+            !isCompactionCommandMessage(providerMessage) &&
+            parseGoalCommand(providerMessage) === null;
+          const event = yield* accountService.failover({
+            threadId: input.threadId,
+            runId: run.id,
+            rootRunId,
+            binding: launchAccount,
+            reason,
+            retryAtMs: failure.resetAt == null ? null : Date.parse(failure.resetAt),
+            hasNativeHistory:
+              failedThread.nativeThreadRef !== null &&
+              current.providerTurns.some(
+                (turn) =>
+                  turn.providerThreadId === failedThread.id &&
+                  (turn.runAttemptId !== attempt.id || turn.status === "completed"),
+              ),
+            safeToResume,
+          });
+          if (
+            event?.resumedMode !== "automatic" ||
+            !event.toAccountId ||
+            !threadManagement ||
+            launchAccount.routeVersion === undefined ||
+            (current.thread.snoozedUntil != null &&
+              DateTime.toEpochMillis(current.thread.snoozedUntil) >
+                DateTime.toEpochMillis(yield* DateTime.now))
+          )
+            return;
+          yield* threadManagement.dispatch(accountContinuationCommand(run, event.idempotencyKey));
+          yield* accountService.settleContinuation(input.threadId, event.idempotencyKey);
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Provider account failover could not complete", { runId, cause }),
+            ),
+          ),
+      );
       const runControls = makeRunControls({
         threadId: projection.thread.id,
         runId: run.id,
@@ -883,6 +1079,17 @@ export const layer: Layer.Layer<
         run,
         checkpointScope,
       });
+      if (
+        sourceFailover?.resumedMode === "refreshed" &&
+        launchAccount?.managed &&
+        sourceFailover.fromAccountId === launchAccount.accountId
+      ) {
+        // Reload the isolated session so a provider cannot reuse the rejected in-memory token.
+        yield* providerSessions.release({
+          providerSessionId,
+          reason: "manual_shutdown",
+        });
+      }
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -892,7 +1099,7 @@ export const layer: Layer.Layer<
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
-          ...(providerThread.nativeThreadRef?.nativeId == null
+          ...(portableAccountResume || providerThread.nativeThreadRef?.nativeId == null
             ? {}
             : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
@@ -910,14 +1117,46 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         if (input.willRetry === true && !requiresSignIn) return yield* failure;
+        const authFailure =
+          requiresSignIn && launchAccount
+            ? makeProviderFailure({
+                class: "credential_expired",
+                code: "stale-token",
+                message: "The provider account needs to sign in again.",
+              })
+            : undefined;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
           error: sessionResult.failure,
+          ...(authFailure ? { failure: authFailure } : {}),
         });
+        if (authFailure) yield* onAccountFailure(authFailure, providerThread);
         return;
       }
       const session = sessionResult.success;
+      if (launchAccount && accountService) {
+        const active = Option.getOrUndefined(
+          yield* accountService.bindThreadExecution({
+            threadId: input.threadId,
+            instanceId: run.providerInstanceId,
+            persist: false,
+          }),
+        );
+        if (active?.routeVersion !== launchAccount.routeVersion) {
+          // This runtime may have opened on either side of the route transition.
+          yield* providerSessions
+            .release({
+              providerSessionId,
+              reason: "manual_shutdown",
+            })
+            .pipe(Effect.ignore);
+          return yield* new ProviderTurnStartError({
+            runId,
+            cause: "Provider account selection changed during startup.",
+          });
+        }
+      }
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterV2Error>,
@@ -1745,7 +1984,7 @@ export const layer: Layer.Layer<
             handoff.delivery?.status === "pending",
         );
         const resumed = yield* Effect.result(
-          uncertainDelivery
+          uncertainDelivery || portableAccountResume
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -1985,7 +2224,7 @@ export const layer: Layer.Layer<
         legacyInputRunIds,
         budget,
       } = handoffContext;
-      if (nativeResume && session.resumeTurn === undefined) {
+      if (nativeResume && !portableAccountResume && session.resumeTurn === undefined) {
         yield* settleStartFailure({
           signal: "resume-unsupported",
           title: "Native resume is unavailable",
@@ -2240,7 +2479,11 @@ export const layer: Layer.Layer<
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const text = goalCommand ? userText : withInlineContext(context, userText);
+          const continuationText =
+            portableAccountResume && manualResume && !userText.trim()
+              ? "Continue the unfinished task from the conversation history. Check existing work before repeating any operation."
+              : userText;
+          const text = goalCommand ? userText : withInlineContext(context, continuationText);
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
@@ -2253,9 +2496,9 @@ export const layer: Layer.Layer<
                     ...turnInput.message,
                     text,
                   },
-                  ...(text === userText
+                  ...(text === continuationText
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                    : { inlineContextLength: text.length - continuationText.length }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -2318,6 +2561,19 @@ export const layer: Layer.Layer<
         !noteContinuation
           ? indexedSession
           : makeDeliverySession(indexedSession, startWithHandoffs);
+      if (launchAccount && accountService) {
+        const saved = yield* Effect.result(
+          accountService.saveThreadExecutionBinding(input.threadId, launchAccount),
+        );
+        if (saved._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "provider-account-binding-failed",
+            title: "Could not record the provider account for this turn",
+            error: saved.failure,
+          });
+          return;
+        }
+      }
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2345,7 +2601,8 @@ export const layer: Layer.Layer<
               .filter((turn) => turn.providerThreadId === providerThread.id)
               .map((turn) => turn.ordinal),
           ) + 1,
-        resume: nativeResume,
+        resume: nativeResume && !portableAccountResume,
+        ...(launchAccount === undefined ? {} : { prepareAccountFailure, onAccountFailure }),
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&

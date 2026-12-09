@@ -1,0 +1,1671 @@
+// @effect-diagnostics nodeBuiltinImport:off - Random account ID suffix uses node:crypto.
+import * as NodeCrypto from "node:crypto";
+import {
+  EnvironmentId,
+  ProviderAccountError,
+  ProviderAccountId,
+  ProviderInstanceId,
+  type ProviderAccount,
+  type ProviderAccountAuthMethod,
+  type ProviderAccountExecutionBinding,
+  type ProviderAccountFailoverEvent,
+  type ProviderAccountFailoverReason,
+  type RunId,
+  type ProviderAccountQuotaSnapshot,
+  type ProviderAccountRoute,
+  type ProviderAccountsAddInput,
+  type ProviderAccountsAddResult,
+  type ProviderAccountsInstanceSummary,
+  type ProviderAccountsListInput,
+  type ProviderAccountsListResult,
+  type ProviderAccountsRefreshQuotaInput,
+  type ProviderAccountsRefreshQuotaResult,
+  type ProviderAccountsRemoveInput,
+  type ProviderAccountsRemoveResult,
+  type ProviderAccountsSwitchInput,
+  type ProviderAccountsSwitchResult,
+  type ProviderAccountsUpdateInput,
+  type ProviderAccountsUpdateResult,
+  type ProviderAccountsValidateInput,
+  type ProviderAccountsValidateResult,
+  type ProviderAccountWithQuota,
+  type ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import * as Semaphore from "effect/Semaphore";
+import { HttpClient } from "effect/http";
+
+import {
+  assertManagedCodexUsesInstanceLogin,
+  isManagedChatGptCodex,
+  MANAGED_CODEX_ACCOUNT_NOTE,
+} from "./ManagedCodexAccountBoundary.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as ProviderInstanceRegistryMutator from "../ProviderInstanceRegistryMutator.ts";
+import { deriveProviderInstanceConfigMap } from "../ProviderInstanceRegistryHydration.ts";
+import * as ProviderRegistry from "../ProviderRegistry.ts";
+import {
+  buildAccountRuntimeInjection,
+  capabilitiesForProvider,
+  classifyProviderAccountKind,
+  isDeepSeekGatewayConfig,
+  prepareManagedAccountSlot,
+  probeProviderAccountQuota,
+  ProviderAccountProbeHooks,
+  validateProviderAccount,
+  validAccountTokenSnapshot,
+  type AccountRuntimeInjection,
+} from "./ProviderAccountAdapters.ts";
+import {
+  computeCooldownUntilMs,
+  orderedBackups,
+  quotaCooldown,
+  quotaIsFresh,
+  unavailableReason,
+  resolveFailoverPolicy,
+} from "./ProviderAccountFailover.ts";
+import { managedAccountSlotPath, removeManagedAccountSlot } from "./ManagedAccountSlot.ts";
+import { activateCommittedToken, prepareTokenFile } from "./ProviderAccountCredentialFile.ts";
+import {
+  makeProviderAccountSecretRef,
+  readAccountSecret,
+  writeAccountSecret,
+} from "./ProviderAccountSecretVault.ts";
+import * as ProviderAccountStore from "./ProviderAccountStore.ts";
+
+export interface ProviderAccountServiceShape {
+  readonly listAccounts: (
+    input: ProviderAccountsListInput,
+  ) => Effect.Effect<ProviderAccountsListResult, ProviderAccountError>;
+
+  readonly addAccount: (
+    input: ProviderAccountsAddInput,
+  ) => Effect.Effect<ProviderAccountsAddResult, ProviderAccountError>;
+
+  readonly validateAccount: (
+    input: ProviderAccountsValidateInput,
+  ) => Effect.Effect<ProviderAccountsValidateResult, ProviderAccountError>;
+
+  readonly updateAccount: (
+    input: ProviderAccountsUpdateInput,
+  ) => Effect.Effect<ProviderAccountsUpdateResult, ProviderAccountError>;
+
+  readonly removeAccount: (
+    input: ProviderAccountsRemoveInput,
+  ) => Effect.Effect<ProviderAccountsRemoveResult, ProviderAccountError>;
+
+  readonly switchAccount: (
+    input: ProviderAccountsSwitchInput,
+  ) => Effect.Effect<ProviderAccountsSwitchResult, ProviderAccountError>;
+
+  readonly refreshQuota: (
+    input: ProviderAccountsRefreshQuotaInput,
+  ) => Effect.Effect<ProviderAccountsRefreshQuotaResult, ProviderAccountError>;
+
+  /** Returns the isolated runtime injection for the active account of `instanceId`, if any. */
+  readonly resolveActiveInjection: (instanceId: ProviderInstanceId) => Effect.Effect<
+    Option.Option<{
+      readonly account: ProviderAccount;
+      readonly injection: AccountRuntimeInjection;
+    }>,
+    ProviderAccountError
+  >;
+
+  /** Records the launch-time `(accountId, credentialRevision)` binding for a running thread. */
+  readonly bindThreadExecution: (input: {
+    readonly threadId: ThreadId;
+    readonly instanceId: ProviderInstanceId;
+    readonly persist?: boolean;
+  }) => Effect.Effect<Option.Option<ProviderAccountExecutionBinding>, ProviderAccountError>;
+
+  readonly saveThreadExecutionBinding: (
+    threadId: ThreadId,
+    binding: ProviderAccountExecutionBinding,
+  ) => Effect.Effect<void, ProviderAccountError>;
+
+  readonly getThreadExecutionBinding: (
+    threadId: ThreadId,
+  ) => Effect.Effect<Option.Option<ProviderAccountExecutionBinding>, ProviderAccountError>;
+
+  readonly failureRetryAt: (
+    binding: ProviderAccountExecutionBinding,
+    retryAtMs?: number,
+  ) => Effect.Effect<number | undefined, ProviderAccountError>;
+  readonly settleContinuation: (
+    threadId: ThreadId,
+    idempotencyKey: string,
+  ) => Effect.Effect<void, ProviderAccountError>;
+  readonly getRunFailover: (
+    instanceId: ProviderInstanceId,
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<ProviderAccountFailoverEvent | undefined, ProviderAccountError>;
+  readonly changes: Stream.Stream<void>;
+  readonly failover: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly rootRunId: RunId;
+    readonly binding: ProviderAccountExecutionBinding;
+    readonly reason: ProviderAccountFailoverReason;
+    readonly retryAtMs?: number | null;
+    readonly hasNativeHistory: boolean;
+    readonly safeToResume: boolean;
+  }) => Effect.Effect<ProviderAccountFailoverEvent | undefined, ProviderAccountError>;
+}
+
+export class ProviderAccountService extends Context.Service<
+  ProviderAccountService,
+  ProviderAccountServiceShape
+>()("t3/provider/accounts/ProviderAccountService") {}
+
+function generateAccountId(providerKind: string): ProviderAccountId {
+  const shortHex = NodeCrypto.randomBytes(6).toString("hex");
+  return ProviderAccountId.make(`${providerKind}-${shortHex}`);
+}
+
+function defaultAuthMethodForExistingInstance(
+  providerKind: ReturnType<typeof classifyProviderAccountKind>,
+  driverKind: ProviderDriverKind,
+  config: unknown,
+): ProviderAccountAuthMethod {
+  if (providerKind === "deepseek" && isDeepSeekGatewayConfig(driverKind, config)) {
+    return "api-key";
+  }
+  if (providerKind === "codex" || providerKind === "claude" || providerKind === "antigravity") {
+    return "oauth";
+  }
+  return "cli-managed";
+}
+
+function defaultDisplayLabel(
+  instanceId: ProviderInstanceId,
+  instanceConfig: ProviderInstanceConfig,
+): string {
+  return instanceConfig.displayName?.trim() || `Default (${instanceId})`;
+}
+
+const make = Effect.gen(function* () {
+  const store = yield* ProviderAccountStore.ProviderAccountStore;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const http = yield* HttpClient.HttpClient;
+  const digest = yield* Digest.Digest;
+  const envIdentity = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
+  const mutatorOpt = yield* Effect.serviceOption(
+    ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+  );
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const probeHooksOpt = yield* Effect.serviceOption(ProviderAccountProbeHooks);
+  const probeHooks: ProviderAccountProbeHooks["Service"] = Option.getOrElse(
+    probeHooksOpt,
+    () => ({}),
+  );
+
+  // Serializes all account mutations and switches to prevent concurrent route/version races.
+  const mutationLock = yield* Semaphore.make(1);
+  const changes = yield* PubSub.sliding<void>(1);
+  const manual = new Map<ProviderInstanceId, { epoch: number; pending: number }>();
+  let automaticProbe:
+    | { instanceId: ProviderInstanceId; cancel: Deferred.Deferred<void> }
+    | undefined;
+  const withPerson = <A, E>(instanceId: ProviderInstanceId, effect: Effect.Effect<A, E>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const priority = manual.get(instanceId) ?? { epoch: 0, pending: 0 };
+        manual.set(instanceId, priority);
+        priority.epoch++;
+        priority.pending++;
+        if (automaticProbe?.instanceId === instanceId) {
+          yield* Deferred.succeed(automaticProbe.cancel, undefined);
+        }
+        return yield* restore(mutationLock.withPermit(effect)).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              priority.pending--;
+            }),
+          ),
+        );
+      }),
+    );
+
+  const getEnvironmentId = Effect.gen(function* () {
+    if (Option.isSome(envIdentity)) {
+      return yield* envIdentity.value.getEnvironmentId.pipe(
+        Effect.mapError(
+          () =>
+            new ProviderAccountError({
+              code: "persistence-error",
+              detail: "Could not determine the environment for this provider account.",
+            }),
+        ),
+      );
+    }
+    return EnvironmentId.make("local");
+  });
+
+  const getConfigMap = (): Effect.Effect<ProviderInstanceConfigMap, ProviderAccountError> =>
+    serverSettings.getSettings.pipe(
+      Effect.map(deriveProviderInstanceConfigMap),
+      Effect.mapError(
+        () =>
+          new ProviderAccountError({
+            code: "persistence-error",
+            detail: "Could not read server settings to resolve provider instances.",
+          }),
+      ),
+    );
+
+  const resolveInstanceEntry = Effect.fn("ProviderAccountService.resolveInstanceEntry")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const map = yield* getConfigMap();
+    const entry = map[instanceId];
+    if (!entry) {
+      return yield* new ProviderAccountError({
+        code: "instance-not-found",
+        instanceId,
+        detail: `Provider instance '${instanceId}' was not found.`,
+      });
+    }
+    if (isManagedChatGptCodex(entry.driver, entry.config)) {
+      return yield* new ProviderAccountError({
+        code: "unsupported-operation",
+        instanceId,
+        detail: MANAGED_CODEX_ACCOUNT_NOTE,
+      });
+    }
+    const providerKind = classifyProviderAccountKind(entry.driver, entry.config);
+    if (providerKind === null) {
+      return yield* new ProviderAccountError({
+        code: "unsupported-provider",
+        instanceId,
+        detail: `Provider instance '${instanceId}' (driver '${entry.driver}') does not support multi-account management.`,
+      });
+    }
+    return {
+      instanceId,
+      config: entry,
+      driverKind: entry.driver,
+      providerKind,
+      capabilities: capabilitiesForProvider(providerKind, entry.driver, entry.config),
+    };
+  });
+
+  /**
+   * Ensures every existing provider instance has a backward-compatible default migrated
+   * account + route in SQLite without altering existing settings.json or thread history.
+   */
+  const ensureInstanceSeeded = Effect.fn("ProviderAccountService.ensureInstanceSeeded")(
+    function* (input: {
+      readonly environmentId: EnvironmentId;
+      readonly instanceId: ProviderInstanceId;
+      readonly config: ProviderInstanceConfig;
+      readonly driverKind: ProviderDriverKind;
+      readonly providerKind: NonNullable<ReturnType<typeof classifyProviderAccountKind>>;
+    }) {
+      const existingAccounts = yield* store.listAccountsByInstance(
+        input.environmentId,
+        input.instanceId,
+      );
+      const existingRoute = yield* store.getRoute(input.environmentId, input.instanceId);
+
+      if (existingAccounts.length === 0 && Option.isNone(existingRoute)) {
+        const seeded = yield* ProviderAccountStore.makeInitialMigratedAccount({
+          environmentId: input.environmentId,
+          instanceId: input.instanceId,
+          driverKind: input.driverKind,
+          providerKind: input.providerKind,
+          label: defaultDisplayLabel(input.instanceId, input.config),
+          authMethod: defaultAuthMethodForExistingInstance(
+            input.providerKind,
+            input.driverKind,
+            input.config.config,
+          ),
+          profilePath: null,
+        });
+        yield* store.upsertAccount(seeded.account);
+        yield* store.upsertRoute(seeded.route);
+        return { accounts: [seeded.account], route: seeded.route };
+      }
+
+      if (Option.isNone(existingRoute)) {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const first = existingAccounts.find((account) => account.status !== "paused");
+        const route: ProviderAccountRoute = {
+          scopeKey: ProviderAccountStore.routeScopeKey(input.environmentId, input.instanceId),
+          environmentId: input.environmentId,
+          providerInstanceId: input.instanceId,
+          driverKind: input.driverKind,
+          activeAccountId: first?.id ?? null,
+          orderAccountIds: existingAccounts.map((a) => a.id),
+          pausedAccountIds: existingAccounts
+            .filter((account) => account.status === "paused")
+            .map((account) => account.id),
+          failoverPolicy: null,
+          version: 1,
+          updatedAt: now,
+        };
+        yield* store.upsertRoute(route);
+        return { accounts: existingAccounts, route };
+      }
+
+      return { accounts: existingAccounts, route: existingRoute.value };
+    },
+  );
+
+  const rebuildAndRefreshInstance = Effect.fn("ProviderAccountService.rebuildAndRefreshInstance")(
+    function* (instanceId: ProviderInstanceId) {
+      if (Option.isSome(mutatorOpt)) {
+        yield* mutatorOpt.value.rebuild([instanceId]).pipe(Effect.ignoreCause);
+      }
+      if (Option.isSome(providerRegistryOpt)) {
+        yield* providerRegistryOpt.value.refreshInstance(instanceId).pipe(Effect.ignoreCause);
+      }
+    },
+  );
+
+  const provideAdapterServices = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<
+    A,
+    E,
+    Exclude<
+      R,
+      | FileSystem.FileSystem
+      | Path.Path
+      | HttpClient.HttpClient
+      | Digest.Digest
+      | ServerSecretStore.ServerSecretStore
+      | ProviderAccountProbeHooks
+    >
+  > =>
+    effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.provideService(Digest.Digest, digest),
+      Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+      Effect.provideService(ProviderAccountProbeHooks, probeHooks),
+    ) as never;
+
+  // Called under the account mutation lock. Incomplete cleanup blocks reuse of the same ID,
+  // and is retried on account management reads (indexed, bounded, no startup directory scan).
+  const finishRemoval = Effect.fn("ProviderAccountService.finishRemoval")(function* (
+    entry: ProviderAccountStore.PendingAccountRemoval,
+  ) {
+    if (Option.isSome(yield* store.getAccountById(entry.accountId))) {
+      return yield* new ProviderAccountError({
+        code: "slot-security-violation",
+        detail: "Refusing to clean an active account.",
+      });
+    }
+    if (entry.slotPath) {
+      yield* provideAdapterServices(
+        removeManagedAccountSlot({
+          stateDir: serverConfig.stateDir,
+          driverKind: entry.driverKind,
+          accountId: entry.accountId,
+          slotPath: entry.slotPath,
+        }),
+      );
+    }
+    if (entry.secretRevision !== null) {
+      yield* secretStore
+        .remove(
+          makeProviderAccountSecretRef(entry.driverKind, entry.accountId, entry.secretRevision),
+        )
+        .pipe(
+          Effect.mapError(
+            () =>
+              new ProviderAccountError({
+                code: "secret-error",
+                detail: "Could not remove the retired credential.",
+              }),
+          ),
+        );
+    }
+    yield* store.finishRemoval(entry.accountId);
+  });
+  const deferredCleanup = (entry: ProviderAccountStore.PendingAccountRemoval) =>
+    finishRemoval(entry).pipe(
+      Effect.catch(() =>
+        Effect.logWarning("Provider account removed; private storage cleanup deferred.", {
+          accountId: entry.accountId,
+        }),
+      ),
+    );
+
+  // Entries are journaled before staging a new envelope. On recovery the committed database
+  // reference determines the winner, whether we crashed before or after the route transaction.
+  // The mutation lock serializes the reference check with account creation, rotation and removal.
+  const cleanRevision = Effect.fn("ProviderAccountService.cleanRevision")(function* (
+    entry: ProviderAccountStore.PendingRevision,
+  ) {
+    const ref = makeProviderAccountSecretRef(entry.driverKind, entry.accountId, entry.revision);
+    const current = yield* store.getAccountById(entry.accountId);
+    if (Option.isNone(current) || current.value.secretRef !== ref) {
+      yield* secretStore.remove(ref).pipe(
+        Effect.mapError(
+          () =>
+            new ProviderAccountError({
+              code: "secret-error",
+              detail: "Could not retire an unused credential revision.",
+            }),
+        ),
+      );
+    }
+    yield* store.finishRevision(entry);
+  });
+  const reconcileRevision = (entry: ProviderAccountStore.PendingRevision) =>
+    cleanRevision(entry).pipe(
+      Effect.catch(() =>
+        Effect.logWarning("Private credential cleanup deferred.", { accountId: entry.accountId }),
+      ),
+    );
+
+  const listAccounts: ProviderAccountServiceShape["listAccounts"] = Effect.fn(
+    "ProviderAccountService.listAccounts",
+  )(function* (input) {
+    const environmentId = yield* getEnvironmentId;
+    const map = yield* getConfigMap();
+    const entries = Object.entries(map).flatMap(([rawId, config]) => {
+      const instanceId = ProviderInstanceId.make(rawId);
+      if (input.instanceId !== undefined && instanceId !== input.instanceId) return [];
+      if (input.driverKind !== undefined && config.driver !== input.driverKind) return [];
+      const providerKind = classifyProviderAccountKind(config.driver, config.config);
+      if (providerKind === null) return [];
+      return [{ instanceId, config, driverKind: config.driver, providerKind }];
+    });
+
+    if (input.instanceId !== undefined && entries.length === 0) {
+      // Trigger clear instance-not-found or unsupported-provider error.
+      yield* resolveInstanceEntry(input.instanceId);
+    }
+
+    const includeQuotas = input.includeQuotas !== false;
+    const instances: Array<ProviderAccountsInstanceSummary> = [];
+    for (const entry of entries) {
+      // Listing a ChatGPT-only instance must never create a competing CLI account route.
+      if (isManagedChatGptCodex(entry.driverKind, entry.config.config)) continue;
+      const { accounts, route } = yield* mutationLock.withPermit(
+        store
+          .pendingRemovals({
+            scope: ProviderAccountStore.routeScopeKey(environmentId, entry.instanceId),
+          })
+          .pipe(
+            Effect.flatMap((rows) => Effect.forEach(rows, deferredCleanup, { discard: true })),
+            Effect.andThen(
+              store.pendingRevisions(
+                ProviderAccountStore.routeScopeKey(environmentId, entry.instanceId),
+              ),
+            ),
+            Effect.flatMap((rows) => Effect.forEach(rows, reconcileRevision, { discard: true })),
+            Effect.andThen(ensureInstanceSeeded({ environmentId, ...entry })),
+          ),
+      );
+      const pausedSet = new Set(route.pausedAccountIds);
+      const orderIndex = new Map(route.orderAccountIds.map((id, idx) => [id, idx] as const));
+      const orderedAccounts = [...accounts].toSorted((a, b) => {
+        const ia = orderIndex.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const ib = orderIndex.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        return ia !== ib ? ia - ib : a.createdAt.localeCompare(b.createdAt);
+      });
+
+      const withQuota: Array<ProviderAccountWithQuota> = [];
+      for (const account of orderedAccounts) {
+        const quotaOpt = includeQuotas
+          ? yield* store.getQuotaForRevision(account.id, account.credentialRevision)
+          : Option.none<ProviderAccountQuotaSnapshot>();
+        withQuota.push({
+          account,
+          quota: Option.getOrNull(quotaOpt),
+          isActive: route.activeAccountId === account.id,
+          isPaused: pausedSet.has(account.id),
+        });
+      }
+
+      instances.push({
+        instanceId: entry.instanceId,
+        driverKind: entry.driverKind,
+        providerKind: entry.providerKind,
+        capabilities: capabilitiesForProvider(
+          entry.providerKind,
+          entry.driverKind,
+          entry.config.config,
+        ),
+        route,
+        accounts: withQuota,
+        recentFailovers: yield* store.recentFailovers(route.scopeKey),
+      });
+    }
+
+    return { instances };
+  });
+
+  const addAccount: ProviderAccountServiceShape["addAccount"] = (input) =>
+    withPerson(
+      input.instanceId,
+      Effect.gen(function* () {
+        const environmentId = yield* getEnvironmentId;
+        const resolved = yield* resolveInstanceEntry(input.instanceId);
+        if (resolved.providerKind === "codex" && input.managedClientId !== undefined) {
+          return yield* new ProviderAccountError({
+            code: "unsupported-operation",
+            instanceId: input.instanceId,
+            detail: MANAGED_CODEX_ACCOUNT_NOTE,
+          });
+        }
+        if (!resolved.capabilities.canAddAccount) {
+          return yield* new ProviderAccountError({
+            code: "unsupported-operation",
+            instanceId: input.instanceId,
+            detail:
+              resolved.capabilities.notes ??
+              `Adding managed accounts is not supported for '${input.instanceId}'.`,
+          });
+        }
+
+        const { route: currentRoute } = yield* ensureInstanceSeeded({
+          environmentId,
+          instanceId: resolved.instanceId,
+          config: resolved.config,
+          driverKind: resolved.driverKind,
+          providerKind: resolved.providerKind,
+        });
+
+        const accountId = input.accountId ?? generateAccountId(resolved.providerKind);
+        const pendingRemovals = yield* store.pendingRemovals({ id: accountId });
+        const scope = ProviderAccountStore.routeScopeKey(environmentId, resolved.instanceId);
+        for (const pending of pendingRemovals) {
+          if (pending.scope !== scope)
+            return yield* new ProviderAccountError({
+              code: "account-already-exists",
+              detail: "Account ID is reserved for pending cleanup.",
+            });
+          yield* finishRemoval(pending);
+        }
+        const existing = yield* store.getAccountById(accountId);
+        if (Option.isSome(existing)) {
+          return yield* new ProviderAccountError({
+            code: "account-already-exists",
+            instanceId: input.instanceId,
+            accountId,
+            detail: `Account '${accountId}' already exists.`,
+          });
+        }
+
+        const secretPayload =
+          input.apiKey || input.tokenSnapshotJson || input.managedClientId
+            ? {
+                ...(input.apiKey ? { apiKey: input.apiKey } : {}),
+                ...(input.tokenSnapshotJson ? { tokenSnapshotJson: input.tokenSnapshotJson } : {}),
+                ...(input.managedClientId ? { managedClientId: input.managedClientId } : {}),
+              }
+            : undefined;
+
+        if (input.authMethod === "profile-dir" && !input.sourceProfilePath?.trim()) {
+          return yield* new ProviderAccountError({
+            code: "invalid-input",
+            accountId,
+            detail: "Select a profile directory for this account.",
+          });
+        }
+        // Journal the exact Core-owned resources before any credential or profile write. The
+        // external profile supplied by a person must never be a cleanup target.
+        const slotPath =
+          input.authMethod === "profile-dir"
+            ? null
+            : (yield* provideAdapterServices(
+                managedAccountSlotPath(serverConfig.stateDir, resolved.driverKind, accountId),
+              )).slot;
+        if (slotPath !== null) {
+          const occupied = yield* fs.exists(slotPath).pipe(
+            Effect.mapError(
+              () =>
+                new ProviderAccountError({
+                  code: "slot-security-violation",
+                  accountId,
+                  detail: "Could not verify that the new account slot is unused.",
+                }),
+            ),
+          );
+          if (occupied) {
+            return yield* new ProviderAccountError({
+              code: "slot-security-violation",
+              accountId,
+              detail: "Account directory already exists; choose a new account ID.",
+            });
+          }
+        }
+        yield* store.enqueueRemoval({
+          accountId,
+          driverKind: resolved.driverKind,
+          scope,
+          slotPath,
+          secretRevision: secretPayload ? 1 : null,
+        });
+
+        let secretRef: string | null = null;
+        if (secretPayload) {
+          secretRef = yield* writeAccountSecret({
+            driverKind: resolved.driverKind,
+            accountId,
+            revision: 1,
+            payload: secretPayload,
+          }).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore));
+        }
+
+        const prepared = yield* provideAdapterServices(
+          prepareManagedAccountSlot({
+            stateDir: serverConfig.stateDir,
+            driverKind: resolved.driverKind,
+            providerKind: resolved.providerKind,
+            instanceConfig: resolved.config,
+            accountId,
+            authMethod: input.authMethod,
+            ...(input.sourceProfilePath ? { sourceProfilePath: input.sourceProfilePath } : {}),
+            ...(secretPayload ? { secretPayload } : {}),
+          }),
+        );
+
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const initialStatus =
+          secretPayload || input.authMethod === "profile-dir" ? "active" : "needs-reauth";
+        const account: ProviderAccount = {
+          id: accountId,
+          environmentId,
+          driverKind: resolved.driverKind,
+          providerKind: resolved.providerKind,
+          providerInstanceId: resolved.instanceId,
+          label: input.label,
+          authMethod: input.authMethod,
+          profilePath: prepared.profilePath,
+          secretRef,
+          credentialRevision: 1,
+          accountIdentity: input.identityHint ?? null,
+          status: initialStatus,
+          cooldownUntilMs: null,
+          isDefaultMigrated: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        const shouldActivate = input.activate === true || currentRoute.activeAccountId === null;
+        const nextOrder = currentRoute.orderAccountIds.includes(accountId)
+          ? currentRoute.orderAccountIds
+          : [...currentRoute.orderAccountIds, accountId];
+        const nextRoute: ProviderAccountRoute = {
+          ...currentRoute,
+          activeAccountId: shouldActivate ? accountId : currentRoute.activeAccountId,
+          orderAccountIds: nextOrder,
+          version: currentRoute.version + 1,
+          updatedAt: now,
+        };
+        // A rejected/interrupted add keeps its reservation. Management reads or same-ID
+        // retry clean only the verified slot/envelope before the ID can be reused.
+        yield* store.transaction(
+          store
+            .upsertAccount(account)
+            .pipe(
+              Effect.andThen(store.upsertRoute(nextRoute)),
+              Effect.andThen(store.finishRemoval(accountId)),
+            ),
+        );
+
+        if (shouldActivate) {
+          yield* rebuildAndRefreshInstance(resolved.instanceId);
+        }
+
+        return {
+          account,
+          route: nextRoute,
+          ...(prepared.loginInstruction ? { loginInstruction: prepared.loginInstruction } : {}),
+        };
+      }),
+    );
+
+  const validateAccount: ProviderAccountServiceShape["validateAccount"] = Effect.fn(
+    "ProviderAccountService.validateAccount",
+  )(function* (input) {
+    const resolved = yield* resolveInstanceEntry(input.instanceId);
+    const accountOpt = yield* store.getAccountById(input.accountId);
+    if (Option.isNone(accountOpt) || accountOpt.value.providerInstanceId !== input.instanceId) {
+      return yield* new ProviderAccountError({
+        code: "account-not-found",
+        instanceId: input.instanceId,
+        accountId: input.accountId,
+        detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
+      });
+    }
+    const account = accountOpt.value;
+    const outcome = yield* provideAdapterServices(
+      validateProviderAccount({
+        account,
+        instanceConfig: resolved.config,
+      }),
+    );
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const updated: ProviderAccount = {
+      ...account,
+      status: outcome.status,
+      accountIdentity: outcome.identity
+        ? { ...account.accountIdentity, ...outcome.identity }
+        : account.accountIdentity,
+      updatedAt: now,
+    };
+    yield* store.upsertAccount(updated);
+    return {
+      account: updated,
+      valid: outcome.valid,
+      ...(outcome.reason ? { reason: outcome.reason } : {}),
+    };
+  }, mutationLock.withPermit);
+
+  const updateAccount: ProviderAccountServiceShape["updateAccount"] = (input) =>
+    withPerson(
+      input.instanceId,
+      Effect.gen(function* () {
+        const environmentId = yield* getEnvironmentId;
+        const resolved = yield* resolveInstanceEntry(input.instanceId);
+        const { accounts, route: currentRoute } = yield* ensureInstanceSeeded({
+          environmentId,
+          instanceId: resolved.instanceId,
+          config: resolved.config,
+          driverKind: resolved.driverKind,
+          providerKind: resolved.providerKind,
+        });
+
+        const now = DateTime.formatIso(yield* DateTime.now);
+        let updatedAccount: ProviderAccount | undefined;
+        let stagedSecret: string | undefined;
+        const revisions: ProviderAccountStore.PendingRevision[] = [];
+        let nativeActivationId: string | undefined;
+
+        let nextOrder = [...currentRoute.orderAccountIds];
+        let nextPaused = new Set(currentRoute.pausedAccountIds);
+        let nextActiveId = currentRoute.activeAccountId;
+        let nextFailoverPolicy = currentRoute.failoverPolicy ?? null;
+        let shouldRebuild = false;
+
+        if (input.orderAccountIds !== undefined) {
+          const validIds = new Set(accounts.map((a) => a.id));
+          for (const id of input.orderAccountIds) {
+            if (!validIds.has(id)) {
+              return yield* new ProviderAccountError({
+                code: "account-not-found",
+                instanceId: input.instanceId,
+                accountId: id,
+                detail: `Cannot order unknown account '${id}' on instance '${input.instanceId}'.`,
+              });
+            }
+          }
+          const deduped = Array.from(new Set(input.orderAccountIds));
+          const missing = accounts.map((a) => a.id).filter((id) => !deduped.includes(id));
+          nextOrder = [...deduped, ...missing];
+        }
+
+        if (input.failoverPolicy !== undefined) {
+          nextFailoverPolicy = input.failoverPolicy;
+        }
+
+        if (input.accountId !== undefined) {
+          const targetOpt = yield* store.getAccountById(input.accountId);
+          if (
+            Option.isNone(targetOpt) ||
+            targetOpt.value.providerInstanceId !== input.instanceId ||
+            targetOpt.value.environmentId !== environmentId
+          ) {
+            return yield* new ProviderAccountError({
+              code: "account-not-found",
+              instanceId: input.instanceId,
+              accountId: input.accountId,
+              detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
+            });
+          }
+          let target = targetOpt.value;
+          const rotatingCredentials =
+            input.apiKey !== undefined || input.tokenSnapshotJson !== undefined;
+          let nextRevision = target.credentialRevision;
+          let nextSecretRef = target.secretRef ?? null;
+
+          if (rotatingCredentials) {
+            nextRevision = target.credentialRevision + 1;
+            const supersededSecret = target.secretRef;
+            const previous = supersededSecret
+              ? Option.getOrUndefined(
+                  yield* readAccountSecret(supersededSecret, target.id).pipe(
+                    Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+                  ),
+                )
+              : undefined;
+            if (previous?.nativeActivationId && previous.tokenSnapshotJson) {
+              yield* activateCommittedToken(
+                target,
+                previous.nativeActivationId,
+                previous.tokenSnapshotJson,
+              );
+            }
+            if (input.tokenSnapshotJson !== undefined) {
+              if (!validAccountTokenSnapshot(input.tokenSnapshotJson))
+                return yield* new ProviderAccountError({
+                  code: "invalid-input",
+                  accountId: target.id,
+                  detail: "Expected a nonempty token snapshot object.",
+                });
+              nativeActivationId = yield* provideAdapterServices(
+                prepareTokenFile(serverConfig.stateDir, target),
+              );
+            }
+            const { nativeActivationId: _lastActivation, ...previousFields } = previous ?? {};
+            const payload = {
+              ...previousFields,
+              ...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
+              ...(input.tokenSnapshotJson !== undefined
+                ? { tokenSnapshotJson: input.tokenSnapshotJson }
+                : {}),
+              ...(nativeActivationId ? { nativeActivationId } : {}),
+            };
+            if (target.authMethod === "api-key" && !payload.apiKey?.trim())
+              return yield* new ProviderAccountError({
+                code: "invalid-input",
+                accountId: target.id,
+                detail: "Expected a nonempty API key.",
+              });
+            const journal = (revision: number): ProviderAccountStore.PendingRevision => ({
+              accountId: target.id,
+              driverKind: target.driverKind,
+              scope: currentRoute.scopeKey,
+              revision,
+            });
+            revisions.push(journal(nextRevision));
+            if (target.secretRef) revisions.push(journal(target.credentialRevision));
+            yield* store.transaction(
+              Effect.forEach(revisions, store.enqueueRevision, { discard: true }),
+            );
+            nextSecretRef = yield* writeAccountSecret({
+              driverKind: resolved.driverKind,
+              accountId: target.id,
+              revision: nextRevision,
+              payload,
+            }).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore));
+            stagedSecret = nextSecretRef;
+            if (currentRoute.activeAccountId === target.id) {
+              shouldRebuild = true;
+            }
+          }
+
+          if (input.paused === true) {
+            nextPaused.add(target.id);
+            if (nextActiveId === target.id) {
+              // A pause must never implicitly charge a different identity. Let the person choose.
+              nextActiveId = null;
+              shouldRebuild = true;
+            }
+          } else if (input.paused === false) {
+            nextPaused.delete(target.id);
+          }
+
+          target = {
+            ...target,
+            ...(input.label !== undefined ? { label: input.label } : {}),
+            secretRef: nextSecretRef,
+            credentialRevision: nextRevision,
+            status:
+              input.paused === true
+                ? "paused"
+                : input.paused === false
+                  ? "active"
+                  : rotatingCredentials
+                    ? "active"
+                    : target.status,
+            ...(input.clearCooldown || rotatingCredentials ? { cooldownUntilMs: null } : {}),
+            updatedAt: now,
+          };
+          updatedAccount = target;
+        }
+
+        const nextRoute: ProviderAccountRoute = {
+          ...currentRoute,
+          activeAccountId: nextActiveId,
+          orderAccountIds: nextOrder,
+          pausedAccountIds: Array.from(nextPaused),
+          failoverPolicy: nextFailoverPolicy,
+          version: currentRoute.version + 1,
+          updatedAt: now,
+        };
+        // Commit route, account reference and quota revision together. Until it commits the
+        // old native file/envelope stay usable. Roll back only a provably uncommitted envelope.
+        const account = updatedAccount;
+        yield* store
+          .transaction(
+            Effect.gen(function* () {
+              if (account) {
+                if (input.clearCooldown) yield* store.deleteAllQuotasForAccount(account.id);
+                else if (stagedSecret)
+                  yield* store.pruneStaleQuotas(account.id, account.credentialRevision);
+                yield* store.upsertAccount(account);
+              }
+              yield* store.upsertRoute(nextRoute);
+            }),
+          )
+          .pipe(
+            Effect.tapError(() => Effect.forEach(revisions, reconcileRevision, { discard: true })),
+          );
+        yield* Effect.forEach(revisions, reconcileRevision, { discard: true });
+        if (account && nativeActivationId && input.tokenSnapshotJson) {
+          // On failure the committed envelope stays intact; every runtime read retries before
+          // it can use this revision. Retire the old driver even when activation is blocked.
+          yield* activateCommittedToken(account, nativeActivationId, input.tokenSnapshotJson).pipe(
+            Effect.tapError(() =>
+              shouldRebuild ? rebuildAndRefreshInstance(resolved.instanceId) : Effect.void,
+            ),
+          );
+        }
+
+        if (shouldRebuild) {
+          yield* rebuildAndRefreshInstance(resolved.instanceId);
+        }
+
+        return {
+          ...(updatedAccount ? { account: updatedAccount } : {}),
+          route: nextRoute,
+        };
+      }),
+    );
+
+  const removeAccount: ProviderAccountServiceShape["removeAccount"] = (input) =>
+    withPerson(
+      input.instanceId,
+      Effect.gen(function* () {
+        const environmentId = yield* getEnvironmentId;
+        const resolved = yield* resolveInstanceEntry(input.instanceId);
+        const { accounts, route: currentRoute } = yield* ensureInstanceSeeded({
+          environmentId,
+          instanceId: resolved.instanceId,
+          config: resolved.config,
+          driverKind: resolved.driverKind,
+          providerKind: resolved.providerKind,
+        });
+        const target = accounts.find((a) => a.id === input.accountId);
+        if (!target) {
+          return yield* new ProviderAccountError({
+            code: "account-not-found",
+            instanceId: input.instanceId,
+            accountId: input.accountId,
+            detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
+          });
+        }
+
+        const nextOrder = currentRoute.orderAccountIds.filter((id) => id !== target.id);
+        const nextPaused = currentRoute.pausedAccountIds.filter((id) => id !== target.id);
+        const pausedSet = new Set(nextPaused);
+        const wasActive = currentRoute.activeAccountId === target.id;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const availableIds = new Set(
+          accounts
+            .filter(
+              (account) => account.status === "active" && (account.cooldownUntilMs ?? 0) <= nowMs,
+            )
+            .map((account) => account.id),
+        );
+        const nextActive = wasActive
+          ? (nextOrder.find((id) => !pausedSet.has(id) && availableIds.has(id)) ?? null)
+          : currentRoute.activeAccountId;
+
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const nextRoute: ProviderAccountRoute = {
+          ...currentRoute,
+          activeAccountId: nextActive,
+          orderAccountIds: nextOrder,
+          pausedAccountIds: nextPaused,
+          version: currentRoute.version + 1,
+          updatedAt: now,
+        };
+        const cleanup: ProviderAccountStore.PendingAccountRemoval = {
+          accountId: target.id,
+          driverKind: target.driverKind,
+          scope: currentRoute.scopeKey,
+          slotPath: target.authMethod === "profile-dir" ? null : (target.profilePath ?? null),
+          secretRevision: target.secretRef ? target.credentialRevision : null,
+        };
+        yield* store.transaction(
+          store
+            .enqueueRemoval(cleanup)
+            .pipe(
+              Effect.andThen(store.deleteAccount(target.id)),
+              Effect.andThen(store.upsertRoute(nextRoute)),
+            ),
+        );
+        if (wasActive) {
+          yield* rebuildAndRefreshInstance(resolved.instanceId);
+        }
+
+        yield* deferredCleanup(cleanup);
+        return {
+          removedAccountId: target.id,
+          route: nextRoute,
+        };
+      }),
+    );
+
+  const switchAccount: ProviderAccountServiceShape["switchAccount"] = (input) =>
+    withPerson(
+      input.instanceId,
+      Effect.gen(function* () {
+        const environmentId = yield* getEnvironmentId;
+        const resolved = yield* resolveInstanceEntry(input.instanceId);
+        if (!resolved.capabilities.canSwitchActive) {
+          return yield* new ProviderAccountError({
+            code: "unsupported-operation",
+            instanceId: input.instanceId,
+            accountId: input.accountId,
+            detail:
+              resolved.capabilities.notes ??
+              `Switching active account is unsupported for '${input.instanceId}'.`,
+          });
+        }
+        const { accounts, route: currentRoute } = yield* ensureInstanceSeeded({
+          environmentId,
+          instanceId: resolved.instanceId,
+          config: resolved.config,
+          driverKind: resolved.driverKind,
+          providerKind: resolved.providerKind,
+        });
+
+        const target = accounts.find((a) => a.id === input.accountId);
+        if (!target) {
+          return yield* new ProviderAccountError({
+            code: "account-not-found",
+            instanceId: input.instanceId,
+            accountId: input.accountId,
+            detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
+          });
+        }
+
+        const pausedSet = new Set(currentRoute.pausedAccountIds);
+        if (pausedSet.has(target.id) || target.status === "paused") {
+          if (input.unpauseIfPaused !== true) {
+            return yield* new ProviderAccountError({
+              code: "account-paused",
+              instanceId: input.instanceId,
+              accountId: input.accountId,
+              detail: `Account '${target.label}' is paused. Unpause it before switching.`,
+            });
+          }
+          pausedSet.delete(target.id);
+        }
+
+        const previousAccountId = currentRoute.activeAccountId;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const prunedCount = yield* store.pruneStaleQuotas(target.id, target.credentialRevision);
+        let staleQuotaInvalidated = prunedCount > 0;
+        // Also clear cached quota of the previous account if switching away so next view probes cleanly
+        if (previousAccountId !== null && previousAccountId !== target.id) {
+          const prevAccount = accounts.find((a) => a.id === previousAccountId);
+          if (prevAccount) {
+            const prevPruned = yield* store.pruneStaleQuotas(
+              prevAccount.id,
+              prevAccount.credentialRevision,
+            );
+            staleQuotaInvalidated = staleQuotaInvalidated || prevPruned > 0;
+          }
+        }
+
+        const updatedTarget: ProviderAccount = {
+          ...target,
+          status: target.status === "paused" ? "active" : target.status,
+          updatedAt: now,
+        };
+        yield* store.upsertAccount(updatedTarget);
+
+        const nextOrder = currentRoute.orderAccountIds.includes(target.id)
+          ? currentRoute.orderAccountIds
+          : [...currentRoute.orderAccountIds, target.id];
+        const nextRoute: ProviderAccountRoute = {
+          ...currentRoute,
+          activeAccountId: target.id,
+          orderAccountIds: nextOrder,
+          pausedAccountIds: Array.from(pausedSet),
+          version: currentRoute.version + 1,
+          updatedAt: now,
+        };
+        yield* store.upsertRoute(nextRoute);
+
+        // Rebuild instance so new turns/sessions receive the switched account's isolated environment.
+        // Already running threads keep their pinned binding in `provider_account_thread_bindings`.
+        yield* rebuildAndRefreshInstance(resolved.instanceId);
+
+        return {
+          previousAccountId,
+          activeAccount: updatedTarget,
+          route: nextRoute,
+          staleQuotaInvalidated,
+        };
+      }),
+    );
+
+  const refreshQuota: ProviderAccountServiceShape["refreshQuota"] = Effect.fn(
+    "ProviderAccountService.refreshQuota",
+  )(function* (input) {
+    const environmentId = yield* getEnvironmentId;
+    const resolved = yield* resolveInstanceEntry(input.instanceId);
+    const { accounts, route } = yield* ensureInstanceSeeded({
+      environmentId,
+      instanceId: resolved.instanceId,
+      config: resolved.config,
+      driverKind: resolved.driverKind,
+      providerKind: resolved.providerKind,
+    });
+
+    const pausedSet = new Set(route.pausedAccountIds);
+    const targets =
+      input.accountId !== undefined
+        ? accounts.filter((account) => account.id === input.accountId)
+        : accounts.filter((account) => !pausedSet.has(account.id));
+
+    if (input.accountId !== undefined && targets.length === 0) {
+      return yield* new ProviderAccountError({
+        code: "account-not-found",
+        instanceId: input.instanceId,
+        accountId: input.accountId,
+        detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
+      });
+    }
+
+    const quotas: Array<ProviderAccountQuotaSnapshot> = [];
+    for (const account of targets) {
+      const result = yield* provideAdapterServices(
+        probeProviderAccountQuota({
+          account,
+          instanceConfig: resolved.config,
+        }),
+      );
+      yield* store.pruneStaleQuotas(account.id, account.credentialRevision);
+      yield* store.upsertQuota(result.quota);
+      quotas.push(result.quota);
+
+      if (result.identityUpdate || result.statusHint || result.quota.retryAtMs != null) {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* store.upsertAccount({
+          ...account,
+          ...(result.statusHint ? { status: result.statusHint } : {}),
+          ...(result.identityUpdate
+            ? {
+                accountIdentity: {
+                  ...account.accountIdentity,
+                  ...result.identityUpdate,
+                },
+              }
+            : {}),
+          ...(result.quota.state === "rate-limited" && result.quota.retryAtMs != null
+            ? { cooldownUntilMs: result.quota.retryAtMs }
+            : {}),
+          updatedAt: now,
+        });
+      }
+    }
+
+    return {
+      instanceId: resolved.instanceId,
+      quotas,
+    };
+  }, mutationLock.withPermit);
+
+  const resolveActiveInjection: ProviderAccountServiceShape["resolveActiveInjection"] = Effect.fn(
+    "ProviderAccountService.resolveActiveInjection",
+  )(function* (instanceId) {
+    const environmentId = yield* getEnvironmentId;
+    const map = yield* getConfigMap();
+    const instanceConfig = map[instanceId];
+    if (!instanceConfig) return Option.none();
+    if (isManagedChatGptCodex(instanceConfig.driver, instanceConfig.config)) {
+      yield* assertManagedCodexUsesInstanceLogin(store, environmentId, instanceId);
+      return Option.none();
+    }
+    const providerKind = classifyProviderAccountKind(instanceConfig.driver, instanceConfig.config);
+    if (providerKind === null) return Option.none();
+    const routeOpt = yield* store.getRoute(environmentId, instanceId);
+    if (Option.isNone(routeOpt)) return Option.none();
+    const route = routeOpt.value;
+    const account =
+      route.activeAccountId === null
+        ? undefined
+        : Option.getOrUndefined(yield* store.getAccountById(route.activeAccountId));
+    if (
+      !account ||
+      account.providerInstanceId !== instanceId ||
+      account.environmentId !== environmentId ||
+      account.status === "paused" ||
+      route.pausedAccountIds.includes(account.id)
+    ) {
+      return yield* new ProviderAccountError({
+        code: "account-not-found",
+        instanceId,
+        detail: "The account route has no available active account.",
+      });
+    }
+    const injection = yield* provideAdapterServices(
+      buildAccountRuntimeInjection({ account, instanceConfig }),
+    );
+    return Option.some({ account, injection });
+  });
+
+  const bindThreadExecution: ProviderAccountServiceShape["bindThreadExecution"] = Effect.fn(
+    "ProviderAccountService.bindThreadExecution",
+  )(function* (input) {
+    const environmentId = yield* getEnvironmentId;
+    const map = yield* getConfigMap();
+    const instanceConfig = map[input.instanceId];
+    if (!instanceConfig) return Option.none();
+    if (isManagedChatGptCodex(instanceConfig.driver, instanceConfig.config)) {
+      yield* assertManagedCodexUsesInstanceLogin(store, environmentId, input.instanceId);
+      return Option.none();
+    }
+    const providerKind = classifyProviderAccountKind(instanceConfig.driver, instanceConfig.config);
+    if (
+      providerKind === null ||
+      !capabilitiesForProvider(providerKind, instanceConfig.driver, instanceConfig.config)
+        .canSwitchActive
+    )
+      return Option.none();
+
+    const { accounts, route } = yield* ensureInstanceSeeded({
+      environmentId,
+      instanceId: input.instanceId,
+      config: instanceConfig,
+      driverKind: instanceConfig.driver,
+      providerKind,
+    });
+    const activeAccount =
+      route.activeAccountId !== null
+        ? accounts.find((a) => a.id === route.activeAccountId)
+        : undefined;
+    if (
+      !activeAccount ||
+      activeAccount.status === "paused" ||
+      route.pausedAccountIds.includes(activeAccount.id)
+    ) {
+      return yield* new ProviderAccountError({
+        code: activeAccount ? "account-paused" : "account-not-found",
+        instanceId: input.instanceId,
+        detail:
+          "No active provider account is available. Select an unpaused account before starting a turn.",
+      });
+    }
+
+    const binding: ProviderAccountExecutionBinding = {
+      accountId: activeAccount.id,
+      credentialRevision: activeAccount.credentialRevision,
+      providerInstanceId: input.instanceId,
+      driverKind: instanceConfig.driver,
+      boundAt: DateTime.formatIso(yield* DateTime.now),
+      routeVersion: route.version,
+      managed: !activeAccount.isDefaultMigrated,
+    };
+    if (input.persist !== false) yield* store.upsertThreadBinding(input.threadId, binding);
+    return Option.some(binding);
+  }, mutationLock.withPermit);
+
+  const getThreadExecutionBinding: ProviderAccountServiceShape["getThreadExecutionBinding"] = (
+    threadId,
+  ) => store.getThreadBinding(threadId);
+
+  const failureRetryAt: ProviderAccountServiceShape["failureRetryAt"] = Effect.fn(
+    "ProviderAccountService.failureRetryAt",
+  )(function* (binding, retryAtMs) {
+    const route = yield* store.getRoute(yield* getEnvironmentId, binding.providerInstanceId);
+    if (Option.isNone(route)) return;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const quota = Option.getOrUndefined(
+      yield* store.getQuotaForRevision(binding.accountId, binding.credentialRevision),
+    );
+    const known =
+      quota?.state === "rate-limited"
+        ? (quota.retryAtMs ?? (quota.resetAt ? Date.parse(quota.resetAt) : undefined))
+        : undefined;
+    return computeCooldownUntilMs({
+      nowMs,
+      retryAtMs: retryAtMs !== undefined && retryAtMs > nowMs ? retryAtMs : known,
+      policy: resolveFailoverPolicy(route.value),
+    });
+  });
+
+  const failover: ProviderAccountServiceShape["failover"] = (input) =>
+    Effect.suspend(() => {
+      const instanceId = input.binding.providerInstanceId;
+      const priority = manual.get(instanceId);
+      const epoch = priority?.epoch ?? 0;
+      const personHasPriority = () => {
+        const current = manual.get(instanceId);
+        return (current?.epoch ?? 0) !== epoch || (current?.pending ?? 0) > 0;
+      };
+      return mutationLock.withPermit(
+        Effect.gen(function* () {
+          const environmentId = yield* getEnvironmentId;
+          const config = (yield* getConfigMap())[instanceId];
+          if (!config) return;
+          const providerKind = classifyProviderAccountKind(config.driver, config.config);
+          if (
+            providerKind === null ||
+            !capabilitiesForProvider(providerKind, config.driver, config.config).canSwitchActive
+          )
+            return;
+          const { accounts, route } = yield* ensureInstanceSeeded({
+            environmentId,
+            instanceId,
+            driverKind: config.driver,
+            config,
+            providerKind,
+          });
+          const failed = accounts.find((account) => account.id === input.binding.accountId);
+          if (!failed || failed.credentialRevision !== input.binding.credentialRevision) return;
+          const idempotencyKey = NodeCrypto.createHash("sha256")
+            .update(`${input.threadId}\0${input.runId}\0${failed.id}\0${failed.credentialRevision}`)
+            .digest("hex");
+          const attempts = yield* store.turnFailovers(
+            route.scopeKey,
+            input.threadId,
+            input.rootRunId,
+          );
+          if (attempts.some((event) => event.idempotencyKey === idempotencyKey)) return;
+          const nowMs = yield* Clock.currentTimeMillis;
+          const createdAt = DateTime.formatIso(yield* DateTime.now);
+          const policy = resolveFailoverPolicy(route);
+          const stale = input.reason === "stale-token";
+          const priorQuota = Option.getOrUndefined(
+            yield* store.getQuotaForRevision(failed.id, failed.credentialRevision),
+          );
+          const resetAtMs =
+            priorQuota?.state === "rate-limited"
+              ? (priorQuota.retryAtMs ??
+                (priorQuota.resetAt ? Date.parse(priorQuota.resetAt) : null))
+              : null;
+          const cooldownUntilMs = stale
+            ? null
+            : Math.max(
+                failed.cooldownUntilMs ?? 0,
+                computeCooldownUntilMs({ nowMs, retryAtMs: input.retryAtMs ?? resetAtMs, policy }),
+              );
+          const routeMoved = () =>
+            personHasPriority() ||
+            route.activeAccountId !== failed.id ||
+            input.binding.routeVersion !== route.version;
+          const verify = Effect.fn("ProviderAccountService.verifyBackup")(function* (
+            account: ProviderAccount,
+            refreshToken = false,
+          ) {
+            const cancel = yield* Deferred.make<void>();
+            if (personHasPriority()) return Option.none();
+            automaticProbe = { instanceId, cancel };
+            return yield* provideAdapterServices(
+              probeProviderAccountQuota({ account, instanceConfig: config, refreshToken }),
+            ).pipe(
+              Effect.option,
+              Effect.timeoutOrElse({
+                duration: "15 seconds",
+                orElse: () => Effect.succeedNone,
+              }),
+              Effect.raceFirst(Deferred.await(cancel).pipe(Effect.as(Option.none()))),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  automaticProbe = undefined;
+                }),
+              ),
+            );
+          });
+          const recentRefresh =
+            priorQuota?.source === "credential-refresh" && quotaIsFresh(priorQuota, nowMs)
+              ? priorQuota
+              : undefined;
+          const usedBeforeRefresh =
+            recentRefresh !== undefined &&
+            Date.parse(input.binding.boundAt) <= Date.parse(recentRefresh.checkedAt);
+          const refresh =
+            stale &&
+            !routeMoved() &&
+            recentRefresh === undefined &&
+            (priorQuota?.state !== "stale-token" || !quotaIsFresh(priorQuota, nowMs)) &&
+            failed.profilePath &&
+            ((failed.providerKind === "codex" && probeHooks.probeCodex !== undefined) ||
+              failed.providerKind === "antigravity") &&
+            failed.authMethod !== "api-key"
+              ? yield* verify(failed, true)
+              : undefined;
+          const refreshed =
+            stale &&
+            (usedBeforeRefresh || (refresh?._tag === "Some" && refresh.value.refreshed === true));
+          const refreshUncertain =
+            refresh !== undefined &&
+            !refreshed &&
+            (Option.isNone(refresh) || refresh.value.quota.state !== "stale-token");
+
+          let target: ProviderAccount | undefined;
+          let blockedBy: ProviderAccountFailoverEvent["blockedBy"] = null;
+          let nextRetryAtMs = cooldownUntilMs;
+          const noteRetry = (value: number) => {
+            if (value > nowMs) nextRetryAtMs = Math.min(nextRetryAtMs ?? value, value);
+          };
+          const backups = orderedBackups(route, accounts, failed.id);
+          const used = new Set(
+            attempts.flatMap((event) =>
+              event.toAccountId === null ? [] : [event.fromAccountId, event.toAccountId],
+            ),
+          );
+          if (routeMoved()) {
+            blockedBy = "manualPriority";
+          } else if (refreshUncertain) {
+            blockedBy = "couldNotCheck";
+          } else if (refreshed) {
+            blockedBy = null;
+          } else if (!(stale ? policy.autoSwitchOnStaleToken : policy.autoSwitchOnExhausted)) {
+            blockedBy = "policyDisabled";
+          } else if (
+            attempts.filter((event) => event.toAccountId !== null).length >=
+            policy.maxAutoSwitchesPerTurn
+          ) {
+            blockedBy = "turnLimit";
+          } else {
+            const skipped: Array<NonNullable<ProviderAccountFailoverEvent["blockedBy"]>> = [];
+            for (const account of backups) {
+              if (account.status === "error") {
+                skipped.push("couldNotCheck");
+                continue;
+              }
+              if (used.has(account.id)) {
+                skipped.push("turnLimit");
+                continue;
+              }
+              if (route.pausedAccountIds.includes(account.id) || account.status === "paused") {
+                skipped.push("allPaused");
+                continue;
+              }
+              const cached = Option.getOrUndefined(
+                yield* store.getQuotaForRevision(account.id, account.credentialRevision),
+              );
+              if (account.status === "needs-reauth" || cached?.state === "stale-token") {
+                skipped.push("notSignedIn");
+                continue;
+              }
+              const until = Math.max(
+                account.cooldownUntilMs ?? 0,
+                quotaCooldown(cached, nowMs) ?? 0,
+              );
+              if (until > nowMs) {
+                noteRetry(until);
+                skipped.push("allCoolingDown");
+                continue;
+              }
+              if (
+                (input.hasNativeHistory &&
+                  (providerKind !== "claude" ||
+                    !failed.profilePath ||
+                    !account.profilePath ||
+                    failed.authMethod === "profile-dir" ||
+                    account.authMethod === "profile-dir")) ||
+                (policy.respectOrganizationPolicy &&
+                  failed.accountIdentity?.orgId !== undefined &&
+                  failed.accountIdentity.orgId !== account.accountIdentity?.orgId)
+              ) {
+                skipped.push("historyCannotMove");
+                continue;
+              }
+              if (!cached || cached.state !== "ok" || !quotaIsFresh(cached, nowMs)) {
+                const probe = yield* verify(account);
+                if (routeMoved()) break;
+                if (Option.isNone(probe)) {
+                  skipped.push("couldNotCheck");
+                  continue;
+                }
+                const { quota } = probe.value;
+                yield* store.upsertQuota(quota);
+                if (quota.state === "rate-limited") {
+                  const retry = quotaCooldown(quota, nowMs);
+                  if (retry !== null) noteRetry(retry);
+                  skipped.push("allCoolingDown");
+                  continue;
+                }
+                if (quota.state === "stale-token") {
+                  yield* store.upsertAccount({
+                    ...account,
+                    status: "needs-reauth",
+                    updatedAt: createdAt,
+                  });
+                  skipped.push("notSignedIn");
+                  continue;
+                }
+                if (quota.state !== "ok") {
+                  skipped.push("couldNotCheck");
+                  continue;
+                }
+              }
+              target = account;
+              break;
+            }
+            if (!target) blockedBy = unavailableReason(skipped);
+          }
+          const event = yield* store
+            .transaction(
+              Effect.gen(function* () {
+                if (!refreshUncertain)
+                  yield* store.upsertAccount({
+                    ...failed,
+                    ...(stale && failed.status !== "paused"
+                      ? { status: refreshed ? ("active" as const) : ("needs-reauth" as const) }
+                      : {}),
+                    ...(stale ? {} : { cooldownUntilMs }),
+                    updatedAt: createdAt,
+                  });
+                if (refresh?._tag === "Some" && refreshed) {
+                  yield* store.upsertQuota({
+                    ...refresh.value.quota,
+                    source: "credential-refresh",
+                  });
+                } else if (stale && !refreshed && !refreshUncertain) {
+                  yield* store.upsertQuota({
+                    accountId: failed.id,
+                    credentialRevision: failed.credentialRevision,
+                    state: "stale-token",
+                    windows: [],
+                    checkedAt: createdAt,
+                    source: "execution",
+                  });
+                }
+                if (routeMoved()) {
+                  target = undefined;
+                  blockedBy = "manualPriority";
+                }
+                if (target)
+                  yield* store.upsertRoute({
+                    ...route,
+                    activeAccountId: target.id,
+                    version: route.version + 1,
+                    updatedAt: createdAt,
+                  });
+                const event: ProviderAccountFailoverEvent = {
+                  idempotencyKey,
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  rootRunId: input.rootRunId,
+                  fromAccountId: failed.id,
+                  fromLabel: failed.label,
+                  toAccountId: target?.id ?? null,
+                  toLabel: target?.label ?? null,
+                  ...(target ? { targetRouteVersion: route.version + 1 } : {}),
+                  reason: input.reason,
+                  blockedBy,
+                  cooldownUntilMs,
+                  nextRetryAtMs: target ? null : nextRetryAtMs,
+                  resumedMode: target
+                    ? input.safeToResume
+                      ? "automatic"
+                      : "checkpoint"
+                    : refreshed && blockedBy === null
+                      ? "refreshed"
+                      : "waiting",
+                  requiresConfirmation: !input.safeToResume || blockedBy === "historyCannotMove",
+                  createdAt,
+                };
+                yield* store.appendFailover(route.scopeKey, event);
+                return event;
+              }),
+            )
+            .pipe(
+              Effect.tap((committed) =>
+                target || committed.resumedMode === "refreshed"
+                  ? rebuildAndRefreshInstance(instanceId)
+                  : Effect.void,
+              ),
+              Effect.tap(() => PubSub.publish(changes, undefined)),
+              Effect.uninterruptible,
+            );
+          return event;
+        }),
+      );
+    });
+
+  return ProviderAccountService.of({
+    listAccounts,
+    addAccount,
+    validateAccount,
+    updateAccount,
+    removeAccount,
+    switchAccount,
+    refreshQuota,
+    resolveActiveInjection,
+    bindThreadExecution,
+    getThreadExecutionBinding,
+    saveThreadExecutionBinding: store.upsertThreadBinding,
+    failureRetryAt,
+    settleContinuation: store.settleContinuation,
+    getRunFailover: Effect.fn("ProviderAccountService.getRunFailover")(
+      function* (instanceId, threadId, runId) {
+        const scope = ProviderAccountStore.routeScopeKey(yield* getEnvironmentId, instanceId);
+        return yield* store.runFailover(scope, threadId, runId);
+      },
+    ),
+    changes: Stream.fromPubSub(changes),
+    failover,
+  });
+});
+
+export const layer = Layer.effect(ProviderAccountService, make);

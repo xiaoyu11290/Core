@@ -83,6 +83,20 @@ describe("rightPanelStore", () => {
         projectRootId: refA.threadId,
       },
     ]);
+    store.openFile(refA, "review.md");
+    const host = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(host().pairedDiscussionId).toBe(`side-chat:${scopedThreadKey(remote)}`);
+    const restored = migratePersistedRightPanelState({
+      byThreadKey: { [scopedThreadKey(refA)]: host() },
+    });
+    expect(restored.byThreadKey[scopedThreadKey(refA)]?.pairedDiscussionId).toBe(
+      host().pairedDiscussionId,
+    );
+    store.openFile(refB, "unrelated.md");
+    expect(host().activeSurfaceId).toBe("file:review.md");
+    store.openFile(remote, "remote.md");
+    expect(host().activeSurfaceId).toBe(`side-chat:${scopedThreadKey(remote)}`);
+    expect(host().pairedDiscussionId).toBeUndefined();
   });
 
   it("pins the project views before optional tabs without disturbing other threads", () => {

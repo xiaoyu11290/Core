@@ -67,6 +67,23 @@ Add another ChatGPT account in **Settings → Agent connections**, then select t
 from the thread's model picker. Compatible accounts can continue the same thread.
 Connecting accounts through T3 Code leaves your CLI login unchanged.
 
+### Account pools on a manually configured Codex instance
+
+The account pool belongs to one provider instance and environment. A managed
+ChatGPT connection uses its own sign-in instead; add a manually configured Codex
+instance if you want a CLI account pool. Pausing the active account stops new
+turns on that route until you select an available account. An unavailable
+selected credential never falls back to a login from your shell.
+
+Each isolated CLI account has its own Codex home, not a copy of the original
+home’s skills or settings. For shared Codex configuration and native session
+history across logins, use the shadow-home setup below instead.
+
+Removing an account stops routing to it immediately. If its managed files cannot
+be removed yet, cleanup is retried when you next view the instance's accounts.
+The same retry also retires obsolete encrypted credentials after a rotation.
+An external profile directory you selected is never deleted.
+
 ### Multiple CLI logins
 
 A shared Codex home with a shadow home lets work and personal accounts continue

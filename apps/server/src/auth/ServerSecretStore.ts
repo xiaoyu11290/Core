@@ -11,6 +11,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import {
+  makeMasterKeyResolver,
+  openSecretEnvelope,
+  SafeStorageKeyBridge,
+  sealSecretEnvelope,
+} from "./SecretEnvelopeCipher.ts";
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -148,6 +154,15 @@ export class ServerSecretStore extends Context.Service<
       bytes: number,
     ) => Effect.Effect<Uint8Array, SecretStoreError>;
     readonly remove: (name: string) => Effect.Effect<void, SecretStoreError>;
+    /** AEAD AES-256-GCM at-rest encrypted secret read (binds ciphertext to `name`). */
+    readonly getEncrypted?: (
+      name: string,
+    ) => Effect.Effect<Option.Option<Uint8Array>, SecretStoreError>;
+    /** AEAD AES-256-GCM at-rest encrypted secret write (0o700 dir, 0o600 file, atomic rename). */
+    readonly setEncrypted?: (
+      name: string,
+      value: Uint8Array,
+    ) => Effect.Effect<void, SecretStoreError>;
   }
 >()("t3/auth/ServerSecretStore") {}
 
@@ -157,6 +172,10 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
+  const safeStorageBridge = yield* Effect.serviceOption(SafeStorageKeyBridge);
+  const masterKeyResolver = yield* makeMasterKeyResolver(
+    Option.isSome(safeStorageBridge) ? { bridge: safeStorageBridge.value } : undefined,
+  );
 
   yield* fileSystem.makeDirectory(serverConfig.secretsDir, { recursive: true });
   yield* fileSystem.chmod(serverConfig.secretsDir, 0o700).pipe(
@@ -335,6 +354,54 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("ServerSecretStore.remove"),
     );
 
+  const getEncrypted: NonNullable<ServerSecretStore["Service"]["getEncrypted"]> = Effect.fn(
+    "ServerSecretStore.getEncrypted",
+  )(function* (name) {
+    const raw = yield* get(name);
+    if (Option.isNone(raw)) return Option.none();
+    const masterKey = yield* masterKeyResolver.getMasterKey.pipe(
+      Effect.mapError(
+        (cause) =>
+          new SecretStoreDecodeError({
+            resource: `encrypted secret ${name}`,
+            cause,
+          }),
+      ),
+    );
+    const plaintext = yield* Effect.try({
+      try: () => openSecretEnvelope(masterKey, name, raw.value),
+      catch: (cause) =>
+        new SecretStoreDecodeError({
+          resource: `encrypted secret ${name}`,
+          cause,
+        }),
+    });
+    return Option.some(plaintext);
+  });
+
+  const setEncrypted: NonNullable<ServerSecretStore["Service"]["setEncrypted"]> = Effect.fn(
+    "ServerSecretStore.setEncrypted",
+  )(function* (name, value) {
+    const masterKey = yield* masterKeyResolver.getMasterKey.pipe(
+      Effect.mapError(
+        (cause) =>
+          new SecretStoreEncodeError({
+            resource: `encrypted secret ${name}`,
+            cause,
+          }),
+      ),
+    );
+    const envelope = yield* Effect.try({
+      try: () => sealSecretEnvelope(masterKey, name, value),
+      catch: (cause) =>
+        new SecretStoreEncodeError({
+          resource: `encrypted secret ${name}`,
+          cause,
+        }),
+    });
+    yield* set(name, envelope);
+  });
+
   return ServerSecretStore.of({
     directory: serverConfig.secretsDir,
     get,
@@ -342,6 +409,8 @@ export const make = Effect.gen(function* () {
     create,
     getOrCreateRandom,
     remove,
+    getEncrypted,
+    setEncrypted,
   });
 });
 

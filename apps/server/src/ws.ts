@@ -184,6 +184,7 @@ import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRe
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
+import * as ProviderAccountService from "./provider/accounts/ProviderAccountService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
@@ -1519,6 +1520,7 @@ export const layerWsRpc = (
       const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+      const providerAccounts = yield* ProviderAccountService.ProviderAccountService;
       const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
       const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
       const npmRelease = yield* NpmRelease.NpmRelease;
@@ -2639,6 +2641,19 @@ export const layerWsRpc = (
         [WS_METHODS.providerAuthLogout]: (input) => providerAuth.logout(input),
         [WS_METHODS.providerAuthSubscribe]: (input) =>
           providerAuth.subscribe(input, currentSessionId),
+        [WS_METHODS.providerAccountsSubscribe]: () =>
+          Stream.scan(
+            providerAccounts.changes,
+            () => 0,
+            (revision) => revision + 1,
+          ),
+        [WS_METHODS.providerAccountsList]: (input) => providerAccounts.listAccounts(input),
+        [WS_METHODS.providerAccountsAdd]: (input) => providerAccounts.addAccount(input),
+        [WS_METHODS.providerAccountsValidate]: (input) => providerAccounts.validateAccount(input),
+        [WS_METHODS.providerAccountsUpdate]: (input) => providerAccounts.updateAccount(input),
+        [WS_METHODS.providerAccountsRemove]: (input) => providerAccounts.removeAccount(input),
+        [WS_METHODS.providerAccountsSwitch]: (input) => providerAccounts.switchAccount(input),
+        [WS_METHODS.providerAccountsRefreshQuota]: (input) => providerAccounts.refreshQuota(input),
         [WS_METHODS.providerInstallStart]: (input) => providerInstallation.start(input),
         [WS_METHODS.providerInstallCancel]: (input) => providerInstallation.cancel(input),
         [WS_METHODS.providerInstallSubscribe]: (input) => providerInstallation.subscribe(input),
@@ -3007,12 +3022,15 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsWriteOfficeFile]: (input) =>
           workspaceFileSystem.writeOfficeFile(input).pipe(
-            Effect.mapError((cause) => new ProjectWriteFileError({
-              cwd: input.cwd,
-              relativePath: input.relativePath,
-              ...projectFileFailureContext(cause),
-              cause,
-            })),
+            Effect.mapError(
+              (cause) =>
+                new ProjectWriteFileError({
+                  cwd: input.cwd,
+                  relativePath: input.relativePath,
+                  ...projectFileFailureContext(cause),
+                  cause,
+                }),
+            ),
           ),
         [WS_METHODS.projectsModifyFolder]: (input) =>
           workspaceFileSystem.modifyFolder(input).pipe(

@@ -489,6 +489,10 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
     await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
+    await expect.element(page.getByText(/This instance uses its own ChatGPT login/)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Add account", exact: true }))
+      .not.toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Use existing CLI" }).element());
 
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(

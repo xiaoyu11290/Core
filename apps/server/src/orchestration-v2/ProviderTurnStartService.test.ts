@@ -12,6 +12,7 @@ import {
   MessageId,
   NodeId,
   ProviderSessionId,
+  ProviderAccountId,
   ProviderThreadId,
   ProviderTurnId,
   ProviderDriverKind,
@@ -55,6 +56,7 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { layerRealGit } from "./ProviderTurnStartService.testkit.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderAccountService from "../provider/accounts/ProviderAccountService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -395,6 +397,9 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
+  readonly accountServices?: Layer.Layer<
+    ProviderAccountService.ProviderAccountService | ThreadManagementService.ThreadManagementService
+  >;
   readonly projectIndex?: boolean;
   readonly contextFixture?: {
     readonly nativeId?: () => string;
@@ -1297,6 +1302,7 @@ function makeLocalCommandHarness(input: {
                 : undefined,
             ),
         }),
+        input.accountServices ?? Layer.empty,
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff: (handoff) =>
             input.sideChat?.nativeForkFrom === undefined && input.modelContextWindow === undefined
@@ -1501,6 +1507,8 @@ function makeLocalCommandHarness(input: {
     events,
     oldInstanceId,
     newInstanceId,
+    threadId,
+    runId,
     attemptId,
     projection: () => projection,
     start: Effect.gen(function* () {
@@ -3544,3 +3552,109 @@ for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
       }),
   );
 }
+
+effectIt.effect(
+  "re-dispatches a confirmed failure on a safe account switch and leaves risky turns as checkpoints",
+  () =>
+    Effect.gen(function* () {
+      for (const scenario of ["safe", "unsafe", "snoozed"] as const) {
+        const safeToResume = scenario !== "unsafe";
+        const binding = {
+          accountId: ProviderAccountId.make("primary"),
+          credentialRevision: 1,
+          routeVersion: 4,
+          managed: true,
+          providerInstanceId: ProviderInstanceId.make("codex-personal"),
+          driverKind: ProviderDriverKind.make("codex"),
+          boundAt: "2026-09-04T12:00:00.000Z",
+        };
+        const failover = vi.fn<ProviderAccountService.ProviderAccountServiceShape["failover"]>(
+          (input) =>
+            Effect.succeed({
+              idempotencyKey: "mock-event",
+              runId: input.runId,
+              threadId: input.threadId,
+              rootRunId: input.rootRunId,
+              fromAccountId: binding.accountId,
+              fromLabel: "Primary",
+              toAccountId: ProviderAccountId.make("backup"),
+              toLabel: "Backup",
+              targetRouteVersion: 5,
+              reason: input.reason,
+              blockedBy: null,
+              cooldownUntilMs: input.retryAtMs ?? null,
+              nextRetryAtMs: null,
+              resumedMode: input.safeToResume ? "automatic" : "checkpoint",
+              createdAt: binding.boundAt,
+            }),
+        );
+        const dispatch = vi.fn<
+          ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
+        >(() => Effect.succeed({} as never));
+        const harness = makeLocalCommandHarness({
+          text: "Original request",
+          sideChat: { contextRun: "delivered" },
+          accountServices: Layer.merge(
+            Layer.mock(ProviderAccountService.ProviderAccountService)({
+              bindThreadExecution: () => Effect.succeedSome(binding),
+              getThreadExecutionBinding: () => Effect.succeedNone,
+              saveThreadExecutionBinding: () => Effect.void,
+              settleContinuation: () => Effect.void,
+              failureRetryAt: () => Effect.succeed(Date.parse("2026-09-04T12:05:00.000Z")),
+              failover,
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({ dispatch }),
+          ),
+        });
+        harness.startRootRun.mockImplementation((input) =>
+          Effect.gen(function* () {
+            const projection = harness.projection();
+            harness.setProjection({
+              ...projection,
+              thread: {
+                ...projection.thread,
+                archivedAt: null,
+                deletedAt: null,
+                ...(scenario === "snoozed"
+                  ? { snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00Z") }
+                  : {}),
+              },
+              ...(safeToResume
+                ? {}
+                : {
+                    turnItems: [{ type: "tool_call" } as never],
+                  }),
+              runs: projection.runs.map((run) =>
+                run.id === harness.runId ? { ...run, status: "failed" } : run,
+              ),
+            });
+            const failure = yield* input.prepareAccountFailure!({
+              class: "provider_error",
+              code: "429",
+              message: "Rate limited",
+              retryable: true,
+            });
+            expect(failure).toMatchObject({
+              class: "usage_limit",
+              resetAt: "2026-09-04T12:05:00.000Z",
+            });
+            yield* input.onAccountFailure!(failure, input.providerThread);
+          }),
+        );
+        yield* harness.start;
+        expect(failover).toHaveBeenCalledWith(expect.objectContaining({ safeToResume }));
+        if (scenario === "safe") {
+          expect(dispatch).toHaveBeenCalledWith(
+            expect.objectContaining({
+              threadId: harness.threadId,
+              manualContinuationOfRunId: harness.runId,
+              commandId: "account-failover:mock-event",
+              dispatchMode: { type: "start_immediately" },
+            }),
+          );
+        } else {
+          expect(dispatch).not.toHaveBeenCalled();
+        }
+      }
+    }),
+);

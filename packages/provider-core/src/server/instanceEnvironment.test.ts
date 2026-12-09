@@ -46,6 +46,21 @@ describe("mergeProviderInstanceEnvironment", () => {
     ),
   );
 
+  it.effect("uses the scoped account environment unless a caller provides an explicit base", () =>
+    Effect.gen(function* () {
+      const scoped = { PROVIDER_HOME: "/account-b" };
+      const configured = [{ name: "EXTRA", value: "configured", sensitive: false }];
+      expect(yield* mergeProviderInstanceEnvironment(undefined)).toEqual(scoped);
+      expect(yield* mergeProviderInstanceEnvironment(configured)).toEqual({
+        ...scoped,
+        EXTRA: "configured",
+      });
+      expect(yield* mergeProviderInstanceEnvironment(configured, {})).toEqual({
+        EXTRA: "configured",
+      });
+    }).pipe(Effect.provideService(HostProcess.Environment, { PROVIDER_HOME: "/account-b" })),
+  );
+
   it.effect("leaves inherited provider homes unchanged", () =>
     Effect.gen(function* () {
       const baseEnv = { CODEX_HOME: "~/.codex", CLAUDE_CONFIG_DIR: "~\\.claude" };

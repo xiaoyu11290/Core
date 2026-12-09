@@ -3,7 +3,7 @@ import { usePreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { cn } from "~/lib/utils";
-import { RightPanelResizeHandle } from "../preview/RightPanelResizeHandle";
+import { WorkspacePaneDivider } from "./WorkspacePaneEdges";
 
 /** Keep tool contents alive while either the document or the discussion owns the stage. */
 export function DiscussionFilePane(props: {
@@ -14,16 +14,18 @@ export function DiscussionFilePane(props: {
   children: ReactNode;
 }) {
   const { locale } = useI18n();
-  const { width, minWidth, maxWidth, setWidth, handlers, observeRow } = usePreviewPanelInlineSize({
+  const size = usePreviewPanelInlineSize({
     widthStorageKey: props.storageKey,
     container: props.container,
     minWidth: 420,
     defaultWidth: 480,
   });
+  const { width, observeRow } = size;
   const label = locale === "zh-CN" ? "调整文件面板宽度" : "Resize file panel";
   return (
     <div
       data-right-panel-surface-content
+      data-workspace-motion-pane="file"
       inert={!props.visible}
       hidden={!props.visible}
       ref={(host) => (host && props.split ? observeRow(host) : undefined)}
@@ -42,30 +44,7 @@ export function DiscussionFilePane(props: {
       }
     >
       {props.split && (
-        <RightPanelResizeHandle
-          handlers={handlers}
-          label={label}
-          tabIndex={0}
-          aria-valuenow={width}
-          aria-valuemin={minWidth}
-          aria-valuemax={maxWidth}
-          onKeyDown={(event) => {
-            const next =
-              event.key === "ArrowLeft"
-                ? width + 24
-                : event.key === "ArrowRight"
-                  ? width - 24
-                  : event.key === "Home"
-                    ? minWidth
-                    : event.key === "End"
-                      ? maxWidth
-                      : null;
-            if (next !== null) {
-              event.preventDefault();
-              setWidth(next);
-            }
-          }}
-        />
+        <WorkspacePaneDivider {...size} left="discussion" right="file" label={label} />
       )}
       {props.children}
     </div>

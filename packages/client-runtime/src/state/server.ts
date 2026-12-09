@@ -56,6 +56,7 @@ import {
   runStream,
   runStreamInSession,
   subscribe,
+  subscribeProviderAccountChanges,
   subscribeDynamicWithSession,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
@@ -1443,6 +1444,29 @@ export function createServerEnvironmentAtoms<R, E>(
     scheduler: configScheduler,
     concurrency: configConcurrency,
   });
+  const providerAccountsRevisionAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(
+      Atom.keepAlive,
+      Atom.withLabel(`environment-data:provider:accounts-revision:${environmentId}`),
+    ),
+  );
+  const accountChanges = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-data:provider:account-changes",
+    subscribe: (_input: EnvironmentRpcInput<typeof WS_METHODS.providerAccountsSubscribe>) =>
+      subscribeProviderAccountChanges(),
+    idleTtlMs: 0,
+  });
+  const accountListRefresh = Atom.family((environmentId: EnvironmentId) => {
+    const changes = accountChanges({ environmentId, input: {} });
+    return Atom.make((get) => [get(changes), get(providerAccountsRevisionAtom(environmentId))]);
+  });
+  const bumpProviderAccountsRevision = (
+    environmentId: EnvironmentId,
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      registry.update(providerAccountsRevisionAtom(environmentId), (revision) => revision + 1);
+    });
 
   return {
     configValueAtom,
@@ -1555,6 +1579,65 @@ export function createServerEnvironmentAtoms<R, E>(
     logoutProviderAuth: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:auth-logout",
       tag: WS_METHODS.providerAuthLogout,
+    }),
+    providerAccountsRevisionAtom,
+    providerAccountsList: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:provider:accounts-list",
+      staleTimeMs: 10_000,
+      refreshTrigger: ({ environmentId }) => accountListRefresh(environmentId),
+      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.providerAccountsList>) =>
+        requestGuarded(WS_METHODS.providerAccountsList, input),
+    }),
+    addProviderAccount: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-add",
+      tag: WS_METHODS.providerAccountsAdd,
+      onSuccess: ({ environmentId }, registry) =>
+        bumpProviderAccountsRevision(environmentId, registry),
+    }),
+    validateProviderAccount: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-validate",
+      tag: WS_METHODS.providerAccountsValidate,
+      onSuccess: ({ environmentId }, registry) =>
+        bumpProviderAccountsRevision(environmentId, registry),
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.accountId]),
+      },
+    }),
+    updateProviderAccount: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-update",
+      tag: WS_METHODS.providerAccountsUpdate,
+      onSuccess: ({ environmentId }, registry) =>
+        bumpProviderAccountsRevision(environmentId, registry),
+    }),
+    removeProviderAccount: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-remove",
+      tag: WS_METHODS.providerAccountsRemove,
+      onSuccess: ({ environmentId }, registry) =>
+        bumpProviderAccountsRevision(environmentId, registry),
+    }),
+    switchProviderAccount: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-switch",
+      tag: WS_METHODS.providerAccountsSwitch,
+      onSuccess: ({ environmentId }, registry) =>
+        bumpProviderAccountsRevision(environmentId, registry),
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.accountId]),
+      },
+    }),
+    refreshProviderAccountQuota: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-refresh-quota",
+      tag: WS_METHODS.providerAccountsRefreshQuota,
+      onSuccess: ({ environmentId }, registry) =>
+        bumpProviderAccountsRevision(environmentId, registry),
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.accountId ?? null]),
+      },
     }),
     providerInstallState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:install-state",

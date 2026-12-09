@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./secretMasterKey": "./src/secretMasterKey.ts",
     "./coreDistribution": "./src/coreDistribution.ts",
     "./nativeScheduleImport": "./src/nativeScheduleImport.ts",
     "./packedClientAsset": "./src/packedClientAsset.ts",

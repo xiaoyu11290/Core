@@ -113,7 +113,22 @@ describe("createThreadFamilyAtoms", () => {
       ["kept", "kept"],
       ["old", "old"],
     ]);
+    const search = Atom.make<ReadonlyArray<OrchestrationV2ThreadFamily>>([
+      {
+        snapshotSequence: 8,
+        threads: [row("old", "renamed in another session"), row("kept", "search copy")],
+      },
+    ]);
+    const releaseSearch = families.mountRows(registry, TARGET.environmentId, "search", search);
+    expect(merged()?.map(({ id, title }) => [id, title])).toEqual([
+      ["kept", "kept"],
+      ["old", "renamed in another session"],
+    ]);
     release();
+    expect(merged()?.find((thread) => thread.id === "old")?.title).toBe(
+      "renamed in another session",
+    );
+    releaseSearch();
     expect(merged()?.map(({ id }) => id)).toEqual(["kept"]);
     registry.dispose();
   });

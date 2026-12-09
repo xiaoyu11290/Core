@@ -13,6 +13,9 @@ import {
 import {
   ArrowDownToLineIcon,
   ArrowLeftIcon,
+  ArrowRightIcon,
+  CornerDownRightIcon,
+  SendIcon,
   FileCheck2Icon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -45,22 +48,35 @@ import "./projectTaskActivity.css";
 
 type Member = CoreTaskActivity["members"][number];
 type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
-type Comment = NonNullable<CoreTaskActivity["comments"]>[number];
-type RoundSection = {
-  dispatch: Dispatch;
-  entries: CoreTaskActivityEntry[];
-  entry?: never;
-  comment?: never;
-};
-type SingleSection =
-  | { entry: CoreTaskActivityEntry; dispatch?: never; comment?: never }
-  | { comment: Comment; dispatch?: never; entry?: never };
+type RoundSection = { dispatch: Dispatch; entries: CoreTaskActivityEntry[]; entry?: never };
+type SingleSection = { entry: CoreTaskActivityEntry; dispatch?: never };
 type ActivitySection = SingleSection | RoundSection;
 
 function activitySections(activity: CoreTaskActivity) {
   const members = new Map(activity.members.map((member) => [member.id, member]));
   const dispatches = new Map(activity.dispatches?.map((dispatch) => [dispatch.memberId, dispatch]));
-  for (const entry of activity.entries) {
+  // Old servers can return the full journal even when the client requested stage progress.
+  // A result attached to the original dispatch is a delivery; a reply in its own discussion isn't.
+  const legacyComments = new Map(activity.comments?.map((c) => [c.memberId, c]));
+  const discussionRows = new Set(
+    activity.entries.flatMap((entry) =>
+      entry.memberId && entry.id === `comment/${entry.memberId}` ? [entry.memberId] : [],
+    ),
+  );
+  const entriesOnPage = activity.entries.filter((entry) => {
+    if (entry.id.startsWith("comment/")) return false;
+    const id = entry.memberId;
+    if (!id) return true;
+    const onMain = entry.sourceThreadId != null && entry.sourceThreadId === activity.rootThreadId;
+    if (entry.kind === "request" && onMain) return true;
+    const comment = legacyComments.get(id);
+    return (
+      (!discussionRows.has(id) ||
+        (entry.kind === "delivery" && entry.sourceId != null && entry.sourceId !== id)) &&
+      (!comment || (comment.quotedMemberId === id && entry.kind !== "request"))
+    );
+  });
+  for (const entry of entriesOnPage) {
     if (
       entry.kind === "dispatch" &&
       entry.memberId &&
@@ -70,10 +86,9 @@ function activitySections(activity: CoreTaskActivity) {
       dispatches.set(entry.memberId, { memberId: entry.memberId, at: entry.at, text: entry.text });
     }
   }
-  for (const entry of activity.entries) {
-    if (!entry.memberId || entry.id.startsWith("comment/") || dispatches.has(entry.memberId))
-      continue;
-    const member = activity.members.find((candidate) => candidate.id === entry.memberId);
+  for (const entry of entriesOnPage) {
+    if (!entry.memberId || dispatches.has(entry.memberId)) continue;
+    const member = members.get(entry.memberId);
     if (member) {
       dispatches.set(member.id, {
         memberId: member.id,
@@ -84,14 +99,9 @@ function activitySections(activity: CoreTaskActivity) {
   }
   const sections: ActivitySection[] = [];
   const groups = new Map<Member["id"], CoreTaskActivityEntry[]>();
-  for (const entry of activity.entries) {
+  for (const entry of entriesOnPage) {
     if (entry.kind === "request") {
-      if (
-        !activity.comments?.some(
-          (comment) => comment.memberId === entry.memberId && comment.at === entry.at,
-        )
-      )
-        sections.push({ entry });
+      sections.push({ entry });
       const dispatch = entry.memberId ? dispatches.get(entry.memberId) : undefined;
       if (dispatch && !groups.has(dispatch.memberId)) {
         const entries: CoreTaskActivityEntry[] = [];
@@ -102,7 +112,7 @@ function activitySections(activity: CoreTaskActivity) {
     }
     const receipt =
       entry.kind === "summary"
-        ? activity.entries.findLast(
+        ? entriesOnPage.findLast(
             (candidate) =>
               candidate.kind === "received" &&
               candidate.actorRole === "boss" &&
@@ -116,7 +126,7 @@ function activitySections(activity: CoreTaskActivity) {
       ? dispatches.get(entry.memberId)
       : entry.kind === "summary" && !entry.userFacing
         ? ((receipt?.memberId &&
-          activity.entries.some(
+          entriesOnPage.some(
             (request) => request.kind === "request" && request.memberId === receipt.memberId,
           )
             ? dispatches.get(receipt.memberId)
@@ -135,27 +145,12 @@ function activitySections(activity: CoreTaskActivity) {
     }
   }
   const start = (section: (typeof sections)[number]) =>
-    section.dispatch?.at ?? section.comment?.at ?? section.entry?.at ?? "\uffff";
-  for (const comment of activity.comments ?? []) {
-    const onPage = activity.entries.some(
-      (e) =>
-        e.memberId === comment.memberId ||
-        (e.at === comment.at && e.memberId === comment.quotedMemberId),
-    );
-    if (!onPage) continue;
-    sections.push({ comment });
-    if (comment.memberId === comment.quotedMemberId) continue;
-    const dispatch = dispatches.get(comment.quotedMemberId);
-    if (dispatch && !groups.has(dispatch.memberId)) {
-      groups.set(dispatch.memberId, []);
-      sections.push({ dispatch, entries: [] });
-    }
-  }
+    section.dispatch?.at ?? section.entry?.at ?? "\uffff";
   sections.sort(
     (a, b) =>
       start(a).localeCompare(start(b)) || Number(Boolean(a.dispatch)) - Number(Boolean(b.dispatch)),
   );
-  const latestDeliveryId = activity.entries.findLast(
+  const latestDeliveryId = entriesOnPage.findLast(
     (e) => e.kind === "delivery" && subagentCardDetail(e.text),
   )?.id;
   type StageSection = RoundSection & { rounds: RoundSection[] };
@@ -293,11 +288,13 @@ function Participant({
   role,
   entry,
   host,
+  assignmentLink = false,
 }: {
   member: Member | undefined;
   role: CoreTaskActorRole | undefined | null;
-  entry?: CoreTaskActivityEntry;
+  entry?: CoreTaskActivityEntry | undefined;
   host: ScopedThreadRef;
+  assignmentLink?: boolean;
 }) {
   const { t } = useI18n();
   const env = useEnvironment(member?.environmentId ?? null);
@@ -323,7 +320,9 @@ function Participant({
           model={member.model ?? undefined}
           managerAvatar={managerActivityAuthorRef(entry, member, target)}
           status={member.status}
-          showStatus={false}
+          showStatus={assignmentLink}
+          appearance={assignmentLink ? "plain" : "chip"}
+          size={assignmentLink ? "compact" : "default"}
         />
       </>
     );
@@ -438,6 +437,44 @@ function ActivityBody({
   );
 }
 
+/** The actual brief, not a second headline inferred from a stage title. */
+function AssignmentBrief({
+  text,
+  cwd,
+  thread,
+}: {
+  text: string;
+  cwd: string | undefined;
+  thread: ScopedThreadRef | undefined;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const full = text.trim();
+  if (!full) return null;
+  const preview = truncateMarkdownPreview(full.split("\n", 1)[0]!, 160);
+  return (
+    <>
+      <ActivityBody
+        text={expanded ? full : preview}
+        collapsible={false}
+        thread={thread}
+        cwd={cwd}
+      />
+      {preview !== full && (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          {t(expanded ? "projectActivity.less" : "projectActivity.brief")}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function ActivityTimelineRow({
   kind,
   children,
@@ -467,6 +504,7 @@ function ActivityCard({
   host,
   cwd,
   formatTime,
+  mainRequest,
   legacyReceipt,
   deliveryTarget,
 }: {
@@ -475,11 +513,11 @@ function ActivityCard({
   host: ScopedThreadRef;
   cwd: string | undefined;
   formatTime: (at: string | null) => string;
+  mainRequest: boolean;
   legacyReceipt?: CoreTaskActivityEntry;
   deliveryTarget?: Ref<HTMLElement>;
 }) {
-  const { t, locale } = useI18n();
-  const [briefOpen, setBriefOpen] = useState(false);
+  const { t } = useI18n();
   const { kind } = entry;
   const assignment = entry.memberId ? members.get(entry.memberId) : undefined;
   const handoff = kind === "dispatch" || kind === "received";
@@ -487,18 +525,31 @@ function ActivityCard({
   const revised = delivery && entry.sourceId && entry.sourceId !== entry.memberId;
   const participants = activityParticipants(entry);
   const receipt = legacyReceipt && activityParticipants(legacyReceipt);
-  const actorId = participants.actorId;
-  const actorRole = participants.actorRole ?? (delivery ? (assignment?.role ?? "worker") : null);
+  const dispatch = kind === "dispatch";
+  const instruction = dispatch && entry.id.startsWith("instruction/");
+  const legacyParent = dispatch && !entry.actorRole ? entry.parentMemberId : null;
+  const actorId = participants.actorId ?? legacyParent;
+  const actorRole = legacyParent
+    ? "manager"
+    : (participants.actorRole ?? (delivery ? (assignment?.role ?? "worker") : null));
   const recipientId =
     participants.recipientId ?? (delivery ? (receipt?.actorId ?? entry.parentMemberId) : null);
+  // A member used only to group the stage is not evidence that anyone sent it feedback.
+  const directedUpdate =
+    entry.recipientRole === "worker" ||
+    entry.recipientRole === "manager" ||
+    !!entry.recipientMemberId;
+  const userReply =
+    (kind === "managerUpdate" || kind === "summary") &&
+    (entry.userFacing ||
+      entry.id.startsWith("sent/") ||
+      (kind === "summary" && entry.recipientRole === "user"));
   const stageSummary =
-    kind === "managerUpdate" &&
-    actorRole === "boss" &&
-    !entry.userFacing &&
-    !entry.id.startsWith("sent/");
+    kind === "managerUpdate" && actorRole === "boss" && !directedUpdate && !userReply;
   const recipientRole = stageSummary
     ? null
     : (participants.recipientRole ??
+      (userReply ? "user" : mainRequest ? "boss" : null) ??
       (delivery ? (receipt?.actorRole ?? (entry.parentMemberId ? "manager" : "boss")) : null));
   const actor = actorId ? members.get(actorId) : undefined;
   const recipient = recipientId ? members.get(recipientId) : undefined;
@@ -530,69 +581,87 @@ function ActivityCard({
         : entry.text;
   const receivedAt = entry.receivedAt ?? legacyReceipt?.at;
   const laterReceipt = receivedAt && receivedAt !== entry.at ? receivedAt : null;
-  const chinese = locale === "zh-CN";
+  const action = instruction
+    ? t("projectActivity.instruction")
+    : delivery
+      ? t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")
+      : stageSummary
+        ? t("projectActivity.stageSummary")
+        : userReply
+          ? t(kind === "summary" ? "projectActivity.finalReply" : "projectActivity.progressReply")
+          : t(`projectActivity.${kind}`);
+  // "received" is authored by the receiver, while memberId identifies the assignment that reported.
+  const received = kind === "received";
+  const from = received ? assignment : actor;
+  const fromRole = received ? assignment?.role : actorRole;
+  const to = received ? actor : recipient;
+  const toRole = received ? actorRole : recipientRole;
+  const hasFrom = Boolean(from || (fromRole && fromRole !== "unknown"));
+  const hasTo = Boolean(to || (toRole && toRole !== "unknown"));
+  const bodyCwd =
+    bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId ? undefined : cwd;
+  const bodyThread = bodyMember ? target : host;
   return (
     <ActivityTimelineRow kind={kind} data-task-event={kind} data-task-event-id={entry.id}>
       <article
         ref={deliveryTarget}
         tabIndex={delivery && text ? -1 : undefined}
-        aria-label={
-          delivery && text
-            ? t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")
-            : undefined
-        }
-        data-task-journal-entry={text ? "" : undefined}
-        className={text ? "min-w-0" : "min-w-0 px-1 py-1.5"}
+        aria-label={action}
+        data-task-journal-entry={text || dispatch ? "" : undefined}
+        data-task-handoff={dispatch ? (instruction ? "instruction" : "assignment") : undefined}
+        className={text || dispatch ? "min-w-0" : "min-w-0 px-1 py-1.5"}
       >
-        <header className="flex items-start justify-between gap-2 text-xs leading-5">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-            {delivery && text && (
-              <FileCheck2Icon aria-hidden className="size-3.5 shrink-0 text-success" />
-            )}
-            <Participant member={actor} role={actorRole} entry={entry} host={host} />
-            <span
-              className={
-                kind === "summary" ? "font-semibold text-foreground" : "text-muted-foreground"
-              }
-            >
-              {delivery
-                ? t(revised ? "projectActivity.updatedDeliveryTo" : "projectActivity.deliveryTo")
-                : stageSummary
-                  ? t("projectActivity.stageSummary")
-                  : t(`projectActivity.${kind}`)}
+        <header className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 text-xs leading-5">
+          <div className="min-w-0 flex-1 basis-36">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              {dispatch &&
+                (instruction ? (
+                  <CornerDownRightIcon aria-hidden className="size-3.5" />
+                ) : (
+                  <SendIcon aria-hidden className="size-3.5" />
+                ))}
+              {delivery && text && (
+                <FileCheck2Icon aria-hidden className="size-3.5 shrink-0 text-success" />
+              )}
+              {action}
             </span>
-            {(recipient || (recipientRole && recipientRole !== "unknown")) && (
-              <>
-                {!handoff && !delivery && (
-                  <span aria-hidden className="text-muted-foreground">
-                    →
+            {(hasFrom || hasTo) && (
+              <div
+                data-task-participants
+                className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground"
+              >
+                {hasFrom && (
+                  <span
+                    data-task-sender
+                    className="inline-flex min-w-0 max-w-full items-center gap-1"
+                  >
+                    <span className="sr-only">{t("projectActivity.from")}</span>
+                    <Participant
+                      member={from}
+                      role={fromRole}
+                      entry={received ? undefined : entry}
+                      host={host}
+                    />
                   </span>
                 )}
-                <Participant member={recipient} role={recipientRole} host={host} />
-                {delivery && chinese && (
-                  <span className="text-muted-foreground">
-                    {t(revised ? "projectActivity.updatedDelivery" : "projectActivity.delivery")}
+                {hasFrom && hasTo && <ArrowRightIcon aria-hidden className="size-3 shrink-0" />}
+                {hasTo && (
+                  <span
+                    data-task-recipient
+                    className="inline-flex min-w-0 max-w-full items-center gap-1"
+                  >
+                    <span className="sr-only">{t("projectActivity.to")}</span>
+                    <Participant
+                      member={to}
+                      role={toRole}
+                      host={host}
+                      assignmentLink={dispatch && !instruction}
+                    />
                   </span>
                 )}
-              </>
-            )}
-            {recipient?.model && kind === "dispatch" && (
-              <span className="max-w-full truncate text-2xs text-muted-foreground">
-                {recipient.model}
-              </span>
+              </div>
             )}
           </div>
-          {kind === "dispatch" && text && (
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-expanded={briefOpen}
-              aria-label={t("projectActivity.brief")}
-              onClick={() => setBriefOpen(!briefOpen)}
-            >
-              {briefOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
-            </Button>
-          )}
           <div className="shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
             <time
               dateTime={entry.at ?? undefined}
@@ -610,22 +679,29 @@ function ActivityCard({
             )}
           </div>
         </header>
-        {text &&
-          (kind !== "dispatch" || briefOpen) &&
+        {dispatch && !instruction && to && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
+            <span>
+              {t("projectActivity.assignmentStatus", { status: t(`projectTasks.${to.status}`) })}
+            </span>
+            {to.model && <span className="max-w-full truncate">{to.model}</span>}
+          </div>
+        )}
+        {dispatch ? (
+          <AssignmentBrief text={text} thread={bodyThread} cwd={bodyCwd} />
+        ) : (
+          text &&
           (childDelivery ? (
             <ChildDeliveryBody text={text} target={target} host={host} />
           ) : (
             <ActivityBody
               text={text}
               collapsible={kind !== "request"}
-              cwd={
-                bodyMember?.environmentId && bodyMember.environmentId !== host.environmentId
-                  ? undefined
-                  : cwd
-              }
-              thread={bodyMember ? target : host}
+              cwd={bodyCwd}
+              thread={bodyThread}
             />
-          ))}
+          ))
+        )}
       </article>
     </ActivityTimelineRow>
   );
@@ -707,7 +783,7 @@ export function ProjectTaskActivityView({
   const formatTime = (at: string | null) =>
     at ? clock.format(new Date(at)) : t("projectActivity.unknownTime");
   const sectionTime = (section: ActivitySection) =>
-    section.dispatch?.at ?? section.comment?.at ?? section.entry?.at ?? null;
+    section.dispatch?.at ?? section.entry?.at ?? null;
   const renderEntry = (entry: CoreTaskActivityEntry, legacyReceipt?: CoreTaskActivityEntry) => (
     <ActivityCard
       key={entry.id}
@@ -716,6 +792,11 @@ export function ProjectTaskActivityView({
       host={host}
       cwd={project?.workspaceRoot}
       formatTime={formatTime}
+      mainRequest={
+        entry.kind === "request" &&
+        entry.sourceThreadId != null &&
+        entry.sourceThreadId === activity?.rootThreadId
+      }
       {...(entry.id === latestDeliveryId ? { deliveryTarget } : {})}
       {...(legacyReceipt ? { legacyReceipt } : {})}
     />
@@ -726,7 +807,15 @@ export function ProjectTaskActivityView({
     const receipt = delivery?.sourceId
       ? entries.find((entry) => entry.kind === "received")
       : undefined;
-    const link = assignee && (
+    // A dispatch already has a navigable recipient. Keep the standalone link only
+    // for older/paged rounds with no dispatch addressing this execution chat.
+    const linkedByDispatch =
+      assignee &&
+      entries.some(
+        (entry) =>
+          entry.kind === "dispatch" && activityParticipants(entry).recipientId === assignee.id,
+      );
+    const link = assignee && !linkedByDispatch && (
       <ExecutionChatLink key="execution-chat" member={assignee} host={host} />
     );
     const anchor = dispatch ?? entries[0];
@@ -858,15 +947,7 @@ export function ProjectTaskActivityView({
                       .length === 1;
                   const sources = sourceNames(dispatch);
                   return (
-                    <Fragment
-                      key={
-                        dispatch
-                          ? `round/${dispatch.memberId}`
-                          : section.comment
-                            ? `comment/${section.comment.memberId}`
-                            : section.entry?.id
-                      }
-                    >
+                    <Fragment key={dispatch ? `round/${dispatch.memberId}` : section.entry?.id}>
                       {newDay && (
                         <li className="mb-1.5 mt-3 pl-1 text-2xs font-medium text-muted-foreground">
                           {date}
@@ -934,72 +1015,6 @@ export function ProjectTaskActivityView({
                               })}
                             </ol>
                           </details>
-                        </ActivityTimelineRow>
-                      ) : section.comment ? (
-                        <ActivityTimelineRow>
-                          <article
-                            key={section.comment.memberId}
-                            data-user-comment={section.comment.memberId}
-                            className="mt-2 ml-2 min-w-0 border-l border-border py-1 pl-4"
-                          >
-                            <header className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                              <UserRoundIcon className="size-3.5 shrink-0" />
-                              <span>{t("projectActivity.userComment")}</span>
-                              <span className="min-w-0 flex-1 truncate">
-                                <Participant
-                                  member={byId.get(section.comment.memberId)}
-                                  role={undefined}
-                                  host={host}
-                                />
-                              </span>
-                              <WorkerStatusRing
-                                state={section.comment.status}
-                                label={t(`projectTasks.${section.comment.status}`)}
-                              />
-                            </header>
-                            <ActivityBody
-                              text={section.comment.text}
-                              collapsible={false}
-                              cwd={undefined}
-                              thread={host}
-                            />
-                            <div className="mt-2 space-y-2">
-                              {section.comment.snippet && (
-                                <div className="text-muted-foreground">
-                                  <span className="text-xs text-muted-foreground">
-                                    {t("projectActivity.quotedText")}
-                                  </span>
-                                  <ActivityBody
-                                    text={section.comment.snippet}
-                                    cwd={undefined}
-                                    thread={host}
-                                  />
-                                </div>
-                              )}
-                              {section.comment.result && (
-                                <ChildDeliveryBody
-                                  text={section.comment.result}
-                                  host={host}
-                                  target={(() => {
-                                    const producer = byId.get(section.comment.memberId);
-                                    return producer?.threadId
-                                      ? scopeThreadRef(
-                                          producer.environmentId ?? host.environmentId,
-                                          producer.threadId,
-                                        )
-                                      : undefined;
-                                  })()}
-                                />
-                              )}
-                              <p className="text-xs text-muted-foreground">
-                                {t(
-                                  section.comment.notified
-                                    ? "projectActivity.commentNotified"
-                                    : "projectActivity.commentNotNotified",
-                                )}
-                              </p>
-                            </div>
-                          </article>
                         </ActivityTimelineRow>
                       ) : entry ? (
                         renderEntry(entry)

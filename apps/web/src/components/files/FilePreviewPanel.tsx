@@ -50,7 +50,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
-import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
+import { ChevronDownIcon, MoreHorizontalIcon, Globe2, FilePlus2Icon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
   lazy,
@@ -63,6 +63,17 @@ import {
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
+import { Button } from "~/components/ui/button";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
@@ -107,7 +118,11 @@ import {
   MarkdownCreateForm,
   MarkdownPassageNote,
 } from "./MarkdownWorkbench";
-import { markdownSelection, type MarkdownSelection } from "./markdownReview";
+import {
+  markdownEditorSelection,
+  replaceMarkdownText,
+  type MarkdownSelection,
+} from "./markdownReview";
 import { VisualReviewProvider } from "./visualReview/VisualReviewProvider";
 import { OfficeEditSourceContext } from "./office/officeEditSource";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
@@ -185,6 +200,7 @@ const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
 const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
 const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
+type MarkdownView = "write" | "preview" | "split";
 type FilePostRender = <LAnnotation>(
   fileContainer: HTMLElement,
   instance: FileInstance<LAnnotation, undefined>,
@@ -887,6 +903,17 @@ interface EditableFileSurfaceProps {
   onEditorChange: (editor: FileEditor | null) => void;
 }
 
+function SourceSaveLease({
+  target,
+  onPendingChange,
+}: {
+  target: Parameters<typeof useFileSaveSession>[0];
+  onPendingChange: EditableFileSurfaceProps["onPendingChange"];
+}) {
+  useFileSaveSession(target, onPendingChange);
+  return null;
+}
+
 interface FileSelectionOverride {
   revealRequestId: number;
   range: SelectedLineRange | null;
@@ -925,7 +952,6 @@ function EditableFileSurface({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selectionFrameRef = useRef<number | null>(null);
   const saveTarget = { environmentId, cwd, relativePath };
-  useFileSaveSession(saveTarget, onPendingChange);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
     editableFileContents(environmentId, cwd, relativePath, contents),
@@ -964,11 +990,11 @@ function EditableFileSurface({
               "border:1px solid currentColor;border-radius:6px;padding:4px 8px;color:CanvasText;background:Canvas;cursor:pointer;";
             button.onpointerdown = (e) => e.preventDefault();
             button.onclick = () => {
-              const source = context.textDocument.getText();
-              const anchor = markdownSelection(
+              const source = getProjectFileContents(environmentId, cwd, relativePath) ?? contents;
+              const anchor = markdownEditorSelection(
                 source,
-                context.getSelectionText(),
                 context.textDocument.offsetAt(context.selection.start),
+                context.textDocument.offsetAt(context.selection.end),
               );
               if (anchor) setPicked({ anchor, version: source });
               context.close();
@@ -991,10 +1017,16 @@ function EditableFileSurface({
     file,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
-    if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
-    setEditedContents(file.contents);
-    setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
-    changeFileSaveSession(saveTarget, file.contents, contents);
+    // Some editing engines normalize CRLF to LF. Carry the original document's
+    // untouched line endings through an edit, just as the prose workbench did.
+    const next =
+      isMarkdownPreviewFile(relativePath) && contents.includes("\r")
+        ? replaceMarkdownText(contents, file.contents.replace(/\r\n|\r/g, "\n"))
+        : file.contents;
+    if (next === getProjectFileContents(environmentId, cwd, relativePath)) return;
+    setEditedContents(next);
+    setProjectFileQueryData(environmentId, cwd, relativePath, next);
+    changeFileSaveSession(saveTarget, next, contents);
     if (!nextLineAnnotations) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
@@ -1010,7 +1042,7 @@ function EditableFileSurface({
             startLine: entry.startLine,
             endLine: entry.endLine,
             text: entry.text,
-            contents: file.contents,
+            contents: next,
           }),
         );
       }
@@ -1138,6 +1170,9 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
+      {!isMarkdownPreviewFile(relativePath) && (
+        <SourceSaveLease target={saveTarget} onPendingChange={onPendingChange} />
+      )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {picked?.version === contents && (
           <MarkdownPassageNote
@@ -1166,6 +1201,7 @@ function EditableFileSurface({
               onEditChange={handleEditChange}
               options={{
                 disableFileHeader: true,
+                useTokenTransformer: true,
                 enableGutterUtility: !hasOpenCommentForm,
                 enableLineSelection: !hasOpenCommentForm,
                 onGutterUtilityClick: setSelectedRange,
@@ -1249,7 +1285,8 @@ function RenderedMarkdownSurface({
   readOnly,
   composerDraftTarget,
   pending,
-  editMode,
+  editor,
+  previewVisible,
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
@@ -1262,7 +1299,8 @@ function RenderedMarkdownSurface({
 > & {
   threadRef: ScopedThreadRef;
   pending: boolean;
-  editMode: "write" | "split" | null;
+  editor: React.ReactNode;
+  previewVisible: boolean;
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
@@ -1276,17 +1314,9 @@ function RenderedMarkdownSurface({
       composerTarget={composerDraftTarget}
       pending={pending}
       readOnly={readOnly}
-      onEdit={
-        !editMode || readOnly
-          ? undefined
-          : (nextContents) => {
-              if (nextContents === contents) return;
-              setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-              changeFileSaveSession(saveTarget, nextContents, contents);
-            }
-      }
+      editor={editor}
     >
-      {editMode !== "write" && (
+      {previewVisible && (
         <ScrollArea className="min-h-0 min-w-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
           <FileMarkdownPreview
             text={contents}
@@ -1318,12 +1348,8 @@ function RenderedMarkdownSurface({
   );
 }
 
-function renderedToggleLabel(
-  mode: "markdown" | "mermaid" | "html" | "table",
-  rendered: boolean,
-): string {
+function renderedToggleLabel(mode: "mermaid" | "html" | "table", rendered: boolean): string {
   if (mode === "mermaid") return rendered ? "Show Mermaid source" : "Show rendered diagram";
-  if (mode === "markdown") return rendered ? "Show markdown source" : "Show rendered markdown";
   if (mode === "table") return rendered ? "Show source" : "Show table";
   return rendered ? "Show HTML source" : "Show rendered page";
 }
@@ -1431,12 +1457,12 @@ export default function FilePreviewPanel({
   });
   const [markdownEditor, setMarkdownEditor] = useState<{
     path: string;
-    mode: "write" | "split";
+    mode: MarkdownView;
   } | null>(null);
   const [creatingMarkdown, setCreatingMarkdown] = useState(false);
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
-    true,
+    false,
     Schema.Boolean,
   );
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
@@ -1466,35 +1492,34 @@ export default function FilePreviewPanel({
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
-  const markdownEditMode =
-    isMarkdown &&
-    markdownEditor?.path === previewPath &&
-    !isHostFile &&
-    !file.data?.truncated &&
-    canWriteFiles &&
-    revealHandled
-      ? markdownEditor.mode
-      : null;
-  const renderMarkdown =
-    isMarkdown && (renderMarkdownPreferred || markdownEditMode !== null) && revealHandled;
+  const markdownReadOnly = isHostFile || !canWriteFiles || file.data?.truncated === true;
+  const markdownView: MarkdownView = !revealHandled
+    ? "write"
+    : markdownEditor?.path === previewPath
+      ? markdownEditor.mode === "split" && markdownReadOnly
+        ? "preview"
+        : markdownEditor.mode
+      : renderMarkdownPreferred || markdownReadOnly
+        ? "preview"
+        : "write";
+  const previewMarkdown = isMarkdown && markdownView !== "write";
+  const showMarkdownSource = isMarkdown && markdownView !== "preview";
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
   const renderedMode = isMermaid
     ? ("mermaid" as const)
-    : isMarkdown
-      ? ("markdown" as const)
-      : tableDelimiter
-        ? ("table" as const)
-        : isHtml
-          ? ("html" as const)
-          : null;
+    : tableDelimiter
+      ? ("table" as const)
+      : isHtml
+        ? ("html" as const)
+        : null;
   const canToggleRendered =
     previewPath !== null && attachment === undefined && renderedMode !== null;
   const showsRawText =
     previewPath !== null &&
     file.data !== null &&
-    !(isMarkdown && renderMarkdown) &&
+    (!isMarkdown || showMarkdownSource) &&
     !renderMermaid &&
     !(tableDelimiter && renderTable) &&
     !renderBrowserFile &&
@@ -1509,9 +1534,10 @@ export default function FilePreviewPanel({
     !isDocument &&
     !renderBrowserFile &&
     !renderMermaid &&
-    !(isMarkdown && renderMarkdown) &&
+    (!isMarkdown || showMarkdownSource) &&
     !(tableDelimiter && renderTable);
   const contentFocusRef = useRef<HTMLDivElement>(null);
+  const focusWritingAfterMenu = useRef(false);
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
@@ -1548,20 +1574,12 @@ export default function FilePreviewPanel({
     if (!path || path.endsWith("/")) return;
     requestWorkspaceFocus({ area: "panel", selector: "[data-file-content-focus]" });
   };
-  const rendered = isMermaid
-    ? renderMermaid
-    : isMarkdown
-      ? renderMarkdown && markdownEditMode !== "write"
-      : tableDelimiter
-        ? renderTable
-        : renderBrowserFile;
+  const rendered = isMermaid ? renderMermaid : tableDelimiter ? renderTable : renderBrowserFile;
   const setRenderedPreferred = isMermaid
     ? setRenderMermaidPreferred
-    : isMarkdown
-      ? setRenderMarkdownPreferred
-      : tableDelimiter
-        ? setRenderTablePreferred
-        : setRenderBrowserFilePreferred;
+    : tableDelimiter
+      ? setRenderTablePreferred
+      : setRenderBrowserFilePreferred;
   const canOpenInBrowser =
     canOperatePreview &&
     previewPath !== null &&
@@ -1665,6 +1683,28 @@ export default function FilePreviewPanel({
     );
   }
 
+  const openInProps =
+    absolutePath &&
+    (environmentId === primaryEnvironmentId ||
+      environmentId === hostEnvironmentId ||
+      remoteOpenState.mode !== "local-exec")
+      ? {
+          environmentId,
+          keybindings,
+          availableEditors,
+          enableShortcut: openInShortcutEnabled,
+          openInCwd: absolutePath,
+          openInCwdIsFile: file.isFile,
+          compact: true,
+          revealFileManager: revealsInFileManager,
+        }
+      : null;
+  const zh = locale.startsWith("zh");
+  const markdownViewNames = {
+    write: markdownReadOnly ? (zh ? "源码" : "Source") : zh ? "写作" : "Write",
+    preview: zh ? "预览" : "Preview",
+    split: zh ? "写作与预览" : "Write and preview",
+  };
   const [workspaceHelpBefore, workspaceHelpAfter] = splitWebTranslation(
     t,
     "files.residual.workspaceHelp",
@@ -1695,27 +1735,14 @@ export default function FilePreviewPanel({
               />
             </div>
           </ScrollArea>
-          {absolutePath &&
-          (environmentId === primaryEnvironmentId ||
-            environmentId === hostEnvironmentId ||
-            remoteOpenState.mode !== "local-exec") ? (
-            <OpenInPicker
-              environmentId={environmentId}
-              keybindings={keybindings}
-              availableEditors={availableEditors}
-              enableShortcut={openInShortcutEnabled}
-              openInCwd={absolutePath}
-              openInCwdIsFile={file.isFile}
-              compact
-              revealFileManager={revealsInFileManager}
-            />
-          ) : null}
+          {openInProps && (!isMarkdown || openInShortcutEnabled) && (
+            <OpenInPicker {...openInProps} presentation={isMarkdown ? "shortcut" : "toolbar"} />
+          )}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={translateWebSource(locale, renderedToggleLabel(renderedMode, rendered))}
               pressed={rendered}
               onPress={() => {
-                if (renderedMode === "markdown") setMarkdownEditor(null);
                 const pressed = !rendered;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
@@ -1734,73 +1761,101 @@ export default function FilePreviewPanel({
               )}
             </FileSurfaceAction>
           ) : null}
-          {isMarkdown &&
-            previewPath &&
-            canWriteFiles &&
-            !isHostFile &&
-            !file.data?.truncated &&
-            (["write", "split"] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={markdownEditMode === mode}
-                className="shrink-0 rounded px-2 py-1 text-xs hover:bg-muted aria-pressed:bg-muted"
-                onClick={() => {
-                  setMarkdownEditor(markdownEditMode === mode ? null : { path: previewPath, mode });
-                  setHandledReveal({ path: previewPath, requestId: revealRequestId });
+          {(isMarkdown ||
+            showsRawText ||
+            (!isHostFile && (previewPath !== null || canWriteFiles))) && (
+            <Menu>
+              <MenuTrigger
+                aria-label={
+                  isMarkdown
+                    ? zh
+                      ? `Markdown 视图：${markdownViewNames[markdownView]}`
+                      : `Markdown view: ${markdownViewNames[markdownView]}`
+                    : zh
+                      ? "更多文件操作"
+                      : "More file actions"
+                }
+                render={
+                  <Button
+                    variant="ghost-muted"
+                    size={isMarkdown ? "xs" : "icon-xs"}
+                    className="shrink-0"
+                  />
+                }
+              >
+                {isMarkdown ? (
+                  <>
+                    {markdownViewNames[markdownView]}
+                    <ChevronDownIcon className="size-3" />
+                  </>
+                ) : (
+                  <MoreHorizontalIcon className="size-4" />
+                )}
+              </MenuTrigger>
+              <MenuPopup
+                align="end"
+                width="content"
+                finalFocus={() => {
+                  if (!focusWritingAfterMenu.current) return true;
+                  focusWritingAfterMenu.current = false;
+                  return contentFocusRef.current ?? true;
                 }}
               >
-                {mode === "write"
-                  ? locale.startsWith("zh")
-                    ? "写作"
-                    : "Write"
-                  : locale.startsWith("zh")
-                    ? "并排编辑"
-                    : "Split edit"}
-              </button>
-            ))}
-          {canWriteFiles && !isHostFile && cwd && (
-            <button
-              type="button"
-              aria-expanded={creatingMarkdown}
-              className="shrink-0 rounded px-2 text-xs hover:bg-muted"
-              onClick={() => setCreatingMarkdown(!creatingMarkdown)}
-            >
-              {locale.startsWith("zh") ? "新建 Markdown" : "New Markdown"}
-            </button>
+                {isMarkdown && previewPath && (
+                  <MenuRadioGroup
+                    value={markdownView}
+                    onValueChange={(value) => {
+                      if (value !== "write" && value !== "preview" && value !== "split") return;
+                      focusWritingAfterMenu.current = !markdownReadOnly && value !== "preview";
+                      setMarkdownEditor({ path: previewPath, mode: value });
+                      if (!markdownReadOnly) setRenderMarkdownPreferred(value === "preview");
+                      setHandledReveal({ path: previewPath, requestId: revealRequestId });
+                    }}
+                  >
+                    {(["write", "preview", "split"] as const)
+                      .filter((view) => view !== "split" || !markdownReadOnly)
+                      .map((view) => (
+                        <MenuRadioItem key={view} value={view} closeOnClick>
+                          <span className="flex items-center justify-between gap-5">
+                            {markdownViewNames[view]}
+                            {view === markdownView && (
+                              <CheckIcon aria-hidden="true" className="size-3.5" />
+                            )}
+                          </span>
+                        </MenuRadioItem>
+                      ))}
+                  </MenuRadioGroup>
+                )}
+                {isMarkdown && (showsRawText || !isHostFile) && <MenuSeparator />}
+                {showsRawText && (
+                  <MenuCheckboxItem
+                    checked={wordWrap}
+                    onCheckedChange={(value) => setWordWrapOverride(value)}
+                  >
+                    {zh ? "自动换行" : "Word wrap"}
+                  </MenuCheckboxItem>
+                )}
+                {!isHostFile && previewPath !== null && (
+                  <MenuCheckboxItem checked={explorerOpen} onCheckedChange={toggleExplorer}>
+                    {zh ? "文件浏览器" : "File explorer"}
+                  </MenuCheckboxItem>
+                )}
+                {canWriteFiles && !isHostFile && cwd && (
+                  <MenuItem onClick={() => setCreatingMarkdown(true)}>
+                    <FilePlus2Icon />
+                    {zh ? "新建 Markdown" : "New Markdown"}
+                  </MenuItem>
+                )}
+                {isMarkdown && openInProps && <OpenInPicker {...openInProps} presentation="menu" />}
+              </MenuPopup>
+            </Menu>
           )}
-          {showsRawText ? (
-            <FileSurfaceAction
-              label={
-                wordWrap
-                  ? translateWebSource(locale, "Disable word wrap")
-                  : translateWebSource(locale, "Enable word wrap")
-              }
-              pressed={wordWrap}
-              onPress={() => setWordWrapOverride(!wordWrap)}
-            >
-              <WrapTextIcon className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
           {canOpenInBrowser ? (
             <FileSurfaceAction
               label={translateWebSource(locale, "Open file in preview browser")}
               onPress={handleOpenInBrowser}
             >
               <Globe2 className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
-          {!isHostFile && previewPath !== null ? (
-            <FileSurfaceAction
-              label={
-                explorerOpen
-                  ? translateWebSource(locale, "Hide file explorer")
-                  : translateWebSource(locale, "Show file explorer")
-              }
-              pressed={explorerOpen}
-              onPress={toggleExplorer}
-            >
-              <FolderTree className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
         </div>
@@ -2019,11 +2074,59 @@ export default function FilePreviewPanel({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
-            ) : isMarkdown && renderMarkdown ? (
+            ) : isMarkdown ? (
               <RenderedMarkdownSurface
                 composerDraftTarget={composerDraftTarget}
                 pending={selectedFilePending}
-                editMode={markdownEditMode}
+                previewVisible={previewMarkdown}
+                editor={
+                  showMarkdownSource ? (
+                    <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-hidden">
+                      <div
+                        className="flex min-h-0 min-w-0 w-full max-w-[84ch] flex-col py-3"
+                        role="region"
+                        aria-label={
+                          markdownReadOnly
+                            ? zh
+                              ? "Markdown 源码"
+                              : "Markdown source"
+                            : zh
+                              ? "Markdown 编辑器"
+                              : "Markdown editor"
+                        }
+                      >
+                        {markdownReadOnly ? (
+                          <SourceFilePreview
+                            name={relativePath}
+                            text={file.data.contents}
+                            cacheKey={projectFileCacheKey(cwd, relativePath, file.data.contents)}
+                            onPostRender={onFilePostRender}
+                            wordWrap={wordWrap}
+                          />
+                        ) : (
+                          <DiffWorkerPoolProvider>
+                            <EditableFileSurface
+                              pending={selectedFilePending}
+                              key={resolvedTheme}
+                              environmentId={environmentId}
+                              projectId={projectId}
+                              cwd={cwd}
+                              relativePath={relativePath}
+                              composerDraftTarget={composerDraftTarget}
+                              contents={file.data.contents}
+                              resolvedTheme={resolvedTheme}
+                              revealRequestId={revealRequestId}
+                              wordWrap={wordWrap}
+                              onPostRender={onFilePostRender}
+                              onPendingChange={onPendingChange}
+                              onEditorChange={handleEditorChangeStable}
+                            />
+                          </DiffWorkerPoolProvider>
+                        )}
+                      </div>
+                    </div>
+                  ) : null
+                }
                 key={relativePath}
                 environmentId={environmentId}
                 cwd={cwd}
@@ -2031,7 +2134,7 @@ export default function FilePreviewPanel({
                 threadRef={threadRef}
                 contents={file.data.contents}
                 workspaceMutationId={workspaceMutationId}
-                readOnly={file.data.truncated || isHostFile || !canWriteFiles}
+                readOnly={markdownReadOnly}
                 onPendingChange={onPendingChange}
               />
             ) : tableDelimiter && renderTable ? (

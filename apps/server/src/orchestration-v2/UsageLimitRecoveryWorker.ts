@@ -3,6 +3,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as Option from "effect/Option";
+import { accountContinuationCommand } from "../provider/accounts/ProviderAccountFailover.ts";
+import { ProviderAccountService } from "../provider/accounts/ProviderAccountService.ts";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -93,7 +96,9 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const accounts = Option.getOrUndefined(yield* Effect.serviceOption(ProviderAccountService));
   const due = DueHint.make();
+  if (accounts) yield* forkParked(Stream.runForEach(accounts.changes, () => due.invalidate));
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
@@ -105,6 +110,23 @@ const makeSweep = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
+    // The route transaction commits this continuation before the live turn attempts dispatch.
+    // Reuse its command receipt when an interruption or server restart races that dispatch.
+    if (accounts) {
+      const pending = yield* projections.getPendingAccountContinuations(now);
+      for (const { run, idempotencyKey } of pending) {
+        yield* threads.dispatch(accountContinuationCommand(run, idempotencyKey)).pipe(
+          Effect.andThen(accounts.settleContinuation(run.threadId, idempotencyKey)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.account-recovery.dispatch-failed", {
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
+      }
+      if (pending.length > 0) return;
+    }
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,

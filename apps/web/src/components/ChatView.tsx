@@ -198,7 +198,7 @@ import {
   fileWorkspaceWidth,
   useFileWorkspaceLayout,
 } from "./chat/fileWorkspaceLayout";
-import { FileWorkspaceLayoutControl } from "./chat/FileWorkspaceLayoutControl";
+import { WorkspacePaneEdges } from "./chat/WorkspacePaneEdges";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
@@ -366,6 +366,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { ComposerAccountFailoverNotice } from "./chat/ModelPickerAccountBar";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -1125,12 +1126,22 @@ export default function ChatView(props: ChatViewProps) {
   const activeRightPanelSurface = getActiveRightPanelSurface(rightPanelState);
   const activeRightPanelKind = activeRightPanelSurface?.kind ?? null;
   const diffOpen = activeRightPanelKind === "diff";
+  const pairedDiscussion =
+    rightPanelState.pairedDiscussionId && !embedded && rightPanelState.isOpen
+      ? rightPanelState.surfaces.find(
+          (tab) => tab.kind === "side-chat" && tab.id === rightPanelState.pairedDiscussionId,
+        )
+      : undefined;
+  const companion = pairedDiscussion?.kind === "side-chat" ? pairedDiscussion : undefined;
   const fileLayout = useFileWorkspaceLayout(
     activeThreadRef,
     activeRightPanelSurface,
+    companion,
+    companion ? rightPanelState.pairedDiscussionReveal : undefined,
     embedded,
     fileWidth,
     rightPanelState.maximized === true,
+    workspaceLayoutElement,
   );
   // A file is its own focusable workspace, not a second modal inside the discussion sheet.
   const shouldUsePlanSidebarSheet =
@@ -1138,7 +1149,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelShown =
     !fileLayout ||
     (embedded || !fileLayout.child
-      ? fileLayout.panes.file
+      ? fileLayout.panes.file && (!embedded || fileLayout.owner === "discussion")
       : fileLayout.panes.file || fileLayout.panes.discussion);
   const activePreviewState = useThreadPreviewState(activeThreadRef);
   const activePreviewServerEpoch = activePreviewState.serverEpoch;
@@ -1194,9 +1205,11 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelMaximized =
     canMaximizeRightPanel &&
     (fileLayout
-      ? !(embedded ? fileLayout.panes.discussion : fileLayout.panes.main)
+      ? !(embedded
+          ? fileLayout.owner === "main" || fileLayout.panes.discussion
+          : fileLayout.panes.main)
       : embedded || rightPanelState.maximized === true);
-  const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
+  const inlineRightPanelOwnsTitleBar = rightPanelOpen && panelShown && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
 
@@ -3513,6 +3526,9 @@ export default function ChatView(props: ChatViewProps) {
     <RightPanelSurfaceContent
       key={scopedThreadKey(activeThreadRef)}
       surface={renderedRightPanelSurface}
+      companion={
+        companion && fileLayout ? { discussion: companion, panes: fileLayout.panes } : undefined
+      }
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
       threadRef={activeThreadRef}
       environmentId={activeThread.environmentId}
@@ -3616,7 +3632,6 @@ export default function ChatView(props: ChatViewProps) {
       }
       onToggleMaximized={fullWidthWorker ? openWorkerFullWidth : toggleRightPanelMaximizedStable}
     >
-      {fileLayout && <FileWorkspaceLayoutControl {...fileLayout} />}
       {panelToggleControls}
     </WorkspaceTitlebarControls>
   );
@@ -3657,16 +3672,18 @@ export default function ChatView(props: ChatViewProps) {
             )
           }
           onActivate={(surface) => {
-            if (fileLayout && !fileLayout.panes.file && (surface.kind === "file" || surface.kind === "preview")) {
-              fileLayout.setFocus(fileLayout.panes.main && fileLayout.panes.discussion ? "auto" : fileLayout.panes.main ? "main-file" : "discussion-file");
+            if (
+              fileLayout &&
+              !fileLayout.panes.file &&
+              (surface.kind === "file" || surface.kind === "preview")
+            ) {
+              fileLayout.revealFile();
             }
             activateRightPanelSurfaceStable(surface);
           }}
           onClose={closeRightPanelSurfaceStable}
-          onBack={() =>
-            fileLayout
-              ? fileLayout.setFocus(fileLayout.panes.main ? "main-discussion" : "discussion")
-              : useRightPanelStore.getState().close(activeThreadRef)
+          onBack={
+            fileLayout ? undefined : () => useRightPanelStore.getState().close(activeThreadRef)
           }
           onFiles={activeProject && canReadProject ? addFilesSurfaceStable : undefined}
           onBrowser={browserAvailable && canOperatePreview ? openBrowserPanel : undefined}
@@ -3725,6 +3742,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        data-workspace-motion-pane={embedded ? "discussion" : "main"}
         data-chat-column-thread-key={activeThreadKey ?? undefined}
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
@@ -3756,11 +3774,6 @@ export default function ChatView(props: ChatViewProps) {
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               projectRole={projectRole}
-              onOpenTasks={
-                isMainConversation && activeThreadRef
-                  ? () => useRightPanelStore.getState().openProjectView(activeThreadRef, "tasks")
-                  : undefined
-              }
               avatar={avatars?.current}
               onProjectHome={
                 projectWorkspaceAvailable && !isMainConversation
@@ -4110,6 +4123,18 @@ export default function ChatView(props: ChatViewProps) {
                                   threadId={mainConversationId}
                                 />
                               )}
+                            {composerMounted && isServerThread && activeProviderInstanceId ? (
+                              <ComposerAccountFailoverNotice
+                                environmentId={environmentId}
+                                instanceId={activeProviderInstanceId}
+                                threadId={threadId}
+                                onResume={
+                                  canOperateThread && canResume && !isResuming
+                                    ? onComposerResumeStable
+                                    : undefined
+                                }
+                              />
+                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 companionRoot={isMainConversation ? activeThreadShell : null}
@@ -4526,6 +4551,7 @@ export default function ChatView(props: ChatViewProps) {
           inert={!panelShown}
         >
           <ChatRightPanel
+            hasCompanionDiscussion={Boolean(companion)}
             groupMinWidth={
               fileLayout?.child &&
               fileLayout.panes.main &&
@@ -4607,11 +4633,12 @@ export default function ChatView(props: ChatViewProps) {
             sideChatAvailable={sideChat.available}
             sideChatDisabledReason={sideChatDisabledReason}
           >
-            <FileWorkspaceContext value={fileLayout}>{rightPanelContent}</FileWorkspaceContext>
+            {rightPanelContent}
           </ChatRightPanel>
         </div>
       ) : null}
 
+      {!embedded && fileLayout && <WorkspacePaneEdges />}
       <RevertConfirmHost
         threadKey={routeThreadKey}
         checkpoints={serverProjection?.checkpoints}
@@ -4641,7 +4668,7 @@ export default function ChatView(props: ChatViewProps) {
         value={activeProviderStatus?.workspaceSnapshots?.find((s) => s.cwd === gitCwd)?.plugins}
       >
         <ProjectPermissionContext value={projectPermissionScope}>
-          {content}
+          <FileWorkspaceContext value={fileLayout}>{content}</FileWorkspaceContext>
         </ProjectPermissionContext>
       </PluginCatalogContext>
     </FileMetadataThreadProvider>

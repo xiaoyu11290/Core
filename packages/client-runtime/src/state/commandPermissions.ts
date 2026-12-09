@@ -89,3 +89,13 @@ export function createCommandPermissions<R, E>(
   permissions.set(method, created);
   return created;
 }
+
+export function rpcPermissionGuardForRegistry<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  registry: AtomRegistry.AtomRegistry,
+) {
+  return {
+    authorize: (environmentId: EnvironmentId, method: string, input: unknown) =>
+      createCommandPermissions(runtime, method).authorize(registry, environmentId, input),
+  };
+}

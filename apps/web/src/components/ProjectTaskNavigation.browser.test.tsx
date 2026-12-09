@@ -106,7 +106,7 @@ it.each(["assignment history", "linked chats"] as const)(
       const { activityTaskId, activityOffset = 0 } = input;
       if (!activityTaskId) boardReads++;
       const task = tasks.find((t) => t.id === activityTaskId);
-      if (task) expect(input.activityProgressOnly ?? false).toBe(false);
+      if (task) expect(input.activityProgressOnly).toBe(true);
       const members = (task === tasks[0] ? workers : workers.slice(1, 2)).map((worker) => ({
         id: NodeId.make(`node-${worker.id}`),
         activeRunId:
@@ -166,11 +166,32 @@ it.each(["assignment history", "linked chats"] as const)(
                 text: "",
               },
               {
-                id: "user-followup",
+                id: "input/user-followup",
+                sourceThreadId: historical.id,
                 kind: "request",
                 memberId: retry,
                 at: "2026-01-01T10:00:02.000Z",
                 text: "Please restore the missing buildings",
+              },
+              {
+                id: "instruction/verify-guidance",
+                kind: "dispatch",
+                memberId: retry,
+                actorRole: "boss",
+                recipientRole: "worker",
+                recipientMemberId: retry,
+                at: "2026-01-01T10:00:02.300Z",
+                text: "Check keyboard focus before sending the revised result.",
+              },
+              {
+                id: `dispatch/${revisit}`,
+                kind: "dispatch",
+                memberId: revisit,
+                actorRole: "boss",
+                recipientRole: "worker",
+                recipientMemberId: revisit,
+                at: "2026-01-01T10:00:05.300Z",
+                text: "",
               },
               {
                 id: "retry-progress",
@@ -421,7 +442,11 @@ it.each(["assignment history", "linked chats"] as const)(
         'details[data-round="measure-retry"]',
       )!;
       await page.elementLocator(round.querySelector("summary")!).click();
-      const link = page.elementLocator(round).getByRole("link", {
+      const handoff = page
+        .elementLocator(round)
+        .getByRole("article", { name: "Task assignment", exact: true })
+        .first();
+      const link = handoff.getByRole("link", {
         name: `${first!.title} Completed`,
       });
       await expect.element(link).toBeVisible();
@@ -442,6 +467,8 @@ it.each(["assignment history", "linked chats"] as const)(
       return;
     }
     for (const task of tasks) {
+      if (task.state === "completed")
+        await page.elementLocator(taskList.element().querySelectorAll("summary")[1]!).click();
       await taskList.getByRole("button", { name: new RegExp(task.title) }).click();
       const activity = screen.getByRole("region", { name: "Task activity" });
       await expect
@@ -462,8 +489,10 @@ it.each(["assignment history", "linked chats"] as const)(
         await expect.element(activity.getByRole("link", { name: "Original chat" })).toBeVisible();
         const findRound = (id: string) =>
           page.elementLocator(list.element().querySelector(`details[data-round="${id}"]`)!);
-        expect(list.element().querySelector('[data-round="measure-comment"]')).not.toBeNull();
-        await expect.element(list.getByText("Comment delivery", { exact: true })).toBeVisible();
+        expect(list.element().querySelector('[data-round="measure-comment"]')).toBeNull();
+        await expect
+          .element(list.getByText("Comment delivery", { exact: true }))
+          .not.toBeInTheDocument();
         const summaryCard = list.getByText(`Finished: ${task.title}`, { exact: true });
         expect(summaryCard.element().closest("details")).toBeNull();
         const receipt = (id: string) =>
@@ -475,15 +504,13 @@ it.each(["assignment history", "linked chats"] as const)(
         await expect.element(retryReceipt).not.toBeVisible();
         const flowOrder = Array.from(list.element().children).flatMap((row) => {
           const id =
-            row.querySelector("[data-user-comment]")?.getAttribute("data-user-comment") ??
-            row.getAttribute("data-task-event-id") ??
-            row.querySelector("details")?.dataset.round;
+            row.getAttribute("data-task-event-id") ?? row.querySelector("details")?.dataset.round;
           return id ? [id] : [];
         });
         expect(flowOrder).toEqual(
           expect.arrayContaining([
             "measure-initial",
-            "measure-comment",
+            "input/user-followup",
             "measure-retry",
             "legacy-request",
             "measure-raw",
@@ -491,9 +518,9 @@ it.each(["assignment history", "linked chats"] as const)(
           ]),
         );
         expect(flowOrder.indexOf("measure-initial")).toBeLessThan(
-          flowOrder.indexOf("measure-comment"),
+          flowOrder.indexOf("input/user-followup"),
         );
-        expect(flowOrder.indexOf("measure-comment")).toBeLessThan(
+        expect(flowOrder.indexOf("input/user-followup")).toBeLessThan(
           flowOrder.indexOf("measure-retry"),
         );
         expect(flowOrder.indexOf("legacy-request")).toBeLessThan(flowOrder.indexOf("measure-raw"));
@@ -576,7 +603,34 @@ it.each(["assignment history", "linked chats"] as const)(
             .closest('[data-task-event="delivery"]')
             ?.getAttribute("data-task-event-id"),
         ).toBe("retry-delivered");
-        await expect.element(retry.getByText(/updated the result for/i)).toBeVisible();
+        const event = (id: string) =>
+          page.elementLocator(list.element().querySelector(`[data-task-event-id="${id}"]`)!);
+        const handoff = event("dispatch/measure-retry").getByRole("article", {
+          name: "Task assignment",
+        });
+        await expect.element(handoff.getByText("Main chat", { exact: true })).toBeVisible();
+        await expect
+          .element(handoff.getByRole("link", { name: new RegExp(first!.title) }))
+          .toBeVisible();
+        await expect.element(handoff.getByText(/重新验证移动端/)).toBeVisible();
+        await expect.element(handoff.getByText(/Full retry brief/)).not.toBeInTheDocument();
+        const instruction = event("instruction/verify-guidance").getByRole("article", {
+          name: "Follow-up instruction",
+        });
+        await expect
+          .element(instruction.getByText("Check keyboard focus before sending the revised result."))
+          .toBeVisible();
+        await expect
+          .element(instruction.getByRole("link", { name: new RegExp(first!.title) }))
+          .toBeVisible();
+        const noBrief = event("dispatch/measure-revisit");
+        expect(noBrief.element().querySelector(".chat-markdown")).toBeNull();
+        expect(noBrief.getByRole("button", { name: "Assignment details" }).query()).toBeNull();
+        const revision = event("retry-delivered").getByRole("article", { name: "Updated result" });
+        await expect.element(revision.getByText("Main chat", { exact: true })).toBeVisible();
+        await expect.element(revision.getByRole("link", { name: first!.title })).toBeVisible();
+        const reply = event(`summary-${task.id}`).getByRole("article", { name: "Final reply" });
+        await expect.element(reply.getByText("You", { exact: true })).toBeVisible();
         await retry.getByRole("button", { name: "Assignment details" }).first().click();
         const retryBrief = retry.getByText(/Full retry brief/);
         await expect.element(retryBrief).toBeVisible();
@@ -662,16 +716,10 @@ it.each(["assignment history", "linked chats"] as const)(
         ).toBeNull();
         await expect
           .element(list.getByText("Review the original integration decision", { exact: true }))
-          .toBeVisible();
+          .not.toBeInTheDocument();
         await expect
           .element(list.getByText("Check the second paragraph too", { exact: true }))
-          .toBeVisible();
-        expect(
-          list
-            .getByText("Review the original integration decision", { exact: true })
-            .element()
-            .closest("details"),
-        ).toBeNull();
+          .not.toBeInTheDocument();
         await expect.poll(() => agents.getByRole("link").elements().length).toBe(3);
         const pauseFirst = agents.getByRole("button", { name: `Pause ${first!.title}` });
         await pauseFirst.click();
@@ -848,6 +896,10 @@ it("removes a non-executing task from the board or detail with just a dispositio
     .element(activeRow.getByRole("button", { name: "Remove from task board", exact: true }))
     .not.toBeInTheDocument();
 
+  const sections = taskList.element().querySelectorAll<HTMLDetailsElement>("details");
+  expect([...sections].map((group) => group.open)).toEqual([true, false]);
+  await page.elementLocator(sections[1]!.querySelector("summary")!).click();
+  expect([...sections].map((group) => group.open)).toEqual([false, true]);
   const doneRow = page.elementLocator(
     taskList.element().querySelector('[data-project-task="task-done-row"]')!,
   );
@@ -1288,10 +1340,10 @@ it("anchors a delivered relative artifact to the known producer checkout, never 
 });
 
 // Legacy public fixtures cover comments, receipt-linked summaries and causal branch geometry.
-async function setupActivity() {
+async function setupActivity(locale: "en" | "zh-CN" = "en") {
   await using resources = new AsyncDisposableStack();
   await page.viewport(1440, 900);
-  const main = { ...threadWithHistory("task-list-main", 1), title: "Task list main" };
+  const main = { ...threadWithHistory("task-list-main-" + locale, 1), title: "Task list main" };
   const historical = threadWithHistory("historical-chat", 1);
   const workers = ["measure", "calibrate", "archive"].map((name) => {
     const worker = threadWithHistory(name, 1);
@@ -1315,7 +1367,7 @@ async function setupActivity() {
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    language: "en",
+    appLocale: locale,
     onboardingCompletedAt: "2026-01-01T00:00:00Z",
   });
   const tasks: CoreProjectTask[] = ["Check the measurements", "Review the calibration"].map(
@@ -1376,6 +1428,16 @@ async function setupActivity() {
                   "完整要求。".repeat(40),
               },
               {
+                id: "instruction/focus-order",
+                kind: "dispatch",
+                actorRole: "boss",
+                recipientRole: "worker",
+                recipientMemberId: retry,
+                memberId: retry,
+                at: "2026-01-01T10:00:02.200Z",
+                text: "请优先核对焦点顺序。",
+              },
+              {
                 id: "initial-stage-update",
                 kind: "managerUpdate",
                 actorRole: "boss",
@@ -1399,7 +1461,8 @@ async function setupActivity() {
                 text: "",
               },
               {
-                id: "user-followup",
+                id: "input/user-followup",
+                sourceThreadId: historical.id,
                 kind: "request",
                 memberId: retry,
                 at: "2026-01-01T10:00:02Z",
@@ -1542,8 +1605,9 @@ async function setupActivity() {
   );
   await router.load();
   const screen = resources.use(await render(<AppRoot router={router} />, { router: false }));
-  if (!screen.getByRole("region", { name: "Project tasks" }).query()) {
-    await screen.getByRole("button", { name: "Project tasks", exact: true }).first().click();
+  const boardName = locale === "en" ? "Project tasks" : "项目任务";
+  if (!screen.getByRole("region", { name: boardName }).query()) {
+    await screen.getByRole("button", { name: boardName, exact: true }).first().click();
   }
   return Object.assign(resources.move(), {
     screen,
@@ -1556,7 +1620,7 @@ async function setupActivity() {
   });
 }
 
-it("opens task activity with user comments and requests in causal order", async () => {
+it("shows task requests and genuine deliveries without reviving discussion comment cards", async () => {
   await using fixture = await setupActivity();
   const { screen, tasks, first, second, main } = fixture;
   const mainEditor = screen.getByRole("textbox");
@@ -1566,6 +1630,8 @@ it("opens task activity with user comments and requests in causal order", async 
     .element(screen.getByRole("button", { name: "Project review" }))
     .not.toBeInTheDocument();
   for (const task of tasks) {
+    if (task.state === "completed")
+      await page.elementLocator(taskList.element().querySelectorAll("summary")[1]!).click();
     await taskList.getByRole("button", { name: new RegExp(task.title) }).click();
     const activity = screen.getByRole("region", { name: "Task activity" });
     if (task === tasks[0]) {
@@ -1588,38 +1654,26 @@ it("opens task activity with user comments and requests in causal order", async 
       expect(legacyRequest.element().getBoundingClientRect().top).toBeLessThan(
         legacyRound.getBoundingClientRect().top,
       );
-      const initialGoal = activity.getByText(/integrate the modules\./);
-      const retryGoal = activity.getByText("重新验证移动端。", { exact: true }).first();
-      const firstRound = activity.getByRole("listitem").filter({
-        has: page.getByText(/integrate the modules\./),
-      });
-      const retry = activity.getByRole("listitem").filter({
-        has: page.getByText("重新验证移动端。", { exact: true }),
-      });
+      const initialGoal = page.elementLocator(
+        activity.element().querySelector('[data-round="measure-initial"] > summary')!,
+      );
+      const retryGoal = page.elementLocator(
+        activity.element().querySelector('[data-round="measure-retry"] > summary')!,
+      );
+      const firstRound = page.elementLocator(initialGoal.element().parentElement!);
+      const retry = page.elementLocator(retryGoal.element().parentElement!);
       await expect.element(initialGoal).toBeVisible();
       await expect.element(retryGoal).toBeVisible();
-      const comment = activity.getByText("User comment", { exact: true }).first();
-      await expect.element(comment).toBeVisible();
-      const commentCard = comment.element().closest("[data-user-comment]")!;
-      expect(commentCard.hasAttribute("data-round")).toBe(false);
-      expect(commentCard.closest("details")).toBeNull();
-      expect(getComputedStyle(commentCard).borderLeftWidth).toBe("1px");
-      expect(initialGoal.element().getBoundingClientRect().top).toBeLessThan(
-        commentCard.getBoundingClientRect().top,
-      );
-      const commentRound = activity
-        .element()
-        .querySelector<HTMLDetailsElement>('[data-round="measure-comment"]')!;
-      expect(commentRound.open).toBe(false);
-      expect(commentCard.getBoundingClientRect().top).toBeLessThan(
-        commentRound.getBoundingClientRect().top,
-      );
-      await expect.element(activity.getByText("Follow-up verification passed")).not.toBeVisible();
-      await expect.element(activity.getByText(/Keep the last sentence visible/)).toBeVisible();
-      await expect.element(activity.getByText("Comment delivery", { exact: true })).toBeVisible();
-      await expect
-        .element(activity.getByText("Main chat notified", { exact: true }).first())
-        .toBeVisible();
+      expect(activity.element().querySelector("[data-user-comment]")).toBeNull();
+      expect(activity.element().querySelector('[data-round="measure-comment"]')).toBeNull();
+      for (const text of [
+        "User comment",
+        "Follow-up verification passed",
+        "Comment delivery",
+        "Main chat notified",
+      ]) {
+        await expect.element(activity.getByText(text, { exact: true })).not.toBeInTheDocument();
+      }
       await expect.element(retry.getByText("artifacts/spec.md")).not.toBeInTheDocument();
       const graph = activity.element().querySelector<HTMLElement>("[data-task-journal-scroll]")!;
       const edge = () =>
@@ -1699,17 +1753,16 @@ it("opens task activity with user comments and requests in causal order", async 
         .element(activity.getByText("Please restore the missing buildings"))
         .toBeVisible();
       const followup = activity.getByText("Please restore the missing buildings").element();
-      expect(commentCard.getBoundingClientRect().top).toBeLessThan(
+      expect(initialGoal.element().getBoundingClientRect().top).toBeLessThan(
         followup.getBoundingClientRect().top,
       );
       expect(followup.getBoundingClientRect().top).toBeLessThan(
         retryGoal.element().getBoundingClientRect().top,
       );
       expect(followup.closest("details")).toBeNull();
-      expect(
-        getComputedStyle(followup.closest("[data-user-comment], [data-task-event]")!)
-          .borderLeftWidth,
-      ).toBe("1px");
+      expect(followup.closest("[data-task-event]")?.getAttribute("data-task-event")).toBe(
+        "request",
+      );
       await retryGoal.click();
       await expect
         .element(activity.getByText("Please restore the missing buildings"))
@@ -1787,4 +1840,52 @@ it("opens original and execution chats from task activity without replacing the 
     .element(screen.getByText(`${second!.id}: question 0`, { exact: true }))
     .toBeVisible();
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${main.id}`);
+});
+
+it("shows recorded directions in Chinese without turning a main update into a child instruction", async () => {
+  await using fixture = await setupActivity("zh-CN");
+  const { screen, first } = fixture;
+  const board = screen.getByRole("region", { name: "项目任务" });
+  await board.getByRole("button", { name: /Check the measurements/ }).click();
+  const journal = screen.getByRole("region", { name: "任务时间线" });
+  for (const id of ["measure-initial", "measure-retry"]) {
+    await page
+      .elementLocator(journal.element().querySelector(`[data-round="${id}"] > summary`)!)
+      .click();
+  }
+  const article = (id: string) =>
+    page.elementLocator(journal.element().querySelector(`[data-task-event-id="${id}"] > article`)!);
+  const participants = (id: string) =>
+    ["sender", "recipient"].map(
+      (side) => article(id).element().querySelector(`[data-task-${side}]`)?.textContent ?? null,
+    );
+  const initial = article("dispatch/measure-initial");
+  await expect.element(initial).toHaveAccessibleName("分派任务");
+  await expect.element(initial.getByRole("link", { name: new RegExp(first!.title) })).toBeVisible();
+  await expect.element(initial.getByText("任务状态：失败")).toBeVisible();
+  expect(initial.element().querySelector("time")?.dateTime).toBe(fixture.tasks[0]!.updatedAt);
+  expect(participants("dispatch/measure-initial")).toEqual([
+    expect.stringContaining("主对话"),
+    expect.stringContaining(first!.title),
+  ]);
+  await expect.element(article("instruction/focus-order")).toHaveAccessibleName("补充指示");
+  await expect
+    .element(article("instruction/focus-order").getByText("请优先核对焦点顺序。"))
+    .toBeVisible();
+  expect(participants("instruction/focus-order")).toEqual([
+    expect.stringContaining("主对话"),
+    expect.stringContaining(first!.title),
+  ]);
+  expect(participants("retry-delivered")).toEqual([
+    expect.stringContaining(first!.title),
+    expect.stringContaining("主对话"),
+  ]);
+  expect(participants("input/user-followup")).toEqual([
+    expect.stringContaining("你"),
+    expect.stringContaining("主对话"),
+  ]);
+  await expect.element(article("initial-stage-update")).toHaveAccessibleName("阶段进展");
+  expect(participants("initial-stage-update")).toEqual([expect.stringContaining("主对话"), null]);
+  expect(journal.getByRole("article", { name: "补充指示" }).elements()).toHaveLength(1);
+  expect(journal.element().querySelector("[data-user-comment]")).toBeNull();
 });

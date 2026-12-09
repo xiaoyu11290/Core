@@ -631,7 +631,7 @@ export function installFakeEnvironment(
     readonly coreProjectTasks?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<
-      Pick<OrchestrationProjectShell, "id" | "title" | "pinnedAt">
+      Pick<OrchestrationProjectShell, "id" | "title" | "pinnedAt" | "projectIcon" | "faviconPath">
     >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;

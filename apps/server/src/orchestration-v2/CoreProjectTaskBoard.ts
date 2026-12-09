@@ -32,7 +32,6 @@ type BossRunRow = {
   status: OrchestrationV2RunStatus;
   at: string;
   continuation: string | null;
-  notification: string | null;
   yielded: number;
 };
 
@@ -228,7 +227,6 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         CASE WHEN sourceRun.ordinal=1 THEN json_extract(sourceChild.payload_json,'$.forkedFrom.nodeId') END) AS answeredAssignmentId,
       substr(json_extract(m.payload_json,'$.text'),1,150) AS title,
       CASE WHEN m.role='user' THEN COALESCE(json_extract(m.payload_json,'$.createdBy'),'user') END AS actor,
-      COALESCE(json_type(m.payload_json,'$.notification'),json_type(m.payload_json,'$.idleCompaction')) AS notification,
       COALESCE(json_extract(m.payload_json,'$.delegatedCompletion.parentRunId'),
                json_extract(r.payload_json,'$.restartContinuationOfRunId'),
                json_extract(r.payload_json,'$.manualContinuationOfRunId'),
@@ -340,7 +338,6 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   };
 
   const scopedSubagents: RootSubagentRow[] = [];
-  const legacySubagents: RootSubagentRow[] = [];
   const liveAssignments = rootSubagents.filter((row) => !row.runId || !rolledBack.has(row.runId));
   const assignmentById = new Map<string, RootSubagentRow>(
     liveAssignments.map((row) => [row.id, row]),
@@ -369,7 +366,6 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       subagent.coreTaskRole === "worker"
     )
       scopedSubagents.push(subagent);
-    else if (!subagent.directDiscussion) legacySubagents.push(subagent);
   }
 
   const taskIdOf = (row: RootSubagentRow) =>
@@ -407,6 +403,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
           }
         }
       }
+    }
+  };
+
+  const collectWakeRuns = (assignmentId: string, group: TaskGroup, out: Set<string>) => {
+    for (const wake of routedRunsBySubagentId.get(assignmentId) ?? []) {
+      if (runById.get(wake)?.rootThreadId === group.rootThreadId)
+        collectRunWithContinuations(wake, out, group.id);
     }
   };
 
@@ -583,10 +586,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         }
       }
     }
-    for (const wakeRunId of routedRunsBySubagentId.get(row.id) ?? []) {
-      if (runById.get(wakeRunId)?.rootThreadId === group.rootThreadId)
-        collectRunWithContinuations(wakeRunId, group.bossRunIds, group.id);
-    }
+    collectWakeRuns(row.id, group, group.bossRunIds);
   }
 
   // Enrich 3-tier tasks with Layer 3 Workers, Manager runs, and Boss wake run states.
@@ -637,9 +637,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     const wakeRunIds = new Set<string>();
     for (const rootSub of group.allRootSubagents) {
       if (assignmentById.get(rootSub.id)?.directDiscussion) continue;
-      for (const wakeId of routedRunsBySubagentId.get(rootSub.id) ?? []) {
-        collectRunWithContinuations(wakeId, wakeRunIds, group.id);
-      }
+      collectWakeRuns(rootSub.id, group, wakeRunIds);
     }
     const orderedWakeRuns = [...wakeRunIds]
       .map((id) => runById.get(id))
@@ -654,129 +652,6 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     }
   }
 
-  // 2) Legacy 2-tier tasks (backward compatibility for subagents without coreTaskRole === "manager").
-  // Pure Q&A Boss runs without any dispatched subagents do NOT enter the project task list.
-  if (legacySubagents.length > 0) {
-    const legacyAssignedRuns = new Set(
-      legacySubagents.flatMap((member) => (member.runId ? [member.runId] : [])),
-    );
-    const legacyRunGroups = new Map<string, TaskGroup>();
-
-    for (const run of runs) {
-      let group = run.continuation ? legacyRunGroups.get(run.continuation) : undefined;
-      if (group?.rootThreadId !== run.rootThreadId) group = undefined;
-      if (!group) {
-        if (
-          run.status === "rolled_back" ||
-          run.notification ||
-          (run.actor !== "user" && !legacyAssignedRuns.has(run.id))
-        )
-          continue;
-        group = {
-          id: run.id,
-          rootThreadId: run.rootThreadId,
-          includeLocalProgress: true,
-          isThreeTier: false,
-          revision: run.id,
-          number: null,
-          createdAt: run.requestedAt,
-          creationOrder: creationCounter++,
-          title: run.actor === "user" ? firstLine(run.title) : "",
-          updatedAt: run.at,
-          running: false,
-          summaryAfter: "",
-          missingOutcomeTime: false,
-          lastRun: null,
-          managerThreadId: null,
-          manager: null,
-          managerCompletedAt: null,
-          managerLastRunStatus: null,
-          managerLastRunAt: null,
-          workers: new Map(),
-          members: new Map(),
-          allRootSubagents: [],
-          allWorkerSubagents: [],
-          bossRunIds: new Set(),
-          sourceRequest:
-            run.actor === "user"
-              ? {
-                  runId: RunId.make(run.id),
-                  title: firstLine(run.title),
-                  requestedAt: run.requestedAt,
-                }
-              : null,
-        };
-      }
-      legacyRunGroups.set(run.id, group);
-      if (run.status === "rolled_back") continue;
-      group.bossRunIds.add(run.id);
-      if (run.actor === "user") group.revision = run.id;
-      if ((run.actor === "user" || run.receipt) && run.inputAt && run.inputAt > group.summaryAfter)
-        group.summaryAfter = run.inputAt;
-      group.running ||= activeRuns.has(run.status);
-      group.lastRun = normalizedRunStatus(run.status, run.yielded);
-      if (run.at > group.updatedAt) group.updatedAt = run.at;
-    }
-
-    for (const row of legacySubagents) {
-      const member: CoreTaskMember = {
-        id: row.id,
-        title: row.title,
-        driver: row.driver,
-        instanceId: row.instanceId,
-        threadId: row.threadId,
-        environmentId: row.environmentId,
-        status: row.status,
-        activeRunId: row.activeRunId ?? null,
-        detail: row.detail,
-        model: row.model,
-        role: "worker",
-      };
-      let group = row.runId ? legacyRunGroups.get(row.runId) : undefined;
-      if (group && group.rootThreadId !== row.rootThreadId) continue;
-      if (!group) {
-        if (row.runId) continue;
-        group = {
-          id: member.id,
-          rootThreadId: row.rootThreadId,
-          includeLocalProgress: true,
-          isThreeTier: false,
-          revision: member.id,
-          number: null,
-          createdAt: row.startedAt,
-          creationOrder: creationCounter++,
-          title: member.title,
-          updatedAt: row.updatedAt,
-          running: false,
-          summaryAfter: "",
-          missingOutcomeTime: false,
-          lastRun: null,
-          managerThreadId: null,
-          manager: null,
-          managerCompletedAt: null,
-          managerLastRunStatus: null,
-          managerLastRunAt: null,
-          workers: new Map(),
-          members: new Map(),
-          allRootSubagents: [],
-          allWorkerSubagents: [],
-          bossRunIds: new Set(),
-          sourceRequest: null,
-        };
-      }
-      groups.set(group.id, group);
-      group.allRootSubagents.push(member);
-      if (row.completedAt && row.completedAt > group.summaryAfter)
-        group.summaryAfter = row.completedAt;
-      if (!isOrchestrationV2WorkActive(member.status) && !row.completedAt)
-        group.missingOutcomeTime = true;
-      upsertMember(group.workers, member);
-      upsertMember(group.members, member);
-      if (!group.title) group.title = member.title;
-      if (row.updatedAt > group.updatedAt) group.updatedAt = row.updatedAt;
-    }
-  }
-
   // Assign sequential task numbers chronologically across all numbered tasks.
   const chronological = [...groups.values()].sort(
     (a, b) =>
@@ -786,9 +661,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   );
   let nextNumber = 1;
   for (const group of chronological) {
-    if (group.isThreeTier || group.bossRunIds.size > 0 || group.id.startsWith("task:")) {
-      group.number = nextNumber++;
-    }
+    group.number = nextNumber++;
   }
 
   const now = yield* Clock.currentTimeMillis;

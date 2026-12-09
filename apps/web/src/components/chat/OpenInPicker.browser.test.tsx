@@ -111,7 +111,7 @@ async function setup() {
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", revealFileManager = false } = {},
+    { openInCwd = "/work/project", revealFileManager = false, shortcutOnly = false } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -121,6 +121,7 @@ async function setup() {
           keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
           availableEditors={availableEditors}
           openInCwd={openInCwd}
+          presentation={shortcutOnly ? "shortcut" : "toolbar"}
           revealFileManager={revealFileManager}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
@@ -181,6 +182,23 @@ async function setup() {
 }
 
 describe("host editor access", () => {
+  it("keeps the active file's shortcut without displaying another editor button", async () => {
+    await using fixture = await setup();
+    state.allowed.add(selected);
+    await fixture.renderPicker(editors, false, {
+      openInCwd: "/work/project/note.md",
+      shortcutOnly: true,
+    });
+    expect(fixture.screen.getByRole("button").query()).toBeNull();
+    expect((await fixture.pressOpenFavorite()).defaultPrevented).toBe(true);
+    expect(state.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: selected,
+        input: expect.objectContaining({ cwd: "/work/project/note.md" }),
+      }),
+    );
+  });
+
   it("uses the selected grant for both the button and a retained shortcut", async () => {
     await using fixture = await setup();
     const { renderPicker, byLabel, primaryButton, click, pressOpenFavorite } = fixture;

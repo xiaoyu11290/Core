@@ -11805,14 +11805,15 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["interrupted", "usage_limit"] as const)(
-    "manually resumes an %s run ahead of its queued message only once",
-    (reason) =>
+  it.effect.each(["interrupted", "usage_limit", "account-holds"] as const)(
+    "honors manual continuation and account failover boundaries (%s)",
+    (scenario) =>
       Effect.gen(function* () {
+        const reason = scenario === "account-holds" ? "usage_limit" : scenario;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const events = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make(`manual-resume:${reason}`);
-        const projectId = ProjectId.make(`manual-resume:project:${reason}`);
+        const threadId = ThreadId.make(`manual-resume:${scenario}`);
+        const projectId = ProjectId.make(`manual-resume:project:${scenario}`);
         const now = yield* DateTime.now;
         const createdAt = DateTime.formatIso(now);
         yield* seedProject({
@@ -11824,7 +11825,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
         yield* orchestrator.dispatch({
           type: "thread.create",
-          commandId: CommandId.make(`manual-resume:create:${reason}`),
+          commandId: CommandId.make(`manual-resume:create:${scenario}`),
           threadId,
           projectId,
           title: "Interrupted thread",
@@ -11838,9 +11839,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`manual-resume:start:${reason}`),
+          commandId: CommandId.make(`manual-resume:start:${scenario}`),
           threadId,
-          messageId: MessageId.make(`manual-resume:start:${reason}`),
+          messageId: MessageId.make(`manual-resume:start:${scenario}`),
           text: "Start work.",
           attachments: [],
           dispatchMode: { type: "defer_start" },
@@ -11849,9 +11850,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`manual-resume:queue:${reason}`),
+          commandId: CommandId.make(`manual-resume:queue:${scenario}`),
           threadId,
-          messageId: MessageId.make(`manual-resume:queue:${reason}`),
+          messageId: MessageId.make(`manual-resume:queue:${scenario}`),
           text: "Follow up.",
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
@@ -11866,14 +11867,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         yield* events.write({
           events: [
             {
-              id: EventId.make(`manual-resume:hold:${reason}`),
+              id: EventId.make(`manual-resume:hold:${scenario}`),
               type: "run.updated",
               threadId,
               occurredAt: now,
               payload: { ...queued, queueHeld: true },
             },
             {
-              id: EventId.make(`manual-resume:stop:${reason}`),
+              id: EventId.make(`manual-resume:stop:${scenario}`),
               type: "run.updated",
               threadId,
               occurredAt: now,
@@ -11891,12 +11892,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* events.write({
             events: [
               {
-                id: EventId.make(`manual-resume:error:${reason}`),
+                id: EventId.make(`manual-resume:error:${scenario}`),
                 type: "turn-item.updated",
                 threadId,
                 occurredAt: now,
                 payload: {
-                  id: TurnItemId.make(`manual-resume:error:${reason}`),
+                  id: TurnItemId.make(`manual-resume:error:${scenario}`),
                   type: "error",
                   threadId,
                   runId: source.id,
@@ -11936,9 +11937,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         }
         const resume = (suffix: string) => ({
           type: "message.dispatch" as const,
-          commandId: CommandId.make(`manual-resume:${suffix}:${reason}`),
+          commandId: CommandId.make(`manual-resume:${suffix}:${scenario}`),
           threadId,
-          messageId: MessageId.make(`manual-resume:${suffix}:${reason}`),
+          messageId: MessageId.make(`manual-resume:${suffix}:${scenario}`),
           manualContinuationOfRunId: source.id,
           text: "Continue where you left off.",
           attachments: [],
@@ -11946,6 +11947,51 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           createdBy: "user" as const,
           creationSource: "web" as const,
         });
+        if (scenario === "account-holds") {
+          // The live failover callback may have already selected a healthy account when
+          // a person snoozes or settles. Re-check the decision at the actual command boundary.
+          const wake = DateTime.add(now, { hours: 1 });
+          const automatic = (suffix: string) => ({
+            ...resume(suffix),
+            commandId: CommandId.make(`account-failover:${suffix}`),
+            messageId: MessageId.make(`account-failover:${suffix}`),
+            text: "",
+            createdBy: "agent" as const,
+            creationSource: "server" as const,
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make("snooze-at-switch"),
+            threadId,
+            snoozedUntil: DateTime.formatIso(wake),
+          });
+          assert.strictEqual(
+            (yield* orchestrator.dispatch(automatic("snoozed")).pipe(Effect.exit))._tag,
+            "Failure",
+          );
+          const stillSnoozed = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(stillSnoozed.thread.snoozedUntil, wake);
+          assert.lengthOf(stillSnoozed.runs, 2);
+          yield* orchestrator.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("cancel-queued-at-switch"),
+            threadId,
+            runId: queued.id,
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make("settle-at-switch"),
+            threadId,
+          });
+          assert.strictEqual(
+            (yield* orchestrator.dispatch(automatic("settled")).pipe(Effect.exit))._tag,
+            "Failure",
+          );
+          const stillSettled = yield* orchestrator.getThreadProjection(threadId);
+          assert.strictEqual(stillSettled.thread.settledOverride, "settled");
+          assert.lengthOf(stillSettled.runs, 2);
+          return;
+        }
         yield* orchestrator.dispatch(resume("first"));
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.lengthOf(after.runs, 3);

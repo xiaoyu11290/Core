@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   markdownSelection,
+  markdownEditorSelection,
   markdownSelectionComment,
   safeMarkdownCopyPath,
   replaceMarkdownText,
 } from "./markdownReview";
 import { createMarkdownSaveGuard } from "./markdownSaveGuard";
 describe("Markdown review", () => {
+  it("maps the editor's LF offsets to the selected occurrence in mixed-EOL source", () => {
+    const source = "一\r\n相同\n相同\r尾";
+    expect(markdownEditorSelection(source, 5, 9)).toEqual({ quote: "相同\r尾", start: 6, end: 10 });
+  });
   it("distinguishes duplicate source phrases using character and line position", () => {
     const source = "标题\r\n相同\r\n相同 + 尾巴";
     const anchor = markdownSelection(source, "相同", source.lastIndexOf("相同"))!;

@@ -228,7 +228,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
-  presentation?: "toolbar" | "menu";
+  presentation?: "toolbar" | "menu" | "shortcut";
   compact?: boolean;
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
@@ -380,6 +380,26 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
+  const openPreferred = () => {
+    if (!preferredEditor || !canOpenEditor) return;
+    const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+    void openInEditor(preferredEditor).then((opened) => {
+      if (opened) announce(readWebI18n().t("audit6.openedInEditor", { label }));
+    });
+  };
+  // A file can put editor choices inside a closed menu. Keep its command target
+  // mounted, but out of the tab order and accessibility tree.
+  if (presentation === "shortcut") {
+    return enableShortcut && !backgroundThread ? (
+      <button
+        type="button"
+        hidden
+        disabled={!preferredEditor || !openInCwd || !canOpenEditor}
+        {...{ [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" }}
+        onClick={openPreferred}
+      />
+    ) : null;
+  }
   const primaryControlLabel = compact ? t("headerAction.openPreferredEditor") : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
@@ -392,13 +412,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       panel={isPanel}
       disabled={!preferredEditor || !openInCwd || !canOpenEditor}
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
-      onClick={() => {
-        if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
-        void openInEditor(preferredEditor).then((opened) => {
-          if (opened) announce(readWebI18n().t("audit6.openedInEditor", { label }));
-        });
-      }}
+      onClick={openPreferred}
     >
       {primaryOption?.Icon ? (
         <primaryOption.Icon
