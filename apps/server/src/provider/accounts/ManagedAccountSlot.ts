@@ -128,26 +128,24 @@ const managedAccountsRootDir = Effect.fn("ManagedAccountSlot.managedAccountsRoot
   return path.resolve(stateDir, "providers", driverKind, "accounts");
 });
 
-export const managedAccountSlotPath = Effect.fn("ManagedAccountSlot.managedAccountSlotPath")(function* (
-  stateDir: string,
-  driverKind: ProviderDriverKind,
-  accountId: ProviderAccountId,
-) {
-  const path = yield* Path.Path;
-  if (!SAFE_SEGMENT_PATTERN.test(accountId)) {
-    return yield* slotViolation(`Invalid accountId '${accountId}'.`, accountId);
-  }
-  const root = yield* managedAccountsRootDir(stateDir, driverKind);
-  const slot = path.resolve(root, accountId);
-  if (!isPathInside(root, slot, path)) {
-    return yield* slotViolation(
-      `Account slot '${slot}' escapes managed root '${root}'.`,
-      accountId,
-    );
-  }
-  yield* assertNotGlobalUserConfigPath(slot, accountId);
-  return { root, slot };
-});
+export const managedAccountSlotPath = Effect.fn("ManagedAccountSlot.managedAccountSlotPath")(
+  function* (stateDir: string, driverKind: ProviderDriverKind, accountId: ProviderAccountId) {
+    const path = yield* Path.Path;
+    if (!SAFE_SEGMENT_PATTERN.test(accountId)) {
+      return yield* slotViolation(`Invalid accountId '${accountId}'.`, accountId);
+    }
+    const root = yield* managedAccountsRootDir(stateDir, driverKind);
+    const slot = path.resolve(root, accountId);
+    if (!isPathInside(root, slot, path)) {
+      return yield* slotViolation(
+        `Account slot '${slot}' escapes managed root '${root}'.`,
+        accountId,
+      );
+    }
+    yield* assertNotGlobalUserConfigPath(slot, accountId);
+    return { root, slot };
+  },
+);
 
 /**
  * Verifies via `realpath` that `slotPath` is strictly inside the managed accounts root

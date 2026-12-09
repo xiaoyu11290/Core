@@ -458,23 +458,26 @@ const make = Effect.gen(function* () {
   // Entries are journaled before staging a new envelope. On recovery the committed database
   // reference determines the winner, whether we crashed before or after the route transaction.
   // The mutation lock serializes the reference check with account creation, rotation and removal.
+  const cleanRevision = Effect.fn("ProviderAccountService.cleanRevision")(function* (
+    entry: ProviderAccountStore.PendingRevision,
+  ) {
+    const ref = makeProviderAccountSecretRef(entry.driverKind, entry.accountId, entry.revision);
+    const current = yield* store.getAccountById(entry.accountId);
+    if (Option.isNone(current) || current.value.secretRef !== ref) {
+      yield* secretStore.remove(ref).pipe(
+        Effect.mapError(
+          () =>
+            new ProviderAccountError({
+              code: "secret-error",
+              detail: "Could not retire an unused credential revision.",
+            }),
+        ),
+      );
+    }
+    yield* store.finishRevision(entry);
+  });
   const reconcileRevision = (entry: ProviderAccountStore.PendingRevision) =>
-    Effect.gen(function* () {
-      const ref = makeProviderAccountSecretRef(entry.driverKind, entry.accountId, entry.revision);
-      const current = yield* store.getAccountById(entry.accountId);
-      if (Option.isNone(current) || current.value.secretRef !== ref) {
-        yield* secretStore.remove(ref).pipe(
-          Effect.mapError(
-            () =>
-              new ProviderAccountError({
-                code: "secret-error",
-                detail: "Could not retire an unused credential revision.",
-              }),
-          ),
-        );
-      }
-      yield* store.finishRevision(entry);
-    }).pipe(
+    cleanRevision(entry).pipe(
       Effect.catch(() =>
         Effect.logWarning("Private credential cleanup deferred.", { accountId: entry.accountId }),
       ),
