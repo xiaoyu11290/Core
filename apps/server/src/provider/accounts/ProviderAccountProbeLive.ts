@@ -55,7 +55,7 @@ const probeCodex = Effect.fn("ProviderAccountProbe.probeCodex")(function* (
       if (limits.failure.code === 401) return { unauthorized: true };
       if (limits.failure.code === 429) return { ...identity, rateLimited: true, verified: true };
     }
-    return { ...identity, verified: refreshToken === true, ...probeUnavailable };
+    return { ...identity, verified: true, ...probeUnavailable };
   }).pipe(
     Effect.scoped,
     Effect.timeout("12 seconds"),

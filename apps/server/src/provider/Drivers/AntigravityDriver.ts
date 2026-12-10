@@ -1,6 +1,7 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   AntigravitySettings,
+  ProviderAccountId,
   ProviderDriverKind,
   ProviderSetupError,
   settingsSecretLiteral,
@@ -17,6 +18,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -32,6 +34,7 @@ import {
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
+import { verifyManagedAccountSlot } from "../accounts/ManagedAccountSlot.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   antigravityAuthConfigIssue,
@@ -174,7 +177,18 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const profileDirectory = directories.profile;
+    const accountPath = environment.find((variable) => variable.name === "GEMINI_HOME")?.value;
+    const managedProfile = accountPath
+      ? yield* verifyManagedAccountSlot({
+          stateDir: host.paths.stateDir,
+          driverKind: DRIVER,
+          accountId: ProviderAccountId.make(path.basename(accountPath)),
+          slotPath: accountPath,
+        }).pipe(Effect.option)
+      : Option.none();
+    const profileDirectory = Option.isSome(managedProfile)
+      ? managedProfile.value.realSlot
+      : directories.profile;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),

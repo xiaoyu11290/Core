@@ -182,6 +182,10 @@ import {
 } from "./provider.ts";
 import {
   ProviderAccountError,
+  ProviderAccountsBeginSignInInput,
+  ProviderAccountsSignInSession,
+  ProviderAccountsSignInInput,
+  ProviderAccountsSubmitSignInCodeInput,
   ProviderAccountsAddInput,
   ProviderAccountsAddResult,
   ProviderAccountsListInput,
@@ -495,6 +499,10 @@ export const WS_METHODS = {
   providerAuthSubscribe: "provider.auth.subscribe",
   providerAccountsSubscribe: "provider.accounts.subscribe",
   providerAccountsList: "provider.accounts.list",
+  providerAccountsBeginSignIn: "provider.accounts.beginSignIn",
+  providerAccountsGetSignInSession: "provider.accounts.getSignInSession",
+  providerAccountsSubmitSignInCode: "provider.accounts.submitSignInCode",
+  providerAccountsCancelSignIn: "provider.accounts.cancelSignIn",
   providerAccountsAdd: "provider.accounts.add",
   providerAccountsValidate: "provider.accounts.validate",
   providerAccountsUpdate: "provider.accounts.update",
@@ -837,6 +845,36 @@ const WsProviderAccountsSubscribeRpc = Rpc.make(WS_METHODS.providerAccountsSubsc
 const WsProviderAccountsListRpc = Rpc.make(WS_METHODS.providerAccountsList, {
   payload: ProviderAccountsListInput,
   success: ProviderAccountsListResult,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsBeginSignInRpc = Rpc.make(WS_METHODS.providerAccountsBeginSignIn, {
+  payload: ProviderAccountsBeginSignInInput,
+  success: ProviderAccountsSignInSession,
+  error: ProviderAccountsRpcError,
+});
+
+const WsProviderAccountsGetSignInSessionRpc = Rpc.make(
+  WS_METHODS.providerAccountsGetSignInSession,
+  {
+    payload: ProviderAccountsSignInInput,
+    success: ProviderAccountsSignInSession,
+    error: ProviderAccountsRpcError,
+  },
+);
+
+const WsProviderAccountsSubmitSignInCodeRpc = Rpc.make(
+  WS_METHODS.providerAccountsSubmitSignInCode,
+  {
+    payload: ProviderAccountsSubmitSignInCodeInput,
+    success: ProviderAccountsSignInSession,
+    error: ProviderAccountsRpcError,
+  },
+);
+
+const WsProviderAccountsCancelSignInRpc = Rpc.make(WS_METHODS.providerAccountsCancelSignIn, {
+  payload: ProviderAccountsSignInInput,
+  success: ProviderAccountsSignInSession,
   error: ProviderAccountsRpcError,
 });
 
@@ -2301,6 +2339,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderAuthSubscribeRpc,
   WsProviderAccountsSubscribeRpc,
   WsProviderAccountsListRpc,
+  WsProviderAccountsBeginSignInRpc,
+  WsProviderAccountsGetSignInSessionRpc,
+  WsProviderAccountsSubmitSignInCodeRpc,
+  WsProviderAccountsCancelSignInRpc,
   WsProviderAccountsAddRpc,
   WsProviderAccountsValidateRpc,
   WsProviderAccountsUpdateRpc,

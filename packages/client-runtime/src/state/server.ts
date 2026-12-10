@@ -1586,6 +1586,22 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.providerAccountsList>) =>
         requestGuarded(WS_METHODS.providerAccountsList, input),
     }),
+    beginSignIn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-beginSignIn",
+      tag: WS_METHODS.providerAccountsBeginSignIn,
+    }),
+    getSignInSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-getSignInSession",
+      tag: WS_METHODS.providerAccountsGetSignInSession,
+    }),
+    submitSignInCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-submitSignInCode",
+      tag: WS_METHODS.providerAccountsSubmitSignInCode,
+    }),
+    cancelSignIn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:accounts-cancelSignIn",
+      tag: WS_METHODS.providerAccountsCancelSignIn,
+    }),
     addProviderAccount: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:accounts-add",
       tag: WS_METHODS.providerAccountsAdd,

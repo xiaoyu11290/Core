@@ -328,6 +328,45 @@ export const ProviderAccountsAddResult = Schema.Struct({
 });
 export type ProviderAccountsAddResult = typeof ProviderAccountsAddResult.Type;
 
+export const ProviderAccountsBeginSignInInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  label: Schema.optional(TrimmedNonEmptyString),
+  authMethod: Schema.optional(ProviderAccountAuthMethod),
+  apiKey: Schema.optional(TrimmedNonEmptyString),
+  activate: Schema.optional(Schema.Boolean),
+});
+export type ProviderAccountsBeginSignInInput = typeof ProviderAccountsBeginSignInInput.Type;
+
+export const ProviderAccountsSignInInput = Schema.Struct({ sessionId: Schema.String });
+export type ProviderAccountsSignInInput = typeof ProviderAccountsSignInInput.Type;
+
+export const ProviderAccountsSubmitSignInCodeInput = Schema.Struct({
+  sessionId: Schema.String,
+  code: TrimmedNonEmptyString,
+});
+export type ProviderAccountsSubmitSignInCodeInput =
+  typeof ProviderAccountsSubmitSignInCodeInput.Type;
+
+export const ProviderAccountsSignInSession = Schema.Struct({
+  sessionId: Schema.String,
+  status: Schema.Literals([
+    "starting",
+    "awaiting_browser",
+    "awaiting_code",
+    "verifying",
+    "completed",
+    "cancelled",
+    "failed",
+  ]),
+  authUrl: Schema.optional(Schema.String),
+  userCode: Schema.optional(Schema.String),
+  acceptsCodeInput: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.String),
+  account: Schema.optional(ProviderAccount),
+  route: Schema.optional(ProviderAccountRoute),
+});
+export type ProviderAccountsSignInSession = typeof ProviderAccountsSignInSession.Type;
+
 export const ProviderAccountsValidateInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   accountId: ProviderAccountId,

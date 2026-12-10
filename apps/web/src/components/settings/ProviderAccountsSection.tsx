@@ -2,6 +2,8 @@ import { DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   ProviderAccountId,
+  ProviderAccountsBeginSignInInput,
+  ProviderAccountsSignInSession,
   ProviderAccountProviderKind,
   ProviderAccountsInstanceSummary,
   ProviderAccountWithQuota,
@@ -12,6 +14,8 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
+  CopyIcon,
+  ExternalLinkIcon,
   ClockIcon,
   InfoIcon,
   PauseIcon,
@@ -24,8 +28,12 @@ import {
   WalletIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { readLocalApi } from "../../localApi";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { cn } from "../../lib/utils";
@@ -782,6 +790,97 @@ export function ProviderAccountsSection({
     });
   };
 
+  const [starting, setStarting] = useState(false);
+  const cancelStarting = useRef(false);
+  const [signIn, setSignIn] = useState<ProviderAccountsSignInSession | null>(null);
+  const [signInError, setSignInError] = useState<string | null>(null);
+  const [signInCode, setSignInCode] = useState("");
+  const [submittingCode, setSubmittingCode] = useState(false);
+  const beginSignIn = useAtomCommand(serverEnvironment.beginSignIn, { reportFailure: false });
+  const getSignIn = useAtomCommand(serverEnvironment.getSignInSession, { reportFailure: false });
+  const cancelSignIn = useAtomCommand(serverEnvironment.cancelSignIn, { reportFailure: false });
+  const submitSignIn = useAtomCommand(serverEnvironment.submitSignInCode, { reportFailure: false });
+  const { copyToClipboard } = useCopyToClipboard<undefined>({
+    onError: () => setSignInError(zh ? "复制失败。" : "Could not copy."),
+  });
+  const signInId = signIn?.sessionId;
+  const signInBusy = starting || signInId !== undefined;
+  const hasBrowserSignIn =
+    summary?.capabilities.canLoginOAuth || summary?.capabilities.canLoginDeviceCode;
+  const acceptSnapshot = (snapshot: ProviderAccountsSignInSession) => {
+    if (snapshot.status === "completed") {
+      setSignIn(null);
+      setSignInCode("");
+      toastManager.add({
+        type: "success",
+        title: zh ? "已添加账号" : "Account added",
+        description: snapshot.account?.label,
+      });
+    } else if (snapshot.status === "failed" || snapshot.status === "cancelled") {
+      setSignIn(null);
+      setSignInCode("");
+      setSignInError(snapshot.error ?? null);
+    } else {
+      setSignIn(snapshot);
+    }
+  };
+  const poll = useEffectEvent(async (sessionId: string, signal: AbortSignal) => {
+    const result = await getSignIn({ environmentId, input: { sessionId } });
+    if (signal.aborted) return;
+    if (result._tag === "Success") {
+      acceptSnapshot(result.value);
+    } else {
+      setSignIn(null);
+      setSignInError(
+        extractAccountCommandError(
+          result.cause,
+          zh ? "无法查询登录状态。" : "Could not check sign-in status.",
+        ),
+      );
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the sign-in RPC poll timer alive while a session is mounted.
+  useEffect(() => {
+    if (!signInId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      await poll(signInId, controller.signal);
+      if (!controller.signal.aborted) timer = setTimeout(() => void tick(), 500);
+    };
+    timer = setTimeout(() => void tick(), 500);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [signInId]);
+
+  const startSignIn = async (input: ProviderAccountsBeginSignInInput) => {
+    cancelStarting.current = false;
+    setStarting(true);
+    setSignInError(null);
+    const result = await beginSignIn({ environmentId, input });
+    setStarting(false);
+    if (result._tag === "Success") {
+      if (cancelStarting.current) {
+        await stopSignIn(result.value.sessionId);
+      } else {
+        acceptSnapshot(result.value);
+      }
+      return true;
+    }
+    setSignInError(
+      extractAccountCommandError(result.cause, zh ? "无法启动登录。" : "Could not start sign-in."),
+    );
+    return false;
+  };
+
+  const stopSignIn = async (sessionId: string) => {
+    const result = await cancelSignIn({ environmentId, input: { sessionId } });
+    if (result._tag === "Success") acceptSnapshot(result.value);
+    else setSignInError(zh ? "无法取消登录。" : "Could not cancel sign-in.");
+  };
+
   const headerAction = (
     <div className="flex shrink-0 items-center gap-1.5">
       {canRefreshAll ? (
@@ -801,11 +900,30 @@ export function ProviderAccountsSection({
           type="button"
           size="xs"
           variant="default"
-          disabled={busyKey !== null}
-          onClick={() => setAddOpen(true)}
+          aria-label={zh ? "添加账号" : "Add account"}
+          disabled={busyKey !== null || signInBusy}
+          onClick={() => (hasBrowserSignIn ? void startSignIn({ instanceId }) : setAddOpen(true))}
         >
-          <PlusIcon className="size-3.5" />
+          {signInBusy ? <Spinner /> : <PlusIcon className="size-3.5" />}
           {zh ? "添加账号" : "Add account"}
+        </Button>
+      ) : null}
+      {signInBusy && !effectiveReadOnly && signIn?.status !== "verifying" ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            if (signIn) void stopSignIn(signIn.sessionId);
+            else cancelStarting.current = true;
+          }}
+        >
+          <XIcon className="size-3.5" />
+          {zh ? "取消" : "Cancel"}
+        </Button>
+      ) : canAdd && hasBrowserSignIn && !signInBusy ? (
+        <Button type="button" size="xs" variant="outline" onClick={() => setAddOpen(true)}>
+          {zh ? "其他方式" : "Other methods"}
         </Button>
       ) : null}
     </div>
@@ -818,6 +936,117 @@ export function ProviderAccountsSection({
         localizeTitle={false}
         headerAction={headerAction}
       >
+        {signIn || signInError ? (
+          <div
+            className="space-y-2 border-b border-border px-3 py-3 text-xs sm:px-4"
+            aria-live="polite"
+          >
+            {signIn ? (
+              <p>
+                {signIn.status === "verifying"
+                  ? zh
+                    ? "正在校验账号…"
+                    : "Verifying account…"
+                  : signIn.authUrl
+                    ? zh
+                      ? "打开链接并在浏览器中完成验证。"
+                      : "Open the link to finish verification in your browser."
+                    : signIn.status === "awaiting_code"
+                      ? zh
+                        ? "请输入 API Key 或 Token。"
+                        : "Enter an API key or token."
+                      : zh
+                        ? "正在启动登录…"
+                        : "Starting sign-in…"}
+              </p>
+            ) : null}
+            {signIn?.authUrl?.startsWith("https://") ? (
+              <div className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-muted/40 p-2">
+                <code className="min-w-0 flex-1 truncate">{signIn.authUrl}</code>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => copyToClipboard(signIn.authUrl!, undefined)}
+                >
+                  <CopyIcon /> {zh ? "复制链接" : "Copy link"}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  onClick={() => {
+                    void readLocalApi()
+                      ?.shell.openExternal(signIn.authUrl!)
+                      .catch(() => setSignInError(zh ? "无法打开链接。" : "Could not open link."));
+                  }}
+                >
+                  <ExternalLinkIcon /> {zh ? "打开" : "Open"}
+                </Button>
+              </div>
+            ) : null}
+            {signIn?.userCode ? (
+              <div className="flex items-center gap-2">
+                <code>{signIn.userCode}</code>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => copyToClipboard(signIn.userCode!, undefined)}
+                >
+                  <CopyIcon /> {zh ? "复制验证码" : "Copy code"}
+                </Button>
+              </div>
+            ) : null}
+            {signIn?.acceptsCodeInput ? (
+              <form
+                className="flex gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!signInCode.trim() || submittingCode) return;
+                  setSubmittingCode(true);
+                  setSignInError(null);
+                  void submitSignIn({
+                    environmentId,
+                    input: { sessionId: signIn.sessionId, code: signInCode.trim() },
+                  }).then((result) => {
+                    setSubmittingCode(false);
+                    if (result._tag === "Success") setSignInCode("");
+                    else
+                      setSignInError(
+                        zh
+                          ? "提交失败，请检查输入。"
+                          : "The submitted value could not be accepted.",
+                      );
+                  });
+                }}
+              >
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  value={signInCode}
+                  placeholder={
+                    signIn.status === "awaiting_code"
+                      ? zh
+                        ? "API Key 或 Token"
+                        : "API key or token"
+                      : zh
+                        ? "粘贴授权码或回调网址"
+                        : "Paste an authorization code or redirect URL"
+                  }
+                  onChange={(event) => setSignInCode(event.target.value)}
+                />
+                <Button type="submit" size="xs" disabled={submittingCode || !signInCode.trim()}>
+                  {zh ? "提交" : "Submit"}
+                </Button>
+              </form>
+            ) : null}
+            {signInError ? (
+              <p role="alert" className="text-destructive">
+                {signInError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {isExternalOpaque ? (
           <div className="px-3 py-3 sm:px-4">
             <Alert variant="info">
@@ -922,6 +1151,7 @@ export function ProviderAccountsSection({
           instanceDisplayName={instanceDisplayName}
           providerKind={providerKind}
           capabilities={summary.capabilities}
+          onSignIn={startSignIn}
         />
       ) : null}
 

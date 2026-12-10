@@ -4,6 +4,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, describe, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  AuthProvidersManageScope,
   EnvironmentId,
   ProviderAccountId,
   ProviderDriverKind,
@@ -13,16 +14,21 @@ import {
   WS_METHODS,
   WsRpcGroup,
   type ProviderInstanceConfigMap,
+  type ProviderAccountsSignInSession,
   type ServerSettings,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -172,6 +178,153 @@ const setupFailover = Effect.fn("setupFailover")(function* (ids: readonly string
 });
 
 describe("ProviderAccountService integration", () => {
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "captures the isolated browser URL, validates callbacks before saving, and cancels cleanly",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "core-mock-codex-" });
+        const fixture = path.join(directory, "mock-codex");
+        const script = path.join(directory, "mock-codex.cjs");
+        yield* fs.writeFileString(
+          fixture,
+          "#!/bin/sh\nexec " +
+            JSON.stringify(process.execPath) +
+            " " +
+            JSON.stringify(script) +
+            ' "$@"\n',
+        );
+        yield* fs.chmod(fixture, 0o700);
+        yield* fs.writeFileString(
+          script,
+          [
+            'const http = require("node:http");',
+            'const {execFileSync} = require("node:child_process");',
+            'const {writeFileSync} = require("node:fs");',
+            'const {join} = require("node:path");',
+            "const server = http.createServer((req,res) => {",
+            '  const url = new URL(req.url, "http://127.0.0.1");',
+            '  if(url.searchParams.get("code") !== "mock-code") { res.writeHead(400); res.end(); return; }',
+            '  writeFileSync(join(process.env.CODEX_HOME, "auth.json"), "{}");',
+            '  res.end("ok", () => server.close());',
+            "});",
+            'server.listen(0, "127.0.0.1", () => {',
+            '  const redirect = "http://127.0.0.1:" + server.address().port + "/auth/callback";',
+            '  const url = "https://auth.openai.com/oauth/authorize?state=mock-state&redirect_uri=" + encodeURIComponent(redirect);',
+            '  process.stdout.write("http://example.test/authorize\\n");',
+            "  execFileSync(process.env.BROWSER, [url]);",
+            "});",
+          ].join("\n"),
+        );
+
+        const testLayer = makeIntegrationLayer({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [codex]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: { binaryPath: fixture },
+              },
+              [ProviderInstanceId.make("deepseek-gw")]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                config: { gateway: "deepseek" },
+              },
+            },
+          },
+          hooks: { probeCodex: () => Effect.succeed({ verified: true, rateLimits: fakeLimits }) },
+        });
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const accounts = yield* ProviderAccountService.ProviderAccountService;
+          const owner = "qa";
+          const signedIn = yield* accounts.beginSignIn(
+            { instanceId: codex, label: "QA OAuth" },
+            owner,
+          );
+          const request = { sessionId: signedIn.sessionId };
+          const waitFor = (status: ProviderAccountsSignInSession["status"], session = request) =>
+            accounts.getSignInSession(session, owner).pipe(
+              Effect.repeat({
+                // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The real mock CLI emits a URL asynchronously across a process boundary, observed via the polling RPC.
+                schedule: Schedule.spaced("50 millis"),
+                until: (value) => value.status === status || value.status === "failed",
+              }),
+              Effect.timeout("5 seconds"),
+              Effect.tap((value) =>
+                Effect.sync(() => assert.strictEqual(value.status, status, value.error)),
+              ),
+            );
+          const waiting = yield* waitFor("awaiting_browser");
+          assert.isTrue(waiting.authUrl?.startsWith("https://auth.openai.com/"));
+          assert.isTrue(
+            Exit.isFailure(
+              yield* Effect.exit(accounts.getSignInSession(request, "another-client")),
+            ),
+          );
+          assert.isFalse(
+            (yield* accounts.listAccounts({ instanceId: codex })).instances[0]!.accounts.some(
+              (row) => row.account.label === "QA OAuth",
+            ),
+          );
+          const redirect = new URL(waiting.authUrl!).searchParams.get("redirect_uri")!;
+          assert.isTrue(
+            Exit.isFailure(
+              yield* Effect.exit(
+                accounts.submitSignInCode(
+                  { ...request, code: redirect + "?code=mock-code&state=wrong" },
+                  owner,
+                ),
+              ),
+            ),
+          );
+          yield* accounts.submitSignInCode(
+            { ...request, code: redirect + "?code=mock-code&state=mock-state" },
+            owner,
+          );
+          const completed = yield* waitFor("completed");
+          assert.strictEqual(completed.account?.label, "QA OAuth");
+          assert.isTrue(
+            (yield* accounts.listAccounts({ instanceId: codex })).instances[0]!.accounts.some(
+              (row) => row.account.id === completed.account?.id,
+            ),
+          );
+
+          const second = yield* accounts.beginSignIn(
+            { instanceId: codex, label: "Cancelled" },
+            owner,
+          );
+          const cancelRequest = { sessionId: second.sessionId };
+          const secondWaiting = yield* waitFor("awaiting_browser", cancelRequest);
+          const secondRedirect = new URL(secondWaiting.authUrl!).searchParams.get("redirect_uri")!;
+          const active = yield* accounts.listAccounts({ instanceId: codex });
+          assert.strictEqual(active.instances[0]!.accounts.length, 2);
+          const secondCancelled = yield* accounts.cancelSignIn(cancelRequest, owner);
+          assert.strictEqual(secondCancelled.status, "cancelled");
+          assert.isDefined(secondRedirect);
+          const folders = yield* fs.readDirectory(path.dirname(completed.account!.profilePath!));
+          assert.deepEqual(folders, [completed.account!.id]);
+          const stored = yield* accounts.listAccounts({ instanceId: codex });
+          assert.strictEqual(stored.instances[0]!.accounts.length, 2);
+
+          const keySession = yield* accounts.beginSignIn(
+            {
+              instanceId: ProviderInstanceId.make("deepseek-gw"),
+              label: "QA Key",
+            },
+            owner,
+          );
+          const keyRequest = { sessionId: keySession.sessionId };
+          yield* waitFor("awaiting_code", keyRequest);
+          yield* accounts.submitSignInCode({ ...keyRequest, code: "sk-deepseek-slot-1" }, owner);
+          const keyResult = yield* waitFor("completed", keyRequest);
+          assert.strictEqual(keyResult.account?.label, "QA Key");
+          assert.isString(keyResult.account?.secretRef);
+          assert.notInclude(JSON.stringify(keyResult), "sk-deepseek-slot-1");
+        }).pipe(Effect.provide(testLayer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "migrates SQLite 102, auto-seeds legacy settings instances, keeps secrets out of SQLite, and switches dual slots with runtime injection",
     () =>
@@ -653,6 +806,10 @@ describe("ProviderAccountService integration", () => {
       WS_METHODS.providerAccountsList,
       WS_METHODS.providerAccountsSubscribe,
       WS_METHODS.providerAccountsAdd,
+      WS_METHODS.providerAccountsBeginSignIn,
+      WS_METHODS.providerAccountsGetSignInSession,
+      WS_METHODS.providerAccountsSubmitSignInCode,
+      WS_METHODS.providerAccountsCancelSignIn,
       WS_METHODS.providerAccountsValidate,
       WS_METHODS.providerAccountsUpdate,
       WS_METHODS.providerAccountsRemove,
@@ -667,6 +824,15 @@ describe("ProviderAccountService integration", () => {
         RpcAuthorization.RPC_REQUIRED_SCOPES[method],
         `RPC ${method} must have an explicit authorization scope`,
       );
+    }
+
+    for (const method of [
+      WS_METHODS.providerAccountsBeginSignIn,
+      WS_METHODS.providerAccountsGetSignInSession,
+      WS_METHODS.providerAccountsSubmitSignInCode,
+      WS_METHODS.providerAccountsCancelSignIn,
+    ] as const) {
+      assert.strictEqual(RpcAuthorization.RPC_REQUIRED_SCOPES[method], AuthProvidersManageScope);
     }
 
     const switchRpc = WsRpcGroup.requests.get(WS_METHODS.providerAccountsSwitch)!;

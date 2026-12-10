@@ -17,6 +17,8 @@ import { translateWebMessage } from "../../i18n/messages";
 import { ProviderAccountsSection } from "./ProviderAccountsSection";
 
 const mocks = vi.hoisted(() => ({
+  beginSignIn: vi.fn(),
+  getSignInSession: vi.fn(),
   addAccount: vi.fn(),
   validateAccount: vi.fn(),
   updateAccount: vi.fn(),
@@ -24,6 +26,18 @@ const mocks = vi.hoisted(() => ({
   switchAccount: vi.fn(),
   refreshQuota: vi.fn(),
 }));
+
+vi.mock("../../state/use-atom-command", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/use-atom-command")>();
+  return {
+    ...actual,
+    useAtomCommand: ((command, options) => {
+      if (command.label.endsWith("accounts-beginSignIn")) return mocks.beginSignIn;
+      if (command.label.endsWith("accounts-getSignInSession")) return mocks.getSignInSession;
+      return actual.useAtomCommand(command, options);
+    }) as typeof actual.useAtomCommand,
+  };
+});
 
 vi.mock("../../state/providerAccounts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../state/providerAccounts")>();
@@ -277,39 +291,20 @@ describe("ProviderAccountsSection", () => {
     });
   });
 
-  it("opens Add Account dialog and renders CLI loginInstruction after creating device-code slot", async () => {
-    resetAccountMocks();
+  it("starts browser sign-in inline and displays the verified account", async () => {
     const summary = makeCodexSummary();
-    mocks.addAccount.mockResolvedValue(
+    const sessionId = "codex-test";
+    const authUrl = "https://auth.openai.com/oauth/authorize?state=mock";
+    mocks.beginSignIn.mockResolvedValue(AsyncResult.success({ sessionId, status: "starting" }));
+    mocks.getSignInSession.mockResolvedValue(
       AsyncResult.success({
-        account: {
-          id: ProviderAccountId.make("codex-new"),
-          environmentId: ENV_ID,
-          driverKind: summary.driverKind,
-          providerKind: "codex",
-          providerInstanceId: summary.instanceId,
-          label: "Codex Lab",
-          authMethod: "device-code",
-          profilePath: "/tmp/core-state/providers/codex/accounts/codex-new",
-          credentialRevision: 1,
-          status: "unknown",
-          createdAt: "2026-12-09T12:00:00.000Z",
-          updatedAt: "2026-12-09T12:00:00.000Z",
-        },
-        route: summary.route,
-        loginInstruction: {
-          command: "codex",
-          args: ["login", "--device-auth"],
-          environmentOverrides: {
-            CODEX_HOME: "/tmp/core-state/providers/codex/accounts/codex-new",
-            CODEX_DISABLE_DAEMON: "1",
-          },
-          note: "Sign in inside the isolated CODEX_HOME slot without touching ~/.codex.",
-        },
+        sessionId,
+        status: "awaiting_browser",
+        authUrl,
+        acceptsCodeInput: true,
       }),
     );
-
-    await using screen = await render(
+    const view = (value: ProviderAccountsInstanceSummary) =>
       wrapI18n(
         "zh-CN",
         <ProviderAccountsSection
@@ -319,29 +314,43 @@ describe("ProviderAccountsSection", () => {
           providerKind="codex"
           instanceDisplayName="Codex"
           readOnly={false}
-          initialSummary={summary}
+          initialSummary={value}
           nowOverride={NOW}
         />,
-      ),
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "添加账号" }));
-    await expect.element(screen.getByText("添加账号 · Codex")).toBeVisible();
-    await userEvent.fill(screen.getByLabelText("账号名称"), "Codex Lab");
-    await userEvent.click(screen.getByRole("radio", { name: "设备码登录 (Device Auth)" }));
-    const submitButtons = screen.getByRole("button", { name: "添加账号" }).elements();
-    await userEvent.click(submitButtons[submitButtons.length - 1]!);
-
-    expect(mocks.addAccount).toHaveBeenCalledWith({
-      instanceId: "codex",
-      label: "Codex Lab",
-      authMethod: "device-code",
+      );
+    await using screen = await render(view(summary));
+    const add = screen.getByRole("button", { name: "添加账号", exact: true });
+    await userEvent.click(add);
+    expect(mocks.beginSignIn).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: { instanceId: summary.instanceId },
     });
+    await expect.element(add).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "取消", exact: true })).toBeVisible();
+    await expect.element(screen.getByText(authUrl)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "复制链接" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "打开", exact: true })).toBeVisible();
 
-    await expect.element(screen.getByText("完成 CLI 隔离登录")).toBeVisible();
-    await expect
-      .poll(() => screen.getByTestId("account-login-command").element().textContent)
-      .toContain("codex login --device-auth");
+    const added = {
+      ...summary.accounts[0]!,
+      account: {
+        ...summary.accounts[0]!.account,
+        id: ProviderAccountId.make("verified"),
+        label: "Codex Lab",
+      },
+    };
+    mocks.getSignInSession.mockResolvedValue(
+      AsyncResult.success({
+        sessionId,
+        status: "completed",
+        account: added.account,
+        route: summary.route,
+      }),
+    );
+    await expect.element(add).toBeEnabled();
+    await screen.rerender(view({ ...summary, accounts: [...summary.accounts, added] }));
+    await expect.element(screen.getByText("Codex Lab", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(authUrl)).not.toBeInTheDocument();
   });
 
   it("supports renaming and removing an account with confirmation", async () => {

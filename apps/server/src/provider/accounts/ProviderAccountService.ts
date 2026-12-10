@@ -15,6 +15,10 @@ import {
   type ProviderAccountRoute,
   type ProviderAccountsAddInput,
   type ProviderAccountsAddResult,
+  type ProviderAccountsBeginSignInInput,
+  type ProviderAccountsSignInInput,
+  type ProviderAccountsSignInSession,
+  type ProviderAccountsSubmitSignInCodeInput,
   type ProviderAccountsInstanceSummary,
   type ProviderAccountsListInput,
   type ProviderAccountsListResult,
@@ -34,12 +38,16 @@ import {
   type ProviderInstanceConfigMap,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -77,6 +85,18 @@ import {
 } from "./ProviderAccountFailover.ts";
 import { removeManagedAccountSlot, writeManagedSlotFile } from "./ManagedAccountSlot.ts";
 import { removeAccountSecret, writeAccountSecret } from "./ProviderAccountSecretVault.ts";
+import * as AntigravityInstallation from "../AntigravityInstallation.ts";
+import {
+  prepareAntigravityProfile,
+  parseAntigravityAuthorizationUrl,
+  buildAntigravityAcpSpawnInput,
+} from "../antigravityAuthSupport.ts";
+import {
+  validateAntigravityCallbackUrl,
+  forwardAntigravityCallback,
+} from "../antigravityCallback.ts";
+import { makeAntigravityAcpRuntime } from "../acp/AntigravityAcpSupport.ts";
+import { runAccountSignInProcess } from "./ProviderAccountSignInProcess.ts";
 import * as ProviderAccountStore from "./ProviderAccountStore.ts";
 
 export interface ProviderAccountServiceShape {
@@ -87,6 +107,26 @@ export interface ProviderAccountServiceShape {
   readonly addAccount: (
     input: ProviderAccountsAddInput,
   ) => Effect.Effect<ProviderAccountsAddResult, ProviderAccountError>;
+
+  readonly beginSignIn: (
+    input: ProviderAccountsBeginSignInInput,
+    owner: string,
+  ) => Effect.Effect<ProviderAccountsSignInSession, ProviderAccountError>;
+
+  readonly getSignInSession: (
+    input: ProviderAccountsSignInInput,
+    owner: string,
+  ) => Effect.Effect<ProviderAccountsSignInSession, ProviderAccountError>;
+
+  readonly submitSignInCode: (
+    input: ProviderAccountsSubmitSignInCodeInput,
+    owner: string,
+  ) => Effect.Effect<ProviderAccountsSignInSession, ProviderAccountError>;
+
+  readonly cancelSignIn: (
+    input: ProviderAccountsSignInInput,
+    owner: string,
+  ) => Effect.Effect<ProviderAccountsSignInSession, ProviderAccountError>;
 
   readonly validateAccount: (
     input: ProviderAccountsValidateInput,
@@ -191,6 +231,15 @@ function defaultDisplayLabel(
 }
 
 const make = Effect.gen(function* () {
+  const serviceScope = yield* Effect.scope;
+  const host = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const antigravityInstallation = yield* Effect.serviceOption(
+    AntigravityInstallation.AntigravityInstallation,
+  );
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const random = yield* Effect.serviceOption(SecureRandom.SecureRandom);
+
   const store = yield* ProviderAccountStore.ProviderAccountStore;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -446,13 +495,19 @@ const make = Effect.gen(function* () {
     return { instances };
   });
 
-  const addAccount: ProviderAccountServiceShape["addAccount"] = (input) =>
+  const addAccount = (
+    input: ProviderAccountsAddInput,
+    signedIn?: { readonly driverKind: ProviderDriverKind; readonly profilePath?: string },
+  ) =>
     withPerson(
       input.instanceId,
       Effect.gen(function* () {
         const environmentId = yield* getEnvironmentId;
         const resolved = yield* resolveInstanceEntry(input.instanceId);
-        if (!resolved.capabilities.canAddAccount) {
+        if (
+          !resolved.capabilities.canAddAccount ||
+          (signedIn && signedIn.driverKind !== resolved.driverKind)
+        ) {
           return yield* new ProviderAccountError({
             code: "unsupported-operation",
             instanceId: input.instanceId,
@@ -500,23 +555,25 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore));
         }
 
-        const prepared = yield* provideAdapterServices(
-          prepareManagedAccountSlot({
-            stateDir: serverConfig.stateDir,
-            driverKind: resolved.driverKind,
-            providerKind: resolved.providerKind,
-            instanceConfig: resolved.config,
-            accountId,
-            authMethod: input.authMethod,
-            ...(input.sourceProfilePath ? { sourceProfilePath: input.sourceProfilePath } : {}),
-            ...(secretPayload ? { secretPayload } : {}),
-          }),
-        );
+        const prepared = signedIn?.profilePath
+          ? { profilePath: signedIn.profilePath }
+          : yield* provideAdapterServices(
+              prepareManagedAccountSlot({
+                stateDir: serverConfig.stateDir,
+                driverKind: resolved.driverKind,
+                providerKind: resolved.providerKind,
+                instanceConfig: resolved.config,
+                accountId,
+                authMethod: input.authMethod,
+                ...(input.sourceProfilePath ? { sourceProfilePath: input.sourceProfilePath } : {}),
+                ...(secretPayload ? { secretPayload } : {}),
+              }),
+            );
 
         const now = DateTime.formatIso(yield* DateTime.now);
         const initialStatus =
           secretPayload || input.authMethod === "profile-dir" ? "active" : "needs-reauth";
-        const account: ProviderAccount = {
+        let account: ProviderAccount = {
           id: accountId,
           environmentId,
           driverKind: resolved.driverKind,
@@ -534,7 +591,39 @@ const make = Effect.gen(function* () {
           createdAt: now,
           updatedAt: now,
         };
-        yield* store.upsertAccount(account);
+        if (signedIn) {
+          const validate = provideAdapterServices(
+            validateProviderAccount({
+              account,
+              instanceConfig: resolved.config,
+              verifyAccount: true,
+            }),
+          );
+          const outcome = yield* validate.pipe(Effect.timeoutOption("20 seconds"), Effect.option);
+          const verified = Option.flatten(outcome);
+          if (
+            Option.isNone(verified) ||
+            !verified.value.valid ||
+            verified.value.status !== "active"
+          ) {
+            if (secretRef) {
+              yield* removeAccountSecret(secretRef).pipe(
+                Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+                Effect.ignore,
+              );
+            }
+            return yield* new ProviderAccountError({
+              code: "invalid-input",
+              instanceId: input.instanceId,
+              detail: "The provider could not verify this account.",
+            });
+          }
+          account = {
+            ...account,
+            status: "active",
+            accountIdentity: verified.value.identity ?? null,
+          };
+        }
 
         const shouldActivate = input.activate === true || currentRoute.activeAccountId === null;
         const nextOrder = currentRoute.orderAccountIds.includes(accountId)
@@ -547,7 +636,9 @@ const make = Effect.gen(function* () {
           version: currentRoute.version + 1,
           updatedAt: now,
         };
-        yield* store.upsertRoute(nextRoute);
+        yield* store.transaction(
+          store.upsertAccount(account).pipe(Effect.andThen(store.upsertRoute(nextRoute))),
+        );
 
         if (shouldActivate) {
           yield* rebuildAndRefreshInstance(resolved.instanceId);
@@ -1377,9 +1468,380 @@ const make = Effect.gen(function* () {
       );
     });
 
+  interface PendingSignIn {
+    readonly owner: string;
+    readonly instanceId: ProviderInstanceId;
+    snapshot: ProviderAccountsSignInSession;
+    apiKey?: Deferred.Deferred<string>;
+    submit?: ((code: string) => Effect.Effect<boolean>) | undefined;
+    fiber?: Fiber.Fiber<void>;
+    expiresAt: number;
+  }
+  const pendingSignIns = new Map<string, PendingSignIn>();
+  const getSignIn = Effect.fn("ProviderAccountService.getSignIn")(function* (
+    input: ProviderAccountsSignInInput,
+    owner: string,
+  ) {
+    const entry = pendingSignIns.get(input.sessionId);
+    if (!entry || entry.owner !== owner || entry.expiresAt < (yield* Clock.currentTimeMillis)) {
+      return yield* new ProviderAccountError({
+        code: "invalid-input",
+        detail: "This sign-in session has expired or is unavailable.",
+      });
+    }
+    return entry;
+  });
+
+  const beginSignIn: ProviderAccountServiceShape["beginSignIn"] = Effect.fn(
+    "ProviderAccountService.beginSignIn",
+  )(function* (input, owner) {
+    const resolved = yield* resolveInstanceEntry(input.instanceId);
+    const method =
+      input.authMethod ??
+      (resolved.providerKind === "deepseek"
+        ? "api-key"
+        : resolved.providerKind === "copilot"
+          ? "device-code"
+          : "oauth");
+    const key = method === "api-key";
+    if (input.apiKey && (!key || input.apiKey.length > 8192)) {
+      return yield* new ProviderAccountError({
+        code: "invalid-input",
+        detail: "Invalid API key sign-in request.",
+      });
+    }
+    const { capabilities, providerKind, driverKind } = resolved;
+    if (
+      !capabilities.canAddAccount ||
+      !(key
+        ? capabilities.canImportApiKey
+        : (method === "oauth" && capabilities.canLoginOAuth) ||
+          (method === "device-code" && capabilities.canLoginDeviceCode))
+    ) {
+      return yield* new ProviderAccountError({
+        code: "unsupported-operation",
+        instanceId: input.instanceId,
+        detail: "This sign-in method is unavailable for the provider instance.",
+      });
+    }
+
+    const id = NodeCrypto.randomUUID();
+    const apiKey = yield* Deferred.make<string>();
+    const entry: PendingSignIn = {
+      owner,
+      instanceId: input.instanceId,
+      snapshot: { sessionId: id, status: "starting" },
+      expiresAt: Number.POSITIVE_INFINITY,
+      apiKey,
+    };
+    const now = yield* Clock.currentTimeMillis;
+    for (const [oldId, old] of pendingSignIns) {
+      if (old.expiresAt < now) pendingSignIns.delete(oldId);
+    }
+    if (
+      pendingSignIns.size >= 128 ||
+      [...pendingSignIns.values()].some(
+        (session) =>
+          session.owner === owner &&
+          session.instanceId === input.instanceId &&
+          session.snapshot.status !== "completed" &&
+          !Number.isFinite(session.expiresAt),
+      )
+    ) {
+      return yield* new ProviderAccountError({
+        code: "unsupported-operation",
+        instanceId: input.instanceId,
+        detail:
+          "A sign-in is already in progress or the session limit has been reached. Cancel it or try again shortly.",
+      });
+    }
+
+    const accountId = generateAccountId(providerKind);
+    let slot: string | undefined;
+    let processDone: Promise<string | undefined> | undefined;
+    const failure = (detail: string) =>
+      new ProviderAccountError({
+        code: "invalid-input",
+        instanceId: input.instanceId,
+        detail,
+      });
+    const work = Effect.gen(function* () {
+      let secret = input.apiKey;
+      const prepared = yield* provideAdapterServices(
+        prepareManagedAccountSlot({
+          stateDir: serverConfig.stateDir,
+          driverKind,
+          providerKind,
+          instanceConfig: resolved.config,
+          accountId,
+          authMethod: method,
+        }),
+      ).pipe(Effect.uninterruptible);
+      slot = prepared.profilePath;
+      if (key) {
+        if (!secret) {
+          entry.snapshot = { sessionId: id, status: "awaiting_code", acceptsCodeInput: true };
+          secret = yield* Deferred.await(apiKey);
+        }
+      } else if (providerKind === "antigravity") {
+        if (
+          Option.isNone(antigravityInstallation) ||
+          Option.isNone(spawner) ||
+          Option.isNone(random)
+        ) {
+          return yield* failure("The Antigravity runtime is unavailable.");
+        }
+        const installation = antigravityInstallation.value;
+        const childProcessSpawner = spawner.value;
+        const secureRandom = random.value;
+        const profilePath = prepared.profilePath;
+        const configured = resolved.config.config;
+        const binaryPath =
+          typeof configured === "object" &&
+          configured !== null &&
+          "binaryPath" in configured &&
+          typeof configured.binaryPath === "string"
+            ? configured.binaryPath
+            : "";
+        yield* Effect.gen(function* () {
+          const baseEnv = { PATH: host.PATH, HOME: profilePath };
+          const executable = yield* installation.acquire(binaryPath, baseEnv);
+          const profile = yield* prepareAntigravityProfile({
+            profileDirectory: profilePath,
+            baseEnv,
+            userHome: profilePath,
+          });
+          const runtime = yield* makeAntigravityAcpRuntime({
+            cwd: profilePath,
+            runtimeVersion: executable.version,
+            authenticateOnAuthRequired: true,
+            childProcessSpawner,
+            spawn: buildAntigravityAcpSpawnInput({
+              installation: executable,
+              profile,
+              cwd: profilePath,
+              baseEnv,
+            }),
+            onAuthorizationUrl: (url) =>
+              parseAntigravityAuthorizationUrl(url).pipe(
+                Effect.tap((pending) =>
+                  Effect.sync(() => {
+                    entry.snapshot = {
+                      sessionId: id,
+                      status: "awaiting_browser",
+                      authUrl: pending.authorizationUrl,
+                      acceptsCodeInput: true,
+                    };
+                    entry.submit = (code) =>
+                      validateAntigravityCallbackUrl(input.instanceId, pending, code).pipe(
+                        Effect.flatMap((callback) =>
+                          forwardAntigravityCallback(input.instanceId, callback),
+                        ),
+                        Effect.as(true),
+                        Effect.orElseSucceed(() => false),
+                      );
+                  }),
+                ),
+              ),
+          });
+          yield* runtime.start();
+        }).pipe(
+          Effect.scoped,
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+          Effect.provideService(SecureRandom.SecureRandom, secureRandom),
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError(() => failure("Antigravity could not complete Google sign-in.")),
+        );
+      } else {
+        const fallback =
+          providerKind === "copilot"
+            ? {
+                command: "gh",
+                args: [
+                  "auth",
+                  "login",
+                  "--hostname",
+                  "github.com",
+                  "--git-protocol",
+                  "https",
+                  "--web",
+                  "--insecure-storage",
+                ],
+                environmentOverrides: {
+                  GH_CONFIG_DIR: path.join(slot, "gh-config"),
+                  GH_PROMPT_DISABLED: "1",
+                },
+              }
+            : undefined;
+        const instruction = prepared.loginInstruction ?? fallback;
+        if (!instruction) return yield* failure("No browser sign-in is available.");
+        const configured = resolved.config.config;
+        const binary =
+          typeof configured === "object" &&
+          configured !== null &&
+          "binaryPath" in configured &&
+          typeof configured.binaryPath === "string"
+            ? configured.binaryPath.trim()
+            : "";
+        const acceptsCodeInput =
+          providerKind === "claude" || (providerKind === "codex" && method !== "device-code");
+        secret = yield* Effect.tryPromise({
+          try: (signal) => {
+            processDone = runAccountSignInProcess({
+              instruction: {
+                ...instruction,
+                args:
+                  providerKind === "codex" && method !== "device-code"
+                    ? ["login"]
+                    : providerKind === "opencode"
+                      ? [...instruction.args, "opencode", "--method", "device"]
+                      : instruction.args,
+              },
+              slot: prepared.profilePath,
+              platform,
+              host,
+              ...(binary && !fallback
+                ? {
+                    executable:
+                      binary.startsWith("~/") && host.HOME
+                        ? path.join(host.HOME, binary.slice(2))
+                        : binary,
+                  }
+                : {}),
+              signal,
+              onAuthorization: ({ url, userCode }) => {
+                if (entry.snapshot.status === "cancelled") return;
+                entry.snapshot = {
+                  sessionId: id,
+                  status: "awaiting_browser",
+                  authUrl: url,
+                  acceptsCodeInput,
+                  ...(userCode ? { userCode } : {}),
+                };
+              },
+              onInput: (submit) => {
+                if (acceptsCodeInput) entry.submit = (code) => Effect.promise(() => submit(code));
+              },
+            });
+            return processDone;
+          },
+          catch: () =>
+            failure(
+              providerKind === "copilot"
+                ? "GitHub CLI sign-in was unavailable. Add the account using a GitHub token."
+                : "The provider CLI could not complete sign-in. Check that it is installed and try again.",
+            ),
+        });
+      }
+      entry.submit = undefined;
+      entry.snapshot = { sessionId: id, status: "verifying" };
+      const result = yield* addAccount(
+        {
+          instanceId: input.instanceId,
+          accountId,
+          label: input.label ?? `Account ${accountId.slice(-6)}`,
+          authMethod: secret ? "api-key" : method,
+          ...(secret ? { apiKey: secret } : {}),
+          ...(input.activate !== undefined ? { activate: input.activate } : {}),
+        },
+        { driverKind, ...(!secret ? { profilePath: slot } : {}) },
+      ).pipe(Effect.uninterruptible);
+      entry.snapshot = {
+        sessionId: id,
+        status: "completed",
+        account: result.account,
+        route: result.route,
+      };
+      yield* PubSub.publish(changes, undefined);
+      yield* refreshQuota({ instanceId: input.instanceId, accountId }).pipe(Effect.ignore);
+      yield* PubSub.publish(changes, undefined);
+    }).pipe(
+      Effect.timeout("10 minutes"),
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          if (entry.snapshot.status !== "completed") {
+            entry.snapshot = {
+              sessionId: id,
+              status: "failed",
+              error:
+                "code" in error && error.code === "invalid-input"
+                  ? error.detail
+                  : "Sign-in did not complete. Please try again.",
+            };
+          }
+        }),
+      ),
+      Effect.ensuring(
+        Effect.gen(function* () {
+          if (processDone) yield* Effect.promise(() => processDone!.catch(() => {}));
+          const persisted = yield* store.getAccountById(accountId).pipe(Effect.option);
+          if (slot && Option.isSome(persisted) && Option.isNone(persisted.value)) {
+            yield* removeManagedAccountSlot({
+              accountId,
+              stateDir: serverConfig.stateDir,
+              driverKind,
+              slotPath: slot,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, path),
+              Effect.ignore,
+            );
+          }
+          entry.submit = undefined;
+          delete entry.apiKey;
+          delete entry.fiber;
+          entry.expiresAt = (yield* Clock.currentTimeMillis) + 60_000;
+        }),
+      ),
+    );
+
+    pendingSignIns.set(id, entry);
+    entry.fiber = yield* work.pipe(Effect.forkIn(serviceScope, { uninterruptible: false }));
+    return entry.snapshot;
+  }, Effect.uninterruptible);
+
+  const getSignInSession: ProviderAccountServiceShape["getSignInSession"] = (input, owner) =>
+    getSignIn(input, owner).pipe(Effect.map((entry) => entry.snapshot));
+
+  const submitSignInCode: ProviderAccountServiceShape["submitSignInCode"] = Effect.fn(
+    "ProviderAccountService.submitSignInCode",
+  )(function* (input, owner) {
+    const entry = yield* getSignIn(input, owner);
+    const accepted =
+      input.code.length <= 8192 &&
+      (entry.snapshot.status === "awaiting_code" && entry.apiKey
+        ? yield* Deferred.succeed(entry.apiKey, input.code)
+        : entry.snapshot.status === "awaiting_browser" && entry.submit
+          ? yield* entry.submit(input.code)
+          : false);
+    if (!accepted) {
+      return yield* new ProviderAccountError({
+        code: "invalid-input",
+        detail: "This sign-in session did not accept the submitted code or callback URL.",
+      });
+    }
+    return entry.snapshot;
+  });
+
+  const cancelSignIn: ProviderAccountServiceShape["cancelSignIn"] = Effect.fn(
+    "ProviderAccountService.cancelSignIn",
+  )(function* (input, owner) {
+    const entry = yield* getSignIn(input, owner);
+    if (["starting", "awaiting_browser", "awaiting_code"].includes(entry.snapshot.status)) {
+      entry.snapshot = { sessionId: input.sessionId, status: "cancelled" };
+      if (entry.fiber) yield* Fiber.interrupt(entry.fiber);
+    }
+    return entry.snapshot;
+  });
+
   return ProviderAccountService.of({
     listAccounts,
     addAccount,
+    beginSignIn,
+    getSignInSession,
+    submitSignInCode,
+    cancelSignIn,
     validateAccount,
     updateAccount,
     removeAccount,

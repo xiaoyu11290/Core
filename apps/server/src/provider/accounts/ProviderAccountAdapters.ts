@@ -267,7 +267,7 @@ export function capabilitiesForProvider(
       return {
         canAddAccount: true,
         canLoginOAuth: false,
-        canLoginDeviceCode: false,
+        canLoginDeviceCode: true,
         canImportApiKey: true,
         canImportProfile: true,
         canSwitchActive: true,
@@ -415,18 +415,6 @@ export const prepareManagedAccountSlot = Effect.fn(
           slotPath: profilePath,
           relativePath: path.join("data", "opencode", "auth.json"),
           content: input.secretPayload.tokenSnapshotJson,
-        });
-      } else if (input.secretPayload?.apiKey) {
-        const synthesized = encodeJsonUnknown({
-          "opencode-go": { type: "api", key: input.secretPayload.apiKey },
-        });
-        yield* writeManagedSlotFile({
-          stateDir: input.stateDir,
-          driverKind: input.driverKind,
-          accountId: input.accountId,
-          slotPath: profilePath,
-          relativePath: path.join("data", "opencode", "auth.json"),
-          content: synthesized,
         });
       }
       if (input.authMethod === "oauth" || input.authMethod === "cli-managed") {
@@ -586,7 +574,9 @@ export const buildAccountRuntimeInjection = Effect.fn(
       const configPatch: Record<string, unknown> =
         account.authMethod === "api-key" && secret?.apiKey
           ? { authMethod: "gemini-api-key", apiKey: secret.apiKey }
-          : {};
+          : slotPath
+            ? { authMethod: "oauth-personal", apiKey: "" }
+            : {};
       return {
         providerKind: "antigravity",
         envSet,
@@ -809,6 +799,7 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
     readonly account: ProviderAccount;
     readonly instanceConfig?: ProviderInstanceConfig;
     readonly baseEnv?: NodeJS.ProcessEnv;
+    readonly verifyAccount?: boolean;
   }): Effect.fn.Return<
     AccountValidationOutcome,
     ProviderAccountError,
@@ -831,7 +822,10 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
       case "codex": {
         if (hooks.probeCodex) {
           const res = yield* hooks.probeCodex({ account, env, instanceConfig });
-          if (res.unauthorized) {
+          if (
+            res.unauthorized ||
+            (input.verifyAccount && account.authMethod !== "api-key" && res.verified !== true)
+          ) {
             return {
               valid: false,
               status: "needs-reauth",
@@ -854,6 +848,13 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
             identity: {
               subjectHash: hashAccountIdentifier("codex-api-key", env.OPENAI_API_KEY),
             },
+          };
+        }
+        if (input.verifyAccount) {
+          return {
+            valid: false,
+            status: "unknown",
+            reason: "Codex account verification was unavailable.",
           };
         }
         const authJsonPath = account.profilePath
