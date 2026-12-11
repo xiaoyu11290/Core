@@ -54,6 +54,10 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
+        "scripts/bench-shell-context-usage.mjs",
+        "scripts/verify-dev-watch.mjs",
+        "scripts/verify-project-task-restart.ts",
+        "scripts/dev-replay/project-task-parent.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
@@ -107,6 +111,7 @@
       // fixtures run under node.
       "entry": [
         "scripts/warm-dep-cache.ts",
+        "test/presentationWorkerVitestShim.js",
         "test/fixtures/**/*.mjs",
         // Both offline preview windows load these public assets directly from their HTML pages.
         "public/project-mode/*.{js,css}!",

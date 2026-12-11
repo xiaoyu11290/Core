@@ -10,7 +10,6 @@ import { Button } from "../ui/button";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
-import { ComposerAccountQuickSwitch } from "./ModelPickerAccountBar";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { useI18n, type WebTranslate } from "../../i18n/WebI18nContext";
@@ -161,12 +160,6 @@ function UsageLimitsBannerBody({
                   now={now}
                 />
               )}
-              {account.instanceId ? (
-                <ComposerAccountQuickSwitch
-                  environmentId={environmentId}
-                  instanceId={account.instanceId}
-                />
-              ) : null}
               {externalUsage ? (
                 <Button
                   size="sm"

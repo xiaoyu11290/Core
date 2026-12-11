@@ -13833,9 +13833,6 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Pair this client again with permission to run terminal commands.":
     "请重新配对此客户端，并授予运行终端命令的权限。",
   "Choose project action": "选择项目操作",
-  "This connection cannot manage provider accounts.": "此连接无权管理提供商账户。",
-  "This connection cannot manage provider accounts. View provider settings for update details.":
-    "此连接无权管理提供商账户。请在提供商设置中查看更新详情。",
   "Handed off from": "转交自",
   "Usage limit reached": "已达到用量限制",
   "Snooze thread": "稍后提醒会话",

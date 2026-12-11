@@ -268,6 +268,8 @@ export class ProviderAccountError extends Schema.TaggedError<ProviderAccountErro
 
 // ── RPC Payloads & Results ─────────────────────────────────────
 
+// Compatibility wire types for older clients of the retired per-connection account pool.
+// Listing no longer enrolls connections; mutating/probing RPCs return "unsupported-operation".
 export const ProviderAccountsListInput = Schema.Struct({
   instanceId: Schema.optional(ProviderInstanceId),
   driverKind: Schema.optional(ProviderDriverKind),

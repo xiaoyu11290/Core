@@ -122,7 +122,6 @@ import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.t
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import * as ProviderAccountProbeLive from "./provider/accounts/ProviderAccountProbeLive.ts";
 import * as ProviderAccountService from "./provider/accounts/ProviderAccountService.ts";
 import * as ProviderAccountStore from "./provider/accounts/ProviderAccountStore.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
@@ -739,7 +738,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(
     ProviderAccountService.layer.pipe(
-      Layer.provide(ProviderAccountProbeLive.layer),
       Layer.provide(ProviderAccountStore.layer),
       Layer.provide(SqlitePersistence.layerConfig),
     ),

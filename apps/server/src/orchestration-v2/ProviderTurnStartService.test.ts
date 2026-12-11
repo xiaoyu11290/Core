@@ -397,9 +397,7 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
-  readonly accountServices?: Layer.Layer<
-    ProviderAccountService.ProviderAccountService | ThreadManagementService.ThreadManagementService
-  >;
+  readonly accountServices?: Layer.Layer<ProviderAccountService.ProviderAccountService>;
   readonly projectIndex?: boolean;
   readonly contextFixture?: {
     readonly nativeId?: () => string;
@@ -3553,81 +3551,160 @@ for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
   );
 }
 
+const previousAccount = {
+  accountId: ProviderAccountId.make("original-legacy-account"),
+  credentialRevision: 1,
+  routeVersion: 4,
+  managed: true,
+  providerInstanceId: ProviderInstanceId.make("codex-personal"),
+  driverKind: ProviderDriverKind.make("codex"),
+  boundAt: "2026-09-04T12:00:00.000Z",
+};
+
 effectIt.effect(
-  "re-dispatches a confirmed failure on a safe account switch and leaves risky turns as checkpoints",
+  "old queued pool retries stop before any auth, worktree or provider operation",
   () =>
     Effect.gen(function* () {
-      for (const scenario of ["safe", "unsafe", "snoozed"] as const) {
-        const safeToResume = scenario !== "unsafe";
-        const binding = {
-          accountId: ProviderAccountId.make("primary"),
-          credentialRevision: 1,
-          routeVersion: 4,
-          managed: true,
-          providerInstanceId: ProviderInstanceId.make("codex-personal"),
-          driverKind: ProviderDriverKind.make("codex"),
-          boundAt: "2026-09-04T12:00:00.000Z",
-        };
-        const failover = vi.fn<ProviderAccountService.ProviderAccountServiceShape["failover"]>(
-          (input) =>
-            Effect.succeed({
-              idempotencyKey: "mock-event",
-              runId: input.runId,
-              threadId: input.threadId,
-              rootRunId: input.rootRunId,
-              fromAccountId: binding.accountId,
-              fromLabel: "Primary",
-              toAccountId: ProviderAccountId.make("backup"),
-              toLabel: "Backup",
-              targetRouteVersion: 5,
-              reason: input.reason,
-              blockedBy: null,
-              cooldownUntilMs: input.retryAtMs ?? null,
-              nextRetryAtMs: null,
-              resumedMode: input.safeToResume ? "automatic" : "checkpoint",
-              createdAt: binding.boundAt,
-            }),
-        );
-        const dispatch = vi.fn<
-          ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
-        >(() => Effect.succeed({} as never));
-        const harness = makeLocalCommandHarness({
-          text: "Original request",
-          sideChat: { contextRun: "delivered" },
-          accountServices: Layer.merge(
-            Layer.mock(ProviderAccountService.ProviderAccountService)({
-              bindThreadExecution: () => Effect.succeedSome(binding),
-              getThreadExecutionBinding: () => Effect.succeedNone,
-              saveThreadExecutionBinding: () => Effect.void,
-              settleContinuation: () => Effect.void,
-              failureRetryAt: () => Effect.succeed(Date.parse("2026-09-04T12:05:00.000Z")),
-              failover,
-            }),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({ dispatch }),
-          ),
+      const bind = vi.fn(() => Effect.die("must not resolve a retired retry"));
+      const harness = makeLocalCommandHarness({
+        text: "/logout",
+        previousNativeSession: true,
+        accountServices: Layer.mock(ProviderAccountService.ProviderAccountService)({
+          bindThreadExecution: bind,
+        }),
+      });
+      const projection = harness.projection();
+      const id = MessageId.make("account-failover:old-queued");
+      harness.setProjection({
+        ...projection,
+        runs: projection.runs.map((run) =>
+          run.id === harness.runId ? { ...run, userMessageId: id } : run,
+        ),
+        messages: projection.messages.map((message) => ({ ...message, id })),
+      });
+
+      yield* harness.start;
+
+      expect(bind).not.toHaveBeenCalled();
+      expect(harness.tryHandlePromptCommand).not.toHaveBeenCalled();
+      expect(harness.createWorktree).not.toHaveBeenCalled();
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+      expect(harness.projection().turnItems.at(-1)).toMatchObject({
+        type: "error",
+        title: "Backup account retry stopped",
+      });
+    }),
+);
+
+for (const scenario of [
+  "missing",
+  "different-account",
+  "different-credential",
+  "unknown-stamp",
+] as const) {
+  effectIt.effect(`legacy identity mismatch (${scenario}) stops before native auth or open`, () =>
+    Effect.gen(function* () {
+      const save = vi.fn(() => Effect.void);
+      const selected =
+        scenario === "missing"
+          ? undefined
+          : scenario === "different-account"
+            ? { ...previousAccount, accountId: ProviderAccountId.make("backup") }
+            : scenario === "different-credential"
+              ? { ...previousAccount, credentialRevision: 2 }
+              : previousAccount;
+      const harness = makeLocalCommandHarness({
+        text: "/logout",
+        accountServices: Layer.mock(ProviderAccountService.ProviderAccountService)({
+          bindThreadExecution: () => Effect.succeed(Option.fromNullishOr(selected)),
+          getThreadExecutionBinding: () =>
+            Effect.succeed(
+              Option.fromNullishOr(scenario === "unknown-stamp" ? null : previousAccount),
+            ),
+          saveThreadExecutionBinding: save,
+        }),
+      });
+      if (scenario === "unknown-stamp") {
+        const projection = harness.projection();
+        harness.setProjection({
+          ...projection,
+          providerThreads: projection.providerThreads.map((thread) => ({
+            ...thread,
+            providerSessionId: ProviderSessionId.make("account-session:old-credential"),
+          })),
         });
-        harness.startRootRun.mockImplementation((input) =>
-          Effect.gen(function* () {
-            const projection = harness.projection();
-            harness.setProjection({
-              ...projection,
-              thread: {
-                ...projection.thread,
-                archivedAt: null,
-                deletedAt: null,
-                ...(scenario === "snoozed"
-                  ? { snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00Z") }
-                  : {}),
+      }
+
+      yield* harness.start;
+
+      expect(save).not.toHaveBeenCalled();
+      expect(harness.tryHandlePromptCommand).not.toHaveBeenCalled();
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.projection().turnItems.at(-1)).toMatchObject({
+        type: "error",
+        failure: { message: expect.stringContaining("No other account was used") },
+      });
+    }),
+  );
+}
+
+for (const scenario of ["unchanged", "original-session-stamp", "independent-connection"] as const) {
+  effectIt.effect(`preserves the ${scenario} route without pool retry`, () =>
+    Effect.gen(function* () {
+      const usesOldAccount = scenario !== "independent-connection";
+      const selected = usesOldAccount ? Option.some(previousAccount) : Option.none();
+      const save = vi.fn(() => Effect.void);
+      const harness = makeLocalCommandHarness({
+        text: "Original request",
+        previousNativeSession: scenario === "independent-connection",
+        sideChat: { contextRun: "delivered" },
+        accountServices: Layer.mock(ProviderAccountService.ProviderAccountService)({
+          bindThreadExecution: () => Effect.succeed(selected),
+          getThreadExecutionBinding: () =>
+            Effect.succeedSome({
+              ...previousAccount,
+              providerInstanceId:
+                scenario === "unchanged"
+                  ? previousAccount.providerInstanceId
+                  : ProviderInstanceId.make("antigravity-personal"),
+            }),
+          saveThreadExecutionBinding: save,
+          failureRetryAt: () => Effect.succeed(Date.parse("2026-09-04T12:05:00.000Z")),
+        }),
+      });
+      let stampedId: ProviderSessionId | undefined;
+      if (scenario === "original-session-stamp") {
+        const projection = harness.projection();
+        const providerThread = projection.providerThreads.at(-1)!;
+        const key = `${providerThread.id}\0${previousAccount.accountId}\0${previousAccount.credentialRevision}`;
+        const hash = yield* Effect.promise(() =>
+          crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)),
+        );
+        stampedId = ProviderSessionId.make(
+          `account-session:${Buffer.from(hash).toString("hex").slice(0, 32)}`,
+        );
+        harness.setProjection({
+          ...projection,
+          providerThreads: [
+            {
+              ...providerThread,
+              providerSessionId: stampedId,
+              nativeThreadRef: {
+                driver: providerThread.driver,
+                nativeId: "old-native-session",
+                strength: "strong",
               },
-              ...(safeToResume
-                ? {}
-                : {
-                    turnItems: [{ type: "tool_call" } as never],
-                  }),
-              runs: projection.runs.map((run) =>
-                run.id === harness.runId ? { ...run, status: "failed" } : run,
-              ),
-            });
+            },
+          ],
+        });
+      }
+      harness.startRootRun.mockImplementation((input) =>
+        Effect.gen(function* () {
+          expect(input.session).toBeDefined();
+          if (usesOldAccount) {
             const failure = yield* input.prepareAccountFailure!({
               class: "provider_error",
               code: "429",
@@ -3638,23 +3715,25 @@ effectIt.effect(
               class: "usage_limit",
               resetAt: "2026-09-04T12:05:00.000Z",
             });
-            yield* input.onAccountFailure!(failure, input.providerThread);
+          } else {
+            expect(input.prepareAccountFailure).toBeUndefined();
+          }
+        }),
+      );
+
+      yield* harness.start;
+
+      expect(harness.open).toHaveBeenCalledTimes(1);
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(usesOldAccount ? 1 : 0);
+      if (stampedId) {
+        expect(harness.open).toHaveBeenCalledWith(
+          expect.objectContaining({
+            providerSessionId: stampedId,
+            initialNativeThreadId: "old-native-session",
           }),
         );
-        yield* harness.start;
-        expect(failover).toHaveBeenCalledWith(expect.objectContaining({ safeToResume }));
-        if (scenario === "safe") {
-          expect(dispatch).toHaveBeenCalledWith(
-            expect.objectContaining({
-              threadId: harness.threadId,
-              manualContinuationOfRunId: harness.runId,
-              commandId: "account-failover:mock-event",
-              dispatchMode: { type: "start_immediately" },
-            }),
-          );
-        } else {
-          expect(dispatch).not.toHaveBeenCalled();
-        }
       }
     }),
-);
+  );
+}

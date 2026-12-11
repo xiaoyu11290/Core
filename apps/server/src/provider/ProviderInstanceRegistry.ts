@@ -34,6 +34,7 @@ import {
   ProviderAccountRuntimeResolver,
 } from "./accounts/ProviderAccountRuntimeResolver.ts";
 import { applyAccountInjectionToEnv } from "./accounts/ProviderAccountAdapters.ts";
+import { LEGACY_ACCOUNT_RECONNECT } from "./accounts/LegacyAccountRoute.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 
@@ -342,8 +343,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
           displayName: entry.displayName,
           accentColor: entry.accentColor,
           // Do not propagate a provider or vault error (it can include credential material).
-          reason:
-            "The selected provider account is unavailable. Check or unlock its credentials, then refresh.",
+          reason: LEGACY_ACCOUNT_RECONNECT,
         }),
       };
     }

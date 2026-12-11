@@ -43,7 +43,6 @@ import {
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { UsageProviderAccountsLimits } from "./UsageProviderAccountsLimits";
 import { formatProviderAccountUsage } from "./providerAccountUsage";
 import { ProviderCreditsLink } from "./ProviderCreditsLink";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
@@ -483,24 +482,8 @@ export function UsageLimitsSection({
         : [],
     ),
   );
-  const selectedEnvironments = [...selected].flatMap(([environmentId, presentation]) =>
-    presentation.serverConfig !== null
-      ? [
-          {
-            environmentId,
-            label: presentation.entry.target.label,
-            providers: presentation.serverConfig.providers,
-          },
-        ]
-      : [],
-  );
   return (
     <>
-      <UsageProviderAccountsLimits
-        environments={selectedEnvironments}
-        hiddenDrivers={hiddenDrivers}
-        now={now}
-      />
       {accounts.length > 0 ? (
         <div className="mb-4 divide-y rounded-lg border">
           {accounts.map(({ environmentId, provider, usage }) => (

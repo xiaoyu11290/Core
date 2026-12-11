@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   ProviderAccountError,
+  type ProviderAccount,
   type ProviderAccountId,
   type ProviderDriverKind,
 } from "@t3tools/contracts";
@@ -22,7 +23,6 @@ export type ProviderAccountSecretPayload = typeof ProviderAccountSecretPayload.T
 const decodePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ProviderAccountSecretPayload),
 );
-const encodePayload = Schema.encodeSync(Schema.fromJsonString(ProviderAccountSecretPayload));
 
 export function makeProviderAccountSecretRef(
   driverKind: ProviderDriverKind,
@@ -35,48 +35,28 @@ export function makeProviderAccountSecretRef(
   return `provider-account-${hash}`;
 }
 
-export const writeAccountSecret = Effect.fn("ProviderAccountSecretVault.writeAccountSecret")(
-  function* (input: {
-    readonly driverKind: ProviderDriverKind;
-    readonly accountId: ProviderAccountId;
-    readonly revision: number;
-    readonly payload: ProviderAccountSecretPayload;
-  }) {
-    const store = yield* ServerSecretStore.ServerSecretStore;
-    if (!store.setEncrypted) {
+export const readAccountSecret = Effect.fn("ProviderAccountSecretVault.readAccountSecret")(
+  function* (
+    secretRef: string,
+    account: Pick<ProviderAccount, "id" | "driverKind" | "credentialRevision">,
+  ) {
+    const accountId = account.id;
+    if (
+      secretRef !==
+      makeProviderAccountSecretRef(account.driverKind, accountId, account.credentialRevision)
+    ) {
       return yield* new ProviderAccountError({
         code: "secret-error",
-        accountId: input.accountId,
-        detail: "Encrypted at-rest secret storage is not enabled on ServerSecretStore.",
+        accountId,
+        detail:
+          "Stored credentials do not match the selected account revision. Reconnect the original account.",
       });
     }
-    const secretRef = makeProviderAccountSecretRef(
-      input.driverKind,
-      input.accountId,
-      input.revision,
-    );
-    const encoded = new TextEncoder().encode(encodePayload(input.payload));
-    yield* store.setEncrypted(secretRef, encoded).pipe(
-      Effect.mapError(
-        () =>
-          new ProviderAccountError({
-            code: "secret-error",
-            accountId: input.accountId,
-            detail: `Failed to store encrypted credentials for account '${input.accountId}'.`,
-          }),
-      ),
-    );
-    return secretRef;
-  },
-);
-
-export const readAccountSecret = Effect.fn("ProviderAccountSecretVault.readAccountSecret")(
-  function* (secretRef: string, accountId?: ProviderAccountId) {
     const store = yield* ServerSecretStore.ServerSecretStore;
     if (!store.getEncrypted) {
       return yield* new ProviderAccountError({
         code: "secret-error",
-        ...(accountId === undefined ? {} : { accountId }),
+        accountId,
         detail: "Encrypted at-rest secret storage is not enabled on ServerSecretStore.",
       });
     }
@@ -85,7 +65,7 @@ export const readAccountSecret = Effect.fn("ProviderAccountSecretVault.readAccou
         () =>
           new ProviderAccountError({
             code: "secret-error",
-            ...(accountId === undefined ? {} : { accountId }),
+            accountId,
             detail: "Failed to decrypt stored account credentials.",
           }),
       ),
@@ -96,18 +76,11 @@ export const readAccountSecret = Effect.fn("ProviderAccountSecretVault.readAccou
         () =>
           new ProviderAccountError({
             code: "secret-error",
-            ...(accountId === undefined ? {} : { accountId }),
+            accountId,
             detail: "Stored account credential payload could not be decoded.",
           }),
       ),
     );
     return Option.some(decoded);
-  },
-);
-
-export const removeAccountSecret = Effect.fn("ProviderAccountSecretVault.removeAccountSecret")(
-  function* (secretRef: string) {
-    const store = yield* ServerSecretStore.ServerSecretStore;
-    yield* store.remove(secretRef).pipe(Effect.ignore);
   },
 );

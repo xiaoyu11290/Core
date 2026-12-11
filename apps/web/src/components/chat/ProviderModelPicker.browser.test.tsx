@@ -292,6 +292,52 @@ it("chooses a model, edits its options and opens its settings from one composer 
   await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
 });
 
+it("selects a model from a separate Codex connection by its instance ID", async () => {
+  const ids = [ProviderInstanceId.make("codex_work"), ProviderInstanceId.make("codex_personal")];
+  const checkedAt = "2026-12-10T12:00:00.000Z";
+  const entries = deriveProviderInstanceEntries(
+    ids.map((instanceId, index) => ({
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: index === 0 ? "Work" : "Personal",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [
+        {
+          slug: "shared-model",
+          name: index === 0 ? "Shared work model" : "Shared personal model",
+          isCustom: false,
+          capabilities: null,
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const onSelect = vi.fn();
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={ids[0]!}
+      model="shared-model"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={onSelect}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await page.getByPlaceholder("Search models...").fill("Shared personal model");
+  await page.getByRole("option", { name: /Shared personal model/ }).click();
+  expect(onSelect.mock.calls).toEqual([[ids[1], "shared-model"]]);
+});
+
 it.each([
   ["cursor", "auto"],
   ["kiro", "default"],

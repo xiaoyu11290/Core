@@ -27,7 +27,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import { ModelPickerTriggerAccountIndicator } from "./ModelPickerAccountBar";
 import {
   duplicateAccountMarkers,
   retainedModelWhileProviderLocked,
@@ -484,7 +483,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               ) : null}
             </span>
           ) : props.isComposerOwned && props.triggerLabel === undefined ? (
-            <span data-chat-provider-model-picker-icon className="contents">{modelIcon}</span>
+            <span data-chat-provider-model-picker-icon className="contents">
+              {modelIcon}
+            </span>
           ) : activeEntry && props.triggerLabel === undefined ? (
             // Narrow compacted composers hide the provider icon before truncating the name.
             <span data-chat-provider-model-picker-icon className="contents">
@@ -515,20 +516,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </Tooltip>
           )}
           {activeMarker ? (
-            <span
-              aria-hidden="true"
-              className="shrink-0 font-mono text-2xs text-muted-foreground"
-            >
+            <span aria-hidden="true" className="shrink-0 font-mono text-2xs text-muted-foreground">
               {activeMarker}
             </span>
           ) : null}
           {props.triggerSuffix}
-          {!selectedEntries && props.triggerLabel === undefined && activeEntry ? (
-            <ModelPickerTriggerAccountIndicator
-              environmentId={props.environmentId}
-              instanceId={activeEntry.instanceId}
-            />
-          ) : null}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               {controlsT("chatControls.copy29")}

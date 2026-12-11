@@ -1,14 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off - Token activation uses same-directory atomic rename and canonical path checks.
+// @effect-diagnostics nodeBuiltinImport:off - Inspect existing CLI file metadata without reading or rewriting tokens.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeCrypto from "node:crypto";
 import { ProviderAccountError, type ProviderAccount } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Semaphore from "effect/Semaphore";
-import {
-  MANAGED_ACCOUNT_SENTINEL_FILENAME,
-  verifyManagedAccountSlot,
-} from "./ManagedAccountSlot.ts";
 
 const names = {
   codex: "auth.json",
@@ -16,126 +10,34 @@ const names = {
   antigravity: "antigravity-acp/acp_token.json",
   opencode: "data/opencode/auth.json",
 } as const;
-const lock = Semaphore.makeUnsafe(1);
-const missing = (e: unknown) => !!e && typeof e === "object" && "code" in e && e.code === "ENOENT";
-const failure = (account: ProviderAccount) =>
-  new ProviderAccountError({
-    accountId: account.id,
-    code: "slot-security-violation",
-    detail: "Could not safely activate the committed provider account credentials.",
-  });
-const tokenPath = (account: ProviderAccount) => names[account.providerKind as keyof typeof names];
 const isUuid = (value: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
-async function paths(account: ProviderAccount, id: string) {
-  if (
-    !isUuid(id) ||
-    !account.profilePath ||
-    account.authMethod === "profile-dir" ||
-    !tokenPath(account)
-  )
-    throw failure(account);
-  const root = await NodeFSP.realpath(account.profilePath);
-  if (NodePath.resolve(account.profilePath) !== root) throw failure(account);
-  const sentinel = JSON.parse(
-    await NodeFSP.readFile(NodePath.join(root, MANAGED_ACCOUNT_SENTINEL_FILENAME), "utf8"),
-  );
-  if (
-    sentinel.accountId !== account.id ||
-    sentinel.driverKind !== account.driverKind ||
-    sentinel.providerKind !== account.providerKind
-  )
-    throw failure(account);
-  const dest = NodePath.join(root, tokenPath(account));
-  const parent = NodePath.dirname(dest);
-  let current = root;
-  for (const segment of NodePath.relative(root, parent).split(NodePath.sep).filter(Boolean)) {
-    current = NodePath.join(current, segment);
-    await NodeFSP.mkdir(current, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== "EEXIST") throw e;
+
+/** A sealed envelope is not permission to install a token. Trust only an existing matching activation. */
+export const verifyAppliedToken = (account: ProviderAccount, slotPath: string, id?: string) => {
+  const failure = () =>
+    new ProviderAccountError({
+      accountId: account.id,
+      code: "slot-security-violation",
+      detail:
+        "The selected credential revision is not active in its isolated profile. Reconnect the original account or add a separate Agent connection.",
     });
-    if ((await NodeFSP.realpath(current)) !== current) throw failure(account);
-  }
-  return {
-    dest,
-    staged: NodePath.join(parent, ".core-token-" + id),
-    applied: NodePath.join(root, ".core-token-applied"),
-  };
-}
-
-// Stage the secret only in its encrypted envelope. Preflight write access without putting
-// the new credential in the running CLI home before the metadata transaction commits.
-export const prepareTokenFile = Effect.fn("providerAccounts.prepareTokenFile")(function* (
-  stateDir: string,
-  account: ProviderAccount,
-) {
-  if (!tokenPath(account)) return;
-  if (!account.profilePath || account.authMethod === "profile-dir") return yield* failure(account);
-  yield* verifyManagedAccountSlot({
-    stateDir,
-    driverKind: account.driverKind,
-    accountId: account.id,
-    slotPath: account.profilePath,
-  });
-  const id = NodeCrypto.randomUUID();
-  return yield* Effect.tryPromise({
+  return Effect.tryPromise({
     try: async () => {
-      const { staged } = await paths(account, id);
-      await NodeFSP.writeFile(staged, "", { flag: "wx", mode: 0o600 });
-      await NodeFSP.unlink(staged);
-      return id;
+      const relative = names[account.providerKind as keyof typeof names];
+      if (!relative || !slotPath || account.authMethod === "profile-dir") throw failure();
+      const dest = NodePath.join(slotPath, relative);
+      // Do not create missing directories or follow a substitute token file.
+      if ((await NodeFSP.realpath(dest)) !== dest) throw failure();
+      const token = await NodeFSP.lstat(dest);
+      if (!token.isFile() || !token.size) throw failure();
+      if (id === undefined) return;
+      if (!isUuid(id)) throw failure();
+      const receipt = NodePath.join(slotPath, ".core-token-applied");
+      if (!(await NodeFSP.lstat(receipt)).isFile()) throw failure();
+      if ((await NodeFSP.readFile(receipt, "utf8")) !== account.credentialRevision + ":" + id)
+        throw failure();
+      // A provider can refresh its token in place. Do not compare or replay the old snapshot.
     },
-    catch: () => failure(account),
+    catch: failure,
   });
-});
-
-// A crash after SQL commit (including after renaming the token but before the receipt) is
-// repaired on the *next* read of that committed envelope. Once acknowledged, never replay
-// the snapshot: the CLI may already have refreshed its own token.
-export const activateCommittedToken = (account: ProviderAccount, id: string, text: string) =>
-  lock.withPermit(
-    Effect.tryPromise({
-      try: async () => {
-        const { dest, staged, applied } = await paths(account, id);
-        const current = await NodeFSP.readFile(applied, "utf8").catch((e) => {
-          if (!missing(e)) throw e;
-          return null;
-        });
-        const nextReceipt = `${account.credentialRevision}:${id}`;
-        if (current === nextReceipt) {
-          const token = await NodeFSP.lstat(dest);
-          if (!token.isFile() || !token.size) throw failure(account);
-          return;
-        }
-        if (current !== null) {
-          const [revision, activation] = current.split(":");
-          if (
-            !activation ||
-            !isUuid(activation) ||
-            !revision ||
-            !/^[1-9]\d*$/.test(revision) ||
-            Number(revision) >= account.credentialRevision
-          )
-            throw failure(account);
-        }
-        const tmp = applied + "." + NodeCrypto.randomUUID();
-        try {
-          // Prepare the receipt before touching the CLI file, but publish it only *after* the rename.
-          await NodeFSP.writeFile(tmp, nextReceipt, {
-            flag: "wx",
-            mode: 0o600,
-          });
-          const materialized = staged + "." + NodeCrypto.randomUUID();
-          try {
-            await NodeFSP.writeFile(materialized, text, { flag: "wx", mode: 0o600 });
-            await NodeFSP.rename(materialized, dest);
-          } finally {
-            await NodeFSP.rm(materialized, { force: true });
-          }
-          await NodeFSP.rename(tmp, applied);
-        } finally {
-          await NodeFSP.rm(tmp, { force: true });
-        }
-      },
-      catch: () => failure(account),
-    }),
-  );
+};

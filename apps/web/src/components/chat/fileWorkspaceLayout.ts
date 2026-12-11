@@ -11,8 +11,8 @@ import {
 } from "~/rightPanelStore";
 
 // These are widths of the actual workspace after the navigation rail, not screen breakpoints.
-export const FILE_SPLIT_MIN = 840;
-export const FILE_TRIPLE_MIN = 1280;
+const FILE_SPLIT_MIN = 840;
+const FILE_TRIPLE_MIN = 1280;
 export const FILE_DISCUSSION_GROUP_MIN = FILE_SPLIT_MIN + 2; // nested borders
 export type FileWorkspaceWidth = "compact" | "split" | "wide";
 export type WorkspacePane = "main" | "discussion" | "file";

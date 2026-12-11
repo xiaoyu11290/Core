@@ -1,10 +1,7 @@
 import { CORE_ADAPTIVE_THEME, SELECTABLE_THEME_PALETTES } from "@t3tools/shared/themePalettes";
-import { MoonIcon, SunIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared/themePreview";
 import { cn } from "../../lib/utils";
-import { useI18n } from "../../i18n/WebI18nContext";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   getStandardPaintedThemeColors,
   getThemeColorsForMode,
@@ -27,12 +24,11 @@ type ThemeCardPreview = {
   mode: ThemeAppearance;
   colors: Readonly<Record<ThemePreviewRole, string>>;
 };
-export type ThemeCardDefinition = {
+type ThemeCardDefinition = {
   id: string;
   label: string;
   previews: ReadonlyArray<ThemeCardPreview>;
 };
-export type ThemeMode = ThemeAppearance | "system";
 export type ThemeCardPreviewColors = ThemeCardPreview["colors"];
 
 const STANDARD_THEME_PREVIEW_COLORS: Record<
@@ -43,7 +39,7 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
   dark: getStandardPaintedThemeColors("dark"),
 };
 
-export const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [
+const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [
   {
     id: "default",
     label: "Core",
@@ -63,17 +59,7 @@ export function selectableThemeCards(locale: string) {
   ];
 }
 
-export function previewColorsOf(
-  card: ThemeCardDefinition,
-  mode: ThemeAppearance,
-): ThemeCardPreviewColors | null {
-  return card.previews.find((preview) => preview.mode === mode)?.colors ?? null;
-}
-
-export function getThemeCardDefinition(
-  theme: ThemeDefinition,
-  locale?: string,
-): ThemeCardDefinition {
+function getThemeCardDefinition(theme: ThemeDefinition, locale?: string): ThemeCardDefinition {
   return {
     id: theme.id,
     label: locale === "zh-CN" && theme.id === "core-parchment" ? "羊皮纸" : theme.label,
@@ -145,77 +131,5 @@ export function ThemePreviewCircle({
         }}
       />
     </span>
-  );
-}
-
-export function ThemePreviewCircles({
-  label,
-  activeModes,
-  onSelectMode,
-  previews,
-}: {
-  label: string;
-  activeModes: ReadonlyArray<ThemeMode>;
-  onSelectMode: (mode: ThemeMode) => void;
-  previews: ThemeCardDefinition["previews"];
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="flex min-h-16 items-center justify-center gap-2.5 px-3 pt-3">
-      {previews.map((preview) => {
-        const mode = preview.mode;
-        const isPicked = activeModes.includes(mode);
-        return (
-          <Tooltip key={mode}>
-            <TooltipTrigger
-              render={
-                <button
-                  aria-label={t("audit6.useTheme", {
-                    label,
-                    mode: t(mode === "light" ? "audit6.light" : "audit6.dark"),
-                  })}
-                  aria-pressed={isPicked}
-                  className={cn(
-                    "relative flex size-[68px] shrink-0 transform-gpu cursor-pointer items-center justify-center rounded-full p-1.5 outline-none transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-5 focus-visible:outline-foreground/60",
-                    isPicked && "hover:scale-100",
-                  )}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onSelectMode(mode);
-                  }}
-                  type="button"
-                >
-                  <ThemePreviewCircle colors={preview.colors} mode={mode} />
-                  {isPicked ? (
-                    <>
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute inset-0 rounded-full"
-                        style={{ boxShadow: "inset 0 0 0 2px var(--ring)" }}
-                      />
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute bottom-0.5 right-0.5 flex size-5 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm"
-                      >
-                        {mode === "light" ? (
-                          <SunIcon className="size-3" />
-                        ) : (
-                          <MoonIcon className="size-3" />
-                        )}
-                      </span>
-                    </>
-                  ) : null}
-                </button>
-              }
-            />
-            <TooltipPopup>
-              {mode === "light"
-                ? t("appearance.theme.useLightOnly")
-                : t("appearance.theme.useDarkOnly")}
-            </TooltipPopup>
-          </Tooltip>
-        );
-      })}
-    </div>
   );
 }

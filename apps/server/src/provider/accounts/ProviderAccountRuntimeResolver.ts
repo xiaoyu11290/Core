@@ -1,7 +1,6 @@
 import {
-  EnvironmentId,
   type ProviderAccount,
-  ProviderAccountError,
+  type ProviderAccountError,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ResolvedProviderInstanceEnvironment,
@@ -12,15 +11,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import {
-  assertManagedCodexUsesInstanceLogin,
-  isManagedChatGptCodex,
-} from "./ManagedCodexAccountBoundary.ts";
+import { legacyAccountEnvironmentId, readLegacyAccountRoute } from "./LegacyAccountRoute.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import {
   buildAccountRuntimeInjection,
-  classifyProviderAccountKind,
   type AccountRuntimeInjection,
 } from "./ProviderAccountAdapters.ts";
 import * as ProviderAccountStore from "./ProviderAccountStore.ts";
@@ -104,58 +98,16 @@ const make = Effect.gen(function* () {
   const store = yield* ProviderAccountStore.ProviderAccountStore;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const path = yield* Path.Path;
-  const envIdentity = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
-
-  const getEnvironmentId = Effect.gen(function* () {
-    if (Option.isSome(envIdentity)) {
-      return yield* envIdentity.value.getEnvironmentId.pipe(
-        Effect.mapError(
-          () =>
-            new ProviderAccountError({
-              code: "persistence-error",
-              detail: "Could not resolve the environment for the selected provider account.",
-            }),
-        ),
-      );
-    }
-    return EnvironmentId.make("local");
-  });
-
   const resolveActiveOverride: ProviderAccountRuntimeResolverShape["resolveActiveOverride"] =
     Effect.fn("ProviderAccountRuntimeResolver.resolveActiveOverride")(function* (input) {
-      const providerKind = classifyProviderAccountKind(
-        input.instanceConfig.driver,
-        input.instanceConfig.config,
+      const selected = yield* readLegacyAccountRoute(
+        store,
+        yield* legacyAccountEnvironmentId,
+        input.instanceId,
+        input.instanceConfig,
       );
-      if (providerKind === null) return Option.none();
-      const environmentId = yield* getEnvironmentId;
-      if (isManagedChatGptCodex(input.instanceConfig.driver, input.instanceConfig.config)) {
-        yield* assertManagedCodexUsesInstanceLogin(store, environmentId, input.instanceId);
-        return Option.none();
-      }
-      const routeOpt = yield* store.getRoute(environmentId, input.instanceId);
-      // Only absence of *any* route means this instance still uses its legacy configuration.
-      if (Option.isNone(routeOpt)) return Option.none();
-      const routedId = routeOpt.value.activeAccountId;
-      const unavailable = () =>
-        new ProviderAccountError({
-          code: "switch-failed",
-          instanceId: input.instanceId,
-          detail: "The selected account is missing, paused, or does not belong to this instance.",
-        });
-      if (!routedId || routeOpt.value.pausedAccountIds.includes(routedId))
-        return yield* unavailable();
-      const accountOpt = yield* store.getAccountById(routedId);
-      if (Option.isNone(accountOpt)) return yield* unavailable();
-      const account = accountOpt.value;
-      if (
-        account.status === "paused" ||
-        account.environmentId !== environmentId ||
-        account.providerInstanceId !== input.instanceId ||
-        account.driverKind !== input.instanceConfig.driver ||
-        account.providerKind !== providerKind
-      )
-        return yield* unavailable();
+      if (Option.isNone(selected)) return Option.none();
+      const { account } = selected.value;
       // Legacy default-migrated placeholder without a managed slot or encrypted secret
       // preserves the exact historical instance config/environment without alteration.
       if (account.isDefaultMigrated && !account.profilePath && !account.secretRef) {

@@ -33,7 +33,6 @@ import {
   type RefObject,
 } from "react";
 import { ModelListRow } from "./ModelListRow";
-import { ModelPickerAccountBar } from "./ModelPickerAccountBar";
 import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -1131,13 +1130,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onMouseDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
             />
-
-            {!isSearching ? (
-              <ModelPickerAccountBar
-                environmentId={props.environmentId}
-                instanceId={selectedEntry?.instanceId ?? props.activeInstanceId}
-              />
-            ) : null}
 
             <ModelPickerList
               listRef={modelListRef}

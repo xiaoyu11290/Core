@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   toast: vi.fn(),
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   providerAuthQuery: null as unknown,
+  legacyAccountPoolList: vi.fn(),
   config: null as unknown as Atom.Writable<unknown>,
   providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
@@ -104,6 +105,10 @@ vi.mock(import("../../state/server"), async (original) => {
       ...labelled,
       configValueAtom: (() => config) as never,
       providerAuthState: (() => providerAuth) as never,
+      providerAccountsList: ((...args: Parameters<typeof state.legacyAccountPoolList>) => {
+        state.legacyAccountPoolList(...args);
+        return Atom.make(null);
+      }) as never,
       providersValueAtom: (() => providers) as never,
     } as never,
   };
@@ -270,6 +275,7 @@ async function setup() {
   state.canWriteSettings = true;
   state.searchTargetId = null;
   state.providerAuth = null;
+  state.legacyAccountPoolList.mockClear();
   appAtomRegistry.set(state.config, null);
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
@@ -489,7 +495,9 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
     await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
-    await expect.element(page.getByText(/This instance uses its own ChatGPT login/)).toBeVisible();
+    await expect
+      .element(page.getByText("Account switching", { exact: true }))
+      .not.toBeInTheDocument();
     await expect
       .element(page.getByRole("button", { name: "Add account", exact: true }))
       .not.toBeInTheDocument();
@@ -511,6 +519,34 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings provider list", () => {
+  it("does not offer backup account pools on a CLI connection", async () => {
+    await setup();
+    const codex = ProviderDriverKind.make("codex");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: codex,
+          enabled: true,
+          config: { enabled: true, setupMode: "existing" },
+        },
+      },
+    };
+    await setProviders([provider()]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    await expect.element(page.getByRole("switch", { name: "Enable Codex" })).toBeVisible();
+    await expect.element(page.getByText("Accounts", { exact: true })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Add account", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByText("Auto-switch when quota is exhausted", { exact: true }))
+      .not.toBeInTheDocument();
+    expect(state.legacyAccountPoolList).not.toHaveBeenCalled();
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+  });
+
   it("keeps one connection list even when expanding background and update settings", async () => {
     await setup();
     await setProviders([provider()]);

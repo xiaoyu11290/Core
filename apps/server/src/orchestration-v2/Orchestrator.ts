@@ -1,3 +1,7 @@
+import {
+  isRetiredAccountPoolContinuation,
+  RETIRED_ACCOUNT_POOL_CONTINUATION,
+} from "./legacyAccountPool.ts";
 import { delegatedCompletionWakeDetail } from "./delegatedCompletionWakeDetail.ts";
 import {
   childReportParticipation,
@@ -7055,14 +7059,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
-      // Only an actual user resume can wake snoozed/settled work. The durable recovery
-      // queue rechecks this same decision once the snooze expires or the person returns.
-      const automaticAccountResume = command.messageId.startsWith("account-failover:");
-      const snoozed =
-        automaticAccountResume &&
-        projection.thread.snoozedUntil != null &&
-        DateTime.toEpochMillis(projection.thread.snoozedUntil) >
-          DateTime.toEpochMillis(yield* DateTime.now);
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
@@ -7074,11 +7070,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        (automaticAccountResume &&
-          (snoozed ||
-            projection.thread.settledOverride === "settled" ||
-            projection.thread.providerInstanceId !== source.providerInstanceId ||
-            (yield* stopReachedRun(command, command.threadId, source.id)))) ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
         return yield* new OrchestratorDispatchError({
@@ -16441,6 +16432,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.command_type": command.type,
       "orchestration_v2.thread_id": commandThreadId(command),
     });
+
+    // Reject a stale account retry before receipt reads and before a send releases the queue.
+    if (
+      command.type === "message.dispatch" &&
+      (isRetiredAccountPoolContinuation(command.messageId) ||
+        isRetiredAccountPoolContinuation(command.commandId))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: RETIRED_ACCOUNT_POOL_CONTINUATION,
+      });
+    }
 
     const existingReceipt = yield* commandReceipts.getByCommandId(command.commandId).pipe(
       Effect.mapError(
