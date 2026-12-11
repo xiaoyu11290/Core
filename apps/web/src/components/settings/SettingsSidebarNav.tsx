@@ -9,7 +9,6 @@ import {
 } from "react";
 import {
   BellIcon,
-  UserRoundIcon,
   ImportIcon,
   BoxesIcon,
   FolderSearchIcon,
@@ -97,13 +96,11 @@ const T3ConnectSidebarAvatar = lazy(() =>
 const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
-  "/settings/profile": UserRoundIcon,
   "/settings/attention": BellIcon,
   "/settings/import": ImportIcon,
   "/settings/models": BoxesIcon,
   "/settings/memory": BookOpenIcon,
   "/settings/workspace-index": FolderSearchIcon,
-  "/settings/code-safety": ShieldCheckIcon,
   "/settings/core": GitBranchIcon,
   "/settings/general": Settings2Icon,
   "/settings/diagnostics": WrenchIcon,

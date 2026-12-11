@@ -1,3 +1,4 @@
+import { setSidebarDragImage } from "./sidebarDragImage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import {
@@ -61,6 +62,7 @@ export function ProjectWorkspaceNavigation({
   newConversation,
   drafts,
   hasDraft,
+  draggedProject,
   onDragStart,
   onDragEnd,
   onDrop,
@@ -91,7 +93,8 @@ export function ProjectWorkspaceNavigation({
   hasDraft: boolean;
   onDragStart?: (() => void) | undefined;
   onDragEnd: () => void;
-  onDrop: () => void;
+  draggedProject: string | null;
+  onDrop: (source: string, edge: "before" | "after") => void;
   onReorderConversation: (source: string, target: string) => void;
   renderRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
@@ -113,7 +116,11 @@ export function ProjectWorkspaceNavigation({
     setCard(null);
   }
   const draggedConversation = useRef<string | null>(null);
-  const [dropTarget, setDropTarget] = useState(false);
+  const [dropEdge, setDropEdge] = useState<"before" | "after" | null>(null);
+  const dropPosition = (row: HTMLElement, y: number) => {
+    const bounds = row.getBoundingClientRect();
+    return y < bounds.top + bounds.height / 2 ? "before" : "after";
+  };
   const { locale, t } = useI18n();
   const copy = (source: string) => translateWebSource(locale, source);
   const canRead = useEnvironmentScope(project.environmentId, AuthOrchestrationReadScope);
@@ -155,9 +162,12 @@ export function ProjectWorkspaceNavigation({
         <div
           ref={rowRef}
           data-project-heading=""
+          data-drop-edge={
+            draggedProject && draggedProject !== project.physicalProjectKey ? dropEdge : undefined
+          }
           data-current={active || undefined}
           onPointerEnter={(event) => {
-            if (project.isScratch || event.pointerType !== "mouse") return;
+            if (project.isScratch || draggedProject || event.pointerType !== "mouse") return;
             cancelHover();
             hoverTimer.current = setTimeout(() => setCard((current) => current ?? "hover"), 320);
           }}
@@ -169,21 +179,26 @@ export function ProjectWorkspaceNavigation({
             active
               ? "core-directory-selected"
               : "hover:bg-sidebar-row-hover has-[:focus-visible]:bg-sidebar-row-hover",
-            dropTarget && "ring-1 ring-inset ring-primary/50 bg-sidebar-row-hover",
           )}
           draggable={!!onDragStart || !!mainThread}
           onDragStart={(event) => {
-            event.dataTransfer.effectAllowed = "move";
+            closeCard();
+            setSidebarDragImage(event.dataTransfer, event.currentTarget, label);
+            event.dataTransfer.effectAllowed = "copyMove";
             if (onDragStart)
               event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
             if (mainThread) setThreadContextDragData(event.dataTransfer, mainThread);
             onDragStart?.();
           }}
           onDragOver={(event) => {
-            if (onDragStart && event.dataTransfer.types.includes("application/x-core-project")) {
+            if (
+              onDragStart &&
+              draggedProject !== project.physicalProjectKey &&
+              event.dataTransfer.types.includes("application/x-core-project")
+            ) {
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
-              setDropTarget(true);
+              setDropEdge(dropPosition(event.currentTarget, event.clientY));
             }
           }}
           onDragLeave={(event) => {
@@ -191,17 +206,20 @@ export function ProjectWorkspaceNavigation({
               !(event.relatedTarget instanceof Node) ||
               !event.currentTarget.contains(event.relatedTarget)
             )
-              setDropTarget(false);
+              setDropEdge(null);
           }}
           onDragEnd={() => {
-            setDropTarget(false);
+            setDropEdge(null);
             onDragEnd();
           }}
           onDrop={(event) => {
             if (event.dataTransfer.types.includes("application/x-core-project")) {
               event.preventDefault();
-              setDropTarget(false);
-              onDrop();
+              setDropEdge(null);
+              onDrop(
+                event.dataTransfer.getData("application/x-core-project"),
+                dropPosition(event.currentTarget, event.clientY),
+              );
             }
           }}
         >

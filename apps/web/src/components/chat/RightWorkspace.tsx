@@ -1,4 +1,4 @@
-import { createResizeGuide, useResizeDrag } from "~/hooks/useResizeDrag";
+import { useResizeDrag } from "~/hooks/useResizeDrag";
 import { Columns2, Rows2, PanelsTopLeft, ChevronDown, X } from "lucide-react";
 import {
   createContext,
@@ -148,6 +148,8 @@ function ViewName({
 
 const bounded = (val: number) => Math.min(78, Math.max(22, val));
 
+const splitTracks = (ratio: number) => `minmax(0,${ratio}fr) 5px minmax(0,${100 - ratio}fr)`;
+
 export function RightWorkspace(props: {
   host: ScopedThreadRef;
   tabs: readonly RightPanelSurface[];
@@ -200,7 +202,11 @@ export function RightWorkspace(props: {
       : grid.clientHeight - handle.offsetHeight;
     if (span <= 0) return null;
     const direction = vertical ? "x" : "y";
-    const guide = createResizeGuide(handle, direction);
+    const property = vertical ? "gridTemplateColumns" : "gridTemplateRows";
+    const applyRatio = (value: number) => {
+      grid.style[property] = splitTracks(value);
+      handle.setAttribute("aria-valuenow", String(Math.round(value)));
+    };
     const start = (ratio / 100) * span;
     return {
       width: start,
@@ -208,13 +214,16 @@ export function RightWorkspace(props: {
       edge: "right",
       bounds: { min: span * 0.22, max: span * 0.78 },
       resize(next) {
-        guide.move(next - start);
+        applyRatio(bounded((next / span) * 100));
         return next;
       },
       finish(next, moved) {
         if (moved) setRatio(bounded((next / span) * 100));
+        else applyRatio(ratio);
       },
-      cleanup: guide.remove,
+      cleanup(committed) {
+        if (!committed) applyRatio(ratio);
+      },
     };
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the panel and viewport dimensions while the split is visible.
@@ -317,7 +326,7 @@ export function RightWorkspace(props: {
           split && !compact
             ? ({
                 [split.axis === "columns" ? "gridTemplateColumns" : "gridTemplateRows"]:
-                  `minmax(0,${ratio}fr) 5px minmax(0,${100 - ratio}fr)`,
+                  splitTracks(ratio),
               } as CSSProperties)
             : undefined
         }

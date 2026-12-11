@@ -383,6 +383,7 @@ export function reorderProjects(
   currentProjectOrder: readonly string[],
   draggedProjectIds: readonly string[],
   targetProjectIds: readonly string[],
+  edge?: "before" | "after",
 ): UiState {
   if (draggedProjectIds.length === 0) {
     return state;
@@ -414,7 +415,9 @@ export function reorderProjects(
     return state;
   }
 
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
+  const insertIndex = edge
+    ? originalTargetIndex - draggedBeforeTarget + Number(edge === "after")
+    : originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
   projectOrder.splice(insertIndex, 0, ...removed);
   return {
     ...state,
@@ -434,6 +437,7 @@ interface UiStateStore extends UiState {
     currentProjectOrder: readonly string[],
     draggedProjectIds: readonly string[],
     targetProjectIds: readonly string[],
+    edge?: "before" | "after",
   ) => void;
 }
 
@@ -452,9 +456,9 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
+  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds, edge) =>
     set((state) =>
-      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
+      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds, edge),
     ),
 }));
 

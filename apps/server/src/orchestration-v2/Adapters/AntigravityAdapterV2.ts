@@ -140,18 +140,24 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const coordinatorRole = input.runtimePolicy.coreProjectMain
+        ? "director"
+        : input.runtimePolicy.coreTaskRole === "manager"
+          ? "manager"
+          : undefined;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
-            clientFileReads: true,
-            coreProjectMain: input.runtimePolicy.coreProjectMain === true,
+            clientFileReads: !coordinatorRole,
+            coordinatorRole,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
             additionalDirectories: [options.host.paths.attachmentsDir],
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      if (coordinatorRole) return { ...runtime, handleReadTextFile: () => Effect.void };
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       // Served reads are reported from the read handler, so they take turns with agent updates.

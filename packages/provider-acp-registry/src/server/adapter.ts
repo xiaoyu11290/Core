@@ -1,3 +1,5 @@
+import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
+import { harnessLaunchArgs } from "./deepSeekCoordinator.ts";
 import {
   extractClaudeSubagentUpdate,
   extractClaudeSubagentSessionEvent,
@@ -162,6 +164,7 @@ export function workBuddyPromptFailure(result: EffectAcpSchema.PromptResponse) {
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
+  harnessFs: FileSystem.FileSystem | undefined,
 ) {
   return (
     input: AcpAdapterV2RuntimeInput,
@@ -183,16 +186,19 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
+      const args = harnessFs
+        ? yield* harnessLaunchArgs(harnessFs, input.runtimePolicy, resolved.spawn.args)
+        : resolved.spawn.args;
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          spawn:
-            processEnvironment === undefined
-              ? resolved.spawn
-              : {
-                  ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
-                },
+          spawn: {
+            ...resolved.spawn,
+            args,
+            ...(processEnvironment
+              ? { env: { ...resolved.spawn.env, ...processEnvironment } }
+              : {}),
+          },
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
@@ -264,6 +270,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   // the unquoted "T3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
+  const harnessFs = isHarnessConfig(options.settings) ? yield* FileSystem.FileSystem : undefined;
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
@@ -330,7 +337,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
-    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
+    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog, harnessFs),
     ...(runtimeCoordinator === undefined
       ? {}
       : {

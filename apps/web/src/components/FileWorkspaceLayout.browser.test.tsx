@@ -162,15 +162,11 @@ it("keeps both conversations and their active file mounted across focus, restore
   const x = handle.getBoundingClientRect().left + 1;
   handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: x }));
   handle.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: x + 13 }));
-  await vi.waitFor(() =>
-    expect(document.querySelector<HTMLElement>("[data-resize-guide]")?.style.transform).toContain(
-      "13px",
-    ),
-  );
-  expect(panes()[2]).toBe(dragStart);
-  handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: x + 13 }));
-  expect(document.querySelector("[data-resize-guide]")).toBeNull();
-  await vi.waitFor(() => expect(panes()[2]).toBeLessThan(dragStart));
+  await vi.waitFor(() => expect(panes()[2]).toBeCloseTo(dragStart - 13, 0));
+  handle.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: x + 31 }));
+  await vi.waitFor(() => expect(panes()[2]).toBeCloseTo(dragStart - 31, 0));
+  handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: x + 31 }));
+  expect(panes()[2]).toBeCloseTo(dragStart - 31, 0);
   const switcher = screen.getByRole("button", { name: /^Switch view ·/ });
   await switcher.click();
   await page.getByRole("menuitem", { name: /Thread layout-main/ }).click();

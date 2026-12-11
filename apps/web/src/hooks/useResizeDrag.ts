@@ -16,35 +16,6 @@ interface ResizeSession {
   cleanup?: (committed: boolean) => void;
 }
 
-/** A composited guide keeps long documents at their committed size until release. */
-export function createResizeGuide(handle: HTMLElement, axis: "x" | "y") {
-  const box = handle.getBoundingClientRect();
-  const line = handle.ownerDocument.createElement("div");
-  const vertical = axis === "x";
-  line.dataset.resizeGuide = axis;
-  line.setAttribute("aria-hidden", "true");
-  Object.assign(line.style, {
-    position: "fixed",
-    pointerEvents: "none",
-    zIndex: "2147483647",
-    background: "var(--ring)",
-    willChange: "transform",
-    left: box.left + (vertical ? box.width / 2 - 1 : 0) + "px",
-    top: box.top + (vertical ? 0 : box.height / 2 - 1) + "px",
-    width: vertical ? "2px" : box.width + "px",
-    height: vertical ? box.height + "px" : "2px",
-  });
-  handle.ownerDocument.body.append(line);
-  return {
-    move(delta: number) {
-      line.style.transform = vertical ? `translateX(${delta}px)` : `translateY(${delta}px)`;
-    },
-    remove() {
-      line.remove();
-    },
-  };
-}
-
 function clampToBounds(width: number, bounds: ResizeBounds): number {
   return Math.max(bounds.min, Math.min(bounds.max, width));
 }

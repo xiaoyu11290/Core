@@ -21,12 +21,10 @@ import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
-  | "/settings/profile"
   | "/settings/import"
   | "/settings/models"
   | "/settings/memory"
   | "/settings/workspace-index"
-  | "/settings/code-safety"
   | "/settings/core"
   | "/settings/projects"
   | "/settings/attention"
@@ -103,13 +101,11 @@ export interface SettingsSearchAvailability {
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
-  "/settings/profile": msg("Sending accounts"),
   "/settings/attention": msg("Notifications"),
   "/settings/import": msg("Data import"),
   "/settings/models": msg("Available models"),
   "/settings/memory": msg("Memory library"),
   "/settings/workspace-index": msg("Project discovery"),
-  "/settings/code-safety": msg("Execution permissions"),
   "/settings/core": msg("Main chat & tasks"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
@@ -139,7 +135,6 @@ const CORE_SECTION_LABELS_ZH: Partial<Record<SettingsPath, string>> = {
   "/settings/core": "主对话与任务",
   "/settings/general": "常规",
   "/settings/attention": "通知",
-  "/settings/profile": "发送账号",
   "/settings/voice": "语音输入",
   "/settings/keybindings": "键盘快捷键",
   "/settings/appearance": "外观",
@@ -185,10 +180,8 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     paths: [
       "/settings/core",
       "/settings/scheduled-tasks",
-      "/settings/profile",
       "/settings/providers",
       "/settings/models",
-      "/settings/code-safety",
     ],
   },
   {
@@ -295,9 +288,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "section-profile",
-    targetId: "provider-accounts",
+    targetId: "providers",
     title: "Sending accounts",
-    to: "/settings/profile",
+    to: "/settings/providers",
     searchTerms: ["accounts login switch quota 账号 登录 切换 额度 发送账号"],
   },
   {
@@ -322,13 +315,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/workspace-index",
     searchTerms: ["Workspace index 工作区索引 发现工作区 扫描项目"],
   },
-  {
-    id: "section-code-safety",
-    title: "Execution permissions",
-    to: "/settings/code-safety",
-    searchTerms: ["Code safety 代码安全 Agent 权限 审批"],
-  },
-
   {
     id: "core-dispatch-detail",
     title: "任务拆分",
@@ -458,10 +444,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "default-permissions",
     title: "Permissions",
-    to: "/settings/threads",
+    to: "/settings/core",
     scope: "project-defaults",
     searchTerms: [
-      "new thread default runtime mode supervised approvals auto accept edits full access",
+      "new thread default runtime mode supervised approvals auto accept edits full access 执行权限 代码安全 审批",
     ],
   },
   {
@@ -1609,13 +1595,11 @@ export function translateSettingsSearchTitle(
 }
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
-  "/settings/profile": null,
   "/settings/attention": null,
   "/settings/import": "environment",
   "/settings/models": "environment",
   "/settings/memory": null,
   "/settings/workspace-index": "environment",
-  "/settings/code-safety": null,
   "/settings/core": null,
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
@@ -1685,6 +1669,27 @@ export function legacySettingsRedirect(
   rawSearch: Record<string, unknown>,
 ) {
   const scope = validateSettingsRouteSearch(rawSearch);
+  if (pathname === "/settings/profile") {
+    const instanceId = typeof rawSearch.instanceId === "string" ? rawSearch.instanceId.trim() : "";
+    return {
+      to: "/settings/providers",
+      search: { ...scope, ...(instanceId ? { instanceId } : {}) },
+      hash: instanceId ? "provider-accounts" : "providers",
+      replace: true,
+    } as const;
+  }
+  if (
+    pathname === "/settings/code-safety" ||
+    ((pathname === "/settings/projects" || pathname === "/settings/threads") &&
+      hash === "default-permissions")
+  ) {
+    return {
+      to: "/settings/core",
+      search: scope,
+      hash: "default-permissions",
+      replace: true,
+    } as const;
+  }
   if (pathname === "/settings/attention" && hash === "section-attention") {
     return {
       to: "/settings/attention",

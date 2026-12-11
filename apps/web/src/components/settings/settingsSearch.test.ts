@@ -76,14 +76,14 @@ describe("searchSettings", () => {
     );
     expect(sidebar).toEqual(
       expect.arrayContaining([
-        "/settings/profile",
         "/settings/attention",
         "/settings/keybindings",
         "/settings/voice",
-        "/settings/code-safety",
         "/settings/archived",
       ]),
     );
+    expect(sidebar).not.toContain("/settings/profile");
+    expect(sidebar).not.toContain("/settings/code-safety");
     expect(movedSettingsPath("/settings/general", "in-app-notifications")).toBe(
       "/settings/attention",
     );

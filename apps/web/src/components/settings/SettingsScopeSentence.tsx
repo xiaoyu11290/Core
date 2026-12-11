@@ -78,7 +78,6 @@ export function SettingsScopeSentence() {
     [
       "/settings/import",
       "/settings/models",
-      "/settings/profile",
       "/settings/workspace-index",
       "/settings/providers",
     ].includes(pathname);

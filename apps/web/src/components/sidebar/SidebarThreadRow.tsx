@@ -1,3 +1,4 @@
+import { setSidebarDragImage } from "./sidebarDragImage";
 import { projectTaskState } from "./projectTaskState";
 import { setThreadContextDragData } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
@@ -1276,7 +1277,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 draggable={inFolder && !isRenaming}
                 onDragStart={
                   inFolder && !isRenaming
-                    ? (event) => setThreadContextDragData(event.dataTransfer, thread)
+                    ? (event) => {
+                        setSidebarDragImage(event.dataTransfer, event.currentTarget, thread.title);
+                        setThreadContextDragData(event.dataTransfer, thread);
+                      }
                     : undefined
                 }
                 data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}

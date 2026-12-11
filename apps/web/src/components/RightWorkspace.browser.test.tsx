@@ -122,12 +122,37 @@ it("splits only the right workspace, retains real views, and restores drafts on 
   await vi.waitFor(() =>
     expect(slot("first").getBoundingClientRect().width).toBeGreaterThan(width),
   );
+  const dragWhileHeld = async (axis: "width" | "height") => {
+    const handle = separator.element() as HTMLElement;
+    using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+    const initial = slot("first").getBoundingClientRect()[axis];
+    const coordinate = axis === "width" ? "clientX" : "clientY";
+    const pointer = (type: string, delta: number) =>
+      handle.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 7,
+          button: 0,
+          [coordinate]: 200 + delta,
+        }),
+      );
+    pointer("pointerdown", 0);
+    pointer("pointermove", 21);
+    await vi.waitFor(() =>
+      expect(slot("first").getBoundingClientRect()[axis]).toBeCloseTo(initial + 21, 0),
+    );
+    pointer("pointerup", 21);
+    expect(slot("first").getBoundingClientRect()[axis]).toBeCloseTo(initial + 21, 0);
+  };
+  await dragWhileHeld("width");
   await selectAxis("Split top and bottom");
   await vi.waitFor(() =>
     expect(slot("second").getBoundingClientRect().y).toBeGreaterThan(
       slot("first").getBoundingClientRect().y + 30,
     ),
   );
+  await dragWhileHeld("height");
   expect(editable(childCol())).toBe(originalChildEditor);
   await screen.getByRole("button", { name: "Maximize panel", exact: true }).first().click();
   await vi.waitFor(() => expect(shown(mainCol())).toBe(false));

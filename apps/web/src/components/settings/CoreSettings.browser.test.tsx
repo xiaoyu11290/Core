@@ -107,6 +107,7 @@ vi.mock("./SettingsScopeContext", async () => {
       const project = projectScope();
       return {
         search: {},
+        connectedEnvironments: [],
         scope: project
           ? { kind: "checkout", group, members: [member] }
           : { kind: "environment", members: [] },

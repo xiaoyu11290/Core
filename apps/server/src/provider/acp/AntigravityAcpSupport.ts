@@ -7,6 +7,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { orchestrationSectionsForTurn } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { CORE_TASK_MANAGER } from "@t3tools/shared/coreProjectRole";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -50,7 +51,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly runtimeVersion?: string | null;
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
-  readonly coreProjectMain?: boolean;
+  readonly coordinatorRole?: "director" | "manager" | undefined;
   readonly authMethod?: AntigravityAuthMethod;
 }
 
@@ -110,23 +111,30 @@ export const antigravityAppendsSystemPrompt = (
 export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,
-  coreProjectMain = false,
+  coordinatorRole?: AntigravityAcpRuntimeInput["coordinatorRole"],
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
-  const disabledTools = antigravityWritesRunWorkflowSkill(initializeResult.agentInfo?.version)
-    ? ["run_workflow"]
-    : [];
-  if (coreProjectMain) disabledTools.push("invoke_subagent");
-  // Native /goal consumes its prompt verbatim. Its director role belongs to the session.
-  const append = coreProjectMain
-    ? [...orchestrationSectionsForTurn(true), systemPromptAppend].filter(Boolean).join("\n\n")
-    : systemPromptAppend;
+  const coordinatorTools = { enabledTools: ["finish"] };
+  const tools = coordinatorRole
+    ? coordinatorTools
+    : antigravityWritesRunWorkflowSkill(initializeResult.agentInfo?.version)
+      ? { disabledTools: ["run_workflow"] }
+      : undefined;
+  const instructions =
+    coordinatorRole === "director"
+      ? orchestrationSectionsForTurn(true)
+      : coordinatorRole === "manager"
+        ? [CORE_TASK_MANAGER]
+        : [];
+  const append = [...instructions, systemPromptAppend].filter(Boolean).join("\n\n");
   const antigravity = {
-    ...(disabledTools.length ? { disabledTools } : {}),
-    ...(append !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+    ...tools,
+    ...(append && antigravityAppendsSystemPrompt(initializeResult)
       ? { systemPrompt: { append } }
       : {}),
   };
-  return Object.keys(antigravity).length === 0 ? undefined : { antigravity };
+  if (!Object.keys(antigravity).length) return undefined;
+  // ACP versions also use the original agy namespace for built-in tool selection.
+  return { antigravity, ...(coordinatorRole ? { agy: coordinatorTools } : {}) };
 }
 
 /** Older releases offer non-Gemini models only to allowlisted clients such as Zed. */
@@ -156,7 +164,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
         antigravitySessionMeta(
           initializeResult,
           input.sessionSystemPromptAppend,
-          input.coreProjectMain,
+          input.coordinatorRole,
         ),
       clientCapabilities: {
         ...input.clientCapabilities,

@@ -264,7 +264,16 @@ function ProviderAccountRow({
           </div>
 
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-2xs text-muted-foreground">
-            <span>{formatAuthMethodLabel(entry.account.authMethod, locale)}</span>
+            <span>
+              {summary.providerKind === "codex" &&
+              entry.account.isDefaultMigrated &&
+              !entry.account.profilePath &&
+              !entry.account.secretRef
+                ? zh
+                  ? "使用此接入的默认 Codex 登录"
+                  : "Uses this connection’s default Codex login"
+                : formatAuthMethodLabel(entry.account.authMethod, locale)}
+            </span>
             {cooldownText ? (
               <span className="inline-flex items-center gap-1 font-medium text-warning-foreground">
                 <ClockIcon className="size-3" />
@@ -970,6 +979,7 @@ export function ProviderAccountsSection({
   return (
     <>
       <SettingsSection
+        id="provider-accounts"
         title={zh ? "多账号管理" : "Accounts"}
         localizeTitle={false}
         headerAction={headerAction}

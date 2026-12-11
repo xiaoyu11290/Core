@@ -1,3 +1,4 @@
+import { DefaultRuntimeModeSetting } from "./ProjectDefaultsSettings";
 import { Link } from "@tanstack/react-router";
 import { BoxesIcon, NotebookPenIcon, PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { useI18n } from "../../i18n/WebI18nContext";
@@ -1000,26 +1001,36 @@ export function CoreSettings({
           {gt("Choose a project directory.")}
         </SettingsScopeNotice>
       ) : target ? (
-        <CollaborationSettings
-          key={JSON.stringify([
-            target.environmentId,
-            target.projectId,
-            initialProvider,
-            modelsOnly,
-          ])}
-          modelsOnly={modelsOnly}
-          initialProvider={initialProvider}
-          title={
-            selected && !modelsOnly
-              ? locale === "zh-CN"
-                ? `${selected.displayName}的 Agent 与模型`
-                : `Agents and models for ${selected.displayName}`
-              : locale === "zh-CN"
-                ? "可用模型"
-                : "Available models"
-          }
-          target={target}
-        />
+        <>
+          <CollaborationSettings
+            key={JSON.stringify([
+              target.environmentId,
+              target.projectId,
+              initialProvider,
+              modelsOnly,
+            ])}
+            modelsOnly={modelsOnly}
+            initialProvider={initialProvider}
+            title={
+              selected && !modelsOnly
+                ? locale === "zh-CN"
+                  ? `${selected.displayName}的 Agent 与模型`
+                  : `Agents and models for ${selected.displayName}`
+                : locale === "zh-CN"
+                  ? "可用模型"
+                  : "Available models"
+            }
+            target={target}
+          />
+          {!modelsOnly && (
+            <SettingsSection
+              title={locale === "zh-CN" ? "执行权限" : "Execution permissions"}
+              localizeTitle={false}
+            >
+              <DefaultRuntimeModeSetting />
+            </SettingsSection>
+          )}
+        </>
       ) : (
         <p className="text-sm text-muted-foreground">
           {gt("Connect to the project environment to edit coordination settings.")}

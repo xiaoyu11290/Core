@@ -2686,7 +2686,8 @@ html:root[data-interface-accent] {
 .project-response-body .chat-markdown,
 .project-response-body .project-report-links,
 .core-project-dispatch {
-  color: color-mix(in srgb, var(--contrast-foreground) 86%, var(--background));
+  color: var(--contrast-foreground);
+  font-weight: 450;
   font-size: var(--font-size-content, 0.9375rem);
   line-height: 1.7;
   line-break: strict;
@@ -2745,7 +2746,8 @@ html:root[data-interface-accent] {
   padding: 0.125rem 0.3125rem;
 }
 .chat-markdown.assistant-reply {
-  color: color-mix(in srgb, var(--contrast-foreground) 86%, var(--background));
+  color: var(--contrast-foreground);
+  font-weight: 450;
 }
 .chat-markdown strong {
   color: var(--contrast-foreground);

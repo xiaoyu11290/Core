@@ -71,14 +71,27 @@ it("edits conversations and notifications directly and retains the environment a
   const normal = screen.getByRole("radio", { name: "正常", exact: true });
   await expect.element(normal).toBeChecked();
   await expect.element(screen.getByRole("radio", { name: "仔细", exact: true })).toBeVisible();
-  await screen.getByRole("button", { name: "发送账号", exact: true }).click();
-  const agent = screen.getByRole("combobox", { name: "选择 Agent" });
-  await expect.element(agent).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "发送账号", exact: true }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "执行权限", exact: true }))
+    .not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("#default-permissions [role=combobox]")).not.toBeNull(),
+  );
+  await router.navigate({ to: "/settings/code-safety", search: { machine: ENVIRONMENT_ID } });
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/core");
+  await router.navigate({
+    to: "/settings/profile",
+    search: { machine: ENVIRONMENT_ID, instanceId: "codex" },
+  });
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/providers");
+  expect(router.state.location.search).toMatchObject({
+    machine: ENVIRONMENT_ID,
+    instanceId: "codex",
+  });
   await expect.element(screen.getByRole("heading", { name: "多账号管理" })).toBeVisible();
-  await agent.click();
-  await page.getByRole("option", { name: "Cursor", exact: true }).click();
-  await expect.element(screen.getByText("Local test account", { exact: true })).toBeVisible();
-  expect(router.state.location.pathname).toBe("/settings/profile");
   await screen.getByRole("button", { name: "通知", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/attention");
   const alertSwitch = screen.getByRole("switch", { name: "应用内通知" });
@@ -114,6 +127,9 @@ it("edits conversations and notifications directly and retains the environment a
   await reports.click();
   await expect.element(reports).toHaveAttribute("aria-current", "page");
   expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID, view: "reports" });
+  expect(
+    screen.container.querySelectorAll('nav[aria-label="记忆库分类"] [aria-current="page"]'),
+  ).toHaveLength(1);
 
   const decisions = screen.getByRole("link", { name: "项目决定" });
   await expect.element(decisions, { timeout: 3000 }).toBeVisible();

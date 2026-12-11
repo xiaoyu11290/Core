@@ -1115,7 +1115,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (a, b) => Number(b.group.pinned) - Number(a.group.pinned),
   );
   const visibleOrder = conversationProjects.map(({ member }) => member.physicalProjectKey);
-  function moveProject(from: string, to: string | undefined) {
+  function moveProject(from: string, to: string, edge: "before" | "after") {
     if (!to || from === to || !visibleOrder.includes(from) || !visibleOrder.includes(to)) return;
     if (
       conversationProjects.find((row) => row.value === from)?.group.pinned !==
@@ -1123,7 +1123,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     )
       return;
     const order = [...new Set([...visibleOrder, ...savedProjectOrder])];
-    useUiStateStore.getState().reorderProjects(order, [from], [to]);
+    useUiStateStore.getState().reorderProjects(order, [from], [to], edge);
     if (projectSort !== "manual") void updateClientSettings({ sidebarProjectSortOrder: "manual" });
   }
   const archivedProjectKeys = new Set(
@@ -3348,12 +3348,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       onDraftContextMenu={handleDraftContextMenu}
                     />
                   }
+                  draggedProject={draggedProject}
                   onDragStart={
                     group.isScratch ? undefined : () => setDraggedProject(member.physicalProjectKey)
                   }
-                  onDrop={() => {
-                    if (draggedProject && !group.isScratch)
-                      moveProject(draggedProject, member.physicalProjectKey);
+                  onDrop={(source, edge) => {
+                    if (source === draggedProject && !group.isScratch)
+                      moveProject(source, member.physicalProjectKey, edge);
                     setDraggedProject(null);
                   }}
                   onDragEnd={() => setDraggedProject(null)}

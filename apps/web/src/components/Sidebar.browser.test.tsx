@@ -522,6 +522,8 @@ describe("sidebar settled pagination", () => {
 
 it("reorders conversations within a project without opening the dropped conversation", async () => {
   const folder = project("drag-order");
+  const targetFolder = project("drop-target");
+  const originalOrder = useUiStateStore.getState().projectOrder;
   const first = threadShell(folder.id, 1);
   const second = threadShell(folder.id, 2);
   using stack = new DisposableStack();
@@ -529,9 +531,10 @@ it("reorders conversations within a project without opening the dropped conversa
     vi.mocked(useProjects).mockReset();
     vi.mocked(useQuietThreadShells).mockReset();
     vi.mocked(useEnvironmentScope).mockReset();
+    useUiStateStore.setState({ projectOrder: originalOrder });
     localStorage.removeItem("core:sidebar-conversation-order:v1");
   });
-  vi.mocked(useProjects).mockReturnValue([folder]);
+  vi.mocked(useProjects).mockReturnValue([folder, targetFolder]);
   vi.mocked(useQuietThreadShells).mockReturnValue([first, second]);
   vi.mocked(useEnvironmentScope).mockReturnValue(true);
   await using screen = await render(
@@ -544,6 +547,7 @@ it("reorders conversations within a project without opening the dropped conversa
   expect(rows()).toHaveLength(2);
   const [from, to] = rows();
   const transfer = new DataTransfer();
+  using image = vi.spyOn(transfer, "setDragImage");
   const path = screen.router!.state.location.pathname;
   for (const [type, el] of [
     ["dragstart", from],
@@ -556,6 +560,41 @@ it("reorders conversations within a project without opening the dropped conversa
       );
     });
   }
+  expect(image).toHaveBeenCalledTimes(1);
+  const preview = image.mock.calls[0]![0];
+  expect([first.title, second.title]).toContain(preview.textContent);
+  expect(from!.textContent).toContain(preview.textContent);
+  expect(preview.querySelector("button")).toBeNull();
   expect(rows()).toEqual([to, from]);
+  expect(screen.router!.state.location.pathname).toBe(path);
+  const heading = nav.querySelector<HTMLElement>("[data-project-heading]")!;
+  const target = screen
+    .getByRole("navigation", { name: targetFolder.title })
+    .element()
+    .querySelector<HTMLElement>("[data-project-heading]")!;
+  const projectTransfer = new DataTransfer();
+  using projectImage = vi.spyOn(projectTransfer, "setDragImage");
+  const drag = (el: Element, type: string, clientY: number) =>
+    act(() => {
+      el.dispatchEvent(
+        new DragEvent(type, {
+          dataTransfer: projectTransfer,
+          bubbles: true,
+          cancelable: true,
+          clientY,
+        }),
+      );
+    });
+  await drag(heading, "dragstart", heading.getBoundingClientRect().top);
+  expect(projectImage.mock.calls[0]![0].textContent).toBe(folder.title);
+  const bounds = target.getBoundingClientRect();
+  await drag(target, "dragover", bounds.top + 1);
+  expect(target.dataset.dropEdge).toBe("before");
+  await drag(target, "dragover", bounds.bottom - 1);
+  expect(target.dataset.dropEdge).toBe("after");
+  await drag(target, "drop", bounds.bottom - 1);
+  await drag(heading, "dragend", bounds.bottom - 1);
+  expect(target.dataset.dropEdge).toBeUndefined();
+  expect(target.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.router!.state.location.pathname).toBe(path);
 });
