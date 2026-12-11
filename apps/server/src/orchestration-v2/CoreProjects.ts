@@ -455,7 +455,11 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const s = yield* settings.getSettings;
           const project = Option.getOrUndefined(yield* projects.getById(id));
-          if (!project) return yield* err("找不到项目。");
+          if (!project)
+            return yield* new CoreProjectError({
+              message: "找不到项目。",
+              reason: "project-not-found",
+            });
           if (project.archivedAt != null) return yield* err("请先从已归档项目中恢复此项目。");
           const existing = s.projectCoordinators[id];
           if (initializing && (existing?.rootThreadId || existing?.enabled === false)) {

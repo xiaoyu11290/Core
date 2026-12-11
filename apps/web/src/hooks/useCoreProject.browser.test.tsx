@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { CoreProjectError, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -6,16 +6,17 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { useCoreProject } from "./useCoreProject";
 
-const fixture = vi.hoisted(() => ({ open: vi.fn(), readProject: vi.fn() }));
+const fixture = vi.hoisted(() => ({ open: vi.fn(), readProject: vi.fn(), removal: vi.fn() }));
 vi.mock("../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => fixture.open,
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readProject: fixture.readProject,
+  waitForProjectRemoval: fixture.removal,
 }));
 
-it.each(["success", "failure"] as const)(
+it.each(["success", "failure", "before shell update"] as const)(
   "ignores a late project-open %s after removal but handles the next live project",
   async (outcome) => {
     const id = ProjectId.make("demo");
@@ -27,12 +28,18 @@ it.each(["success", "failure"] as const)(
     const pending = new Promise<AtomCommandResult<ThreadId, Error>>((resolve) => {
       finish = resolve;
     });
+    fixture.removal.mockReset().mockResolvedValueOnce(true).mockResolvedValue(false);
     fixture.open.mockReset().mockReturnValueOnce(pending);
     fixture.readProject
       .mockReset()
       .mockReturnValue({ id, environmentId: environment, archivedAt: null });
     const failure = AsyncResult.failure<ThreadId, Error>(
-      Cause.fail(new Error("Project unavailable")),
+      Cause.fail(
+        new CoreProjectError({
+          message: "Project unavailable",
+          ...(outcome === "before shell update" ? { reason: "project-not-found" as const } : {}),
+        }),
+      ),
     );
     const result = outcome === "success" ? AsyncResult.success(ThreadId.make("root")) : failure;
     let opened: Promise<ThreadId | null> | undefined;
@@ -53,7 +60,7 @@ it.each(["success", "failure"] as const)(
     const trigger = screen.getByRole("button", { name: "Open" });
     await trigger.click();
     expect(fixture.open).toHaveBeenCalledOnce();
-    fixture.readProject.mockReturnValue(null);
+    if (outcome !== "before shell update") fixture.readProject.mockReturnValue(null);
     finish(result);
     expect(await opened).toBeNull();
     expect(navigate).not.toHaveBeenCalled();

@@ -8,6 +8,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  CoreProjectError,
   type EnvironmentId,
   type ProjectId,
   type ScopedProjectRef,
@@ -19,10 +20,12 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../state/server
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useUiStateStore } from "../uiStateStore";
 
-import { readProject } from "../state/entities";
+import * as Schema from "effect/Schema";
+import { readProject, waitForProjectRemoval } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { environmentThreadShells } from "../state/threads";
 
+const isCoreProjectError = Schema.is(CoreProjectError);
 const openProjectLabel = "打开项目主会话";
 let latestProjectOpen = 0;
 
@@ -73,11 +76,13 @@ export function useCoreProject(
       if (!current || current.archivedAt != null) return null;
     }
     if (result?._tag === "Failure") {
-      reportAtomCommandResult(result, { label: openProjectLabel, reportDefect: false });
-      if (onError) {
-        const failure = squashAtomCommandFailure(result);
-        onError(failure instanceof Error ? failure.message : "无法打开项目主会话。");
+      const failure = squashAtomCommandFailure(result);
+      // The deletion reply can arrive before the shell removes the project from this environment.
+      if (hadProject && isCoreProjectError(failure) && failure.reason === "project-not-found") {
+        if ((await waitForProjectRemoval(project)) || !isCurrent()) return null;
       }
+      reportAtomCommandResult(result, { label: openProjectLabel, reportDefect: false });
+      onError?.(failure instanceof Error ? failure.message : "无法打开项目主会话。");
       return null;
     }
     const threadId = result?.value ?? root;

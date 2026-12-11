@@ -508,6 +508,14 @@ it.effect(
     );
   },
 );
+it.effect("distinguishes a removed project from a broken main thread binding", () =>
+  Effect.gen(function* () {
+    const service = yield* CoreProjects;
+    const failure = yield* Effect.flip(service.open(projectId));
+    assert.equal(failure.reason, "project-not-found");
+  }).pipe(Effect.provide(testLayer([]))),
+);
+
 it.effect.each(["active", "archived-root", "archived-project", "missing", "moved"] as const)(
   "opens only the saved project's own live conversation (%s)",
   (scenario) => {
@@ -521,6 +529,7 @@ it.effect.each(["active", "archived-root", "archived-project", "missing", "moved
         assert.deepStrictEqual(restores, scenario === "archived-root" ? [threadId] : []);
       } else {
         assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") assert.isUndefined(result.failure.reason);
         assert.deepStrictEqual(restores, []);
       }
     }).pipe(

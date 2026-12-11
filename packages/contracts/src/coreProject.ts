@@ -383,4 +383,5 @@ export type CoreMemoryPage = typeof CoreMemoryPage.Type;
 export type CoreMemoryBody = typeof CoreMemoryBody.Type;
 export class CoreProjectError extends Schema.TaggedError<CoreProjectError>()("CoreProjectError", {
   message: Schema.String,
+  reason: Schema.optionalKey(Schema.Literal("project-not-found")),
 }) {}
