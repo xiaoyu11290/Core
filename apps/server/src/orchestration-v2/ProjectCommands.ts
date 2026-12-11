@@ -18,6 +18,7 @@ import type { ProjectRow } from "./ProjectStore.ts";
 
 export interface ProjectCreateCommand {
   readonly type: "project.create";
+  readonly initialInstructions?: string;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -161,6 +162,9 @@ export function planProjectCommand(input: {
           projectId: command.projectId,
           title: command.title,
           workspaceRoot: command.workspaceRoot,
+          ...(command.initialInstructions?.trim()
+            ? { initialInstructions: command.initialInstructions.trim() }
+            : {}),
           ...(command.additionalFolders === undefined
             ? {}
             : {

@@ -2148,6 +2148,16 @@ describe("OrchestratorMcpService provider resolution", () => {
                     ),
                 }),
                 ServerSettings.layerTest({
+                  projectSettingsOverrides: {
+                    [projectId]: {
+                      providerInstances: {
+                        [opencodeInstanceId]: {
+                          enabled: true,
+                          excludedModels: ["project-excluded"],
+                        },
+                      },
+                    },
+                  },
                   coreWorkProfile,
                   coreModelReasoning: {
                     [codexInstanceId]: { "gpt-6.2-sol": "high", "sol-fast": "low" },
@@ -2195,6 +2205,18 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.deepEqual(
           result.providers.flatMap((p) => p.models),
           [{ id: "oc/m11", usageNote: "复核论文" }],
+        );
+        const restricted = yield* capabilitiesWith(undefined, true, [
+          {
+            ...catalog[0]!,
+            models: [model("allowed"), model("gpt-3", { name: "Allowed inherited" })],
+          },
+          { ...catalog[1]!, models: [model("project-excluded")] },
+          { ...catalog[0]!, instanceId: ProviderInstanceId.make("offline") },
+        ]);
+        assert.deepEqual(
+          restricted.providers.map((p) => p.providerInstanceId),
+          [codexInstanceId],
         );
         const crowded = [
           {
@@ -3334,6 +3356,23 @@ describe("OrchestratorMcpService provider resolution", () => {
             candidateDriver: driver,
           },
           {
+            name: "inherited-project-model-excluded",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+          },
+          {
+            name: "requested-model-on-peer",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+            model: "codex-alt-model",
+          },
+          {
             name: "unavailable-inherited-falls-back-to-healthy-peer",
             inheritedEnabled: false,
             peerEnabled: true,
@@ -3399,6 +3438,8 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               hasReceipt: () => Effect.succeed(false),
+              waitForThread: () =>
+                Effect.succeed({ threadId: parentThreadId, run: null, timedOut: false }),
               assertProviderInstanceEnabled: () => Effect.void,
               isProviderInstanceEnabledForProject: () => Effect.succeed(true),
               getThreadRecords: (threadId) =>
@@ -3426,7 +3467,43 @@ describe("OrchestratorMcpService provider resolution", () => {
                   } as never),
                 ),
             }),
-            ServerSettings.layerTest(),
+            Layer.mock(Core.CoreProjects)({
+              request: (_projectId, command) =>
+                Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                  Effect.map(() => {
+                    delegated = true;
+                    return taskId;
+                  }),
+                ),
+            }),
+            ServerSettings.layerTest(
+              testCase.name === "inherited-project-model-excluded" ||
+                testCase.name === "requested-model-on-peer"
+                ? {
+                    projectCoordinators: {
+                      [projectId]: {
+                        enabled: true,
+                        rootThreadId: parentThreadId,
+                        workerPolicy: "inherit",
+                      },
+                    },
+                    projectSettingsOverrides: {
+                      [projectId]: {
+                        providerInstances: {
+                          [codexInstanceId]: {
+                            enabled: true,
+                            excludedModels:
+                              testCase.name === "inherited-project-model-excluded"
+                                ? ["gpt-5.4"]
+                                : [],
+                          },
+                          [codexAltInstanceId]: { enabled: true },
+                        },
+                      },
+                    },
+                  }
+                : {},
+            ),
             providerRegistryLayer([
               providerSnapshot({
                 instanceId: codexInstanceId,
@@ -3464,7 +3541,10 @@ describe("OrchestratorMcpService provider resolution", () => {
                           ? codexInstanceId
                           : testCase.selectedInstanceId,
                     } as const)
-                  : ({ driverKind: testCase.candidateDriver } as const);
+                  : ({
+                      driverKind: testCase.candidateDriver,
+                      ...("model" in testCase ? { model: testCase.model } : {}),
+                    } as const);
             if (testCase.selectedInstanceId === null) {
               const error = yield* service
                 .delegateTask(scope, {
@@ -3545,7 +3625,9 @@ describe("OrchestratorMcpService provider resolution", () => {
             } else {
               assert.equal(request.modelSelection.model, "codex-alt-model", testCase.name);
             }
-          }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+          }).pipe(
+            Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(layerDependencies))),
+          );
         }
       }),
   );

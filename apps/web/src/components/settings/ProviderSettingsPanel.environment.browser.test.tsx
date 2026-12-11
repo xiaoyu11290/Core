@@ -723,9 +723,6 @@ describe("EnvironmentProviderSettings health check interval", () => {
   it("commits interval drafts and allows retrying rejected edits", async () => {
     await setup();
     await using _screen = await render(panel());
-    await userEvent.click(
-      page.getByRole("button", { name: "Updates and background checks", exact: true }),
-    );
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 
     await userEvent.type(input, "{ArrowUp}{ArrowDown}");
@@ -767,9 +764,6 @@ describe("EnvironmentProviderSettings health check interval", () => {
   it("restores the saved interval when a cleared field loses focus", async () => {
     await setup();
     await using _screen = await render(panel());
-    await userEvent.click(
-      page.getByRole("button", { name: "Updates and background checks", exact: true }),
-    );
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}");

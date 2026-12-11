@@ -358,7 +358,9 @@ describe("PreviewView", () => {
     });
     const onSendAnnotation = vi.fn();
     mocks.pickElement.mockResolvedValue({ annotation: picked, submission: "send" });
-    await using _screen = await render(view(onSendAnnotation));
+    await using _screen = await render(
+      <ToastProvider timeout={0}>{view(onSendAnnotation)}</ToastProvider>,
+    );
     await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
 
     const sent = { ...picked, screenshot: null };

@@ -456,7 +456,19 @@ it.effect("opens a new project with a visible available model when its default i
         [instanceId]: { hiddenModels: [recommendation.model], modelOrder: [] },
       },
     });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO orchestration_events(event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,command_id,
+      actor_kind,payload_json,metadata_json,application_event_version)
+      VALUES ('fresh-create','project',${fresh},1,'project.created','2026-01-01T00:00:00Z','fresh-create','server',
+      '{"initialInstructions":"Cite each source and its page."}','{}',2)`;
     yield* gate.open(fresh, { instanceId, model: "removed" });
+    assert.equal(
+      (yield* settings.getSettings).projectCoordinators[fresh]?.instructions,
+      "Cite each source and its page.",
+    );
+    yield* settings.updateSettings({ projectCoordinators: { [fresh]: { instructions: "" } } });
+    yield* gate.initializeMissing;
+    assert.equal((yield* settings.getSettings).projectCoordinators[fresh]?.instructions, "");
     assert.deepStrictEqual(dispatched, [alternate]);
   }).pipe(
     Effect.provide(

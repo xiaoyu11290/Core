@@ -79,13 +79,19 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
+  const startScratchThread = async (
+    environmentId: EnvironmentId,
+    options?: { replace: boolean },
+  ) => {
     const project = await openScratchProject(environmentId);
-    if (project) {
-      await input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
-        .catch((error: unknown) => reportScratchFailure(undefined, error));
-    }
+    if (!project) return false;
+    const draft = await input
+      .handleNewThread(scopeProjectRef(project.environmentId, project.id), options)
+      .catch((error: unknown) => {
+        reportScratchFailure(undefined, error);
+        return null;
+      });
+    return draft !== null;
   };
 
   return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };

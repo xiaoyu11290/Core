@@ -154,7 +154,10 @@ function resolveProjectOverrides(
     // Clients resolve a hidden model to the catalog's first visible one, so a
     // hidden project default would silently pick a model nobody chose.
     // Custom models stay visible even when listed as hidden, as in the clients.
-    if (key === "defaultModelSelection" && value !== null) {
+    if (
+      (key === "defaultModelSelection" || key === "textGenerationModelSelection") &&
+      value !== null
+    ) {
       const { instanceId, model } = value as ModelSelection;
       if (projectExcludedModels(settings, projectId, instanceId).includes(model)) continue;
       const config = settings.providerInstances[instanceId]?.config as
@@ -179,10 +182,17 @@ function resolveProjectOverrides(
     effective.defaultModelSelection = null;
   }
   const textGeneration = effective.textGenerationModelSelection as ModelSelection;
-  if (!resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId)) {
+  if (
+    !resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId) ||
+    projectExcludedModels(settings, projectId, textGeneration.instanceId).includes(
+      textGeneration.model,
+    )
+  ) {
     const fallback = fallbackTextGenerationModelSelection(
       settings.providerInstances,
-      (instanceId) => resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
+      (instanceId, _driver, model) =>
+        resolveProjectProviderInstanceEnabled(settings, projectId, instanceId) &&
+        !projectExcludedModels(settings, projectId, instanceId).includes(model),
       { defaultModelSelection: effective.defaultModelSelection as ModelSelection | null },
     );
     if (fallback !== null) effective.textGenerationModelSelection = fallback;

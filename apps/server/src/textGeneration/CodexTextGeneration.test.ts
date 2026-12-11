@@ -634,6 +634,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 });
 
 const PREFLIGHT_PRIMARY_STATES = [
+  "excluded by project",
+  "excluded by project, fallback incapable",
+  "excluded by project, no advertised fallback",
   "ready",
   "pending",
   "exhausted",
@@ -660,6 +663,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       model: "z-ai/glm-5.3-flash",
       options: [{ id: "thinking", value: false }],
     };
+    const excluded = primaryState.startsWith("excluded by project");
     const calls: ModelSelection[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
@@ -675,6 +679,21 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         models: [],
         slashCommands: [],
         skills: [],
+        ...(excluded && primaryState !== "excluded by project, no advertised fallback"
+          ? {
+              models: [
+                {
+                  slug: instanceId === primary ? selection.model : threadDefault.model,
+                  name: "available",
+                  isCustom: false,
+                  capabilities: null,
+                  supportsTextGeneration:
+                    primaryState !== "excluded by project, fallback incapable" ||
+                    instanceId === primary,
+                },
+              ],
+            }
+          : {}),
         ...(primaryState === "pending" && instanceId === primary
           ? { installed: false, status: "warning", auth: { status: "unknown" } }
           : {}),
@@ -750,6 +769,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               },
             },
             defaultModelSelection: threadDefault,
+            ...(excluded
+              ? {
+                  projectSettingsOverrides: {
+                    [projectId]: {
+                      providerInstances: { [primary]: { excludedModels: [selection.model] } },
+                    },
+                  },
+                }
+              : {}),
             ...(primaryState === "not installed, fallback disabled for project"
               ? {
                   projectSettingsOverrides: {
@@ -766,15 +794,23 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ),
       ),
     );
-    expect(
-      yield* service.generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
-        modelSelection: selection,
-        projectId,
-      }),
-    ).toEqual({ title: "Generated title" });
+    const generate = service.generateThreadTitle({
+      cwd: "/tmp",
+      message: "hello",
+      linkedContext: "",
+      modelSelection: selection,
+      projectId,
+    });
+    if (
+      primaryState === "excluded by project, fallback incapable" ||
+      primaryState === "excluded by project, no advertised fallback"
+    ) {
+      const failure = yield* Effect.flip(generate);
+      expect(failure.detail).toContain("No text generation model");
+      expect(calls).toEqual([]);
+      return;
+    }
+    expect(yield* generate).toEqual({ title: "Generated title" });
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||

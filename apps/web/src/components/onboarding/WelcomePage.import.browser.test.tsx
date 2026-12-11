@@ -996,12 +996,30 @@ it("leaves keyboard focus elsewhere when saving finishes during Core setup", asy
   }
 });
 
+it("opens a standalone chat from setup and lets a failed opening be retried", async () => {
+  using _now = setup();
+  state.config = Atom.make({
+    scratchWorkspaceRoot: "/scratch/chat",
+    newProjectsRoot: "/scratch/projects",
+    settings: { providerInstances: {} },
+    environment: { platform: { os: "linux" } },
+  }).pipe(Atom.keepAlive);
+  state.onDone.mockResolvedValueOnce(false);
+  await using screen = await mountWelcome(CoreWelcomePage);
+  await click("Continue without a project");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledWith("standalone"));
+  await expect.element(screen.getByText(/Could not open the new chat/)).toBeVisible();
+  await click("Continue without a project");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledTimes(2));
+  expect(state.createNew).not.toHaveBeenCalled();
+});
+
 it("restores the project draft and retries the opening without creating a second project", async () => {
   using _now = setup();
   state.config = Atom.make({
     newProjectsRoot: "/scratch/projects",
     settings: { providerInstances: {} },
-    environment: { platform: { os: "linux" } },
+    environment: { platform: { os: "linux" }, capabilities: { projectCreationInstructions: true } },
   }).pipe(Atom.keepAlive);
   state.providers = Atom.make([]).pipe(Atom.keepAlive);
   state.createNew.mockResolvedValue(
@@ -1022,6 +1040,9 @@ it("restores the project draft and retries the opening without creating a second
   await expect.element(screen.getByRole("heading", { level: 1 })).not.toHaveFocus();
   await expect.element(screen.getByText(/Connect an agent in Settings/)).toBeVisible();
   state.completeOnboarding.mockRejectedValueOnce(new Error("Offline"));
+  await screen
+    .getByRole("textbox", { name: "Project instructions" })
+    .fill(" Include page numbers. ");
   await click("Create and open chat");
   await expect.element(screen.getByRole("alert")).toBeVisible();
   state.onDone.mockResolvedValueOnce(false);
@@ -1040,7 +1061,7 @@ it("restores the project draft and retries the opening without creating a second
   );
   expect(state.createNew).toHaveBeenCalledExactlyOnceWith({
     environmentId: primaryId,
-    input: { name: "My first project" },
+    input: { name: "My first project", initialInstructions: "Include page numbers." },
   });
   expect(state.scan).not.toHaveBeenCalled();
 });

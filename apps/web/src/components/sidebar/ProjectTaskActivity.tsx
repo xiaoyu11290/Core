@@ -168,7 +168,11 @@ function activitySections(activity: CoreTaskActivity) {
   const latestDeliveryId = entriesOnPage.findLast(
     (e) => e.kind === "delivery" && subagentCardDetail(e.text),
   )?.id;
-  type StageSection = RoundSection & { rounds: RoundSection[] };
+  type StageSection = RoundSection & { rounds: RoundSection[]; owners: Map<string, Member> };
+  const stageKey = (member: Member | undefined, id: string) =>
+    member?.stageTitle
+      ? "title/" + member.stageTitle
+      : "round/" + (member?.stageAssignmentId ?? id);
   const stages = new Map<string, StageSection>();
   const timeline: Array<StageSection | SingleSection> = [];
   for (const section of sections) {
@@ -177,15 +181,30 @@ function activitySections(activity: CoreTaskActivity) {
       continue;
     }
     const member = members.get(section.dispatch.memberId);
-    const key = member?.stageTitle
-      ? "title/" + member.stageTitle
-      : "round/" + (member?.stageAssignmentId ?? section.dispatch.memberId);
+    const key = stageKey(member, section.dispatch.memberId);
     const stage = stages.get(key);
     if (stage) stage.rounds.push(section);
     else {
-      const first = { ...section, rounds: [section] };
+      const first: StageSection = { ...section, rounds: [section], owners: new Map() };
       stages.set(key, first);
       timeline.push(first);
+    }
+  }
+  // Entries are paged. Members cover the entire task, oldest assignment first.
+  for (const member of activity.members) {
+    if (discussionRows.has(member.id) || legacyComments.has(member.id)) continue;
+    const stage = stages.get(stageKey(member, member.id));
+    if (!stage) continue;
+    const owner = member.threadId
+      ? JSON.stringify([member.environmentId, member.threadId])
+      : member.id;
+    const previous = stage.owners.get(owner);
+    if (
+      !previous ||
+      !isOrchestrationV2WorkActive(previous.status) ||
+      isOrchestrationV2WorkActive(member.status)
+    ) {
+      stage.owners.set(owner, member);
     }
   }
   const representative = new Map(
@@ -946,15 +965,14 @@ export function ProjectTaskActivityView({
                   const date = at ? day.format(new Date(at)) : null;
                   const newDay = date && (!previousAt || date !== day.format(new Date(previousAt)));
                   const assignee = dispatch && byId.get(dispatch.memberId);
-                  const assignees = section.dispatch
-                    ? section.rounds.flatMap((round) => {
-                        const member = byId.get(round.dispatch.memberId);
-                        return member ? [member] : [];
-                      })
+                  const statuses = section.dispatch
+                    ? Array.from(section.owners.values(), (member) => member.status)
                     : [];
                   const stageStatus =
-                    assignees.find((member) => isOrchestrationV2WorkActive(member.status))
-                      ?.status ?? assignees.at(-1)?.status;
+                    statuses.find(isOrchestrationV2WorkActive) ??
+                    statuses.find((status) => status === "failed") ??
+                    statuses.find((status) => status !== "completed") ??
+                    statuses.at(-1);
                   const linkedThreads = new Set<string>();
                   const name = assignee ? memberTitle(assignee, t("projectTasks.worker")) : "";
                   const assignmentTitle = assignee?.title.trim();
@@ -1002,6 +1020,16 @@ export function ProjectTaskActivityView({
                                         label={t(`projectTasks.${stageStatus}`)}
                                       />
                                       <span aria-hidden>{t(`projectTasks.${stageStatus}`)}</span>
+                                    </span>
+                                  )}
+                                  {statuses.length > 1 && (
+                                    <span>
+                                      {t("projectActivity.finishedWorkers", {
+                                        completed: statuses.filter(
+                                          (status) => status === "completed",
+                                        ).length,
+                                        total: statuses.length,
+                                      })}
                                     </span>
                                   )}
                                   {at && <time dateTime={at}>{formatTime(at)}</time>}

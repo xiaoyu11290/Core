@@ -356,10 +356,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "core-instructions",
-    title: "长期项目要求",
-    to: "/settings/core",
+    title: "项目备注",
+    to: "/settings/projects",
     scope: "project",
-    searchTerms: ["Core 指令 项目记忆 已确认的决定 主对话"],
+    searchTerms: ["Project instructions notes 长期项目要求 Core 指令 主对话 执行者"],
   },
   {
     id: "app-language",

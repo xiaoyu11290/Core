@@ -1,4 +1,4 @@
-import appCss from "../index.css?inline";
+import "../index.css";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
@@ -151,10 +151,6 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
     vi.mocked(useEnvironmentScope).mockReset();
     vi.mocked(useServerConfigs).mockReset();
   });
-  const styles = document.createElement("style");
-  styles.textContent = appCss;
-  document.head.append(styles);
-  stack.defer(() => styles.remove());
   const active = project("navigation");
   const other = project("another");
   const main = threadShell(active.id, 0);
@@ -441,10 +437,6 @@ describe("sidebar thread menu", () => {
 describe("sidebar settled pagination", () => {
   it("reveals another page of conversations within its project", async () => {
     using stack = new DisposableStack();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    stack.defer(() => style.remove());
     const focusController = createWorkspaceFocusController(document);
     stack.defer(() => focusController.dispose());
     let loading = false;
@@ -546,6 +538,7 @@ it("reorders conversations within a project without opening the dropped conversa
   const rows = () => [...nav.querySelectorAll("[data-thread-item] [data-sidebar-row]")];
   expect(rows()).toHaveLength(2);
   const [from, to] = rows();
+  const rowBottom = to!.getBoundingClientRect().bottom - 1;
   const transfer = new DataTransfer();
   using image = vi.spyOn(transfer, "setDragImage");
   const path = screen.router!.state.location.pathname;
@@ -556,7 +549,12 @@ it("reorders conversations within a project without opening the dropped conversa
   ] as const) {
     await act(() => {
       el!.dispatchEvent(
-        new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }),
+        new DragEvent(type, {
+          dataTransfer: transfer,
+          bubbles: true,
+          cancelable: true,
+          clientY: rowBottom,
+        }),
       );
     });
   }
@@ -589,12 +587,25 @@ it("reorders conversations within a project without opening the dropped conversa
   expect(projectImage.mock.calls[0]![0].textContent).toBe(folder.title);
   const bounds = target.getBoundingClientRect();
   await drag(target, "dragover", bounds.top + 1);
-  expect(target.dataset.dropEdge).toBe("before");
+  expect(nav.style.getPropertyValue("--reorder-y")).toBe("");
   await drag(target, "dragover", bounds.bottom - 1);
-  expect(target.dataset.dropEdge).toBe("after");
+  expect(parseFloat(nav.style.getPropertyValue("--reorder-y"))).toBeGreaterThan(0);
+  expect(nav.hasAttribute("data-reordering")).toBe(true);
+  expect(target.closest("nav")!.style.getPropertyValue("--reorder-y")).not.toBe("");
+  await drag(heading, "dragend", bounds.bottom - 1);
+  expect(nav.hasAttribute("data-reordering")).toBe(false);
+  expect(target.closest("nav")!.style.getPropertyValue("--reorder-y")).toBe("");
+  await drag(heading, "dragstart", heading.getBoundingClientRect().top);
+  await drag(target, "dragover", bounds.bottom - 1);
   await drag(target, "drop", bounds.bottom - 1);
   await drag(heading, "dragend", bounds.bottom - 1);
-  expect(target.dataset.dropEdge).toBeUndefined();
+  expect(nav.style.getPropertyValue("--reorder-y")).toBe("");
   expect(target.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const primary = heading.querySelector<HTMLElement>("button[data-sidebar-row]")!;
+  primary.focus();
+  await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+  await vi.waitFor(() =>
+    expect(heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(),
+  );
   expect(screen.router!.state.location.pathname).toBe(path);
 });

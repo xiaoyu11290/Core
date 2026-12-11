@@ -183,7 +183,10 @@ export const ProjectSnapshot = Schema.Struct({
 });
 export type ProjectSnapshot = typeof ProjectSnapshot.Type;
 
+export const ProjectInstructions = Schema.String.check(Schema.isMaxLength(4000));
+
 export const ProjectCreatePayload = Schema.Struct({
+  initialInstructions: Schema.optionalKey(ProjectInstructions),
   additionalFolders: Schema.optional(AdditionalProjectFolders),
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
@@ -543,9 +546,14 @@ export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 export const OFFICE_EDIT_MAX_BYTES = 5 * 1024 * 1024;
 export const ProjectWriteOfficeFileInput = Schema.Struct({
   cwd: ProjectWriteFileInput.fields.cwd,
-  relativePath: ProjectWriteFileInput.fields.relativePath.check(Schema.isPattern(/\.(?:pptx|docx)$/i)),
+  relativePath: ProjectWriteFileInput.fields.relativePath.check(
+    Schema.isPattern(/\.(?:pptx|docx)$/i),
+  ),
   expectedSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
-  contentsBase64: Schema.String.check(Schema.isMinLength(4), Schema.isMaxLength(4 * Math.ceil(OFFICE_EDIT_MAX_BYTES / 3))),
+  contentsBase64: Schema.String.check(
+    Schema.isMinLength(4),
+    Schema.isMaxLength(4 * Math.ceil(OFFICE_EDIT_MAX_BYTES / 3)),
+  ),
 });
 export type ProjectWriteOfficeFileInput = typeof ProjectWriteOfficeFileInput.Type;
 
@@ -628,6 +636,7 @@ export const ProjectEnsureScratchResult = Schema.Struct({
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
+  initialInstructions: Schema.optionalKey(ProjectInstructions),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;

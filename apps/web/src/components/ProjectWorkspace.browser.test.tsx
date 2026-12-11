@@ -331,6 +331,7 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await expect.element(page.getByRole("button", { name: "Pin render", exact: true })).toBeEnabled();
   await userEvent.keyboard("{Escape}");
   await otherProject.getByRole("button", { name: "Field notes", exact: true }).hover();
+  await otherProject.getByRole("button", { name: "Project actions", exact: true }).hover();
   await expect
     .element(page.getByRole("button", { name: "Edit project", exact: true }))
     .toBeVisible();

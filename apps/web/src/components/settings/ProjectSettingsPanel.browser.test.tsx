@@ -431,7 +431,6 @@ describe("project organization", () => {
   it("archives the checkout on every machine while one machine is picked", async () => {
     setup();
     await using _screen = await mountPanel({ machine: primaryId });
-    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     await userEvent.click(page.getByRole("button", { name: "Archive" }));
     await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
     expect(
@@ -475,7 +474,6 @@ describe("project settings permissions", () => {
     await using screen = await mountPanel();
 
     expect(nameInput(screen).disabled).toBe(true);
-    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     expect(removeAll(screen).disabled).toBe(true);
     expect(screen.container.textContent).toContain(
       "Shared settings require permission to change every checkout in this group.",
@@ -529,9 +527,6 @@ describe("project settings permissions", () => {
       await screen.rerenderLocale(locale);
       const initialHref = screen.router.state.location.href;
       const en = locale === "en";
-      await userEvent.click(
-        page.getByRole("button", { name: en ? "Project management" : "项目管理", exact: true }),
-      );
       await expect
         .element(
           page.getByRole("button", {
@@ -622,7 +617,6 @@ describe("project settings permissions", () => {
     const confirmed = deferred<boolean>();
     state.confirm.mockReturnValueOnce(confirmed.promise);
     await using screen = await mountPanel();
-    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     await userEvent.click(removeAll(screen));
     expect(state.confirm).toHaveBeenCalledOnce();
 
@@ -853,7 +847,6 @@ describe("project settings scope", () => {
       .element(page.getByRole("button", { name: "Environment scope: All environments" }))
       .toBeVisible();
     await expect.element(page.getByText(message, { exact: true })).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
     await expect
       .element(page.getByRole("button", { name: "Remove project", exact: true }))
       .toBeEnabled();
@@ -864,7 +857,6 @@ it("returns to the project overview after removal, clearing the selection but ke
   setup();
   state.projects = [state.projects[1]!];
   await using screen = await mountPanel({ machine: remoteId, checkout: "remote:/work/remote" });
-  await userEvent.click(page.getByRole("button", { name: "Project management", exact: true }));
   const removeProject = [...screen.container.querySelectorAll("button")].find(
     (button) => button.textContent === "Remove project",
   )!;

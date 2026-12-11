@@ -16,6 +16,9 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
         commandId: mutation.commandId,
         projectId: mutation.projectId,
         title: mutation.title,
+        ...(mutation.initialInstructions === undefined
+          ? {}
+          : { initialInstructions: mutation.initialInstructions }),
         workspaceRoot: mutation.workspaceRoot,
         ...(mutation.additionalFolders === undefined
           ? {}

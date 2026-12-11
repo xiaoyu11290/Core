@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { CoreWelcomePage } from "../components/onboarding/CoreWelcomePage";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useOpenProjectMain } from "../hooks/useCoreProject";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
@@ -24,6 +25,7 @@ export const Route = createFileRoute("/welcome")({
 function WelcomeRouteView() {
   const navigate = useNavigate();
   const openProject = useOpenProjectMain(true);
+  const { startScratchThread } = useScratchProject();
   const { authGateState } = Route.useRouteContext();
   const hash = useLocation({ select: (location) => location.hash });
   // A ChatGPT sign-in returns here with the computer it set up.
@@ -53,7 +55,9 @@ function WelcomeRouteView() {
       key={environmentId}
       environmentId={environmentId}
       onDone={async (project) => {
-        if (project) {
+        if (project === "standalone") {
+          if (!(await startScratchThread(environmentId, { replace: true }))) return false;
+        } else if (project) {
           if (!(await openProject(project))) return false;
         } else {
           await navigate({ to: "/", replace: true });

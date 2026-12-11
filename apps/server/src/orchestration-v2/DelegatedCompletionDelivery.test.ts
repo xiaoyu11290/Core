@@ -1,3 +1,4 @@
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { projectMemoryEntries, reportRevision } from "@t3tools/shared/coreProjectMemory";
 import * as Exit from "effect/Exit";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -171,6 +172,7 @@ const layerTest = Layer.mergeAll(
     }),
   ),
   Layer.provide(layerTestProviderInstanceRegistry),
+  Layer.provide(ProviderRegistryMock.layer()),
   Layer.provide(layerPlatformTest),
 );
 

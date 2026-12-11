@@ -156,13 +156,12 @@ function CollaborationSettings({
   const { settings, projectId, environmentId } = target;
   const project = projectId === null ? undefined : settings.projectCoordinators[projectId];
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
-  const [draft, setDraft] = useState<string | null>(null);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
   const editingProjectNotes = projectId !== null;
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ProviderInstanceId | null>(null);
-  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  const [guidanceOpen, setGuidanceOpen] = useState(true);
   const targetId = useSettingsSearchTargetId();
   const guidanceRef = useSettingsSearchTarget<HTMLElement>("core-default-model-notes");
   const revealGuidance = modelsOnly && targetId === "core-default-model-notes";
@@ -185,7 +184,6 @@ function CollaborationSettings({
   const [error, setError] = useState(false);
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const disabled = !writable || saving;
-  const savedInstructions = project?.instructions ?? "";
   const detailOptions = [
     { value: "simple", label: locale === "zh-CN" ? "简单" : "Simple" },
     { value: "normal", label: locale === "zh-CN" ? "正常" : "Normal" },
@@ -446,43 +444,6 @@ function CollaborationSettings({
           />
         </SettingsSection>
       )}
-      {!modelsOnly && projectId !== null && (
-        <SettingsSection id="core-instructions" title={gt("Project instructions")}>
-          <div className="space-y-3 px-4 py-3">
-            <label
-              htmlFor="core-project-instructions"
-              className="block text-sm text-muted-foreground"
-            >
-              {gt(
-                "The main chat keeps these instructions and shares relevant details with workers.",
-              )}
-            </label>
-            <Textarea
-              id="core-project-instructions"
-              aria-label={gt("Project instructions")}
-              rows={3}
-              maxLength={4000}
-              placeholder={gt("For example, cite the file name and page number.")}
-              disabled={disabled}
-              value={draft ?? savedInstructions}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled || draft === null || draft.trim() === savedInstructions}
-                onClick={async () => {
-                  if (draft !== null && (await forProject({ instructions: draft.trim() })))
-                    setDraft(null);
-                }}
-              >
-                {gt("Save instructions")}
-              </Button>
-            </div>
-          </div>
-        </SettingsSection>
-      )}
       {(modelsOnly || editingProjectNotes) && (
         <SettingsSection
           id={modelsOnly ? "core-enabled-models" : "core-model-notes"}
@@ -522,7 +483,7 @@ function CollaborationSettings({
             <p className="text-sm text-muted-foreground">
               {editingProjectNotes
                 ? zh
-                  ? "勾选项目可用的模型，星标设为默认。项目备注优先于环境备注。"
+                  ? "勾选项目可用的模型，星标设为默认。模型的项目分工优先于通用分工。"
                   : "Choose models for this project and star a default. Project notes override shared notes."
                 : guidanceOpen
                   ? zh

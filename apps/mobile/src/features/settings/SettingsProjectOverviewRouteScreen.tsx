@@ -5,7 +5,8 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { serverEnvironment } from "../../state/server";
+import { AuthSettingsWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -146,6 +147,30 @@ function ProjectOverviewContent(props: {
     representative,
     members: props.members,
   });
+  const canEditInstructions = useEnvironmentScope(
+    representative.environmentId,
+    AuthSettingsWriteScope,
+  );
+  const settings = props.environments.find(
+    (env) => env.environmentId === representative.environmentId,
+  )?.serverConfig.settings;
+  const savedInstructions = settings?.projectCoordinators?.[representative.id]?.instructions ?? "";
+  const [instructions, setInstructions] = useState<string | null>(null);
+  const [savingNote, setSavingNote] = useState(false);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
+  async function saveInstructions() {
+    if (!canEditInstructions || !settings || savingNote || instructions === null) return;
+    setSavingNote(true);
+    const result = await updateSettings({
+      environmentId: representative.environmentId,
+      input: {
+        patch: {
+          projectCoordinators: { [representative.id]: { instructions: instructions.trim() } },
+        },
+      },
+    }).finally(() => setSavingNote(false));
+    if (result._tag === "Success") setInstructions(null);
+  }
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const threads = useThreadShells();
@@ -367,6 +392,27 @@ function ProjectOverviewContent(props: {
         </View>
       </SettingsSection>
 
+      {props.members.length === 1 && !representative.isScratch && settings ? (
+        <SettingsSection title="Project instructions">
+          <View className="gap-3 p-4">
+            <AppTextInput
+              accessibilityLabel={localizeMobileString("Project instructions")}
+              multiline
+              maxLength={4000}
+              className="min-h-24 rounded-xl bg-card p-3 text-base text-foreground"
+              editable={canEditInstructions && !savingNote}
+              value={instructions ?? savedInstructions}
+              onChangeText={setInstructions}
+            />
+            {canEditInstructions &&
+            instructions !== null &&
+            instructions.trim() !== savedInstructions &&
+            !savingNote ? (
+              <Button label="Save" tone="secondary" onPress={() => void saveInstructions()} />
+            ) : null}
+          </View>
+        </SettingsSection>
+      ) : null}
       {canOrganize ? (
         <SettingsSection title="Organize">
           <SettingsSwitchRow

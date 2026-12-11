@@ -1,4 +1,5 @@
-import { coreReasoningDescriptor, coreModelVisible } from "@t3tools/shared/coreModelGuidance";
+import { projectWorkerCatalog } from "./projectWorkerCatalog.ts";
+import { coreReasoningDescriptor } from "@t3tools/shared/coreModelGuidance";
 import {
   CoreProposalRevisionConflict,
   managerProposalIssue,
@@ -16,9 +17,6 @@ import {
   coreProjectMainThreadId,
   coreTaskRole,
   type ThreadId,
-  isProviderAvailable,
-  projectExcludedModels,
-  resolveProjectProviderInstanceEnabled,
   ModelSelection,
   type CoreDecision,
   type CoreMemorySearch,
@@ -67,17 +65,6 @@ const isCoreProjectError = Schema.is(CoreProjectError);
 const isRevisionConflict = Schema.is(CoreProposalRevisionConflict);
 const errorOf = (e: unknown) =>
   isCoreProjectError(e) ? e : err(e instanceof Error ? e.message : String(e));
-function canLaunch(provider: ServerProvider) {
-  return (
-    provider.enabled &&
-    provider.installed &&
-    isProviderAvailable(provider) &&
-    provider.status !== "error" &&
-    provider.status !== "disabled" &&
-    provider.auth.status !== "unauthenticated"
-  );
-}
-
 export function dispatchChoices(
   providers: ReadonlyArray<ServerProvider>,
   recommended: ModelSelection,
@@ -219,19 +206,12 @@ const make = Effect.gen(function* () {
           const provider = (yield* providers.getProviders).find(
             (p) => p.instanceId === choice.instanceId,
           );
-          const model = provider?.models.find((m) => m.slug === choice.model);
-          if (
-            !provider ||
-            !model ||
-            !canLaunch(provider) ||
-            projectExcludedModels(conf, r.project_id, choice.instanceId).includes(choice.model) ||
-            !coreModelVisible(
-              model,
-              conf.providerModelPreferences?.[choice.instanceId]?.hiddenModels,
-            ) ||
-            !resolveProjectProviderInstanceEnabled(conf, r.project_id, choice.instanceId)
-          )
-            return yield* err("所选模型当前不可用，请在主会话重新选择。");
+          const model =
+            provider &&
+            projectWorkerCatalog(conf, r.project_id, [provider])[0]?.models.find(
+              (m) => m.slug === choice.model,
+            );
+          if (!provider || !model) return yield* err("所选模型当前不可用，请在主会话重新选择。");
           for (const opt of choice.options ?? []) {
             const ds = model.capabilities?.optionDescriptors;
             const d = ds?.find((i) => i.id === opt.id);
@@ -504,19 +484,7 @@ const make = Effect.gen(function* () {
           const commandId = CommandId.make("core:create-main:" + id);
           if (!(yield* threads.hasReceipt(commandId))) {
             const availableModels = (snapshot: ReadonlyArray<ServerProvider>) =>
-              snapshot
-                .filter(
-                  (p) => canLaunch(p) && resolveProjectProviderInstanceEnabled(s, id, p.instanceId),
-                )
-                .map((p) => ({
-                  ...p,
-                  models: p.models.filter(
-                    (m) =>
-                      !projectExcludedModels(s, id, p.instanceId).includes(m.slug) &&
-                      coreModelVisible(m, s.providerModelPreferences?.[p.instanceId]?.hiddenModels),
-                  ),
-                }))
-                .filter((p) => p.models.length > 0);
+              projectWorkerCatalog(s, id, snapshot).filter((p) => p.models.length > 0);
             const cached = availableModels(yield* providers.getProviders);
             // First launch can open a project before the local agent finishes its discovery.
             const available =
@@ -561,9 +529,17 @@ const make = Effect.gen(function* () {
               worktreePath: null,
             });
           }
+          // Seed the editable setting once, including when startup binds a project after a restart.
+          const [creation] = yield* sql<{ instructions: string | null }>`
+            SELECT json_extract(payload_json,'$.initialInstructions') AS instructions FROM orchestration_events
+            WHERE aggregate_kind='project' AND stream_id=${id} AND event_type='project.created'
+            ORDER BY sequence LIMIT 1`;
           yield* settings.updateSettings({
             projectCoordinators: {
               [id]: {
+                ...(creation?.instructions && existing?.instructions === undefined
+                  ? { instructions: creation.instructions }
+                  : {}),
                 enabled: true,
                 rootThreadId: rootId,
               },

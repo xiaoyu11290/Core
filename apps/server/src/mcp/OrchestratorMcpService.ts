@@ -1,3 +1,8 @@
+import {
+  projectWorkerCatalog,
+  projectWorkerModels,
+  providerConstraints,
+} from "../orchestration-v2/projectWorkerCatalog.ts";
 import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import {
@@ -33,7 +38,6 @@ import {
   isOwnedExecutionThread,
   isProjectWorker,
   isProjectTaskBranch,
-  isProviderAvailable,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -508,33 +512,6 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
-
-function providerConstraints(
-  provider: ServerProvider | undefined,
-  supportsOrchestrationV2: boolean,
-): ReadonlyArray<string> {
-  const constraints: Array<string> = [];
-  if (!supportsOrchestrationV2) {
-    constraints.push("No V2 provider adapter is registered.");
-  }
-  if (provider === undefined) return constraints;
-  if (!isProviderAvailable(provider)) {
-    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
-  }
-  if (!provider.enabled) {
-    constraints.push("Provider instance is disabled.");
-    // Disabled snapshots contain placeholders for installation, health, and auth.
-    return constraints;
-  }
-  if (!provider.installed) constraints.push("Provider executable is not installed.");
-  if (provider.status === "error" || provider.status === "disabled") {
-    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
-  }
-  if (provider.auth.status === "unauthenticated") {
-    constraints.push("Provider is not authenticated.");
-  }
-  return constraints;
-}
 
 /** t3_thread_launch keeps a selection as given, so it can hold options its model does not have. */
 function knownOptions(
@@ -1650,26 +1627,12 @@ const make = Effect.gen(function* () {
         !isEditorialAssignment(task)
       )
         return false;
-      const capable = yield* loadOrchestrationCapableInstanceIds();
       const writer = editorialWorker(
         task,
         settings.coreModelUsageNotes,
         coordinator.modelUsageNotes,
-        (instance, slug) => {
-          const p = providers.find((provider) => provider.instanceId === instance);
-          const model = p?.models.find((entry) => entry.slug === slug);
-          return Boolean(
-            p &&
-            model &&
-            providerConstraints(p, capable.has(p.instanceId)).length === 0 &&
-            !projectExcludedModels(settings, parent.projectId, p.instanceId).includes(model.slug) &&
-            coreModelVisible(
-              model,
-              settings.providerModelPreferences?.[p.instanceId]?.hiddenModels,
-            ) &&
-            resolveProjectProviderInstanceEnabled(settings, parent.projectId, p.instanceId),
-          );
-        },
+        (instance, slug) =>
+          providers.some((p) => p.instanceId === instance && p.models.some((m) => m.slug === slug)),
       );
       if (!writer) return false;
       const messages = (yield* loadThreadRecords(parent.id, ["messages"], {
@@ -1752,6 +1715,33 @@ const make = Effect.gen(function* () {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
+    const inheritedSelection = input.parent.thread.modelSelection;
+    const requestedModel = input.target?.model;
+    const settings = input.projectWorkerSettings;
+    const projectId = input.parent.thread.projectId;
+    const selectionFor = (provider: ServerProvider) => {
+      const { instanceId } = provider;
+      const eligible = settings
+        ? projectWorkerModels(settings, projectId, provider)
+        : provider.models;
+      const candidateProvider = settings ? { ...provider, models: eligible } : provider;
+      const inherit =
+        instanceId === inheritedSelection.instanceId &&
+        (!settings ||
+          !provider.models.length ||
+          advertisedModel(candidateProvider, inheritedSelection.model));
+      const model = requestedModel ?? (inherit ? inheritedSelection.model : eligible[0]?.slug);
+      const advertised = model === undefined ? undefined : advertisedModel(provider, model);
+      const allowed =
+        !settings ||
+        (resolveProjectProviderInstanceEnabled(settings, projectId, instanceId) &&
+          (advertised
+            ? eligible.includes(advertised)
+            : model !== undefined &&
+              !projectExcludedModels(settings, projectId, instanceId).includes(model) &&
+              !settings.providerModelPreferences?.[instanceId]?.hiddenModels.includes(model)));
+      return { model, eligible, candidateProvider, advertised, allowed };
+    };
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
@@ -1783,10 +1773,20 @@ const make = Effect.gen(function* () {
             projectId: input.parent.thread.projectId,
             instanceId: candidate.instanceId,
           }));
-        if (enabledForProject) {
-          instanceId = candidate.instanceId;
-          break;
+        if (!enabledForProject) continue;
+        // Keep the first enabled instance for its specific error if no peer can run the model.
+        instanceId ??= candidate.instanceId;
+        if (settings) {
+          const selection = selectionFor(candidate);
+          if (
+            !selection.allowed ||
+            selection.model === undefined ||
+            (candidate.models.length && !selection.advertised)
+          )
+            continue;
         }
+        instanceId = candidate.instanceId;
+        break;
       }
       if (instanceId === undefined) {
         return yield* failure(
@@ -1823,21 +1823,21 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = input.parent.thread.modelSelection;
-    const requestedModel = input.target?.model;
-    const model =
-      requestedModel ??
-      (instanceId === inheritedSelection.instanceId
-        ? inheritedSelection.model
-        : provider.models[0]?.slug);
+    const { model, eligible, candidateProvider, advertised, allowed } = selectionFor(provider);
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
         `Provider ${instanceId} has no model available for inheritance.`,
       );
     }
-    if (requestedModel !== undefined) yield* requireAdvertisedModel(provider, requestedModel);
-    const advertised = advertisedModel(provider, model);
+    if (!allowed) {
+      return yield* failure("model_unavailable", "此项目未启用该模型，请从当前可用模型中选择。");
+    }
+    if (requestedModel !== undefined) {
+      if (settings && provider.models.length && !eligible.length)
+        return yield* failure("model_unavailable", "该接入在此项目中没有可用模型。");
+      yield* requireAdvertisedModel(candidateProvider, requestedModel);
+    }
     const descriptors = advertised?.capabilities?.optionDescriptors;
     const requestedOptions = withLegacyUltracodeEffort(descriptors, input.target?.options);
     if (requestedOptions !== undefined) {
@@ -1884,7 +1884,11 @@ const make = Effect.gen(function* () {
       options = [...selections.values()];
     }
     return {
-      modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+      modelSelection: {
+        instanceId,
+        model: settings && advertised ? advertised.slug : model,
+        ...(options === undefined ? {} : { options }),
+      },
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });
@@ -3019,7 +3023,25 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const coordinatesTasks = scope.coreProjectMain || scope.coreTaskRole === "manager";
-      const inherited = parent?.thread.modelSelection;
+      const available =
+        parent && coordinatesTasks
+          ? projectWorkerCatalog(
+              settings,
+              parent.thread.projectId,
+              providers,
+              orchestrationCapableInstanceIds,
+            )
+          : providers;
+      const selection = parent?.thread.modelSelection;
+      const inherited =
+        !coordinatesTasks ||
+        available.some(
+          (p) =>
+            p.instanceId === selection?.instanceId &&
+            p.models.some((m) => m.slug === selection.model),
+        )
+          ? selection
+          : undefined;
       const now = yield* Clock.currentTimeMillis;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -3036,7 +3058,7 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
+        providers: available.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const enabledForCaller =
             parent === undefined ||
@@ -3284,21 +3306,12 @@ const make = Effect.gen(function* () {
       }
       const visibleProviders =
         coordinatesTasks && !isRetryOfAcceptedDelegation
-          ? providers.map((p) => ({
-              ...p,
-              models: p.models.filter(
-                (m) =>
-                  !projectExcludedModels(
-                    coordinatorSettings,
-                    parent.thread.projectId,
-                    p.instanceId,
-                  ).includes(m.slug) &&
-                  coreModelVisible(
-                    m,
-                    coordinatorSettings.providerModelPreferences?.[p.instanceId]?.hiddenModels,
-                  ),
-              ),
-            }))
+          ? projectWorkerCatalog(
+              coordinatorSettings,
+              parent.thread.projectId,
+              providers,
+              yield* loadOrchestrationCapableInstanceIds(),
+            )
           : providers;
       if (
         !isRetryOfAcceptedDelegation &&
@@ -3306,16 +3319,7 @@ const make = Effect.gen(function* () {
         (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed" &&
         coordinator.rootThreadId === parent.thread.id
       ) {
-        const capable = yield* loadOrchestrationCapableInstanceIds();
-        const candidates = visibleProviders.filter(
-          (provider) =>
-            resolveProjectProviderInstanceEnabled(
-              coordinatorSettings,
-              parent.thread.projectId,
-              provider.instanceId,
-            ) && providerConstraints(provider, capable.has(provider.instanceId)).length === 0,
-        );
-        const issue = projectDispatchIssue(input, candidates, yield* Clock.currentTimeMillis);
+        const issue = projectDispatchIssue(input, visibleProviders, yield* Clock.currentTimeMillis);
         if (issue) return yield* failure("invalid_request", issue);
       }
 
@@ -3340,19 +3344,6 @@ const make = Effect.gen(function* () {
           coordinatorSettings,
           visibleProviders,
         ));
-      if (coordinatesTasks && !isRetryOfAcceptedDelegation) {
-        const p = providers.find(
-          (provider) => provider.instanceId === target.modelSelection.instanceId,
-        );
-        const hidden =
-          coordinatorSettings.providerModelPreferences?.[target.modelSelection.instanceId]
-            ?.hiddenModels;
-        if (
-          hidden?.includes(target.modelSelection.model) &&
-          !p?.models.find((m) => m.slug === target.modelSelection.model)?.isCustom
-        )
-          return yield* failure("model_unavailable", "该模型已在设置中隐藏，请选择启用的模型。");
-      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3435,17 +3426,10 @@ const make = Effect.gen(function* () {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))
           return yield* failure("orchestration_error", "Core 派单服务尚未就绪。");
-        const capable = yield* loadOrchestrationCapableInstanceIds();
         const choices = dispatchChoices(
           visibleProviders.filter(
             (p) =>
-              resolveProjectProviderInstanceEnabled(
-                coordinatorSettings,
-                parent.thread.projectId,
-                p.instanceId,
-              ) &&
-              providerConstraints(p, capable.has(p.instanceId)).length === 0 &&
-              (!p.supportedRuntimeModes?.length || p.supportedRuntimeModes.includes(runtimeMode)),
+              !p.supportedRuntimeModes?.length || p.supportedRuntimeModes.includes(runtimeMode),
           ),
           target.modelSelection,
         );

@@ -3,6 +3,7 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, XIcon } from "l
 import { useRef, useState } from "react";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { Button } from "./ui/button";
+import { Textarea } from "./ui/textarea";
 import { Input } from "./ui/input";
 import { Menu, MenuItem, MenuTrigger, MenuPopup, MenuSeparator } from "./ui/menu";
 
@@ -10,6 +11,7 @@ export function CreateProjectForm({
   environmentId,
   isLocal,
   supportsAdditionalFolders,
+  supportsInstructions,
   environments,
   changeEnvironment,
   pickFolder,
@@ -20,16 +22,22 @@ export function CreateProjectForm({
   environmentId: EnvironmentId;
   isLocal: boolean;
   supportsAdditionalFolders: boolean;
+  supportsInstructions: boolean;
   environments: readonly { environmentId: EnvironmentId; label: string }[];
   changeEnvironment: (id: EnvironmentId) => void;
   pickFolder: (initial?: string) => Promise<string | null | undefined>;
-  onCreate: (name: string, folders: readonly string[]) => Promise<string | null>;
+  onCreate: (
+    name: string,
+    folders: readonly string[],
+    instructions?: string,
+  ) => Promise<string | null>;
   onClose: () => void;
   canCreate: boolean;
 }) {
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
   const [name, setName] = useState("");
+  const [instructions, setInstructions] = useState("");
   const [folders, setFolders] = useState<readonly string[]>([]);
   const [manual, setManual] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -83,7 +91,11 @@ export function CreateProjectForm({
     setBusy(true);
     setError("");
     try {
-      const reason = await onCreate(name.trim(), folders);
+      const reason = await onCreate(
+        name.trim(),
+        folders,
+        supportsInstructions ? instructions.trim() || undefined : undefined,
+      );
       if (reason) setError(reason);
       else onClose();
     } catch (err) {
@@ -144,6 +156,32 @@ export function CreateProjectForm({
           }}
         />
       </label>
+      {supportsInstructions && (
+        <div className="mt-4 space-y-1.5">
+          <label htmlFor="new-project-instructions" className="text-sm font-medium">
+            {zh ? "项目备注（选填）" : "Project instructions (optional)"}
+          </label>
+          <Textarea
+            id="new-project-instructions"
+            rows={2}
+            maxLength={4000}
+            value={instructions}
+            disabled={busy}
+            onChange={(event) => setInstructions(event.target.value)}
+            placeholder={
+              zh
+                ? "例如，引用材料时注明页码。"
+                : "For example, include a page number with each citation."
+            }
+            aria-describedby="new-project-instructions-help"
+          />
+          <p id="new-project-instructions-help" className="text-xs text-muted-foreground">
+            {zh
+              ? "主对话和执行者都会收到，可在项目设置中修改。"
+              : "Shared with the main chat and workers. You can edit these in project settings."}
+          </p>
+        </div>
+      )}
       <h3 className="mt-4 mb-2 text-sm font-medium">{folderLabel}</h3>
       <div className="flex min-h-26 flex-col items-center justify-center gap-2 rounded-xl border border-border/80 bg-background p-3">
         <Menu>

@@ -1,3 +1,4 @@
+import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
 import {
   lazy,
   Suspense,
@@ -11,7 +12,7 @@ import { useFocusFileReviewComposer } from "../../chat/fileWorkspaceLayout";
 import { createPortal } from "react-dom";
 import { randomUUID } from "~/lib/utils";
 import { useI18n } from "~/i18n/WebI18nContext";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { CheckIcon, XIcon } from "lucide-react";
 import { captureRegion, attachVisualReview } from "./visualReviewComposer";
 import { useVisualReview, type ReviewPick } from "./VisualReviewProvider";
 import {
@@ -38,7 +39,7 @@ function styleFor(b: ReviewRect): CSSProperties {
   };
 }
 const actionClass =
-  "rounded-md border px-2 py-1 text-xs hover:bg-muted focus-visible:ring-2 disabled:opacity-50";
+  "inline-flex min-h-7 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm";
 export function RegionOverlay({
   pageIndex,
   shapes = [],
@@ -119,7 +120,7 @@ export function RegionOverlay({
               ? "拖动圈选区域，或按回车选中整页"
               : "Drag to select an area, or press Enter to select the page"
           }
-          className="pointer-events-auto absolute inset-0 cursor-crosshair touch-none focus-visible:ring-2"
+          className="pointer-events-auto absolute inset-0 cursor-crosshair touch-none focus-visible:ring-2 focus-visible:ring-inset"
           onPointerDown={(e) => {
             if (e.button !== 0 || !e.isPrimary) return;
             e.preventDefault();
@@ -159,27 +160,35 @@ export function RegionOverlay({
           }}
         />
       ) : null}
-      {ctx.marks
-        .filter((m) => m.selection.pageIndex === pageIndex)
-        .map((m, i) => (
-          <div
-            key={m.id}
-            style={styleFor(m.selection.bounds)}
-            className="pointer-events-none absolute rounded-sm border border-primary/75 bg-primary/5"
-          >
-            <button
-              type="button"
-              aria-label={zh ? `打开批注：${m.comment}` : `Open annotation: ${m.comment}`}
-              className="pointer-events-auto absolute left-0 top-0 max-w-full truncate rounded bg-primary px-1.5 text-xs text-primary-foreground"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                choose(m.selection.bounds, { x: r.right, y: r.bottom }, m);
-              }}
+      {ctx.marks.map(
+        (m, i) =>
+          m.selection.pageIndex === pageIndex && (
+            <div
+              key={m.id}
+              style={styleFor(m.selection.bounds)}
+              className="pointer-events-none absolute rounded-sm border border-primary/75 bg-primary/5"
             >
-              {i + 1}
-            </button>
-          </div>
-        ))}
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={zh ? `打开批注：${m.comment}` : `Open annotation: ${m.comment}`}
+                      className="pointer-events-auto absolute left-0 top-0 flex size-6 -translate-x-1 -translate-y-1 items-center justify-center rounded-full rounded-bl-sm bg-primary text-xs font-semibold text-primary-foreground shadow-md ring-2 ring-background motion-safe:transition-transform hover:scale-110"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        choose(m.selection.bounds, { x: r.right, y: r.bottom }, m);
+                      }}
+                    >
+                      {i + 1}
+                    </button>
+                  }
+                />
+                <TooltipPopup>{m.comment}</TooltipPopup>
+              </Tooltip>
+            </div>
+          ),
+      )}
       {(drag || current) && (
         <div
           style={styleFor(drag ?? current!.selection.bounds)}
@@ -223,19 +232,14 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
     { locale } = useI18n();
   const officeSource = useContext(OfficeEditSourceContext),
     originalBytes = useContext(OfficeOriginalBytesContext);
-  const focusComposer = useFocusFileReviewComposer();
-  const revealComposer = () => {
-    ctx.dismiss();
-    focusComposer();
-  };
+  const focusComposer = useFocusFileReviewComposer(ctx.target);
   const zh = locale === "zh-CN";
   const [comment, setComment] = useState(pick.mark?.comment ?? ""),
     [intent, setIntent] = useState<ReviewIntent>(pick.mark?.intent ?? "modify"),
     [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState(""),
-    [added, setAdded] = useState(false);
-  const save = async () => {
-    if (busy || added || !comment.trim()) return;
+    [notice, setNotice] = useState("");
+  const save = async (keepSelecting = false, proposal?: string) => {
+    if (busy || !comment.trim()) return;
     setBusy(true);
     setNotice("");
     const mark: VisualMark = {
@@ -246,24 +250,14 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
     };
     try {
       const crop = await pick.crop;
-      const withCrop = await attachVisualReview(ctx.target, ctx.source, mark, crop);
+      await attachVisualReview(ctx.target, ctx.source, mark, crop, proposal);
       ctx.save(mark);
-      setAdded(true);
-      revealComposer();
-      setNotice(
-        zh
-          ? withCrop
-            ? "已把批注和局部截图加入聊天草稿。"
-            : "批注已加入聊天草稿（无截图）。"
-          : withCrop
-            ? "Added to chat with a cropped image."
-            : "Added to chat without an image.",
-      );
+      ctx.dismiss();
+      if (!keepSelecting) focusComposer();
     } catch {
       setNotice(zh ? "未能加入聊天，请重试。" : "Could not add to chat. Try again.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const s = pick.selection;
   const editTarget =
@@ -314,17 +308,24 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
       }}
     >
       <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="min-w-0 truncate font-medium" title={ctx.source.path}>
-          {label}
-          {s.shape ? ` · ${s.shape.name}` : ""} · {ctx.source.path.split(/[\\/]/).pop()}
-        </span>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span className="min-w-0 truncate font-medium">
+                {label}
+                {s.shape ? ` · ${s.shape.name}` : ""} · {ctx.source.path.split(/[\\/]/).pop()}
+              </span>
+            }
+          />
+          <TooltipPopup>{ctx.source.path}</TooltipPopup>
+        </Tooltip>
         <button
           type="button"
           aria-label={zh ? "关闭批注" : "Close annotation"}
           className={actionClass}
           onClick={ctx.dismiss}
         >
-          ×
+          <XIcon aria-hidden className="size-3.5" />
         </button>
       </div>
       {s.quote ? (
@@ -332,7 +333,7 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
           {s.quote}
         </blockquote>
       ) : null}
-      <div className="flex gap-1">
+      <div className="flex self-start gap-1 rounded-xl bg-muted p-1 text-muted-foreground">
         <button
           className={actionClass}
           type="button"
@@ -340,7 +341,6 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
           onClick={() => {
             setIntent("modify");
             setNotice("");
-            setAdded(false);
           }}
         >
           {zh ? "请求修改" : "Ask for changes"}
@@ -352,15 +352,27 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
           onClick={() => {
             setIntent("ask");
             setNotice("");
-            setAdded(false);
           }}
         >
           {zh ? "提问" : "Ask a question"}
         </button>
       </div>
       <textarea
+        ref={focusAnnotation}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            !event.nativeEvent.isComposing &&
+            (event.metaKey || event.ctrlKey) &&
+            !(intent === "modify" && editing)
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            void save(ctx.mode);
+          }
+        }}
         aria-label={zh ? "批注内容" : "Annotation text"}
-        className="min-h-16 resize-y rounded-md border bg-background px-2 py-1 text-sm"
+        className="min-h-20 resize-y rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-ring"
         placeholder={
           intent === "ask"
             ? zh
@@ -375,17 +387,27 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
         onChange={(e) => {
           setComment(e.target.value);
           setNotice("");
-          setAdded(false);
         }}
       />
-      <div className="flex items-center justify-between gap-1">
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {ctx.mode && !(intent === "modify" && editing) && (
+          <button
+            type="button"
+            className={actionClass}
+            disabled={busy || !comment.trim()}
+            onClick={() => void save(true)}
+          >
+            {zh ? "添加并继续" : "Add another"}
+          </button>
+        )}
         {!(intent === "modify" && editing) && (
           <button
-            className={actionClass}
+            className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-45"
             type="button"
-            disabled={busy || !comment.trim() || added}
+            disabled={busy || !comment.trim()}
             onClick={() => void save()}
           >
+            <CheckIcon className="size-3.5" aria-hidden />
             {zh ? "加入聊天" : "Add to chat"}
           </button>
         )}
@@ -393,6 +415,7 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
           <button
             type="button"
             className={actionClass}
+            disabled={busy}
             onClick={() => {
               ctx.remove(pick.mark!.id);
               ctx.dismiss();
@@ -412,22 +435,15 @@ function SelectionPopover({ pick }: { pick: ReviewPick }) {
           <OfficeTextEditControls
             target={editTarget}
             instruction={comment}
-            onRequestChange={(prompt) => {
-              const store = useComposerDraftStore.getState();
-              const previous = store.getComposerDraft(ctx.target)?.prompt ?? "";
-              store.setPrompt(ctx.target, previous ? previous + "\n\n" + prompt : prompt);
-              ctx.save({
-                id: pick.mark?.id ?? randomUUID(),
-                selection: pick.selection,
-                comment: comment.trim() || (zh ? "待审阅的修改" : "Pending change"),
-                intent: "modify",
-              });
-              revealComposer();
-            }}
+            onRequestChange={(prompt) => void save(ctx.mode, prompt)}
           />
         </Suspense>
       ) : null}
     </div>,
     document.body,
   );
+}
+
+function focusAnnotation(node: HTMLTextAreaElement | null) {
+  node?.focus({ preventScroll: true });
 }

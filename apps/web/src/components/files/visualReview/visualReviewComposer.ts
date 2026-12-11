@@ -1,3 +1,4 @@
+import { COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS } from "@t3tools/contracts";
 import { useComposerDraftStore, type ComposerThreadTarget } from "~/composerDraftStore";
 import { readComposerImageBytes } from "~/components/chat/composerAttachmentFiles";
 import type { ReviewRect, VisualFileSource, VisualMark } from "./geometry";
@@ -37,6 +38,7 @@ export async function attachVisualReview(
   file: VisualFileSource,
   mark: VisualMark,
   crop: Blob | null,
+  proposal?: string,
 ): Promise<boolean> {
   const store = useComposerDraftStore.getState();
   const s = mark.selection,
@@ -64,8 +66,13 @@ export async function attachVisualReview(
   ]
     .filter(Boolean)
     .join("\n");
-  let attached = false;
-  if (crop) {
+  const diff = proposal ?? snippet;
+  if (proposal && proposal.length > COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS) {
+    throw new Error("Select a shorter passage");
+  }
+  let attached =
+    store.getComposerDraft(target)?.images.some((image) => image.id === mark.id) ?? false;
+  if (!attached && crop) {
     try {
       const image = new File([crop], `selection-${mark.id}.png`, { type: "image/png" });
       await readComposerImageBytes(image);
@@ -93,7 +100,18 @@ export async function attachVisualReview(
     endIndex: s.pageIndex,
     rangeLabel: `${label} · ${mark.intent === "ask" ? "Ask" : "Revise"}`,
     text: mark.comment,
-    diff: snippet,
+    diff,
+    fenceLanguage: "text",
   });
+  if (
+    !store
+      .getComposerDraft(target)
+      ?.reviewComments.some(
+        (entry) => entry.id === mark.id && entry.text === mark.comment && entry.diff === diff,
+      )
+  ) {
+    if (attached) store.removeImage(target, mark.id);
+    throw new Error("Draft unavailable");
+  }
   return attached;
 }

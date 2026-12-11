@@ -1,9 +1,10 @@
+import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { MousePointer2, SquareDashed } from "lucide-react";
-import type { ComposerThreadTarget } from "~/composerDraftStore";
+import { CheckIcon, ScanLineIcon } from "lucide-react";
+import { useComposerDraftStore, type ComposerThreadTarget } from "~/composerDraftStore";
 import { useI18n } from "~/i18n/WebI18nContext";
-import { FileSurfaceAction } from "../fileSurfaceChrome";
+import { useFocusFileReviewComposer } from "../../chat/fileWorkspaceLayout";
 import {
   reviewStoreKey,
   validBounds,
@@ -140,39 +141,111 @@ function BoundReview({
         pick: setCurrent,
         dismiss: () => setCurrent(null),
         marks,
-        save: (mark) => update([...marks.filter((x) => x.id !== mark.id), mark].slice(-32)),
-        remove: (id) => update(marks.filter((x) => x.id !== id)),
+        save: (mark) =>
+          update(
+            marks.some((m) => m.id === mark.id)
+              ? marks.map((m) => (m.id === mark.id ? mark : m))
+              : [...marks, mark].slice(-32),
+          ),
+        remove: (id) => {
+          const draft = useComposerDraftStore.getState();
+          if (
+            draft
+              .getComposerDraft(target)
+              ?.reviewComments.some(
+                (m) =>
+                  m.id === id &&
+                  m.sectionId ===
+                    "visual:".concat(source.attachmentId ?? source.path).slice(0, 255),
+              )
+          ) {
+            draft.removeReviewComment(target, id);
+            draft.removeImage(target, id);
+          }
+          update(marks.filter((x) => x.id !== id));
+        },
       }}
     >
       {children}
     </Ctx.Provider>
   );
 }
-export function VisualReviewToolbar() {
+export function VisualReviewToolbar({ onJump }: { onJump?: (pageIndex: number) => void }) {
   const ctx = useVisualReview();
   const { locale } = useI18n();
+  const focus = useFocusFileReviewComposer(ctx?.target);
+  const staged = useComposerDraftStore((state) => {
+    if (!ctx?.marks.length) return 0;
+    const comments = state.getComposerDraft(ctx.target)?.reviewComments;
+    return comments?.filter((entry) => ctx.marks.some((mark) => mark.id === entry.id)).length ?? 0;
+  });
   if (!ctx) return null;
-  const text =
-    locale === "zh-CN"
-      ? ctx.mode
-        ? "退出批注"
-        : "圈选并提问或修改"
-      : ctx.mode
-        ? "Exit annotation mode"
-        : "Select an area to ask for changes";
+  const zh = locale === "zh-CN";
+  const { mode, marks } = ctx;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1">
-      <FileSurfaceAction label={text} pressed={ctx.mode} onPress={ctx.toggle}>
-        {ctx.mode ? <MousePointer2 className="size-3.5" /> : <SquareDashed className="size-3.5" />}
-      </FileSurfaceAction>
-      <button
-        type="button"
-        onClick={ctx.toggle}
-        aria-pressed={ctx.mode}
-        className="text-xs whitespace-nowrap hover:text-foreground"
-      >
-        {locale === "zh-CN" ? (ctx.mode ? "结束圈选" : "圈选批注") : ctx.mode ? "Done" : "Annotate"}
-      </button>
+    <span className="inline-flex min-w-0 shrink-0 items-center gap-1">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={() => {
+                ctx.toggle();
+                if (mode && staged) focus();
+              }}
+              aria-pressed={mode}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary focus-visible:ring-2 focus-visible:ring-inset"
+            >
+              {mode ? (
+                <CheckIcon aria-hidden className="size-3.5" />
+              ) : (
+                <ScanLineIcon aria-hidden className="size-3.5" />
+              )}
+              {mode ? (zh ? "完成" : "Done") : zh ? "设计批注" : "Annotate"}
+            </button>
+          }
+        />
+        <TooltipPopup>
+          {zh
+            ? "点击对象或拖动圈选，逐条批注，最后在聊天里一起发送"
+            : "Select objects or drag over regions, then send the notes together from chat"}
+        </TooltipPopup>
+      </Tooltip>
+      {marks.length > 0 && onJump && (
+        <label className="relative flex h-6 cursor-pointer items-center rounded-md bg-muted px-1.5 text-xs tabular-nums">
+          {zh ? "批注" : "Notes"} {marks.length}
+          <select
+            className="absolute inset-0 w-full cursor-pointer opacity-0"
+            aria-label={zh ? "定位批注" : "Jump to annotation"}
+            value=""
+            onChange={(event) => {
+              const mark = marks.find((m) => m.id === event.target.value);
+              if (mark) {
+                ctx.dismiss();
+                onJump(mark.selection.pageIndex);
+              }
+            }}
+          >
+            <option value="" disabled>
+              {zh ? "定位批注" : "Jump to annotation"}
+            </option>
+            {marks.map((m, i) => (
+              <option key={m.id} value={m.id}>
+                #{i + 1} ·{" "}
+                {zh
+                  ? "第 " + (m.selection.pageIndex + 1) + " 页"
+                  : "Slide " + (m.selection.pageIndex + 1)}{" "}
+                · {m.comment.slice(0, 64)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {mode && staged > 0 && (
+        <span role="status" className="text-xs text-muted-foreground tabular-nums">
+          {zh ? "草稿 " + staged : staged + " staged"}
+        </span>
+      )}
     </span>
   );
 }

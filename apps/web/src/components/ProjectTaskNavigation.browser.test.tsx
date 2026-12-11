@@ -310,6 +310,18 @@ it.each(["assignment history", "linked chats"] as const)(
               members:
                 task === tasks[0]
                   ? [
+                      {
+                        ...members[1]!,
+                        id: NodeId.make("parallel-check"),
+                        status: "failed",
+                        stageTitle: "Mobile verification",
+                      },
+                      {
+                        ...members[0]!,
+                        id: NodeId.make("replaced-check"),
+                        status: "interrupted",
+                        stageTitle: "Mobile verification",
+                      },
                       { ...members[0]!, id: firstRound, status: "failed" },
                       {
                         ...members[0]!,
@@ -552,6 +564,10 @@ it.each(["assignment history", "linked chats"] as const)(
         );
         const initial = findRound("measure-initial");
         const retry = findRound("measure-retry");
+        const stageHeader = retry.element().querySelector("summary")!;
+        expect(stageHeader.textContent).toContain("Failed");
+        expect(stageHeader.textContent).toContain("1 of 2 finished");
+        expect(stageHeader.textContent).not.toContain("Interrupted");
         const legacy = findRound("measure-raw");
         const jump = activity.getByRole("button", { name: "Latest delivery on this page" });
         (jump.element() as HTMLButtonElement).focus();
@@ -661,7 +677,7 @@ it.each(["assignment history", "linked chats"] as const)(
         expect(retry.element().textContent).not.toContain("[[worker]]");
         const workerProgress = retry.getByText("Verified keyboard navigation at 360 pixels");
         await expect.element(workerProgress).toBeVisible();
-        await expect.element(retry.getByText("Interim summary", { exact: true })).toBeVisible();
+        await expect.element(retry.getByText("Work note", { exact: true })).toBeVisible();
         await expect.element(retry.getByText("Ready for one more acceptance pass")).toBeVisible();
         expect(
           retry.element().querySelector('[data-task-event-id="retry-stage-summary"] header')
@@ -1906,7 +1922,7 @@ it("shows recorded directions in Chinese without turning a main update into a ch
     expect.stringContaining("你"),
     expect.stringContaining("主对话"),
   ]);
-  await expect.element(article("initial-stage-update")).toHaveAccessibleName("阶段进展");
+  await expect.element(article("initial-stage-update")).toHaveAccessibleName("工作记录");
   expect(participants("initial-stage-update")).toEqual([expect.stringContaining("主对话"), null]);
   expect(journal.getByRole("article", { name: "补充指示" }).elements()).toHaveLength(1);
   expect(journal.element().querySelector("[data-user-comment]")).toBeNull();

@@ -26,7 +26,7 @@ export function FoldedSettingsSection({
   readonly children: ReactNode;
   readonly revealTargets?: readonly string[];
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const searchTargetId = useSettingsSearchTargetId();
   const targetRef = useSettingsSearchTarget<HTMLElement>(id);
   // A search jump lands inside the fold, so open it before the scroll runs.

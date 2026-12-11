@@ -3063,6 +3063,8 @@ const ZH_CN_MESSAGES = {
   "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.":
     "项目已创建，但尚未同步到此设备。连接恢复同步后，它将出现在项目列表中。",
   "Project name": "项目名称",
+  "Project instructions": "项目备注",
+  "Optional instructions for the main chat and workers": "项目备注（选填），主对话和执行者都会收到",
   "Create private repository on GitHub": "在 GitHub 上创建私有仓库",
   "Create project": "创建项目",
   "Add existing project": "添加已有项目",

@@ -1,3 +1,5 @@
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "vite-plus/test";
@@ -22,6 +24,7 @@ import {
   RunId,
   ThreadId,
   ProjectId,
+  type ServerProvider,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
@@ -100,9 +103,14 @@ const normalize = (target: string) => {
 const layerWorktreeLocation = (
   worktreesDir = managedWorktreesDir,
   settings?: Parameters<typeof ServerSettings.layerTest>[0],
+  providers: readonly ServerProvider[] = [],
 ) =>
   Layer.mergeAll(
     Path.layer,
+    ProviderRegistryMock.layer(providers),
+    Layer.mock(ProviderAdapterRegistryV2)({
+      list: () => Effect.succeed(providers.map((p) => p.instanceId)),
+    }),
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(settings),
   );
@@ -403,7 +411,9 @@ function makeLocalCommandHarness(input: {
   readonly projectIndex?: boolean;
   readonly contextFixture?: {
     readonly nativeId?: () => string;
+    readonly excludeQueuedModel?: boolean;
     readonly notes?: Record<string, Record<string, string>>;
+    readonly providers?: readonly ServerProvider[];
     readonly reports?: OrchestrationV2ThreadProjection["subagents"];
   };
   readonly projectOwnerMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
@@ -1135,7 +1145,9 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined || input.projectIndex || input.projectOwnerMode !== undefined
+    input.sideChat !== undefined ||
+    input.projectIndex !== undefined ||
+    input.projectOwnerMode !== undefined
       ? Effect.succeed(sideChatSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
@@ -1171,7 +1183,9 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined || input.projectIndex || input.projectOwnerMode !== undefined
+    input.sideChat !== undefined ||
+    input.projectIndex !== undefined ||
+    input.projectOwnerMode !== undefined
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -1282,7 +1296,7 @@ function makeLocalCommandHarness(input: {
     ),
   );
   const layer = ProviderTurnStart.layer.pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         Layer.mock(McpProviderSessions)({
           read: () =>
@@ -1334,6 +1348,16 @@ function makeLocalCommandHarness(input: {
           input.worktreesDir,
           input.projectIndex || input.projectOwnerMode
             ? {
+                projectSettingsOverrides: {
+                  [projection.thread.projectId]: {
+                    providerInstances: {
+                      [ProviderInstanceId.make("codex")]: { excludedModels: ["omitted"] },
+                      ...(input.contextFixture?.excludeQueuedModel
+                        ? { [newInstanceId]: { excludedModels: [run.modelSelection.model] } }
+                        : {}),
+                    },
+                  },
+                },
                 projectCoordinators: {
                   [projection.thread.projectId]: {
                     enabled: true,
@@ -1346,6 +1370,7 @@ function makeLocalCommandHarness(input: {
                 },
               }
             : undefined,
+          input.contextFixture?.providers,
         ),
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -2265,6 +2290,15 @@ effectIt.effect(
     }),
 );
 
+effectIt.effect("passes a standalone visual request through without project guidance", () =>
+  Effect.gen(function* () {
+    const text = "核对账本，请只改第三列，其他不动。用图表展示。";
+    const harness = makeLocalCommandHarness({ text, projectIndex: false });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls[0]?.[0].message.text).toEqual(text);
+  }),
+);
+
 effectIt.effect("resolves a queued worker turn against the current main chat permissions", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
@@ -2282,6 +2316,28 @@ effectIt.effect("resolves a queued worker turn against the current main chat per
         thread: expect.objectContaining({ runtimeMode: "approval-required" }),
       }),
     );
+  }),
+);
+
+effectIt.effect("settles a queued turn when its model was excluded before launch", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "继续核对",
+      projectIndex: true,
+      contextFixture: { excludeQueuedModel: true },
+    });
+    const initial = harness.projection();
+    yield* Effect.gen(function* () {
+      const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+      yield* service.start({ threadId: initial.thread.id, runId: initial.runs.at(-1)!.id });
+    }).pipe(Effect.provide(harness.layer));
+    expect(harness.startTurn).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
+    expect(
+      harness
+        .projection()
+        .turnItems.some((item) => item.type === "error" && item.title?.includes("模型")),
+    ).toBe(true);
   }),
 );
 
@@ -2323,17 +2379,47 @@ effectIt.effect(
   "bounds model routing context in a real turn, skips only accepted copies and replays on a fresh native session",
   () =>
     Effect.gen(function* () {
-      const notes = {
-        模型池: Object.fromEntries(
-          Array.from({ length: 32 }, (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(235)]),
-        ),
+      const notes: { codex: Record<string, string>; offline: Record<string, string> } = {
+        codex: {
+          ...Object.fromEntries(
+            Array.from({ length: 32 }, (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(235)]),
+          ),
+          omitted: "用户排除的演讲稿写作者",
+          removed: "已经从接入目录下线的模型",
+        },
+        offline: { author: "禁用接入的写作者" },
       };
       let nativeId = "fixture-A";
-      const request = "请让专家31核对；不能删原表。";
+      const request = "请让专家31核对并准备讲稿；不能删原表。";
       const h = makeLocalCommandHarness({
         text: request,
         projectIndex: true,
-        contextFixture: { notes, nativeId: () => nativeId },
+        contextFixture: {
+          notes,
+          nativeId: () => nativeId,
+          providers: [
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              status: "ready",
+              version: "test",
+              auth: { status: "authenticated" },
+              checkedAt: "2026-01-01T00:00:00Z",
+              models: Object.keys(notes.codex)
+                .filter((slug) => slug !== "removed")
+                .map((slug) => ({
+                  slug,
+                  name: slug,
+                  isCustom: false,
+                  capabilities: null,
+                })),
+              skills: [],
+              slashCommands: [],
+            },
+          ],
+        },
       });
       const initial = h.projection();
       const run = initial.runs.at(-1)!;
@@ -2349,14 +2435,31 @@ effectIt.effect(
         h.setProjection(initial);
         nativeId = "fixture-B";
         yield* start();
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [initial.thread.projectId]: {
+              providerInstances: { [ProviderInstanceId.make("codex")]: { enabled: false } },
+            },
+          },
+        });
+        h.setProjection(initial);
+        yield* start();
         const prompts = h.startTurn.mock.calls.map(([turn]) => turn.message.text);
-        expect(prompts).toHaveLength(4);
+        expect(prompts).toHaveLength(5);
         expect(prompts[0]).toBe(prompts[1]);
-        expect(prompts[1]).toContain(notes.模型池["专家31"]);
-        expect(prompts[1]).not.toContain(notes.模型池["专家28"]);
-        expect(prompts[2]).not.toContain(notes.模型池["专家31"]);
+        expect(prompts[1]).toContain(notes.codex["专家31"]);
+        expect(prompts[1]).not.toContain(notes.codex["专家28"]);
+        expect(prompts[2]).not.toContain(notes.codex["专家31"]);
         expect(prompts[2]).toContain(request);
         expect(prompts[3]).toBe(prompts[1]);
+        expect(prompts[4]).toContain("取代");
+        expect(prompts[4]).not.toContain(notes.codex["专家31"]);
+        for (const prompt of prompts) {
+          expect(prompt).not.toContain("omitted");
+          expect(prompt).not.toContain("removed");
+          expect(prompt).not.toContain("禁用接入的写作者");
+        }
         expect(prompts.every((p) => p.includes("你是项目负责人") && p.includes(request))).toBe(
           true,
         );

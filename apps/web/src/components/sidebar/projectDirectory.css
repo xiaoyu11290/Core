@@ -41,13 +41,18 @@
       anchor-name: --sidebar-hover-project;
     }
     [data-panel-animations="true"]
-      [data-project-hover-anchor]:hover:not([data-current]):not(:has(:focus-visible)) {
+      [data-project-hover-anchor]:hover:not(
+        [data-current],
+        [aria-current="page"],
+        :has(:focus-visible)
+      ) {
       background-color: transparent;
     }
     [data-panel-animations="true"] [data-project-hover-indicator] {
       display: block;
       position: absolute;
       position-anchor: --sidebar-hover-project;
+      transform-origin: top left;
       top: anchor(top);
       left: anchor(left);
       width: anchor-size(width);
@@ -111,18 +116,28 @@
   padding: 3px 10px;
   font-size: var(--text-sm);
 }
-[data-project-heading][data-drop-edge]::after {
-  content: "";
-  position: absolute;
-  inset-inline: 4px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--ring);
+
+[data-reorder-list] > :is([data-reorder-project], [data-thread-item]) {
+  translate: 0 var(--reorder-y, 0px);
+}
+[data-reorder-list] > [data-reordering] {
+  opacity: 0.42;
+  background: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
+  border-radius: var(--radius-lg);
+  outline: 1px dashed color-mix(in srgb, var(--sidebar-foreground) 34%, transparent);
+  outline-offset: -1px;
   pointer-events: none;
 }
-[data-project-heading][data-drop-edge="before"]::after {
-  top: 0;
+[data-project-directory]:has([data-reorder-list]) [data-project-hover-indicator],
+[data-project-directory][data-reorder-list] [data-project-hover-indicator] {
+  visibility: hidden;
 }
-[data-project-heading][data-drop-edge="after"]::after {
-  bottom: 0;
+@media (prefers-reduced-motion: no-preference) {
+  [data-panel-animations="true"]
+    [data-reorder-list]
+    > :is([data-reorder-project], [data-thread-item]) {
+    transition:
+      translate min(205ms, var(--panel-animation-duration)) var(--sidebar-ease),
+      opacity 110ms ease-out;
+  }
 }

@@ -53,6 +53,7 @@ interface CommandMetadata {
 }
 
 export interface CreateProjectInput extends CommandMetadata {
+  readonly initialInstructions?: string;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
@@ -427,6 +428,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
     projectId: input.projectId,
     title: input.title,
     workspaceRoot: input.workspaceRoot,
+    ...(input.initialInstructions ? { initialInstructions: input.initialInstructions } : {}),
     ...(input.additionalFolders === undefined
       ? {}
       : { additionalFolders: input.additionalFolders }),

@@ -1,4 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - SHA-256 keeps isolated runtime session IDs stable and bounded.
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import { projectWorkerCatalog } from "./projectWorkerCatalog.ts";
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { CHAT_CHART_HINT, requestsInlineVisual } from "@t3tools/shared/chatChart";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
@@ -195,6 +198,8 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
+  | ProviderRegistry
+  | ProviderAdapterRegistryV2
   | EventSink.EventSinkV2
   | ContextHandoffService.ContextHandoffServiceV2
   | IdAllocator.IdAllocatorV2
@@ -213,6 +218,8 @@ export const layer: Layer.Layer<
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
+    const providerRegistry = yield* ProviderRegistry;
+    const providerAdapters = yield* ProviderAdapterRegistryV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
@@ -727,6 +734,31 @@ export const layer: Layer.Layer<
           runs: current.runs,
           turnItems: current.turnItems,
         });
+      const configuration = yield* Effect.result(coordinatorSettings.getSettings);
+      if (configuration._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "project-settings-read-failure",
+          title: "无法读取项目设置",
+          error: configuration.failure,
+        });
+        return;
+      }
+      // A queued or resumed run can outlive the project settings checked at dispatch.
+      const projectProvider =
+        configuration.success.projectSettingsOverrides[projection.thread.projectId]
+          ?.providerInstances?.[run.providerInstanceId];
+      if (
+        projectProvider?.enabled === false ||
+        projectProvider?.excludedModels?.includes(run.modelSelection.model)
+      ) {
+        const message = "该模型已在项目中停用。请切换到此项目允许的模型后重试。";
+        yield* settleStartFailure({
+          signal: "project-model-unavailable",
+          title: message,
+          error: new Error(message),
+        });
+        return;
+      }
       const recoveryResult = yield* Effect.result(
         projectionStore.getRuntimeRecoveryProjection(projection.thread.id),
       );
@@ -924,15 +956,6 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
-      const configuration = yield* Effect.result(coordinatorSettings.getSettings);
-      if (configuration._tag === "Failure") {
-        yield* settleStartFailure({
-          signal: "project-settings-read-failure",
-          title: "无法读取项目设置",
-          error: configuration.failure,
-        });
-        return;
-      }
       const binding = configuration.success.projectCoordinators?.[projection.thread.projectId];
       const boundRoot =
         binding?.enabled && binding.rootThreadId
@@ -1358,6 +1381,7 @@ export const layer: Layer.Layer<
             ])
           : undefined;
       const wantsVisual =
+        projectWorker &&
         !coreProjectMain &&
         projectTaskRole !== "manager" &&
         !isCoreSlashCommand(providerMessage.text) &&
@@ -1380,13 +1404,30 @@ export const layer: Layer.Layer<
         mcpForRouting?.threadId === input.threadId &&
         mcpForRouting.providerInstanceId === run.providerInstanceId &&
         mcpForRouting.capabilities?.has("orchestration") === true;
+      const workerNotes: Record<string, Record<string, string>> = {};
+      if (
+        showsWorkerNotes &&
+        (Object.keys(configuration.success.coreModelUsageNotes ?? {}).length ||
+          Object.keys(coordinator?.modelUsageNotes ?? {}).length)
+      ) {
+        const catalog = projectWorkerCatalog(
+          configuration.success,
+          projection.thread.projectId,
+          yield* providerRegistry.getProviders,
+          new Set(yield* providerAdapters.list()),
+        );
+        for (const { instanceId, models } of catalog) {
+          const shared = configuration.success.coreModelUsageNotes?.[instanceId];
+          const project = coordinator?.modelUsageNotes?.[instanceId];
+          const rows = models.flatMap(({ slug }) => {
+            const note = project?.[slug]?.trim() || shared?.[slug]?.trim();
+            return note ? [[slug, note] as const] : [];
+          });
+          if (rows.length) workerNotes[instanceId] = Object.fromEntries(rows);
+        }
+      }
       const directory = showsWorkerNotes
-        ? workerNoteDirectory(
-            configuration.success.coreModelUsageNotes,
-            coordinator?.modelUsageNotes,
-            providerMessage.text,
-            canSearchNotes,
-          )
+        ? workerNoteDirectory(undefined, workerNotes, providerMessage.text, canSearchNotes)
         : undefined;
       const taskScope =
         projectWorker && !coreProjectMain
@@ -1412,6 +1453,7 @@ export const layer: Layer.Layer<
           text: projectTurnText(
             coordinator && {
               ...coordinator,
+              modelUsageNotes: workerNotes,
               dispatchDetail:
                 coordinator.dispatchDetail ?? configuration.success.coreDispatchDetail ?? "normal",
             },
@@ -1426,7 +1468,7 @@ export const layer: Layer.Layer<
               referencedOwner: index?.referencedOwner,
             },
             reusableChildThreads,
-            configuration.success.coreModelUsageNotes,
+            undefined,
             reviewingDelivery,
             discussion,
             directory === undefined

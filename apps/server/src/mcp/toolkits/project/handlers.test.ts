@@ -63,6 +63,7 @@ const clientLaunchHarness = (input: {
   readonly refusedByCeiling?: true;
 }) => {
   const projectId = ProjectId.make("project:client-target");
+  const namedProjects: Array<{ name: string; initialInstructions?: string }> = [];
   const modelSelection = {
     instanceId: ProviderInstanceId.make("claudeAgent"),
     model: "claude-opus",
@@ -162,16 +163,22 @@ const clientLaunchHarness = (input: {
         Effect.succeed(
           id === projectId
             ? Option.some({
-                id,
+                ...deletedProject(id),
+                deletedAt: null,
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
-              } as unknown as ProjectRecord)
+              } satisfies ProjectRecord)
             : Option.none(),
         ),
     }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
+      createNamedProject: (input) =>
+        Effect.sync(() => {
+          namedProjects.push(input);
+          return { projectId, workspaceRoot: "/projects/client-target" };
+        }),
       isScratchProject: () => Effect.succeed(false),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
@@ -185,7 +192,13 @@ const clientLaunchHarness = (input: {
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { projectId, modelSelection, projectDefaults, dependencies: layerDependencies };
+  return {
+    projectId,
+    modelSelection,
+    projectDefaults,
+    dependencies: layerDependencies,
+    namedProjects,
+  };
 };
 
 it.effect(
@@ -998,5 +1011,28 @@ it.effect("an update the project refuses tells the agent why", () =>
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(refused.at(-1)?.result).toMatchObject({ code: "invalid_request", message: detail });
+  }),
+);
+
+it.effect("keeps project instructions when an agent creates a managed folder by name", () =>
+  Effect.gen(function* () {
+    const { dependencies, namedProjects } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* toolkit
+      .handle("t3_project_create", {
+        title: "client-target",
+        initialInstructions: "Keep results in reports/",
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(namedProjects).toEqual([
+      { name: "client-target", initialInstructions: "Keep results in reports/" },
+    ]);
   }),
 );

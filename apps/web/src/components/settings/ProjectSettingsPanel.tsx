@@ -1,8 +1,8 @@
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { projectRemovalMessage } from "../../i18n/confirmationMessages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { AuthSettingsWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
@@ -29,7 +29,10 @@ import {
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { useEnvironments } from "../../state/environments";
-import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+import { Textarea } from "../ui/textarea";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadShells, useServerConfigs, waitForProjectRemoval } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -605,6 +608,12 @@ function ProjectDetail({
             }
           />
         </SettingsSection>
+        {!hasMultipleCheckouts && !group.isScratch && (
+          <ProjectInstructions
+            key={group.memberProjects[0]!.physicalProjectKey}
+            member={group.memberProjects[0]!}
+          />
+        )}
         {hasOtherMembers || group.memberProjects.length > 1 ? checkoutChoices : null}
         <FoldedSettingsSection
           id="project-management"
@@ -725,5 +734,65 @@ function ProjectDetail({
         />
       )}
     </>
+  );
+}
+
+function ProjectInstructions({ member }: { member: SidebarProjectGroupMember }) {
+  const { locale } = useI18n();
+  const zh = locale === "zh-CN";
+  const { environmentId, id } = member;
+  const settings = useServerConfigs().get(environmentId)?.settings;
+  const saved = settings?.projectCoordinators?.[id]?.instructions ?? "";
+  const canEdit = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const title = zh ? "项目备注" : "Project instructions";
+  const value = draft ?? saved;
+  async function save() {
+    if (!canEdit || !settings || saving || value.trim() === saved) return;
+    setSaving(true);
+    const result = await update({
+      environmentId,
+      input: { patch: { projectCoordinators: { [id]: { instructions: value.trim() } } } },
+    }).finally(() => setSaving(false));
+    if (result._tag === "Success") setDraft(null);
+  }
+  return (
+    <SettingsSection id="core-instructions" title={title}>
+      <div className="space-y-3 px-4 py-3">
+        <label htmlFor="core-project-instructions" className="block text-sm text-muted-foreground">
+          {zh
+            ? "主对话和执行者都会收到这段说明。适合写项目目标、交付格式和长期约定。"
+            : "Shared with the main chat and its workers. Include goals, output formats or standing instructions."}
+        </label>
+        <Textarea
+          id="core-project-instructions"
+          aria-label={title}
+          rows={3}
+          maxLength={4000}
+          placeholder={
+            zh
+              ? "例如，引用资料时注明文件名和页码。"
+              : "For example, cite the file name and page number."
+          }
+          disabled={!canEdit || !settings || saving}
+          value={value}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        {canEdit && (
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!settings || saving || value.trim() === saved}
+              onClick={() => void save()}
+            >
+              {zh ? "保存备注" : "Save instructions"}
+            </Button>
+          </div>
+        )}
+      </div>
+    </SettingsSection>
   );
 }

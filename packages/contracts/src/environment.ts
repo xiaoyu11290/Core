@@ -129,6 +129,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectModelExclusions: Schema.optionalKey(Schema.Boolean),
   agentDataImport: Schema.optionalKey(Schema.Boolean),
   projectCreateFolders: Schema.optionalKey(Schema.Boolean),
+  projectCreationInstructions: Schema.optionalKey(Schema.Boolean),
   threadSnooze: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),

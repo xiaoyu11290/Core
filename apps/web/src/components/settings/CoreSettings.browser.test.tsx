@@ -164,10 +164,6 @@ it("saves advertised reasoning levels at the selected scope", async () => {
   projectScope.mockReturnValue(false);
   await using screen = await render(<CoreSettings modelsOnly />);
   await expect.element(screen.getByRole("checkbox", { name: "Enable model Sol" })).toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "Default note for Sol" }))
-    .not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Assignment preferences" }).click();
   await screen.getByRole("button", { name: "Default note for Sol", exact: true }).click();
   await expect.element(screen.getByRole("textbox", { name: /Sol/ })).toHaveValue("");
   await expect.element(screen.getByText(/Built-in guidance · .*Interactive 3D/)).toBeVisible();
@@ -312,7 +308,6 @@ it("searches only environment notes in default notes and never exposes notes in 
   projectScope.mockReturnValue(false);
   await using screen = await render(<CoreSettings modelsOnly />);
   const preferences = screen.getByRole("button", { name: "Assignment preferences" });
-  await preferences.click();
   const search = screen.getByRole("textbox", { name: /Find models/i });
   await search.fill("receipts");
   await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();

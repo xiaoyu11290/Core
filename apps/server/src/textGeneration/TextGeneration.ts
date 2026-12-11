@@ -4,6 +4,8 @@ import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import {
   isProviderAvailable,
+  projectExcludedModels,
+  resolveTextGenerationSelectionEnabled,
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
@@ -113,37 +115,52 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
+    const readSettings = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({ operation, detail: "Could not read model settings.", cause }),
+      ),
+    );
+    const current = projectId ? yield* readSettings : null;
+    const prohibited =
+      current !== null &&
+      (!resolveTextGenerationSelectionEnabled(current, projectId ?? null, selection.instanceId) ||
+        projectExcludedModels(current, projectId ?? null, selection.instanceId).includes(
+          selection.model,
+        ));
+    if (prohibited || unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      const settings = current ?? (yield* readSettings);
+      const fallback = fallbackTextGenerationModelSelection(
+        settings.providerInstances,
+        (instanceId, driver, model) => {
+          const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
+          return (
+            (instanceId !== selection.instanceId || (prohibited && model !== selection.model)) &&
+            !projectExcludedModels(settings, projectId ?? null, instanceId).includes(model) &&
+            provider?.enabled === true &&
+            ((!prohibited && !provider.models.length) ||
+              provider.models.some(
+                (candidate) =>
+                  candidate.slug === model && candidate.supportsTextGeneration !== false,
+              )) &&
+            resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
+            provider.installed &&
+            provider.auth.status !== "unauthenticated" &&
+            provider.status !== "error" &&
+            isProviderAvailable(provider) &&
+            isProviderTextGenerationCapable(provider) &&
+            (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
+            !exhaustedUsageWindow(provider, now, model)
+          );
+        },
+        { defaultModelSelection: settings.defaultModelSelection },
       );
-      selection =
-        fallbackTextGenerationModelSelection(
-          settings.providerInstances,
-          (instanceId, driver, model) => {
-            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
-            return (
-              instanceId !== selection.instanceId &&
-              provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
-              !exhaustedUsageWindow(provider, now, model)
-            );
-          },
-          { defaultModelSelection: settings.defaultModelSelection },
-        ) ?? selection;
+      if (!fallback && prohibited)
+        return yield* new TextGenerationError({
+          operation,
+          detail: "No text generation model is available for this project.",
+        });
+      selection = fallback ?? selection;
     }
     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
       return yield* new TextGenerationError({

@@ -16,6 +16,7 @@ import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
 import { localizeSnoozePresetLabel } from "./threadActionMenu.logic";
 import { attachSidebarTree } from "../lib/sidebarTree";
+import { useDirectoryReorder } from "./sidebar/directoryReorder";
 import { attachProjectHoverIndicator } from "./sidebar/projectHover";
 import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -1090,7 +1091,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const scopeGroups = pickableProjectGroups(projectGroups);
   const savedProjectOrder = useUiStateStore((store) => store.projectOrder);
   const projectSort = useClientSettings((settings) => settings.sidebarProjectSortOrder);
-  const [draggedProject, setDraggedProject] = useState<string | null>(null);
 
   const unsortedConversations = scopeGroups.flatMap((group) =>
     group.archived || group.isScratch
@@ -1127,6 +1127,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     useUiStateStore.getState().reorderProjects(order, [from], [to], edge);
     if (projectSort !== "manual") void updateClientSettings({ sidebarProjectSortOrder: "manual" });
   }
+  const projectReorder = useDirectoryReorder("project", moveProject);
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
@@ -3244,10 +3245,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
-        {/* Both the project directory and the legacy shelf use row navigation.
-            Search owns its listbox keys, and drag animation belongs only to the shelf. */}
         <SidebarGroup
           ref={isSearchingThreads ? undefined : attachSidebarTree}
+          {...(isSearchingThreads ? {} : projectReorder)}
           data-project-directory=""
           className="flex-1"
           role="presentation"
@@ -3314,14 +3314,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   newConversation={() => void startThreadInProjectFolder(group, member)}
                   hasDraft={draftCountsByProject.has(`${member.environmentId}:${member.id}`)}
                   conversations={rows}
-                  onReorderConversation={(source, target) => {
+                  onReorderConversation={(source, target, edge) => {
                     const keys = allRows.map(threadShellKey);
                     const from = keys.indexOf(source);
                     const to = keys.indexOf(target);
                     if (from < 0 || to < 0 || from === to) return;
                     setDirectoryOrders((previous) => ({
                       ...previous,
-                      [orderKey]: arrayMove(keys, from, to),
+                      [orderKey]: arrayMove(
+                        keys,
+                        from,
+                        to + Number(edge === "after") - Number(from < to),
+                      ),
                     }));
                   }}
                   projectThreads={projectThreads}
@@ -3350,16 +3354,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       onDraftContextMenu={handleDraftContextMenu}
                     />
                   }
-                  draggedProject={draggedProject}
-                  onDragStart={
-                    group.isScratch ? undefined : () => setDraggedProject(member.physicalProjectKey)
-                  }
-                  onDrop={(source, edge) => {
-                    if (source === draggedProject && !group.isScratch)
-                      moveProject(source, member.physicalProjectKey, edge);
-                    setDraggedProject(null);
-                  }}
-                  onDragEnd={() => setDraggedProject(null)}
                 />
               ),
             )}

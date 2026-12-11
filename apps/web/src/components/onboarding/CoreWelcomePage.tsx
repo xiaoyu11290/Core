@@ -98,7 +98,7 @@ export function CoreWelcomePage({
   onDone,
 }: {
   environmentId: EnvironmentId;
-  onDone: (project?: ScopedProjectRef) => Promise<void | false>;
+  onDone: (project?: ScopedProjectRef | "standalone") => Promise<void | false>;
 }) {
   const gt = useGT();
   const { locale, t } = useI18n();
@@ -117,6 +117,7 @@ export function CoreWelcomePage({
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const step = progress.step === 3 && !canOperate ? 1 : progress.step;
   const submittingProject = useRef(false);
+  const [instructions, setInstructions] = useState("");
   const [projectError, setProjectError] = useState("");
   const requestedHeading = useRef<WelcomeProgress["step"] | null>(null);
   const setStep = (next: WelcomeProgress["step"], focusHeading = false) => {
@@ -181,6 +182,8 @@ export function CoreWelcomePage({
       !isScratchProject(p, config?.scratchWorkspaceRoot),
   );
   const projectsRoot = config?.newProjectsRoot;
+  const supportsInstructions =
+    config?.environment.capabilities?.projectCreationInstructions === true;
   const readyToChat = (providers ?? []).some(
     (provider) => welcomeAgentState(provider, settings) === "ready",
   );
@@ -310,7 +313,7 @@ export function CoreWelcomePage({
     return ok;
   }
 
-  async function finish(project?: ScopedProjectRef) {
+  async function finish(project?: ScopedProjectRef | "standalone") {
     setProjectError("");
     holdPageRef.current = true;
     setSaving(true);
@@ -320,9 +323,13 @@ export function CoreWelcomePage({
       holdPageRef.current = false;
       if ((await onDone(project)) === false) {
         setProjectError(
-          zh
-            ? "未能打开主对话。请检查环境连接后重试。"
-            : "Could not open the main chat. Check the environment connection and try again.",
+          project === "standalone"
+            ? zh
+              ? "未能打开新聊天。请检查环境连接后重试。"
+              : "Could not open the new chat. Check the environment connection and try again."
+            : zh
+              ? "未能打开主对话。请检查环境连接后重试。"
+              : "Could not open the main chat. Check the environment connection and try again.",
         );
         setSaving(false);
         return false;
@@ -343,7 +350,15 @@ export function CoreWelcomePage({
     if (existingId) return existingId;
     const name = progress.name.trim();
     if (!projectsRoot || !name) return;
-    const result = await createNew({ environmentId, input: { name } });
+    const result = await createNew({
+      environmentId,
+      input: {
+        name,
+        ...(supportsInstructions && instructions.trim()
+          ? { initialInstructions: instructions.trim() }
+          : {}),
+      },
+    });
     if (result._tag !== "Success") {
       const error = squashAtomCommandFailure(result);
       setProjectError(
@@ -393,8 +408,8 @@ export function CoreWelcomePage({
           : "Connect agents on your environment"
         : gt("Connect your local agents"),
       detail: zh
-        ? "连接你要使用的 Agent，然后打开项目，在主对话里提出第一个任务。"
-        : "Connect an agent, open a project, and give the main chat its first task.",
+        ? "先连接一个 Agent。直接问答用「新聊天」，需要多人分工时再打开项目。"
+        : "Connect an agent. Use New chat to work directly with it or open a project to delegate tasks.",
     },
     {
       label: tx("Models and notes"),
@@ -414,8 +429,8 @@ export function CoreWelcomePage({
       label: zh ? "项目" : "Project",
       title: zh ? "打开项目主对话" : "Open your project chat",
       detail: zh
-        ? "每个项目都有自己的主对话。可以从空白文件夹开始，也可以继续已有项目。"
-        : "Each project has a main chat. Start with an empty folder or continue an existing project.",
+        ? "主对话负责分工和验收。在右侧任务栏查看执行进度，点进任务就能跟执行者讨论。"
+        : "The main chat delegates and reviews work. Open a task on the right to track progress or talk to the person handling it.",
     },
   ];
   const currentStep = steps[step - 1]!;
@@ -583,8 +598,34 @@ export function CoreWelcomePage({
                     </span>
                   </label>
                 )}
+                {!chosenExisting && projectsRoot && supportsInstructions && (
+                  <label className="grid gap-1.5 text-sm font-medium">
+                    {zh ? "项目备注（选填）" : "Project instructions (optional)"}
+                    <Textarea
+                      aria-label={zh ? "项目备注" : "Project instructions"}
+                      rows={2}
+                      maxLength={4000}
+                      value={instructions}
+                      onChange={(event) => setInstructions(event.target.value)}
+                      disabled={projectBusy || Boolean(progress.created)}
+                      placeholder={
+                        zh
+                          ? "写给主对话和执行者，例如「报告用中文，附资料来源」"
+                          : "Shared with the main chat and its workers. For example, cite sources in reports."
+                      }
+                    />
+                  </label>
+                )}
                 <div className="rounded-lg bg-muted/45 px-4 py-3 text-sm">
-                  <p className="font-medium">{zh ? "第一条消息怎么写" : "Your first message"}</p>
+                  <p className="font-medium">
+                    {readyToChat
+                      ? zh
+                        ? "第一条消息怎么写"
+                        : "Your first message"
+                      : zh
+                        ? "还没有可用的 Agent"
+                        : "No agent connected yet"}
+                  </p>
                   <p className="mt-1 text-muted-foreground">
                     {readyToChat
                       ? zh
@@ -602,6 +643,7 @@ export function CoreWelcomePage({
                     size="sm"
                     disabled={projectBusy}
                     onClick={() => {
+                      setInstructions("");
                       changeProgress({ step: 4, name: "" });
                       setExisting(null);
                       setProjectError("");
@@ -840,6 +882,17 @@ export function CoreWelcomePage({
                       ? gt("Review projects")
                       : gt("Open Core without importing")}
                 </Button>
+                {readyToChat && canOperate && config?.scratchWorkspaceRoot && (
+                  <Button
+                    variant="ghost-muted"
+                    disabled={projectBusy}
+                    onClick={async () => {
+                      if (await saveModelPreferences()) await finish("standalone");
+                    }}
+                  >
+                    {zh ? "直接进入聊天" : "Continue without a project"}
+                  </Button>
+                )}
                 {canStartProject && (
                   <Button disabled={projectBusy} onClick={() => void continueAfterSetup(4)}>
                     {zh ? "开始使用项目" : "Start with a project"}

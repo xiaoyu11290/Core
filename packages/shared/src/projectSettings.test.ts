@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_TEXT_GENERATION_MODEL,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -163,22 +164,26 @@ describe("resolveProjectSettings", () => {
     },
   );
 
-  it("moves text generation off an instance the project turned off", () => {
-    const codex = ProviderInstanceId.make("codex");
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [codex]: { enabled: false } } },
-      },
-    };
-    expect(
-      resolveProjectSettings(settings, projectId).settings.textGenerationModelSelection.instanceId,
-    ).toBe(ProviderInstanceId.make("claudeAgent"));
-    expect(
-      resolveProjectSettings(settings, otherProjectId).settings.textGenerationModelSelection,
-    ).toEqual(settings.textGenerationModelSelection);
-  });
+  it.each([{ enabled: false }, { excludedModels: ["gpt-5", DEFAULT_TEXT_GENERATION_MODEL] }])(
+    "keeps background generation inside the project's provider and model choices %j",
+    (restriction) => {
+      const codex = ProviderInstanceId.make("codex");
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [codex]: restriction } },
+        },
+      };
+      expect(
+        resolveProjectSettings(settings, projectId).settings.textGenerationModelSelection
+          .instanceId,
+      ).toBe(ProviderInstanceId.make("claudeAgent"));
+      expect(
+        resolveProjectSettings(settings, otherProjectId).settings.textGenerationModelSelection,
+      ).toEqual(settings.textGenerationModelSelection);
+    },
+  );
 
   it("falls back to a configured instance when every built-in one is off for the project", () => {
     const codex = ProviderInstanceId.make("codex");

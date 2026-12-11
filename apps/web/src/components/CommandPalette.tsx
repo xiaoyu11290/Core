@@ -1678,7 +1678,9 @@ function OpenCommandPaletteDialog(props: {
             searchTerms: ["scratch", "独立", "无项目"],
             title: translateWebSource(uiLocale, "Chat without a project"),
             icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-            run: () => startScratchThread(scratchHost),
+            run: async () => {
+              await startScratchThread(scratchHost);
+            },
           },
         ]
       : []),
@@ -2653,6 +2655,10 @@ function OpenCommandPaletteDialog(props: {
     return (
       <CreateProjectForm
         environmentId={host}
+        supportsInstructions={
+          browseEnvironment?.serverConfig?.environment.capabilities.projectCreationInstructions ===
+          true
+        }
         supportsAdditionalFolders={
           browseEnvironment?.serverConfig?.environment.capabilities.projectCreateFolders === true
         }
@@ -2687,10 +2693,15 @@ function OpenCommandPaletteDialog(props: {
             ...(pickerTarget ? { targetEnvironmentId: pickerTarget } : {}),
           });
         }}
-        onCreate={async (name, folders) => {
+        onCreate={async (name, folders, instructions) => {
           const root = folders[0];
           if (!root)
-            return (await createNewProject({ environmentId: host, name, publishTo: null }))
+            return (await createNewProject({
+              environmentId: host,
+              name,
+              publishTo: null,
+              ...(instructions ? { initialInstructions: instructions } : {}),
+            }))
               ? null
               : t("newProject.createError");
           const id = newProjectId();
@@ -2700,6 +2711,7 @@ function OpenCommandPaletteDialog(props: {
               projectId: id,
               title: name,
               workspaceRoot: root,
+              ...(instructions ? { initialInstructions: instructions } : {}),
               additionalFolders: folders.slice(1),
               defaultModelSelection: null,
             },

@@ -1,3 +1,4 @@
+import { useDirectoryReorder } from "./directoryReorder";
 import { setSidebarDragImage } from "./sidebarDragImage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
@@ -33,12 +34,6 @@ import { setThreadContextDragData } from "../chat/threadContextDrag";
 import { SidebarWorkingRing } from "./SidebarWorkingRing";
 import { type projectActivityLabel, taskPageSize } from "./projectTaskState";
 
-function conversationRowKey(target: EventTarget | null) {
-  return target instanceof Element
-    ? (target.closest<HTMLElement>("[data-thread-item]")?.dataset.threadItem ?? null)
-    : null;
-}
-
 export function ProjectWorkspaceNavigation({
   project,
   conversations,
@@ -62,10 +57,6 @@ export function ProjectWorkspaceNavigation({
   newConversation,
   drafts,
   hasDraft,
-  draggedProject,
-  onDragStart,
-  onDragEnd,
-  onDrop,
   renderRow,
   onReorderConversation,
 }: {
@@ -91,11 +82,7 @@ export function ProjectWorkspaceNavigation({
   newConversation: () => void;
   drafts: ReactNode;
   hasDraft: boolean;
-  onDragStart?: (() => void) | undefined;
-  onDragEnd: () => void;
-  draggedProject: string | null;
-  onDrop: (source: string, edge: "before" | "after") => void;
-  onReorderConversation: (source: string, target: string) => void;
+  onReorderConversation: (source: string, target: string, edge: "before" | "after") => void;
   renderRow: (thread: EnvironmentThreadShell) => ReactNode;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
@@ -115,12 +102,7 @@ export function ProjectWorkspaceNavigation({
     cancelHover();
     setCard(null);
   }
-  const draggedConversation = useRef<string | null>(null);
-  const [dropEdge, setDropEdge] = useState<"before" | "after" | null>(null);
-  const dropPosition = (row: HTMLElement, y: number) => {
-    const bounds = row.getBoundingClientRect();
-    return y < bounds.top + bounds.height / 2 ? "before" : "after";
-  };
+  const conversationReorder = useDirectoryReorder("conversation", onReorderConversation);
   const { locale, t } = useI18n();
   const copy = (source: string) => translateWebSource(locale, source);
   const canRead = useEnvironmentScope(project.environmentId, AuthOrchestrationReadScope);
@@ -144,7 +126,14 @@ export function ProjectWorkspaceNavigation({
   const folderIcon = <Folder className="size-4" strokeWidth={1.6} />;
   return (
     <Collapsible
-      render={<nav data-project-chat-directory="" aria-label={label} />}
+      render={
+        <nav
+          data-project-chat-directory=""
+          data-reorder-project={project.isScratch ? undefined : project.physicalProjectKey}
+          data-order-group={pinned ? "pinned" : "regular"}
+          aria-label={label}
+        />
+      }
       open={expanded}
       onOpenChange={(open) =>
         useUiStateStore.getState().setProjectExpanded(project.physicalProjectKey, open)
@@ -162,65 +151,21 @@ export function ProjectWorkspaceNavigation({
         <div
           ref={rowRef}
           data-project-heading=""
-          data-drop-edge={
-            draggedProject && draggedProject !== project.physicalProjectKey ? dropEdge : undefined
-          }
           data-current={active || undefined}
-          onPointerEnter={(event) => {
-            if (project.isScratch || draggedProject || event.pointerType !== "mouse") return;
-            cancelHover();
-            hoverTimer.current = setTimeout(() => setCard((current) => current ?? "hover"), 320);
-          }}
-          onPointerLeave={(event) => {
-            if (!project.isScratch && event.pointerType === "mouse") leaveCard();
-          }}
           className={cn(
             "group/project relative hover-feedback flex min-w-0 items-center rounded-md px-1",
             active
               ? "core-directory-selected"
               : "hover:bg-sidebar-row-hover has-[:focus-visible]:bg-sidebar-row-hover",
           )}
-          draggable={!!onDragStart || !!mainThread}
+          draggable={!project.isScratch || !!mainThread}
           onDragStart={(event) => {
             closeCard();
             setSidebarDragImage(event.dataTransfer, event.currentTarget, label);
             event.dataTransfer.effectAllowed = "copyMove";
-            if (onDragStart)
+            if (!project.isScratch)
               event.dataTransfer.setData("application/x-core-project", project.physicalProjectKey);
             if (mainThread) setThreadContextDragData(event.dataTransfer, mainThread);
-            onDragStart?.();
-          }}
-          onDragOver={(event) => {
-            if (
-              onDragStart &&
-              draggedProject !== project.physicalProjectKey &&
-              event.dataTransfer.types.includes("application/x-core-project")
-            ) {
-              event.preventDefault();
-              event.dataTransfer.dropEffect = "move";
-              setDropEdge(dropPosition(event.currentTarget, event.clientY));
-            }
-          }}
-          onDragLeave={(event) => {
-            if (
-              !(event.relatedTarget instanceof Node) ||
-              !event.currentTarget.contains(event.relatedTarget)
-            )
-              setDropEdge(null);
-          }}
-          onDragEnd={() => {
-            setDropEdge(null);
-            onDragEnd();
-          }}
-          onDrop={(event) => {
-            if (event.dataTransfer.types.includes("application/x-core-project")) {
-              event.preventDefault();
-              setDropEdge(null);
-              onDrop(
-                event.dataTransfer.getData("application/x-core-project"),
-                dropPosition(event.currentTarget, event.clientY),
-              );
-            }
           }}
         >
           {hasChildren && (
@@ -255,6 +200,7 @@ export function ProjectWorkspaceNavigation({
             <button
               type="button"
               aria-current={active ? "page" : undefined}
+              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
               aria-description={t("sidebar.openProjectChat", { name: label })}
               data-sidebar-row={rowId}
               disabled={!mainBound && !canOpenNew}
@@ -320,6 +266,17 @@ export function ProjectWorkspaceNavigation({
                     variant="ghost-muted"
                     size="icon-xs"
                     data-sidebar-action-for={rowId}
+                    onPointerEnter={(event) => {
+                      if (event.buttons !== 0 || event.pointerType !== "mouse") return;
+                      cancelHover();
+                      hoverTimer.current = setTimeout(
+                        () => setCard((current) => current ?? "hover"),
+                        320,
+                      );
+                    }}
+                    onPointerLeave={(event) => {
+                      if (event.pointerType === "mouse") leaveCard();
+                    }}
                     aria-label={copy("Project actions")}
                   />
                 }
@@ -433,25 +390,7 @@ export function ProjectWorkspaceNavigation({
           <ul
             data-project-children={project.isScratch ? undefined : ""}
             className={cn("mb-1", !project.isScratch && "relative ps-5")}
-            onDragStart={(event) => {
-              draggedConversation.current = conversationRowKey(event.target);
-            }}
-            onDragEnd={() => {
-              draggedConversation.current = null;
-            }}
-            onDragOver={(event) => {
-              if (!draggedConversation.current || !conversationRowKey(event.target)) return;
-              event.preventDefault();
-              event.dataTransfer.dropEffect = "move";
-            }}
-            onDrop={(event) => {
-              const source = draggedConversation.current;
-              const target = conversationRowKey(event.target);
-              draggedConversation.current = null;
-              if (!source || !target) return;
-              event.preventDefault();
-              onReorderConversation(source, target);
-            }}
+            {...conversationReorder}
           >
             {drafts}
             {conversations.map(renderRow)}

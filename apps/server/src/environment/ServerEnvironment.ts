@@ -257,6 +257,7 @@ export const make = Effect.gen(function* () {
       projectModelExclusions: true,
       agentDataImport: true,
       projectCreateFolders: true,
+      projectCreationInstructions: true,
       threadSnooze: true,
       threadForceStop: true,
       environmentThemes: true,

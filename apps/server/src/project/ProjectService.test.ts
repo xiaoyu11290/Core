@@ -432,9 +432,14 @@ it.layer(layerTest)("ProjectService", (it) => {
         projectId,
         title: "Retry",
         workspaceRoot: "/work/retry",
+        initialInstructions: "  Cite each source and its page.  ",
       };
       const first = yield* service.create(input);
       const retried = yield* service.create(input);
+      const [created] = yield* sql<{ instructions: string | null }>`
+        SELECT json_extract(payload_json,'$.initialInstructions') AS instructions FROM orchestration_events
+        WHERE stream_id=${projectId} AND event_type='project.created'`;
+      assert.equal(created?.instructions, "Cite each source and its page.");
       assert.deepEqual(retried, first);
       const updateInput = {
         commandId: CommandId.make("command:retry:update"),

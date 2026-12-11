@@ -118,6 +118,7 @@ interface EnvironmentOption {
   readonly machine: EnvironmentMachineKind;
   readonly baseDirectory: string | null;
   readonly newProjectsRoot: string | null;
+  readonly supportsInstructions: boolean;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly connectionError: string | null;
   readonly connectionErrorTraceId: string | null;
@@ -443,6 +444,7 @@ function useEnvironmentOptions(
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,
+        supportsInstructions: config?.environment.capabilities.projectCreationInstructions === true,
         connectionState: runtime?.connectionState ?? "available",
         connectionError: runtime?.connectionError ?? null,
         connectionErrorTraceId: runtime?.connectionErrorTraceId ?? null,
@@ -1150,6 +1152,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     environment?.offeredSourceControlProviders,
   );
   const [name, setName] = useState("");
+  const [instructions, setInstructions] = useState("");
   const [publishes, setPublishes] = useState(false);
   const [publishKind, setPublishKind] = useState<SourceControlProviderKind | null>(null);
   const publishTarget = getNewProjectPublishTarget(publishTargets, publishKind);
@@ -1209,7 +1212,12 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     setIsSubmitting(true);
     const result = await createNew({
       environmentId: environment.environmentId,
-      input: { name: trimmedName },
+      input: {
+        name: trimmedName,
+        ...(environment.supportsInstructions && instructions.trim()
+          ? { initialInstructions: instructions.trim() }
+          : {}),
+      },
     });
     if (AsyncResult.isFailure(result)) {
       submittingRef.current = false;
@@ -1257,6 +1265,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     setIsSubmitting(false);
     if (project === null) {
       setName("");
+      setInstructions("");
       setError(
         localizeMobileString(
           "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.",
@@ -1289,6 +1298,18 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             returnKeyType="done"
             onSubmitEditing={() => void submit()}
           />
+          {environment.supportsInstructions && (
+            <TextInput
+              className="min-h-20 rounded-2xl px-4 py-3 text-base"
+              multiline
+              editable={!isSubmitting}
+              maxLength={4000}
+              accessibilityLabel="Project instructions"
+              placeholder="Optional instructions for the main chat and workers"
+              value={instructions}
+              onChangeText={setInstructions}
+            />
+          )}
           {pathPreview !== null ? (
             <Text
               localize={false}

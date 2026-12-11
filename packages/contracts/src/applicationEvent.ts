@@ -14,7 +14,12 @@ import {
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import type { OrchestrationV2StoredEvent } from "./orchestrationV2.ts";
-import { AdditionalProjectFolders, ProjectScript, StoredProjectIcon } from "./project.ts";
+import {
+  AdditionalProjectFolders,
+  ProjectInstructions,
+  ProjectScript,
+  StoredProjectIcon,
+} from "./project.ts";
 
 export const OrchestrationClientOrigin = Schema.Struct({
   surface: Schema.optional(ClientSurface),
@@ -34,6 +39,7 @@ export const ApplicationEventMetadata = Schema.Struct({
 export type ApplicationEventMetadata = typeof ApplicationEventMetadata.Type;
 
 export const ApplicationProjectCreatedPayload = Schema.Struct({
+  initialInstructions: Schema.optionalKey(ProjectInstructions),
   additionalFolders: Schema.optional(AdditionalProjectFolders),
   projectId: ProjectId,
   title: TrimmedNonEmptyString,

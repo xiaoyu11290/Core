@@ -67,6 +67,11 @@ it("annotates a rendered image, sends its bounded crop to the owning draft and r
   } finally {
     bmp.close();
   }
+  await screen.getByRole("button", { name: /Open annotation: Is this red/ }).click();
+  await page.getByRole("button", { name: "Remove mark" }).click();
+  const remaining = useComposerDraftStore.getState().getComposerDraft(target);
+  expect(remaining?.reviewComments ?? []).toHaveLength(0);
+  expect(remaining?.images ?? []).toHaveLength(0);
 });
 
 it("opens a real PPTX and stages the OOXML object identity, exact text and image", async () => {
@@ -109,7 +114,9 @@ it("opens a real PPTX and stages the OOXML object identity, exact text and image
     .element(page.getByRole("dialog").getByText("Current title", { exact: true }))
     .toBeVisible();
   await page.getByRole("textbox", { name: "Annotation text" }).fill("Shorten this title");
-  await page.getByRole("button", { name: "Add to chat" }).click();
+  await page.getByRole("button", { name: "Add another" }).click();
+  await expect.element(screen.getByRole("button", { name: "Done" })).toBeVisible();
+  await expect.element(screen.getByRole("combobox", { name: "Jump to annotation" })).toBeVisible();
   await vi.waitFor(() => {
     const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
     const note = draft.reviewComments.at(-1)!;
@@ -118,7 +125,7 @@ it("opens a real PPTX and stages the OOXML object identity, exact text and image
     expect(note.rangeLabel).toBe("Slide 1 · Revise");
     expect(draft.images).toHaveLength(1);
   });
-}, 45000);
+});
 
 it("preserves exact Word text selection when the document is rendered as paged canvases", async () => {
   const { default: Zip } = await import("jszip");
@@ -184,4 +191,4 @@ it("preserves exact Word text selection when the document is rendered as paged c
       useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments.at(-1)?.diff,
     ).toContain(`Selected text: ${quote}`),
   );
-}, 45000);
+});
