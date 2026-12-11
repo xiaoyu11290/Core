@@ -58,9 +58,28 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
-  it("groups projects beside agent connections and sends coordination searches to their detail page", () => {
-    const agents = SETTINGS_NAV_GROUPS.find((group) => group.paths.includes("/settings/providers"));
-    expect(agents?.paths.slice(0, 2)).toEqual(["/settings/providers", "/settings/projects"]);
+  it("makes Core workflows directly reachable without listing a settings page twice", () => {
+    const sidebar = SETTINGS_NAV_GROUPS.flatMap((group) => group.paths);
+    expect(new Set(sidebar).size).toBe(sidebar.length);
+    expect(sidebar[0]).toBe("/settings/general");
+    expect(sidebar).not.toContain("/settings/devices");
+    expect(sidebar).not.toContain("/settings/connections");
+    expect(sidebar).toEqual(
+      expect.arrayContaining([
+        "/settings/providers",
+        "/settings/models",
+        "/settings/projects",
+        "/settings/core",
+        "/settings/memory",
+      ]),
+    );
+    expect(sidebar).toEqual(
+      expect.arrayContaining([
+        "/settings/access",
+        "/settings/scheduled-tasks",
+        "/settings/diagnostics",
+      ]),
+    );
     expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-worker-policy")?.to).toBe(
       "/settings/core",
     );

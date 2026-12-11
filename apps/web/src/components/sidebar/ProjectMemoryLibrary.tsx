@@ -64,6 +64,8 @@ type LibraryProps = {
   config: ProjectCoordinator;
   rootId: ThreadId;
   writable: boolean;
+  /** The Settings route owns section navigation; the conversation panel owns its own filters. */
+  section?: "decisions" | "reports";
   navigate: (ref: ScopedThreadRef) => Promise<unknown>;
   onNavigate: () => void;
 };
@@ -85,7 +87,13 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<CoreMemoryFilter>("decision");
+  const [selectedFilter, setFilter] = useState<CoreMemoryFilter>("decision");
+  const filter =
+    props.section === "reports" && selectedFilter === "decision"
+      ? !modern || controls
+        ? "reports"
+        : "all"
+      : selectedFilter;
   const [offset, setOffset] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
   const term = useDebouncedValue(query.trim(), 160);
@@ -125,7 +133,7 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
   const viewingReports = filter !== "decision";
   return (
     <>
-      {controls && (
+      {controls && props.section !== "reports" && (
         <div className="flex items-center gap-3 rounded-lg bg-muted/50 px-3 py-2.5">
           <BookOpenIcon aria-hidden className="size-5 shrink-0 text-primary" />
           <div className="min-w-0 flex-1">
@@ -154,71 +162,75 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
           />
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="group"
-          aria-label={zh ? "记忆类型" : "Memory type"}
-          className="inline-flex flex-wrap gap-1 rounded-lg bg-muted/55 p-1"
-        >
-          {kinds.map((kind) => {
-            const active = kind === filter || (kind !== "decision" && viewingReports);
-            return (
-              <Button
-                key={kind}
-                type="button"
-                size="xs"
-                variant={active ? "outline" : "ghost-muted"}
-                aria-pressed={active}
-                onClick={() => {
-                  setFilter(kind);
-                  changePage(0);
-                }}
-              >
-                {kind === "decision" ? <BookOpenIcon /> : <ClipboardListIcon />}
-                {kind === "all" ? (zh ? "历史记录" : "History") : labels[kind]}
-              </Button>
-            );
-          })}
-        </div>
-        {(filter === "reports" ||
-          statuses.some((status) => status === filter) ||
-          (modern && !controls && filter === "all")) && (
-          <Select
-            items={[
-              { value: "any", label: zh ? "全部状态" : "All statuses" },
-              ...statuses.map((value) => ({ value, label: labels[value] })),
-            ]}
-            value={statuses.some((status) => status === filter) ? filter : "any"}
-            onValueChange={(next) => {
-              if (next === null) return;
-              setFilter(
-                next === "any"
-                  ? !modern || controls
-                    ? "reports"
-                    : "all"
-                  : (next as CoreMemoryFilter),
-              );
-              changePage(0);
-            }}
-          >
-            <SelectTrigger
-              size="sm"
-              className="w-auto"
-              aria-label={zh ? "验收状态" : "Review status"}
+      {(!props.section || viewingReports) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {!props.section && (
+            <div
+              role="group"
+              aria-label={zh ? "记忆类型" : "Memory type"}
+              className="inline-flex flex-wrap gap-1 rounded-lg bg-muted/55 p-1"
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="any">{zh ? "全部状态" : "All statuses"}</SelectItem>
-              {statuses.map((status) => (
-                <SelectItem key={status} value={status}>
-                  {labels[status]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        )}
-      </div>
+              {kinds.map((kind) => {
+                const active = kind === filter || (kind !== "decision" && viewingReports);
+                return (
+                  <Button
+                    key={kind}
+                    type="button"
+                    size="xs"
+                    variant={active ? "outline" : "ghost-muted"}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setFilter(kind);
+                      changePage(0);
+                    }}
+                  >
+                    {kind === "decision" ? <BookOpenIcon /> : <ClipboardListIcon />}
+                    {kind === "all" ? (zh ? "历史记录" : "History") : labels[kind]}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+          {(filter === "reports" ||
+            statuses.some((status) => status === filter) ||
+            (modern && !controls && filter === "all")) && (
+            <Select
+              items={[
+                { value: "any", label: zh ? "全部状态" : "All statuses" },
+                ...statuses.map((value) => ({ value, label: labels[value] })),
+              ]}
+              value={statuses.some((status) => status === filter) ? filter : "any"}
+              onValueChange={(next) => {
+                if (next === null) return;
+                setFilter(
+                  next === "any"
+                    ? !modern || controls
+                      ? "reports"
+                      : "all"
+                    : (next as CoreMemoryFilter),
+                );
+                changePage(0);
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto"
+                aria-label={zh ? "验收状态" : "Review status"}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="any">{zh ? "全部状态" : "All statuses"}</SelectItem>
+                {statuses.map((status) => (
+                  <SelectItem key={status} value={status}>
+                    {labels[status]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-[min(100%,10rem)] flex-1">
           <InputGroup>

@@ -511,26 +511,22 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings provider list", () => {
-  it("shows installed versions and returns to the existing selected connection editor", async () => {
+  it("keeps one connection list even when expanding background and update settings", async () => {
     await setup();
     await setProviders([provider()]);
     await using _screen = await render(panel());
+    const row = page.getByRole("button", { name: "Select Codex" });
+    await expect.element(row).toBeVisible();
+    await userEvent.click(
+      page.getByRole("button", { name: "Updates and background checks", exact: true }),
+    );
+    await expect.element(row).toBeVisible();
     await expect
       .element(page.getByRole("heading", { name: "Installed · 1" }))
       .not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "Agent applications" }))
-      .not.toBeInTheDocument();
-    await userEvent.click(
-      page.getByRole("button", { name: "Advanced connection settings", exact: true }),
-    );
-    await expect.element(page.getByRole("heading", { name: "Installed · 1" })).toBeVisible();
-    await expect.element(page.getByText("Update available 1.1.0")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Manage connection" }));
+    await userEvent.click(row);
     await expect.element(page.getByRole("button", { name: "All agents" })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Manage connection" }))
-      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("switch", { name: "Enable Codex" })).toBeVisible();
   });
 
   it("lists ready agents separately and opens their details without another selector", async () => {
@@ -551,7 +547,7 @@ describe("EnvironmentProviderSettings provider list", () => {
     await expect.element(page.getByText(diagnostic, { exact: false })).not.toBeInTheDocument();
     const profiles = page.getByRole("button", { name: "CC Switch profiles", exact: true });
     await expect.element(profiles).not.toBeInTheDocument();
-    const more = page.getByRole("button", { name: "Advanced connection settings", exact: true });
+    const more = page.getByRole("button", { name: "Updates and background checks", exact: true });
     await userEvent.click(more);
     await expect.element(profiles).not.toBeInTheDocument();
     await userEvent.click(more);
@@ -728,7 +724,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     await setup();
     await using _screen = await render(panel());
     await userEvent.click(
-      page.getByRole("button", { name: "Advanced connection settings", exact: true }),
+      page.getByRole("button", { name: "Updates and background checks", exact: true }),
     );
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 
@@ -772,7 +768,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     await setup();
     await using _screen = await render(panel());
     await userEvent.click(
-      page.getByRole("button", { name: "Advanced connection settings", exact: true }),
+      page.getByRole("button", { name: "Updates and background checks", exact: true }),
     );
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
 

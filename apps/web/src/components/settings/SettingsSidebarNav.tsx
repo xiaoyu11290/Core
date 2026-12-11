@@ -49,6 +49,7 @@ import { cn } from "../../lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ScrollArea } from "../ui/scroll-area";
 import {
   SidebarFooter,
@@ -62,6 +63,7 @@ import { translateWebSource } from "../../i18n/messages";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import {
   searchSettings,
+  localizeSettingsSection,
   translateSettingsSearchTitle,
   revealSettingsSearchTarget,
   SETTINGS_NAV_GROUPS,
@@ -133,15 +135,8 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/archived": ArchiveIcon,
 };
 
-// Detail pages without a nav entry highlight the page that links to them.
+// The license detail is reached from About rather than listed alongside settings pages.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/models": "/settings/providers",
-  "/settings/core": "/settings/projects",
-  "/settings/workspace-index": "/settings/projects",
-  "/settings/chat": "/settings/general",
-  "/settings/threads": "/settings/general",
-  "/settings/diffs": "/settings/source-control",
-  "/settings/diagnostics": "/settings/maintenance",
   "/settings/open-source-licenses": "/settings/about",
 };
 
@@ -195,7 +190,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
             ...(item.searchTerms ?? []),
             item.title,
             SETTINGS_SECTION_LABELS[item.to],
-            translateWebSource(locale, SETTINGS_SECTION_LABELS[item.to]),
+            localizeSettingsSection(locale, item.to),
           ],
         })),
         (message) => m(message) ?? message,
@@ -474,7 +469,11 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                         {m(item.title)}
                       </span>
                       <span className="block truncate text-2xs text-sidebar-muted-foreground/75">
-                        {m(SETTINGS_SECTION_LABELS[item.to])}
+                        {localizeSettingsSection(
+                          locale,
+                          item.to,
+                          m(SETTINGS_SECTION_LABELS[item.to]) ?? undefined,
+                        )}
                       </span>
                     </span>
                   </SidebarMenuButton>
@@ -483,7 +482,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
             </SidebarMenu>
           ) : (
             <div className="flex flex-col gap-4">
-              <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+              <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-3">
                 {SETTINGS_NAV_GROUPS.map((group, index) => (
                   <div
                     key={group.heading}
@@ -500,7 +499,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                         !compactSearchOpen && "max-md:sr-only",
                       )}
                     >
-                      {m(group.heading)}
+                      {locale === "zh-CN" ? group.zh : m(group.heading)}
                     </h3>
                     {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
                     <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
@@ -508,28 +507,43 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                         {group.paths.map((to) => {
                           const Icon = SETTINGS_SECTION_ICONS[to];
                           const isActive = activePath === to || activePath.startsWith(`${to}/`);
+                          const label = localizeSettingsSection(
+                            locale,
+                            to,
+                            m(SETTINGS_SECTION_LABELS[to]) ?? undefined,
+                          );
+                          const button = (
+                            <button
+                              type="button"
+                              data-settings-section={to}
+                              aria-current={pathname === to ? "page" : undefined}
+                              className={cn(
+                                "flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                                isActive &&
+                                  "bg-sidebar-foreground/10 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/10",
+                                !compactSearchOpen &&
+                                  "max-md:h-9 max-md:justify-center max-md:px-0",
+                              )}
+                              onClick={() => handleSectionClick(to)}
+                            >
+                              <Icon aria-hidden className="size-3.5 shrink-0" />
+                              <span
+                                className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
+                              >
+                                {label}
+                              </span>
+                            </button>
+                          );
                           return (
                             <li key={to}>
-                              <button
-                                type="button"
-                                data-settings-section={to}
-                                aria-current={isActive ? "page" : undefined}
-                                className={cn(
-                                  "flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                                  isActive &&
-                                    "bg-sidebar-foreground/10 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/10",
-                                  !compactSearchOpen &&
-                                    "max-md:h-9 max-md:justify-center max-md:px-0",
-                                )}
-                                onClick={() => handleSectionClick(to)}
-                              >
-                                <Icon aria-hidden className="size-3.5 shrink-0" />
-                                <span
-                                  className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
-                                >
-                                  {m(SETTINGS_SECTION_LABELS[to])}
-                                </span>
-                              </button>
+                              {isCompact && !compactSearchOpen ? (
+                                <Tooltip>
+                                  <TooltipTrigger render={button} />
+                                  <TooltipPopup side="right">{label}</TooltipPopup>
+                                </Tooltip>
+                              ) : (
+                                button
+                              )}
                             </li>
                           );
                         })}

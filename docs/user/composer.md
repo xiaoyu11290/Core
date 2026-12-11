@@ -105,7 +105,7 @@ device until you sign back into the same account.
 
 ## Custom models
 
-On web and desktop, use Settings → Agent connections → **Models** to add an unlisted model with a custom
+On web and desktop, use Settings → **Models & assignments** to add an unlisted model with a custom
 name and options. Only options supported by the provider integration affect turns. Antigravity
 uses its account catalog and does not support custom models.
 

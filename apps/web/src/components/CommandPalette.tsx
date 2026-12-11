@@ -1567,7 +1567,7 @@ function OpenCommandPaletteDialog(props: {
     title: translateWebSource(uiLocale, "Open settings"),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate({ to: "/settings/general" });
+      await navigate({ to: "/settings" });
     },
   });
 

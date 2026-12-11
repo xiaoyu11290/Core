@@ -1,53 +1,28 @@
 import { Link, useSearch } from "@tanstack/react-router";
 import { useI18n } from "~/i18n/WebI18nContext";
 
-const projectTabs = [
-  ["/settings/projects", "项目管理", "Manage projects"],
-  ["/settings/core", "协作", "Coordination"],
-  ["/settings/workspace-index", "发现项目", "Find projects"],
-] as const;
-const agentTabs = [
-  ["/settings/providers", "接入", "Connections"],
-  ["/settings/models", "模型与分工", "Models & assignments"],
-] as const;
-
 const memoryTabs = [
-  ["/settings/memory", "项目记录", "Project records"],
-  ["/settings/memory", "Agent 文件", "Agent files", "documents"],
+  [undefined, "项目决定", "Project decisions"],
+  ["reports", "任务成果", "Task reports"],
+  ["documents", "Agent 文件", "Agent files"],
 ] as const;
-type SectionTab = readonly [
-  to: (typeof projectTabs | typeof agentTabs | typeof memoryTabs)[number][0],
-  zh: string,
-  en: string,
-  view?: "documents",
-];
 
 export function SettingsSectionTabs({ pathname }: { pathname: string }) {
   const { locale } = useI18n();
   const { view: selectedView, project, machine, checkout } = useSearch({ strict: false });
-  const tabs: readonly SectionTab[] | null =
-    pathname === "/settings/memory"
-      ? memoryTabs
-      : agentTabs.some(([path]) => path === pathname)
-        ? agentTabs
-        : projectTabs.some(([path]) => path === pathname)
-          ? projectTabs
-          : null;
-  if (!tabs) return null;
+  if (pathname !== "/settings/memory") return null;
   return (
     <nav
-      aria-label={locale === "zh-CN" ? "设置分类" : "Settings categories"}
-      className="mt-2 inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg bg-muted/75 p-1"
+      aria-label={locale === "zh-CN" ? "记忆库分类" : "Memory library sections"}
+      className="mt-2 flex max-w-full gap-1 overflow-x-auto border-b border-border/70"
     >
-      {tabs.map(([to, zh, en, view]) => (
+      {memoryTabs.map(([view, zh, en]) => (
         <Link
-          key={view ?? to}
-          to={to}
-          search={{ project, machine, checkout, view }}
-          activeOptions={{ exact: true, includeSearch: true, explicitUndefined: true }}
-          aria-current={to === pathname && view === selectedView ? "page" : undefined}
-          data-section-selected={(to === pathname && view === selectedView) || undefined}
-          className="shrink-0 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground data-section-selected:bg-card data-section-selected:font-medium data-section-selected:text-foreground data-section-selected:shadow-xs"
+          key={view ?? "decisions"}
+          to="/settings/memory"
+          search={{ project, machine, checkout, ...(view ? { view } : {}) }}
+          aria-current={view === selectedView ? "page" : undefined}
+          className="shrink-0 border-b-2 border-transparent px-2.5 py-2 text-sm text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:font-medium aria-[current=page]:text-foreground"
         >
           {locale === "zh-CN" ? zh : en}
         </Link>

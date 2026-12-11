@@ -315,7 +315,7 @@ function registerAppShellCommands(
     registerPullRequestsEscapeCommand(router),
     registerMenuAction("open-settings", () => {
       if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
-        void router.navigate({ to: "/settings/general" });
+        void router.navigate({ to: "/settings" });
     }),
   ];
   return () => {

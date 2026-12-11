@@ -143,7 +143,7 @@ function SidebarUtilityItem({
 }: {
   icon: ReactNode;
   label: string;
-  to: "/settings/general" | "/usage";
+  to: "/settings" | "/usage";
   onClick: () => void;
 }) {
   return (
@@ -198,7 +198,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label={t("sidebar.settings")}
-            to="/settings/general"
+            to="/settings"
             onClick={closeMobileSidebar}
           />
           <SidebarUtilityItem

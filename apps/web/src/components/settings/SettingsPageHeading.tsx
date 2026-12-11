@@ -2,7 +2,11 @@ import { msg, useMessages } from "gt-react";
 
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
-import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
+import {
+  localizeSettingsSection,
+  SETTINGS_SECTION_LABELS,
+  type SettingsPath,
+} from "./settingsSearch";
 
 import { SettingsSectionIcon } from "./SettingsSidebarNav";
 
@@ -10,9 +14,6 @@ const SETTINGS_LABEL = msg("Settings");
 
 const SETTINGS_PAGE_LABELS: Readonly<Record<string, string>> = {
   ...SETTINGS_SECTION_LABELS,
-  "/settings/models": SETTINGS_SECTION_LABELS["/settings/providers"],
-  "/settings/core": SETTINGS_SECTION_LABELS["/settings/projects"],
-  "/settings/workspace-index": SETTINGS_SECTION_LABELS["/settings/projects"],
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/open-source-licenses": msg("Open source licenses"),
 };
@@ -40,15 +41,15 @@ export function SettingsPageHeading({ pathname }: { pathname: string }) {
         aria-hidden
         className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/65 bg-card"
       >
-        <SettingsSectionIcon
-          to={
-            pathname === "/settings/core" || pathname === "/settings/workspace-index"
-              ? "/settings/projects"
-              : pathname
-          }
-        />
+        <SettingsSectionIcon to={pathname} />
       </span>
-      {m(sectionLabel ?? SETTINGS_LABEL)}
+      {Object.hasOwn(SETTINGS_SECTION_LABELS, pathname)
+        ? localizeSettingsSection(
+            locale,
+            pathname as SettingsPath,
+            sectionLabel ? (upstreamMessages(sectionLabel) ?? undefined) : undefined,
+          )
+        : m(sectionLabel ?? SETTINGS_LABEL)}
     </h1>
   );
 }

@@ -846,19 +846,6 @@ export function EnvironmentProviderSettings({
     : zh
       ? "刷新状态"
       : "Refresh status";
-  const installationState = (row: InstanceRow) => {
-    const provider = reported.get(row.instanceId);
-    if (provider?.installed) return "installed";
-    return provider?.enabled ? "missing" : "unknown";
-  };
-  const installationLabels =
-    translationLocale === "zh-CN"
-      ? { installed: "已安装", missing: "未检测到安装", unknown: "未确认" }
-      : {
-          installed: "Installed",
-          missing: "Installation not detected",
-          unknown: "Unverified",
-        };
   const connected: InstanceRow[] = [];
   const unfinished: InstanceRow[] = [];
   const available: InstanceRow[] = [];
@@ -1138,6 +1125,16 @@ export function EnvironmentProviderSettings({
                 {t("providers.instance.missing")}
               </p>
             )}
+            {unfinished.length > 0 && (
+              <section aria-labelledby="agent-incomplete-title">
+                <h2 id="agent-incomplete-title" className="mb-2 text-sm font-semibold">
+                  {zh ? "需要处理" : "Needs attention"}
+                </h2>
+                <SettingsGroup>
+                  {unfinished.map((row) => renderProviderInstance(row, "list"))}
+                </SettingsGroup>
+              </section>
+            )}
             <section aria-labelledby="agent-connected-title">
               <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
                 <h2 id="agent-connected-title" className="text-sm font-semibold">
@@ -1231,121 +1228,17 @@ export function EnvironmentProviderSettings({
                 )}
               </SettingsGroup>
             </section>
-            {unfinished.length > 0 && (
-              <section aria-labelledby="agent-incomplete-title">
-                <h2 id="agent-incomplete-title" className="mb-2 text-sm font-semibold">
-                  {zh ? "待接入" : "Available to connect"}
-                </h2>
-                <SettingsGroup>
-                  {unfinished.map((row) => renderProviderInstance(row, "list"))}
-                </SettingsGroup>
-              </section>
-            )}
           </div>
         )}
       </SettingsSection>
 
       <FoldedSettingsSection
         id="provider-environment-options"
-        title={zh ? "高级接入设置" : "Advanced connection settings"}
+        title={zh ? "更新与后台检测" : "Updates and background checks"}
         headerPlacement="outside"
         revealTargets={environmentOptionTargets}
       >
         <div className="space-y-5 px-3 py-4 sm:px-4">
-          {!selectedRow && (
-            <div aria-label={zh ? "Agent 应用" : "Agent applications"}>
-              {(["installed", "missing", "unknown"] as const).map((status) => {
-                const members = rows.filter((row) => installationState(row) === status);
-                if (!members.length) return null;
-                const zh = translationLocale === "zh-CN";
-                return (
-                  <div key={status} className="mb-4">
-                    <h3 className="mb-2 px-1 text-sm font-medium text-muted-foreground">
-                      {installationLabels[status]} · {members.length}
-                    </h3>
-                    <SettingsGroup>
-                      {members.map((row) => {
-                        const provider = reported.get(row.instanceId);
-                        const instance = row.explicitInstance ?? { driver: row.driver };
-                        const path =
-                          providerConfigString(instance.config, "commandPath") ??
-                          configuredBinaryPath(instance.config);
-                        const version = provider?.installedVersion ?? provider?.version;
-                        const candidate =
-                          provider && isProviderSettingsUpdateCandidate(provider) ? provider : null;
-                        const updating =
-                          updatingProviderInstanceIds.has(row.instanceId) ||
-                          (provider && isProviderUpdateActive(provider));
-                        const nextVersion = candidate?.versionAdvisory.latestVersion;
-                        return (
-                          <SettingsRow
-                            key={row.instanceId}
-                            title={providerInstanceName(instance)}
-                            description={
-                              <span className="flex flex-wrap gap-x-2">
-                                <span>
-                                  {row.driver === "acpRegistry"
-                                    ? "ACP"
-                                    : zh
-                                      ? "原生接入"
-                                      : "Native integration"}
-                                </span>
-                                {version && <span className="font-mono">{version}</span>}
-                                {nextVersion && nextVersion !== version && (
-                                  <span>
-                                    {zh ? "可更新至" : "Update available"} {nextVersion}
-                                  </span>
-                                )}
-                                {path && <code className="break-all">{path}</code>}
-                              </span>
-                            }
-                            control={
-                              <div className="flex flex-wrap justify-end gap-2">
-                                {candidate && canManageProviders && !readOnly && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={Boolean(updating)}
-                                    onClick={() => void runProviderUpdate(candidate)}
-                                  >
-                                    {updating
-                                      ? zh
-                                        ? "正在升级"
-                                        : "Updating"
-                                      : zh
-                                        ? "升级"
-                                        : "Update"}
-                                  </Button>
-                                )}
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => {
-                                    setSelectedInstanceId(row.instanceId);
-                                  }}
-                                >
-                                  {status === "installed" || readOnly
-                                    ? zh
-                                      ? "管理连接"
-                                      : "Manage connection"
-                                    : zh
-                                      ? "查看接入选项"
-                                      : "View setup options"}
-                                </Button>
-                              </div>
-                            }
-                          />
-                        );
-                      })}
-                    </SettingsGroup>
-                  </div>
-                );
-              })}
-              {!rows.length && (
-                <p className="p-4 text-sm text-muted-foreground">{t("providers.models.empty")}</p>
-              )}
-            </div>
-          )}
           <ProviderUpdatesAction />
           <SettingsSection title="Advanced">
             <SettingsRow

@@ -108,7 +108,11 @@ export function ProfileSettings() {
   );
 }
 
-export function MemorySettings({ documents = false }: { documents?: boolean }) {
+export function MemorySettings({
+  view = "decisions",
+}: {
+  view?: "decisions" | "reports" | "documents";
+}) {
   const { locale } = useI18n();
   const { scope, targets, environment } = useSettingsScope();
   const project =
@@ -122,7 +126,7 @@ export function MemorySettings({ documents = false }: { documents?: boolean }) {
     targets.find((target) => target.projectId === project.id)?.settings.projectCoordinators[
       project.id
     ];
-  if (documents)
+  if (view === "documents")
     return (
       <SettingsPageContainer>
         {environment ? (
@@ -149,6 +153,7 @@ export function MemorySettings({ documents = false }: { documents?: boolean }) {
             key={JSON.stringify([project.environmentId, project.id])}
             project={project}
             config={config}
+            view={view}
           />
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -168,7 +173,7 @@ export function MemorySettings({ documents = false }: { documents?: boolean }) {
   );
 }
 type MemoryProps = Pick<Parameters<typeof ProjectMemoryLibrary>[0], "project" | "config">;
-function MemoryEntries({ project, config }: MemoryProps) {
+function MemoryEntries({ project, config, view }: MemoryProps & { view: "decisions" | "reports" }) {
   const { locale } = useI18n();
   const navigate = useNavigate();
   const writable = useEnvironmentScope(project.environmentId, AuthSettingsWriteScope);
@@ -189,6 +194,7 @@ function MemoryEntries({ project, config }: MemoryProps) {
           config={config}
           rootId={config.rootThreadId}
           writable={writable}
+          section={view}
           navigate={(ref) => navigate({ to: "/$environmentId/$threadId", params: ref })}
           onNavigate={() => {}}
         />

@@ -72,6 +72,7 @@ interface SettingsScopeMenuProps {
 }
 
 export function SettingsScopeSentence() {
+  const { locale } = useI18n();
   const scope = useOptionalSettingsScope();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { view } = useSearch({ strict: false });
@@ -98,7 +99,10 @@ export function SettingsScopeSentence() {
     onChange: scope.selectScope,
   };
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted-foreground">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 pb-1 text-sm text-muted-foreground">
+      <span className="me-1 text-xs font-medium">
+        {locale === "zh-CN" ? "应用范围" : "Applies to"}
+      </span>
       {!machineOnly && <ProjectScopeMenu {...props} />}
       {!machineOnly && <span aria-hidden className="mx-0.5 h-3.5 border-s border-border" />}
       <EnvironmentScopeMenu {...props} />

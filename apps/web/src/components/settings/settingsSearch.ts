@@ -111,7 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/attention": msg("Needs you"),
   "/settings/companions": msg("Companions"),
   "/settings/import": msg("Data import"),
-  "/settings/models": msg("Models"),
+  "/settings/models": msg("Models & assignments"),
   "/settings/memory": msg("Memory library"),
   "/settings/workspace-index": msg("Project discovery"),
   "/settings/code-safety": msg("Execution permissions"),
@@ -124,7 +124,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
-  "/settings/providers": msg("Agents and models"),
+  "/settings/providers": msg("Agent connections"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -141,41 +141,88 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/archived": msg("Archive"),
 };
 
+const CORE_SECTION_LABELS_ZH: Partial<Record<SettingsPath, string>> = {
+  "/settings/providers": "Agent 连接",
+  "/settings/models": "模型与分工",
+  "/settings/attention": "通知与提醒",
+  "/settings/chat": "聊天显示",
+  "/settings/threads": "对话运行",
+  "/settings/access": "设备共享与访问",
+  "/settings/snap-shot": "窗口快照",
+};
+
+export function localizeSettingsSection(
+  locale: ResolvedAppLocale,
+  path: SettingsPath,
+  source = SETTINGS_SECTION_LABELS[path],
+) {
+  return (
+    (locale === "zh-CN" ? CORE_SECTION_LABELS_ZH[path] : undefined) ??
+    translateWebSource(locale, source)
+  );
+}
+
 export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   readonly heading: string;
+  readonly zh: string;
   readonly paths: ReadonlyArray<SettingsPath>;
 }> = [
   {
-    heading: msg("Preferences"),
+    heading: msg("Workspace"),
+    zh: "工作界面",
     paths: [
-      "/settings/profile",
       "/settings/general",
+      "/settings/appearance",
+      "/settings/chat",
       "/settings/attention",
       "/settings/keybindings",
-      "/settings/appearance",
       "/settings/voice",
+      "/settings/snap-shot",
       "/settings/companions",
     ],
   },
   {
     heading: msg("Agents"),
-    paths: ["/settings/providers", "/settings/projects", "/settings/memory"],
+    zh: "Agent 与模型",
+    paths: ["/settings/providers", "/settings/models"],
   },
   {
-    heading: msg("Development"),
-    paths: ["/settings/source-control", "/settings/worktrees", "/settings/code-safety"],
+    heading: msg("Projects & collaboration"),
+    zh: "项目与协作",
+    paths: [
+      "/settings/projects",
+      "/settings/core",
+      "/settings/memory",
+      "/settings/workspace-index",
+      "/settings/scheduled-tasks",
+      "/settings/threads",
+    ],
+  },
+  {
+    heading: msg("Tools & permissions"),
+    zh: "工具与权限",
+    paths: [
+      "/settings/source-control",
+      "/settings/diffs",
+      "/settings/worktrees",
+      "/settings/browser",
+      "/settings/code-safety",
+      ...(isSecretsFeatureEnabled ? ["/settings/secrets" as const] : []),
+    ],
   },
   {
     heading: msg("Devices & connections"),
-    paths: ["/settings/access", "/settings/browser", "/settings/snap-shot"],
+    zh: "设备与访问",
+    paths: ["/settings/access", "/settings/profile"],
   },
   {
-    heading: msg("System"),
+    heading: msg("Data & system"),
+    zh: "数据与系统",
     paths: [
-      "/settings/archived",
       "/settings/import",
-      ...(isSecretsFeatureEnabled ? ["/settings/secrets" as const] : []),
+      "/settings/archived",
       "/settings/maintenance",
+      "/settings/diagnostics",
       "/settings/labs",
       "/settings/about",
     ],

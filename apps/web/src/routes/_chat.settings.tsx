@@ -10,7 +10,6 @@ import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { useBackFromSettings } from "../components/sidebar/mainAppLocation";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
-import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSectionTabs } from "../components/settings/SettingsSectionTabs";
 import { SettingsPageHeading } from "../components/settings/SettingsPageHeading";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
@@ -168,13 +167,9 @@ function SettingsContentLayout() {
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:my-1 md:me-1 md:rounded-2xl md:border md:border-border/75"
       >
         <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-6">
-          <div className="text-xs text-muted-foreground">
-            <SettingsBreadcrumb pathname={location.pathname} />
-          </div>
           <div className="flex min-h-[var(--workspace-topbar-height)] flex-wrap items-center gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
             <SettingsPageHeading pathname={location.pathname} />
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <SettingsScopeSentence />
               {location.pathname === "/settings/general" ? (
                 <RestoreDeviceDefaultsButton
                   onRestored={() => setRestoreSignal((value) => value + 1)}
@@ -182,6 +177,7 @@ function SettingsContentLayout() {
               ) : null}
             </div>
           </div>
+          <SettingsScopeSentence />
           <SettingsSectionTabs pathname={location.pathname} />
         </header>
         <div
@@ -245,8 +241,8 @@ export const Route = createFileRoute("/_chat/settings")({
   validateSearch: validateSettingsRouteSearch,
   search: { middlewares: [retainSettingsScope] },
   beforeLoad: async ({ location }) => {
-    if (location.pathname === "/settings") {
-      throw redirect({ to: "/settings/general", replace: true });
+    if (location.pathname.replace(/\/+$/, "") === "/settings") {
+      throw redirect({ to: "/settings/general", search: true, hash: true, replace: true });
     }
     const legacy = legacySettingsRedirect(location.pathname, location.hash, location.search);
     if (legacy) throw redirect(legacy);
