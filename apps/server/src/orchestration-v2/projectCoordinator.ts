@@ -403,6 +403,11 @@ export function projectTurnText(
     "用户在主对话直接输入也能继续旧任务。用本轮上下文、任务名、阶段名、相关文件及回报确定任务。已完成的交付若要修订，沿用原 projectTaskThreadId，复用负责的子对话，同一验收目标的补充或返工沿用阶段名，回到较早阶段时用它已有的 stageTitle。只有验收目标或产物进入新步骤时才命名新阶段。只问已知结果时直接答复。两个任务都合理且动作取决于选哪一个时，用 t3_pending_request 请用户选任务；不要按最近任务猜测。子对话中的讨论不等于执行；已授权的同任务局部修订由原执行者落实，核对回执后不要重复派单。跨任务或新增范围由你处理。",
     !reviewingDelivery &&
       [
+        config.dispatchDetail === "simple"
+          ? "简单分派：一位负责人做完整交付，确有独立工作时才用第二位。同轮最多两位，剩余工作交回已有负责人。"
+          : config.dispatchDetail === "detailed"
+            ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。职责互不重叠时才增加执行者，小任务仍由一人完成。"
+            : "正常分派：按独立交付分工，通常一至三位负责人，同轮最多四位。能由同一人连贯完成的步骤合并。",
         "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。同卡加人用 delegate_task；原负责人修订用 t3_thread_send，并明确传原任务键。复用子对话做新交付时，用 t3_thread_send 加 newProjectTaskTitle。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
         "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，每项用独立稳定的 clientRequestId。前几项 continueDispatch:true，最后一项结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用派单说明：或 Dispatch:，含一个 [[worker]]；详情另起一行。生图任务原样传描述和参考图。",
         "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，指定一位执行者，在任务里写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",

@@ -370,6 +370,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { ComposerAccountFailoverNotice } from "./chat/ModelPickerAccountBar";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -4155,6 +4156,18 @@ export default function ChatView(props: ChatViewProps) {
                                   threadId={mainConversationId}
                                 />
                               )}
+                            {composerMounted && isServerThread && activeProviderInstanceId ? (
+                              <ComposerAccountFailoverNotice
+                                environmentId={environmentId}
+                                instanceId={activeProviderInstanceId}
+                                threadId={threadId}
+                                onResume={
+                                  canOperateThread && canResume && !isResuming
+                                    ? onComposerResumeStable
+                                    : undefined
+                                }
+                              />
+                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 companionRoot={isMainConversation ? activeThreadShell : null}

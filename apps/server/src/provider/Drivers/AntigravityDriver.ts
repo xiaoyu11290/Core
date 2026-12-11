@@ -126,6 +126,7 @@ export const AntigravityDriver: ProviderDriver<
     displayName,
     accentColor,
     environment,
+    accountProfilePath,
     enabled,
     config,
   }) {
@@ -174,7 +175,7 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const profileDirectory = directories.profile;
+    const profileDirectory = accountProfilePath ?? directories.profile;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),

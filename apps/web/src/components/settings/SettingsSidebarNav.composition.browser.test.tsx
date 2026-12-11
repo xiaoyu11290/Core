@@ -85,6 +85,10 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
 it("tabs through every visible settings section and opens its route", async () => {
   await page.viewport(1280, 800);
   await using screen = await renderNav();
+  await expect
+    .element(page.getByRole("button", { name: "Voice", exact: true }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "More settings" }).click();
   await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
 
   for (const to of SETTINGS_NAV_GROUPS.flatMap((group) => group.paths)) {
@@ -100,6 +104,7 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
   await page.viewport(width, 800);
   await using _screen = await renderNav();
 
+  await page.getByRole("button", { name: "More settings" }).click();
   for (const { heading: name } of SETTINGS_NAV_GROUPS) {
     const heading = page.getByRole("heading", { name, level: 3 });
     await expect.element(heading).toBeInTheDocument();
@@ -142,6 +147,7 @@ it("keeps compact settings open when leaving search and navigates by touch", asy
   await page.getByRole("button", { name: "Close settings search" }).click();
   await expect.element(trigger).toHaveFocus();
   await trigger.click();
+  await page.getByRole("button", { name: "More settings" }).click();
   await page.getByRole("button", { name: "Voice", exact: true }).click();
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/voice"));
   await expect.element(trigger).toBeVisible();

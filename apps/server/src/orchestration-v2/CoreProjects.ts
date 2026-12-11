@@ -193,6 +193,7 @@ const make = Effect.gen(function* () {
           if (isRootDispatch) {
             const context = yield* taskRouting(cmd.parentThreadId, cmd.parentRunId);
             const issue = newCoreTaskIssue(context, {
+              detail: c.dispatchDetail ?? conf.coreDispatchDetail,
               independent: cmd.coreRouting?.independent ?? false,
               specialistHandoff: cmd.coreRouting?.specialistHandoff,
               title: cmd.title,
@@ -405,6 +406,7 @@ const make = Effect.gen(function* () {
           const independent = routing?.independent ?? false;
           if (isRootDispatch) {
             const issue = newCoreTaskIssue(context, {
+              detail: coordinator.dispatchDetail ?? config.coreDispatchDetail,
               independent,
               specialistHandoff: routing?.specialistHandoff,
               title: cmd.title,

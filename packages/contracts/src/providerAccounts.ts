@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import {
   EnvironmentId,
   IsoDateTime,
@@ -74,6 +75,8 @@ export const ProviderAccountIdentity = Schema.Struct({
   orgId: Schema.optional(TrimmedNonEmptyString),
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   subjectHash: Schema.optional(TrimmedNonEmptyString),
+  /** Server-attested Codex OAuth person/workspace fingerprint. Never accepted as an add hint. */
+  codexVerifiedIdentityHash: Schema.optional(TrimmedNonEmptyString),
   providerUserIdHash: Schema.optional(TrimmedNonEmptyString),
   plan: Schema.optional(TrimmedNonEmptyString),
   clientId: Schema.optional(TrimmedNonEmptyString),
@@ -268,8 +271,6 @@ export class ProviderAccountError extends Schema.TaggedError<ProviderAccountErro
 
 // ── RPC Payloads & Results ─────────────────────────────────────
 
-// Compatibility wire types for older clients of the retired per-connection account pool.
-// Listing no longer enrolls connections; mutating/probing RPCs return "unsupported-operation".
 export const ProviderAccountsListInput = Schema.Struct({
   instanceId: Schema.optional(ProviderInstanceId),
   driverKind: Schema.optional(ProviderDriverKind),
@@ -308,7 +309,9 @@ export const ProviderAccountsAddInput = Schema.Struct({
   /** Optional managed OAuth clientId (e.g., Codex managed ChatGPT profile). */
   managedClientId: Schema.optional(TrimmedNonEmptyString),
   /** Optional account identity metadata hint (non-sensitive). */
-  identityHint: Schema.optional(ProviderAccountIdentity),
+  identityHint: Schema.optional(
+    ProviderAccountIdentity.mapFields(Struct.omit(["codexVerifiedIdentityHash"])),
+  ),
   /** Immediately activate the newly added account. */
   activate: Schema.optional(Schema.Boolean),
 });
@@ -329,6 +332,48 @@ export const ProviderAccountsAddResult = Schema.Struct({
   loginInstruction: Schema.optional(ProviderAccountsLoginInstruction),
 });
 export type ProviderAccountsAddResult = typeof ProviderAccountsAddResult.Type;
+
+export const ProviderAccountsBeginSignInInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  /** Restore this managed account only if provider identity and workspace match. */
+  reconnectAccountId: Schema.optional(ProviderAccountId),
+  label: Schema.optional(TrimmedNonEmptyString),
+  authMethod: Schema.optional(ProviderAccountAuthMethod),
+  apiKey: Schema.optional(TrimmedNonEmptyString),
+  activate: Schema.optional(Schema.Boolean),
+});
+export type ProviderAccountsBeginSignInInput = typeof ProviderAccountsBeginSignInInput.Type;
+
+export const ProviderAccountsSignInInput = Schema.Struct({ sessionId: Schema.String });
+export type ProviderAccountsSignInInput = typeof ProviderAccountsSignInInput.Type;
+
+export const ProviderAccountsSubmitSignInCodeInput = Schema.Struct({
+  sessionId: Schema.String,
+  code: TrimmedNonEmptyString,
+});
+export type ProviderAccountsSubmitSignInCodeInput =
+  typeof ProviderAccountsSubmitSignInCodeInput.Type;
+
+export const ProviderAccountsSignInSession = Schema.Struct({
+  sessionId: Schema.String,
+  reconnected: Schema.optional(Schema.Boolean),
+  status: Schema.Literals([
+    "starting",
+    "awaiting_browser",
+    "awaiting_code",
+    "verifying",
+    "completed",
+    "cancelled",
+    "failed",
+  ]),
+  authUrl: Schema.optional(Schema.String),
+  userCode: Schema.optional(Schema.String),
+  acceptsCodeInput: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.String),
+  account: Schema.optional(ProviderAccount),
+  route: Schema.optional(ProviderAccountRoute),
+});
+export type ProviderAccountsSignInSession = typeof ProviderAccountsSignInSession.Type;
 
 export const ProviderAccountsValidateInput = Schema.Struct({
   instanceId: ProviderInstanceId,

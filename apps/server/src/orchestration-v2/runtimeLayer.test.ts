@@ -11806,7 +11806,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
   it.effect.each(["interrupted", "usage_limit", "account-holds"] as const)(
-    "honors manual continuation and rejects retired account retries (%s)",
+    "honors manual continuation and account failover boundaries (%s)",
     (scenario) =>
       Effect.gen(function* () {
         const reason = scenario === "account-holds" ? "usage_limit" : scenario;
@@ -11948,8 +11948,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           creationSource: "web" as const,
         });
         if (scenario === "account-holds") {
-          // An old client or durable replay cannot re-dispatch a retired account retry,
-          // even if the thread is open and otherwise eligible to resume.
+          // The live failover callback may have already selected a healthy account when
+          // a person snoozes or settles. Re-check the decision at the actual command boundary.
           const wake = DateTime.add(now, { hours: 1 });
           const automatic = (suffix: string) => ({
             ...resume(suffix),
@@ -11959,12 +11959,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             createdBy: "agent" as const,
             creationSource: "server" as const,
           });
-          const retired = yield* orchestrator.dispatch(automatic("eligible")).pipe(Effect.flip);
-          assert.equal(retired._tag, "OrchestratorDispatchError");
-          if (retired._tag === "OrchestratorDispatchError") {
-            assert.match(String(retired.cause), /Backup account switching has been retired/);
-          }
-          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
           yield* orchestrator.dispatch({
             type: "thread.snooze",
             commandId: CommandId.make("snooze-at-switch"),

@@ -65,6 +65,7 @@ it("updates section and group labels with the locale while retaining navigation 
     </WebI18nContext>
   );
   await using screen = await render(nav("en"), { router: "/settings/general" });
+  await screen.getByRole("button", { name: "More settings" }).click();
   await expect.element(screen.getByRole("group", { name: "Agents", exact: true })).toBeVisible();
   await screen.rerender(nav("zh-CN"));
   for (const name of [

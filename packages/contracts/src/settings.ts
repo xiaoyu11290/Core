@@ -1497,6 +1497,8 @@ export const CORE_WORK_PROFILES = ["general", "engineering", "research", "produc
 export const CoreWorkProfile = Schema.Literals(CORE_WORK_PROFILES);
 export type CoreWorkProfile = typeof CoreWorkProfile.Type;
 
+const CoreDispatchDetail = Schema.Literals(["simple", "normal", "detailed"]);
+export type CoreDispatchDetail = typeof CoreDispatchDetail.Type;
 const CoreWorkerPolicy = Schema.Literals(["inherit", "mixed"]);
 const CoreTimelineMode = Schema.Literals(["brief", "detailed"]);
 export type CoreTimelineMode = typeof CoreTimelineMode.Type;
@@ -1547,6 +1549,7 @@ const ProjectCoordinator = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   rootThreadId: Schema.optionalKey(ThreadId),
   instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
+  dispatchDetail: Schema.optionalKey(Schema.NullOr(CoreDispatchDetail)),
   workerPolicy: Schema.optionalKey(Schema.NullOr(CoreWorkerPolicy)),
   confirmationSeconds: Schema.optionalKey(Schema.NullOr(CoreConfirmationSeconds)),
   reportReviews: Schema.optionalKey(
@@ -1584,6 +1587,7 @@ export const ServerSettings = Schema.Struct({
   providerInstanceOrder: Schema.Array(ProviderInstanceId).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  coreDispatchDetail: Schema.optionalKey(CoreDispatchDetail),
   coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: CoreModelUsageNotes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   coreDefaultWorkerPolicy: CoreWorkerPolicy.pipe(
@@ -2049,6 +2053,7 @@ export const ServerSettingsPatch = Schema.Struct({
   coreTimelineMode: Schema.optionalKey(CoreTimelineMode),
   coreQuickActions: Schema.optionalKey(CoreQuickActions),
   providerInstanceOrder: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+  coreDispatchDetail: Schema.optionalKey(CoreDispatchDetail),
   coreWorkProfile: Schema.optionalKey(CoreWorkProfile),
   coreModelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
   coreModelReasoning: Schema.optionalKey(CoreModelReasoning),

@@ -37,6 +37,13 @@ follow-ups from delegated tasks. A turn already running when the switch flips fi
 task's result still lands in its parent thread, which sees it on its next turn. Reset returns the project to the
 machine's setting. Every other provider setting stays per machine.
 
+In **Settings → Main chat**, choose how much work the project coordinator delegates.
+**Simple** assigns at most two conversations per request. **Normal** is the default and
+allows up to four. **Detailed** lets the coordinator split independently verifiable work
+further. Existing conversations can be reused, and a request that needs no delegation
+can be answered directly. Select a project to override the environment default, or reset
+that project's choice to inherit it again.
+
 On mobile, open **Settings** and use the filter in its header to choose connected environments
 and a project. The filter stays available in server-setting pages. With **All projects** selected,
 the server-setting pages, such as Threads, Source control and Worktrees, edit the selected

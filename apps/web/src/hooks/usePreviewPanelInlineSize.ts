@@ -45,6 +45,7 @@ export function usePreviewPanelInlineSize(
     minWidth: options.minWidth ?? PREVIEW_PANEL_MIN_WIDTH,
     maxWidth: Math.max(maxWidth, options.minWidth ?? PREVIEW_PANEL_MIN_WIDTH),
     edge: "left",
+    previewWithGuide: true,
   });
   const observeRow = (host: HTMLElement) => {
     const row = container ?? host.parentElement;

@@ -2650,6 +2650,14 @@ export const layerWsRpc = (
             (revision) => revision + 1,
           ),
         [WS_METHODS.providerAccountsList]: (input) => providerAccounts.listAccounts(input),
+        [WS_METHODS.providerAccountsBeginSignIn]: (input) =>
+          providerAccounts.beginSignIn(input, currentSessionId),
+        [WS_METHODS.providerAccountsGetSignInSession]: (input) =>
+          providerAccounts.getSignInSession(input, currentSessionId),
+        [WS_METHODS.providerAccountsSubmitSignInCode]: (input) =>
+          providerAccounts.submitSignInCode(input, currentSessionId),
+        [WS_METHODS.providerAccountsCancelSignIn]: (input) =>
+          providerAccounts.cancelSignIn(input, currentSessionId),
         [WS_METHODS.providerAccountsAdd]: (input) => providerAccounts.addAccount(input),
         [WS_METHODS.providerAccountsValidate]: (input) => providerAccounts.validateAccount(input),
         [WS_METHODS.providerAccountsUpdate]: (input) => providerAccounts.updateAccount(input),

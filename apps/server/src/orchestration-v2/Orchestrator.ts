@@ -1,7 +1,3 @@
-import {
-  isRetiredAccountPoolContinuation,
-  RETIRED_ACCOUNT_POOL_CONTINUATION,
-} from "./legacyAccountPool.ts";
 import { delegatedCompletionWakeDetail } from "./delegatedCompletionWakeDetail.ts";
 import {
   childReportParticipation,
@@ -10,6 +6,7 @@ import {
   requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
 import {
+  dispatchLimitIssue,
   managerProposalIssue,
   newCoreTaskIssue,
   resolveCoreChildFollowup,
@@ -7083,6 +7080,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
+      // Only an actual user resume can wake snoozed/settled work. The durable recovery
+      // queue rechecks this same decision once the snooze expires or the person returns.
+      const automaticAccountResume = command.messageId.startsWith("account-failover:");
+      const snoozed =
+        automaticAccountResume &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+          DateTime.toEpochMillis(yield* DateTime.now);
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
@@ -7094,6 +7099,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
+        (automaticAccountResume &&
+          (snoozed ||
+            projection.thread.settledOverride === "settled" ||
+            projection.thread.providerInstanceId !== source.providerInstanceId ||
+            (yield* stopReachedRun(command, command.threadId, source.id)))) ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
         return yield* new OrchestratorDispatchError({
@@ -9848,6 +9858,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const issue =
           rootId === command.parentThreadId
             ? newCoreTaskIssue(context, {
+                detail: binding?.dispatchDetail ?? settings.coreDispatchDetail,
                 independent: command.coreRouting?.independent ?? false,
                 specialistHandoff: command.coreRouting?.specialistHandoff,
                 title: command.title,
@@ -10380,6 +10391,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? parent.runs.find((candidate) => candidate.id === sourceAssignment.runId)
         : undefined) ?? followUpOwnerRun(parent.runs);
     if (owner === null || owner.rootNodeId === null) return;
+    if (command.createdBy === "agent" && command.senderThreadId === parent.thread.id) {
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const coordinator = settings.projectCoordinators[parent.thread.projectId];
+      if (coordinator?.enabled && coordinator.rootThreadId === parent.thread.id) {
+        const context = yield* projectionStore
+          .getCoreTaskRouting(parent.thread.id, owner.id)
+          .pipe(mapDispatchError(command));
+        const limit = dispatchLimitIssue(
+          context,
+          coordinator.dispatchDetail ?? settings.coreDispatchDetail,
+          child.id,
+        );
+        if (limit)
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: limit,
+          });
+      }
+    }
     const now = message.createdAt;
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
@@ -16474,19 +16505,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.command_type": command.type,
       "orchestration_v2.thread_id": commandThreadId(command),
     });
-
-    // Reject a stale account retry before receipt reads and before a send releases the queue.
-    if (
-      command.type === "message.dispatch" &&
-      (isRetiredAccountPoolContinuation(command.messageId) ||
-        isRetiredAccountPoolContinuation(command.commandId))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: RETIRED_ACCOUNT_POOL_CONTINUATION,
-      });
-    }
 
     const existingReceipt = yield* commandReceipts.getByCommandId(command.commandId).pipe(
       Effect.mapError(

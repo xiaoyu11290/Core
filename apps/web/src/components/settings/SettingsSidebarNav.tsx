@@ -135,6 +135,17 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/archived": ArchiveIcon,
 };
 
+const COMMON_SETTINGS: readonly SettingsPath[] = [
+  "/settings/general",
+  "/settings/appearance",
+  "/settings/core",
+  "/settings/models",
+  "/settings/providers",
+  "/settings/projects",
+  "/settings/memory",
+  "/settings/access",
+];
+
 // The license detail is reached from About rather than listed alongside settings pages.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
   "/settings/open-source-licenses": "/settings/about",
@@ -175,6 +186,27 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
   const returnToSearchTrigger = useRef(false);
   const isCompact = useMediaQuery("max-md");
   const [query, setQuery] = useState("");
+  const [allSections, setAllSections] = useState(false);
+  const extraActivePath = SETTINGS_NAV_GROUPS.flatMap((group) => group.paths).find(
+    (path) => path === activePath && !COMMON_SETTINGS.includes(path),
+  );
+  const visibleGroups = allSections
+    ? SETTINGS_NAV_GROUPS
+    : [
+        {
+          heading: "Frequently used",
+          zh: "常用",
+          paths: extraActivePath ? [...COMMON_SETTINGS, extraActivePath] : COMMON_SETTINGS,
+        },
+      ];
+  const toggleLabel =
+    locale === "zh-CN"
+      ? allSections
+        ? "收起更多设置"
+        : "更多设置"
+      : allSections
+        ? "Show fewer settings"
+        : "More settings";
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
@@ -483,7 +515,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
           ) : (
             <div className="flex flex-col gap-4">
               <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-3">
-                {SETTINGS_NAV_GROUPS.map((group, index) => (
+                {visibleGroups.map((group, index) => (
                   <div
                     key={group.heading}
                     className={cn(
@@ -499,7 +531,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                         !compactSearchOpen && "max-md:sr-only",
                       )}
                     >
-                      {locale === "zh-CN" ? group.zh : m(group.heading)}
+                      {locale === "zh-CN" ? group.zh : (m(group.heading) ?? group.heading)}
                     </h3>
                     {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
                     <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
@@ -552,6 +584,18 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                   </div>
                 ))}
               </div>
+              <button
+                type="button"
+                aria-expanded={allSections}
+                aria-label={toggleLabel}
+                onClick={() => setAllSections((expanded) => !expanded)}
+                className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm text-sidebar-muted-foreground hover:bg-sidebar-foreground/5 focus-visible:outline-ring"
+              >
+                <Settings2Icon className="size-4 shrink-0" />
+                <span className={!compactSearchOpen ? "max-md:sr-only" : undefined}>
+                  {toggleLabel}
+                </span>
+              </button>
             </div>
           )}
         </div>

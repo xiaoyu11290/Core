@@ -1,3 +1,4 @@
+import { createResizeGuide, useResizeDrag } from "~/hooks/useResizeDrag";
 import { Columns2, Rows2, PanelsTopLeft, ChevronDown, X } from "lucide-react";
 import {
   createContext,
@@ -145,6 +146,8 @@ function ViewName({
   return <>{shell?.title || titleOf(tab)}</>;
 }
 
+const bounded = (val: number) => Math.min(78, Math.max(22, val));
+
 export function RightWorkspace(props: {
   host: ScopedThreadRef;
   tabs: readonly RightPanelSurface[];
@@ -179,8 +182,41 @@ export function RightWorkspace(props: {
   const frame = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const [ratio, setRatio] = useState(50);
-  const drag = useRef<number | null>(null);
   const axis = split?.axis;
+  const {
+    ref: dividerRef,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel,
+    onLostPointerCapture,
+  } = useResizeDrag<HTMLDivElement>((event) => {
+    const handle = event.currentTarget;
+    const grid = handle.parentElement;
+    if (!axis || !grid) return null;
+    const vertical = axis === "columns";
+    const span = vertical
+      ? grid.clientWidth - handle.offsetWidth
+      : grid.clientHeight - handle.offsetHeight;
+    if (span <= 0) return null;
+    const direction = vertical ? "x" : "y";
+    const guide = createResizeGuide(handle, direction);
+    const start = (ratio / 100) * span;
+    return {
+      width: start,
+      axis: direction,
+      edge: "right",
+      bounds: { min: span * 0.22, max: span * 0.78 },
+      resize(next) {
+        guide.move(next - start);
+        return next;
+      },
+      finish(next, moved) {
+        if (moved) setRatio(bounded((next / span) * 100));
+      },
+      cleanup: guide.remove,
+    };
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the panel and viewport dimensions while the split is visible.
   useLayoutEffect(() => {
     if (!axis || !frame.current) return;
@@ -201,7 +237,6 @@ export function RightWorkspace(props: {
   const select = (pane: WorkspaceLeaf) => {
     if (split?.focused !== pane) useRightPanelStore.getState().focusWorkspacePane(host, pane);
   };
-  const bounded = (val: number) => Math.min(78, Math.max(22, val));
   const leaves: WorkspaceLeaf[] = split ? ["first", "second"] : [props.single];
   const tab = (pane: WorkspaceLeaf) =>
     split ? (props.tabs.find((t) => t.id === split[pane]) ?? null) : props.active;
@@ -407,28 +442,12 @@ export function RightWorkspace(props: {
                 setRatio(bounded(next));
               }
             }}
-            onPointerDown={(e) => {
-              if (e.button !== 0) return;
-              drag.current = e.pointerId;
-              e.currentTarget.setPointerCapture(e.pointerId);
-            }}
-            onPointerUp={() => {
-              drag.current = null;
-            }}
-            onLostPointerCapture={() => {
-              drag.current = null;
-            }}
-            onPointerMove={(e) => {
-              if (drag.current !== e.pointerId || !frame.current) return;
-              const box = frame.current.getBoundingClientRect();
-              setRatio(
-                bounded(
-                  split.axis === "columns"
-                    ? ((e.clientX - box.left) / box.width) * 100
-                    : ((e.clientY - box.top) / box.height) * 100,
-                ),
-              );
-            }}
+            ref={dividerRef}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerCancel}
+            onLostPointerCapture={onLostPointerCapture}
           />
         )}
       </div>

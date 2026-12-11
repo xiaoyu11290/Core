@@ -108,6 +108,7 @@ export function defaultProviderContinuationIdentity(input: {
 }
 
 export interface ProviderDriverCreateInput<Config> {
+  readonly accountProfilePath?: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;

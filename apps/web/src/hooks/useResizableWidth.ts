@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useState } from "react";
 
 import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
-import { useResizeDrag } from "./useResizeDrag";
+import { createResizeGuide, useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
 const WidthSchema = Schema.Finite;
@@ -16,6 +16,7 @@ export interface UseResizableWidthOptions {
   readonly minWidth: number;
   readonly maxWidth: number;
   readonly edge: "left" | "right";
+  readonly previewWithGuide?: boolean;
 }
 
 export interface ResizableWidthHandlers {
@@ -78,12 +79,16 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     // switches keys before the pointer is released.
     const startStorageKey = storageKey;
     const startWidth = clampedWidth;
+    const guide = options.previewWithGuide
+      ? createResizeGuide(event.currentTarget, "x")
+      : undefined;
     return {
       width: startWidth,
       edge,
       bounds: { min: minWidth, max: maxWidth },
       resize(nextWidth) {
-        host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${nextWidth}px`);
+        if (guide) guide.move((nextWidth - startWidth) * (edge === "left" ? -1 : 1));
+        else host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${nextWidth}px`);
         return nextWidth;
       },
       finish(finalWidth, moved) {
@@ -91,6 +96,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
         else restoreWidth(host);
       },
       cleanup(committed) {
+        guide?.remove();
         host?.style.removeProperty("transition-property");
         if (!committed) host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${startWidth}px`);
       },

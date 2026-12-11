@@ -115,7 +115,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/memory": msg("Memory library"),
   "/settings/workspace-index": msg("Project discovery"),
   "/settings/code-safety": msg("Execution permissions"),
-  "/settings/core": msg("Project coordination"),
+  "/settings/core": msg("Main chat"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
@@ -145,6 +145,7 @@ const CORE_SECTION_LABELS_ZH: Partial<Record<SettingsPath, string>> = {
   "/settings/providers": "Agent 连接",
   "/settings/models": "模型与分工",
   "/settings/attention": "通知与提醒",
+  "/settings/core": "主对话",
   "/settings/chat": "聊天显示",
   "/settings/threads": "对话运行",
   "/settings/access": "设备共享与访问",
@@ -312,6 +313,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["Code safety 代码安全 Agent 权限 审批"],
   },
 
+  {
+    id: "core-dispatch-detail",
+    title: "任务拆分",
+    to: "/settings/core",
+    searchTerms: ["Main chat task breakdown delegation 主对话 分派 简单 正常 仔细"],
+  },
   {
     id: "core-worker-policy",
     title: "子对话模型选择",

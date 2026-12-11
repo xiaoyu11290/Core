@@ -1814,6 +1814,16 @@ it.effect(
         (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
         VALUES ('task:first-part',${threadId},${current},'node:first','codex',${other},'app_owned','running',${at},${at},'{"continueDispatch":true}')`;
       const batch = yield* gate.taskRouting(threadId, current);
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+        VALUES ('task:second-part',${threadId},${current},'node:second','codex',${owner},'app_owned','running',${at},${at},'{}')`;
+      const twoOwners = yield* gate.taskRouting(threadId, current);
+      assert.include(
+        newCoreTaskIssue(twoOwners, { independent: true, detail: "simple" }) ?? "",
+        "2",
+      );
+      assert.isUndefined(newCoreTaskIssue(twoOwners, { independent: true, detail: "normal" }));
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id='task:second-part'`;
       assert.isUndefined(
         newCoreTaskIssue(batch, { independent: false, title: "Second deliverable" }),
       );

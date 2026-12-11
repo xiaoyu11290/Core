@@ -67,15 +67,22 @@ Add another ChatGPT account in **Settings → Agent connections**, then select t
 from the thread's model picker. Compatible accounts can continue the same thread.
 Connecting accounts through T3 Code leaves your CLI login unchanged.
 
-### If you previously used an account pool
+### Account pools on a manually configured Codex instance
 
-Core no longer lets you add backup accounts to one connection or automatically
-switch when that account reaches its usage limit. Existing conversations and
-saved accounts are not deleted. If the previously selected account is
-unavailable, Core does not fall back to another login. Use a separate
-connection in **Settings → Agent connections → Add agent** for a different
-account. Start a new conversation if your existing conversation cannot use the
-new connection.
+The account pool belongs to one provider instance and environment. A managed
+ChatGPT connection uses its own sign-in instead; add a manually configured Codex
+instance if you want a CLI account pool. Pausing the active account stops new
+turns on that route until you select an available account. An unavailable
+selected credential never falls back to a login from your shell.
+
+Each isolated CLI account has its own Codex home, not a copy of the original
+home’s skills or settings. For shared Codex configuration and native session
+history across logins, use the shadow-home setup below instead.
+
+Removing an account stops routing to it immediately. If its managed files cannot
+be removed yet, cleanup is retried when you next view the instance's accounts.
+The same retry also retires obsolete encrypted credentials after a rotation.
+An external profile directory you selected is never deleted.
 
 ### Multiple CLI logins
 
@@ -160,3 +167,5 @@ In an existing Codex thread, send `/feedback` with an optional description, for
 example `/feedback The agent stopped before finishing the tests`. This uploads
 the conversation and Codex logs to OpenAI. The returned thread ID can be shared
 with OpenAI support.
+
+Core keeps the default CLI connection on the account and endpoint set by your CLI or CC Switch. Accounts you add in Core have their own credential directory and can reuse the installed CLI. Switching a Core account leaves the system CLI login unchanged. Automatic switching is off by default. When enabled, it can move between Core-managed accounts on the same connection. The system login and externally managed profile directories remain under manual control.

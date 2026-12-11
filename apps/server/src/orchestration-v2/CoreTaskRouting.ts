@@ -4,6 +4,7 @@ import {
   ThreadId,
   type OrchestrationV2Subagent,
   type RunId,
+  type CoreDispatchDetail,
 } from "@t3tools/contracts";
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ export interface CoreTaskOwner {
 export interface CoreTaskRouting {
   readonly revision: MessageId;
   readonly steering: boolean;
+  readonly ownsCurrentRun?: true;
   readonly continuingDispatch?: true;
   readonly pendingTaskInput?: true;
   readonly owners: ReadonlyArray<CoreTaskOwner>;
@@ -135,6 +137,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
     readonly steering: number;
     readonly revision: string;
     readonly quota_choice: number;
+    readonly owns_current_run: number | null;
     readonly continuing_dispatch: number | null;
     readonly pending_task_input: number;
     readonly child_thread_id: string | null;
@@ -219,6 +222,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
           AND json_type(q.payload_json, '$.restartContinuationOfRunId') IS NULL
           AND json_type(q.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
       ) END AS pending_task_input,
+      owners.priority = 2 AS owns_current_run,
       owners.priority = 2 AND (
         SELECT s.status <> 'cancelled' AND json_extract(s.payload_json, '$.continueDispatch')
         FROM orchestration_v2_projection_subagents s
@@ -248,6 +252,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   return {
     revision: MessageId.make(current.revision),
     steering: current.steering === 1,
+    ...(current.owns_current_run === 1 ? { ownsCurrentRun: true as const } : {}),
     ...(current.pending_task_input === 1 ? { pendingTaskInput: true as const } : {}),
     ...(current.continuing_dispatch === 1 ? { continuingDispatch: true as const } : {}),
     owners: rows.flatMap((row) =>
@@ -303,10 +308,25 @@ export function managerProposalIssue(context: CoreTaskRouting | null, revision?:
   return coreProposalRevisionIssue(context, revision);
 }
 
+export function dispatchLimitIssue(
+  context: CoreTaskRouting | null,
+  detail: CoreDispatchDetail | null | undefined,
+  target?: ThreadId,
+) {
+  const limit = detail === "simple" ? 2 : detail === "detailed" ? Infinity : 4;
+  if (
+    context?.ownsCurrentRun &&
+    context.owners.length >= limit &&
+    !context.owners.some((owner) => owner.threadId === target)
+  )
+    return `本轮已分给 ${limit} 位负责人。请把其余工作合并给现有负责人。`;
+}
+
 export function newCoreTaskIssue(
   context: CoreTaskRouting | null,
   options: {
     readonly independent: boolean;
+    readonly detail?: CoreDispatchDetail | null | undefined;
     readonly specialistHandoff?: boolean | undefined;
     readonly title?: string | undefined;
     readonly revision?: MessageId;
@@ -314,6 +334,8 @@ export function newCoreTaskIssue(
 ): string | undefined {
   const stale = coreProposalRevisionIssue(context, options.revision);
   if (stale) return stale.message;
+  const limit = dispatchLimitIssue(context, options.detail);
+  if (limit) return limit;
   if (!context?.owners.length) return;
   if (context.owners.some((owner) => owner.waitingForQuotaChoice))
     return "子任务已达到额度上限，正在等待用户选择恢复方式。";

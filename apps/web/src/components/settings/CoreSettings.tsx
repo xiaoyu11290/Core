@@ -186,6 +186,13 @@ function CollaborationSettings({
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const disabled = !writable || saving;
   const savedInstructions = project?.instructions ?? "";
+  const detailOptions = [
+    { value: "simple", label: locale === "zh-CN" ? "简单" : "Simple" },
+    { value: "normal", label: locale === "zh-CN" ? "正常" : "Normal" },
+    { value: "detailed", label: locale === "zh-CN" ? "仔细" : "Detailed" },
+  ] as const;
+  const defaultDetail = settings.coreDispatchDetail ?? "normal";
+  const detail = project?.dispatchDetail ?? defaultDetail;
   const defaultPolicy = settings.coreDefaultWorkerPolicy ?? "mixed";
   const defaultSeconds = settings.coreConfirmationSeconds ?? 10;
   async function save(patch: ServerSettingsPatch) {
@@ -306,6 +313,52 @@ function CollaborationSettings({
   const defaultPolicyLabel = policies.find((item) => item.value === defaultPolicy)!.label;
   return (
     <>
+      {!modelsOnly && (
+        <SettingsSection id="core-main-chat" title={zh ? "主对话" : "Main chat"}>
+          <SettingsRow
+            id="core-dispatch-detail"
+            title={zh ? "任务拆分" : "Task breakdown"}
+            description={
+              detail === "simple"
+                ? zh
+                  ? "优先一人完成，每轮最多分给两位负责人。"
+                  : "Keep work with one owner when possible. Use at most two per round."
+                : detail === "detailed"
+                  ? zh
+                    ? "复杂交付按阶段拆细，明确依赖、产物和验收方式。"
+                    : "Break complex work into stages with clear dependencies, outputs and checks."
+                  : zh
+                    ? "按独立交付分工，通常一至三人，每轮最多四人。"
+                    : "Split by deliverable. Usually one to three owners, at most four per round."
+            }
+            control={
+              <Choice
+                label={zh ? "任务拆分" : "Task breakdown"}
+                disabled={disabled}
+                items={
+                  projectId === null
+                    ? detailOptions
+                    : [
+                        {
+                          value: "default",
+                          label:
+                            (zh ? "跟随环境 · " : "Environment · ") +
+                            detailOptions.find((o) => o.value === defaultDetail)!.label,
+                        },
+                        ...detailOptions,
+                      ]
+                }
+                value={projectId === null ? defaultDetail : (project?.dispatchDetail ?? "default")}
+                onChange={(value) => {
+                  const chosen = detailOptions.find((o) => o.value === value)?.value;
+                  if (projectId !== null) void forProject({ dispatchDetail: chosen ?? null });
+                  else if (chosen) void save({ coreDispatchDetail: chosen });
+                }}
+              />
+            }
+          />
+        </SettingsSection>
+      )}
       {(modelsOnly || editingProjectNotes) && (
         <SettingsSection
           id={modelsOnly ? "core-enabled-models" : "core-model-notes"}

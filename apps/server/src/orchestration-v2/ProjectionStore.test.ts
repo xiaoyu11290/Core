@@ -8626,32 +8626,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         VALUES ('fixture:codex', 'resume-pending', ${threadId}, ${original.id}, ${original.id},
           '{"toAccountId":"backup","targetRouteVersion":2}', 1)
       `;
-      // A retired pool's durable retry is neither dispatched nor converted
-      // to an ordinary automatic limit recovery. Keep the record for history.
-      assert.isFalse(
-        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
-          (candidate) => candidate.id === threadId,
-        ),
+      assert.deepEqual(
+        (yield* store.getPendingAccountContinuations(now)).map(({ run, idempotencyKey }) => [
+          run.id,
+          idempotencyKey,
+        ]),
+        [[original.id, "resume-pending"]],
       );
       const wake = DateTime.add(now, { hours: 1 });
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', ${DateTime.formatIso(wake)})
         WHERE thread_id = ${threadId}`;
-      assert.isNull(yield* store.getLimitRecoveryWakeAt(now));
-      assert.isFalse(
-        (yield* store.getLimitRecoveryCandidates({
-          now: wake,
-          autoResume: true,
-          snooze: false,
-        })).some((candidate) => candidate.id === threadId),
-      );
-      const pending = yield* sql<{ resume_pending: number }>`SELECT resume_pending
-        FROM provider_account_failover_events WHERE idempotency_key = 'resume-pending'`;
-      assert.equal(pending[0]?.resume_pending, 1);
+      assert.isEmpty(yield* store.getPendingAccountContinuations(now));
+      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(wake));
+      assert.lengthOf(yield* store.getPendingAccountContinuations(wake), 1);
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', NULL) WHERE thread_id = ${threadId}`;
-      // Isolate the ordinary same-route quota reset baseline below.
-      yield* sql`DELETE FROM provider_account_failover_events WHERE idempotency_key = 'resume-pending'`;
+      yield* sql`UPDATE provider_account_routes SET version = 3 WHERE scope_key = 'fixture:codex'`;
+      assert.isEmpty(yield* store.getPendingAccountContinuations(now));
       const recoveryOptions = { now, autoResume: false, snooze: false };
       assert.isUndefined(
         (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(

@@ -656,6 +656,10 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly prepareAccountFailure?: (
     failure: OrchestrationV2ProviderFailure,
   ) => Effect.Effect<OrchestrationV2ProviderFailure>;
+  readonly onAccountFailure?: (
+    failure: OrchestrationV2ProviderFailure,
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<void>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -1325,7 +1329,10 @@ export const layer: Layer.Layer<
             ((input.hasYieldedToChild !== undefined && (yield* input.hasYieldedToChild())) ||
               (yield* workspaceHandedOff));
           if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            yield* writeTerminal(terminal);
+            const committed = yield* writeTerminal(terminal);
+            if (committed && terminal.status === "failed" && !terminal.childTurnsContinue) {
+              yield* input.onAccountFailure?.(terminal.failure, providerThread) ?? Effect.void;
+            }
           }
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
@@ -2327,7 +2334,7 @@ export const layer: Layer.Layer<
                           const normalizedFailure = yield* (
                             input.prepareAccountFailure?.(failure) ?? Effect.succeed(failure)
                           );
-                          yield* writeFinalRunEvents({
+                          const committed = yield* writeFinalRunEvents({
                             run: input.run,
                             rootNode: input.rootNode,
                             checkpointScope: input.checkpointScope,
@@ -2345,6 +2352,11 @@ export const layer: Layer.Layer<
                             failureItemPersisted: false,
                             refreshAfterTurn,
                           });
+                          if (committed)
+                            yield* (
+                              input.onAccountFailure?.(normalizedFailure, providerThread) ??
+                                Effect.void
+                            );
                         }),
                       ),
                     ),

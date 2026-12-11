@@ -214,6 +214,7 @@ it.effect(
           goalDeliveriesAccepted: () => Effect.die("unused goalDeliveriesAccepted"),
           getCoreTaskRouting: () => Effect.succeed(null),
           apply: () => Effect.void,
+          getPendingAccountContinuations: () => Effect.succeed([]),
           getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
           getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),
           getOpenRemoteDelegatedTasks: Effect.die("unused getOpenRemoteDelegatedTasks"),

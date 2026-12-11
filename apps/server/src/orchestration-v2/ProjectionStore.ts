@@ -647,6 +647,12 @@ export interface ProjectionStoreV2Shape {
   readonly getThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
+  readonly getPendingAccountContinuations: (
+    now: DateTime.Utc,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly run: OrchestrationV2Run; readonly idempotencyKey: string }>,
+    ProjectionStoreV2Error
+  >;
   readonly getLimitRecoveryCandidates: (options: {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
@@ -4697,6 +4703,51 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ),
     );
 
+    const getPendingAccountContinuations = Effect.fn(
+      "ProjectionStore.getPendingAccountContinuations",
+    )(
+      function* (now: DateTime.Utc) {
+        const rows = yield* sql<{
+          readonly payload_json: string;
+          readonly idempotency_key: string;
+        }>`
+          SELECT r.payload_json, f.idempotency_key
+          FROM provider_account_failover_events f
+          INNER JOIN provider_account_routes route ON route.scope_key = f.scope_key
+          INNER JOIN orchestration_v2_projection_runs r ON r.run_id = f.run_id
+          INNER JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+          WHERE f.resume_pending = 1 AND r.status = 'failed'
+            AND route.active_account_id = json_extract(f.payload_json, '$.toAccountId')
+            AND route.version = json_extract(f.payload_json, '$.targetRouteVersion')
+            AND t.archived_at IS NULL AND t.deleted_at IS NULL
+            AND t.provider_instance_id = route.provider_instance_id
+            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND (json_extract(t.payload_json, '$.snoozedUntil') IS NULL OR
+              julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(now)}))
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs newer
+              WHERE newer.thread_id = t.thread_id AND newer.ordinal > r.ordinal AND newer.status <> 'cancelled'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items stop
+              WHERE stop.thread_id = t.thread_id AND stop.run_id = r.run_id AND stop.type = 'run_interrupt_request'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+            )
+          ORDER BY f.rowid
+          LIMIT 50
+        `;
+        return yield* Effect.forEach(rows, (row) =>
+          decodeRunPayload(row.payload_json).pipe(
+            Effect.map((run) => ({ run, idempotencyKey: row.idempotency_key })),
+          ),
+        );
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -4757,10 +4808,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               SELECT 1 FROM provider_account_failover_events account_failure
               WHERE account_failure.thread_id = t.thread_id
                 AND account_failure.run_id = r.run_id
-                AND (
-                  json_extract(account_failure.payload_json, '$.requiresConfirmation') = 1
-                  OR account_failure.resume_pending = 1
-                )
+                AND json_extract(account_failure.payload_json, '$.requiresConfirmation') = 1
             )
             AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
             AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
@@ -4844,6 +4892,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+            UNION ALL
+            SELECT NULL AS reset_at, json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+            FROM provider_account_failover_events f
+            JOIN provider_account_routes route ON route.scope_key = f.scope_key
+            JOIN orchestration_v2_projection_threads t ON t.thread_id = f.thread_id
+            WHERE f.resume_pending = 1
+              AND route.active_account_id = json_extract(f.payload_json, '$.toAccountId')
+              AND route.version = json_extract(f.payload_json, '$.targetRouteVersion')
+              AND t.deleted_at IS NULL AND t.archived_at IS NULL
+              AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
@@ -9454,6 +9512,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       listActiveProposals: readOnReader(listActiveProposals),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      getPendingAccountContinuations: readOnReader(getPendingAccountContinuations),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
