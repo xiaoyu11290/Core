@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { CheckIcon, ChevronDown, XIcon } from "lucide-react";
-import { createContext, type MouseEvent, useState } from "react";
+import { createContext, type MouseEvent, type ReactNode, use, useState } from "react";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { isPinnedProjectTab } from "~/rightPanelProjectView";
@@ -15,7 +15,18 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { VendorAvatar } from "./VendorAvatar";
 import { useSideChatThreadShell } from "./useSideChatThreadShell";
 
-export const DiscussionToolbarTarget = createContext<HTMLDivElement | null>(null);
+import { FileWorkspaceContext } from "./fileWorkspaceLayout";
+
+/** Two visible discussions must not portal controls into the same toolbar. */
+type DiscussionTarget = { element: HTMLDivElement; threadKey: string };
+export const DiscussionToolbarTarget = createContext<DiscussionTarget | null>(null);
+export const DiscussionAddTarget = createContext<
+  | (DiscussionTarget & {
+      sharedActions: ReactNode;
+      onShortcut: (event: KeyboardEvent) => (() => void) | undefined;
+    })
+  | null
+>(null);
 
 function useWorkspaceView(
   surface: RightPanelSurface | undefined,
@@ -63,6 +74,7 @@ function WorkspaceViewItem(props: {
 }
 
 export function WorkspacePanelNavigation(props: {
+  mainChatTitle?: string | undefined;
   surfaces: readonly RightPanelSurface[];
   current: RightPanelSurface | undefined;
   environmentId: EnvironmentId | null;
@@ -75,6 +87,8 @@ export function WorkspacePanelNavigation(props: {
 }) {
   const { locale } = useI18n();
   const { current } = props;
+  const layout = use(FileWorkspaceContext);
+  const reading = layout?.panes.file && layout.child ? layout : null;
   const currentView = useWorkspaceView(current, props.environmentId);
   const title =
     currentView.title ??
@@ -89,33 +103,45 @@ export function WorkspacePanelNavigation(props: {
       ? locale === "zh-CN"
         ? "收起子对话"
         : "Close discussion"
-      : translateWebSource(locale, "Close tab");
+      : closableCurrent?.kind === "file"
+        ? locale === "zh-CN"
+          ? "关闭文件"
+          : "Close file"
+        : translateWebSource(locale, "Close tab");
   return (
     <div
       data-workspace-view-navigation
       data-testid="workspace-navigation"
       className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]"
     >
-      {pinnedTabs.map((surface) => {
-        if (surface.kind !== "project") return null;
-        const { Icon } = projectWorkspaceTabs[surface.view];
-        const label = props.titleOf(surface);
-        return (
-          <Button
-            key={surface.id}
-            size="icon-sm"
-            variant={current?.id === surface.id ? "secondary" : "ghost-muted"}
-            aria-current={current?.id === surface.id ? "page" : undefined}
-            title={label}
-            aria-label={label}
-            onClick={() => props.onActivate(surface)}
-          >
-            <Icon />
-          </Button>
-        );
-      })}
       {pinnedTabs.length > 0 && (
-        <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
+        <div
+          className={
+            views.length
+              ? "flex shrink-0 items-center gap-1 @max-[24rem]/panelbar:hidden"
+              : "flex shrink-0 items-center gap-1"
+          }
+        >
+          {pinnedTabs.map((surface) => {
+            if (surface.kind !== "project") return null;
+            const { Icon } = projectWorkspaceTabs[surface.view];
+            const label = props.titleOf(surface);
+            return (
+              <Button
+                key={surface.id}
+                size="icon-sm"
+                variant={current?.id === surface.id ? "secondary" : "ghost-muted"}
+                aria-current={current?.id === surface.id ? "page" : undefined}
+                title={label}
+                aria-label={label}
+                onClick={() => props.onActivate(surface)}
+              >
+                <Icon />
+              </Button>
+            );
+          })}
+          <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
+        </div>
       )}
       {current?.kind === "device" && props.renamingDevice === current.id ? (
         <input
@@ -146,7 +172,9 @@ export function WorkspacePanelNavigation(props: {
               }
             >
               {currentView.avatar && (
-                <VendorAvatar avatar={currentView.avatar} size={22} decorative />
+                <span className="shrink-0 @max-[14rem]/panelbar:hidden">
+                  <VendorAvatar avatar={currentView.avatar} size={22} decorative />
+                </span>
               )}
               <span className="min-w-0 truncate">{title}</span>
               <ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" />
@@ -155,6 +183,18 @@ export function WorkspacePanelNavigation(props: {
               align="start"
               className="max-h-80 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto"
             >
+              {open && reading && props.mainChatTitle && (
+                <MenuItem
+                  onClick={() => reading.restorePane("main")}
+                  aria-current={reading.panes.main || undefined}
+                >
+                  <span className="min-w-0 flex-1 break-words">{props.mainChatTitle}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {locale === "zh-CN" ? "主对话" : "Main chat"}
+                  </span>
+                  {reading.panes.main && <CheckIcon aria-hidden />}
+                </MenuItem>
+              )}
               {open &&
                 views.map((surface) => (
                   <WorkspaceViewItem
@@ -162,11 +202,34 @@ export function WorkspacePanelNavigation(props: {
                     surface={surface}
                     environmentId={props.environmentId}
                     fallbackTitle={props.titleOf(surface)}
-                    active={current?.id === surface.id}
-                    onActivate={props.onActivate}
+                    active={
+                      reading?.discussionId === surface.id
+                        ? reading.panes.discussion
+                        : current?.id === surface.id
+                    }
+                    onActivate={
+                      reading?.discussionId === surface.id
+                        ? () => reading.restorePane("discussion")
+                        : props.onActivate
+                    }
                     onContextMenu={props.onContextMenu}
                   />
                 ))}
+              {open && pinnedTabs.length > 0 && (
+                <>
+                  <MenuSeparator />
+                  {pinnedTabs.map((surface) => {
+                    if (surface.kind !== "project") return null;
+                    const { Icon } = projectWorkspaceTabs[surface.view];
+                    return (
+                      <MenuItem key={surface.id} onClick={() => props.onActivate(surface)}>
+                        <Icon />
+                        {props.titleOf(surface)}
+                      </MenuItem>
+                    );
+                  })}
+                </>
+              )}
               {closableCurrent && (
                 <>
                   <MenuSeparator />
@@ -183,6 +246,11 @@ export function WorkspacePanelNavigation(props: {
               size="icon-xs"
               variant="ghost-muted"
               data-workspace-view-close
+              className={
+                reading && closableCurrent.kind === "side-chat"
+                  ? "@max-[24rem]/panelbar:hidden"
+                  : undefined
+              }
               aria-label={closeCurrentLabel}
               title={closeCurrentLabel}
               onClick={() => props.onClose(closableCurrent)}

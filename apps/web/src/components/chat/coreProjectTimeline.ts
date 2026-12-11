@@ -2,6 +2,7 @@ import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { coreTaskCardId } from "@t3tools/contracts";
 import type {
   CoreTimelineMode,
   EnvironmentId,
@@ -138,7 +139,7 @@ export function projectTaskHistory(
       const agent = index.agents.get(id);
       if (!agent || agent.origin !== "app_owned") return [];
       if (agent.projectTaskThreadId) {
-        const id = `task:${agent.projectTaskThreadId}`;
+        const id = coreTaskCardId(agent.projectTaskThreadId);
         const title = agent.projectTaskTitle?.trim() || agent.title?.trim() || "";
         if (!taskCards.has(id) || agent.projectTaskTitle) taskCards.set(id, { id, title });
       }
@@ -288,11 +289,14 @@ function hasVisibleToolResult(item: ToolItem) {
   return visible;
 }
 
+export function stripDispatchRole(prompt: string) {
+  return prompt
+    .trimStart()
+    .replace(/^Act as the [^\r\n]+ sub-agent for this task\.(?:\r?\n|$)\s*/u, "");
+}
+
 export function publicDispatchCopy(prompt: string) {
-  const first =
-    prompt
-      .replace(/^Act as the [^\n]+ sub-agent for this task\.\r?\n\r?\n/u, "")
-      .split(/\r?\n/u, 1)[0] ?? "";
+  const first = stripDispatchRole(prompt).split(/\r?\n/u, 1)[0] ?? "";
   const sentence = /^(?:派单说明[：:]|Dispatch:)\s*(.{1,240})$/u.exec(first)?.[1];
   if (sentence) {
     const [before, after, extra] = sentence.split(/\[\[[^\]\n]+\]\]/u);
@@ -313,7 +317,7 @@ export function dispatchSummary(prompt: string, assignee: string, distinctTitle 
       .replace(/\s+/gu, " ")
       .trim();
   const title = plain(assignee);
-  let goal = plain(prompt.replace(/^Act as the [^\n]+ sub-agent for this task\.\s*/u, "")).replace(
+  let goal = plain(stripDispatchRole(prompt)).replace(
     /^(?:派单说明|本次任务|Dispatch|Task)\s*[：:]\s*/iu,
     "",
   );

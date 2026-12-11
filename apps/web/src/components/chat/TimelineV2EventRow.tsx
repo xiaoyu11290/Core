@@ -1,5 +1,7 @@
+import { coreTaskCardId } from "@t3tools/contracts";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { CoreProjectTimeline, ProjectTaskHistoryContext } from "./coreProjectTimeline";
+import { ProjectTaskLink } from "./ProjectTaskLink";
 import { WorkLogBlock } from "./WorkLog";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
@@ -21,39 +23,59 @@ import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
   const brief = use(CoreProjectTimeline) === "brief";
-  const { locale } = useI18n();
+  const { t } = useI18n();
   const { item, visibility } = row.projectedItem;
   if (item.type === "subagent" && brief && item.origin === "app_owned") {
     const assignments = row.subagents ?? [row.projectedItem];
     const history = use(ProjectTaskHistoryContext);
-    const task = history.assignments.get(item.subagentId);
-    const oneTask =
-      task &&
-      assignments.every(
-        ({ item: rowItem }) =>
-          rowItem.type === "subagent" &&
-          history.assignments.get(rowItem.subagentId)?.taskId === task.taskId,
-      );
-    const dispatchLabel =
-      locale === "zh-CN"
-        ? oneTask
-          ? `${task.continuing ? "继续" : "开始"}处理「${task.title}」，已安排以下分工`
-          : "已安排以下分工"
-        : oneTask
-          ? `${task.continuing ? "Continuing" : "Starting"} “${task.title}”. Work assigned`
-          : "Work assigned";
+    const grouped = new Map<string | undefined, (typeof assignments)[number][]>();
+    for (const assignment of assignments) {
+      const taskId =
+        assignment.item.type === "subagent"
+          ? history.assignments.get(assignment.item.subagentId)?.taskId
+          : undefined;
+      const group = grouped.get(taskId);
+      if (group) group.push(assignment);
+      else grouped.set(taskId, [assignment]);
+    }
+    const root = scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId);
     return (
-      <div className="min-w-0 py-1">
-        <p className="mb-1 text-sm text-foreground">{dispatchLabel}</p>
-        {assignments.map(({ item: task }) => (
-          <V2LifecycleRow
-            key={task.id}
-            item={task}
-            environmentId={ctx.activeThreadEnvironmentId}
-            runs={ctx.runs}
-            onOpenThread={ctx.onOpenThread}
-          />
-        ))}
+      <div className="min-w-0 space-y-2 py-1">
+        {Array.from(grouped, ([id, members]) => {
+          const first = members[0]!.item;
+          const task =
+            first.type === "subagent" ? history.assignments.get(first.subagentId) : undefined;
+          return (
+            <div key={first.id}>
+              <div className="mb-1 flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                {t(
+                  task
+                    ? task.continuing
+                      ? "projectTasks.continuingTask"
+                      : "projectTasks.startingTask"
+                    : "projectTasks.assignedTask",
+                )}
+                {task && id && (
+                  <ProjectTaskLink
+                    root={root}
+                    host={ctx.threadRef}
+                    id={coreTaskCardId(id)}
+                    title={task.title}
+                  />
+                )}
+              </div>
+              {members.map(({ item: assignment }) => (
+                <V2LifecycleRow
+                  key={assignment.id}
+                  item={assignment}
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  runs={ctx.runs}
+                  onOpenThread={ctx.onOpenThread}
+                />
+              ))}
+            </div>
+          );
+        })}
       </div>
     );
   }

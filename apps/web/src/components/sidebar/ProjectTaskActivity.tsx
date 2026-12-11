@@ -2,8 +2,10 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   AuthOrchestrationOperateScope,
+  coreTaskKeyFromCard,
   isOrchestrationV2WorkActive,
   type CoreTaskActivity,
+  type CoreProjectTask,
   type CoreTaskActorRole,
   type CoreTaskActivityEntry,
   type ProjectId,
@@ -33,8 +35,8 @@ import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { CoreMark } from "../CoreMark";
-import { ProjectWorkerLink, WorkerStatusRing } from "../chat/ProjectWorkerLink";
-import { dispatchSummary } from "../chat/coreProjectTimeline";
+import { ProjectWorkerLink, WorkerStatusRing, WorkerLinkTask } from "../chat/ProjectWorkerLink";
+import { dispatchSummary, stripDispatchRole } from "../chat/coreProjectTimeline";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -51,6 +53,15 @@ type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
 type RoundSection = { dispatch: Dispatch; entries: CoreTaskActivityEntry[]; entry?: never };
 type SingleSection = { entry: CoreTaskActivityEntry; dispatch?: never };
 type ActivitySection = SingleSection | RoundSection;
+
+function isUserReply(entry: CoreTaskActivityEntry) {
+  return (
+    (entry.kind === "managerUpdate" || entry.kind === "summary") &&
+    (entry.userFacing ||
+      entry.id.startsWith("sent/") ||
+      (entry.kind === "summary" && entry.recipientRole === "user"))
+  );
+}
 
 function activitySections(activity: CoreTaskActivity) {
   const members = new Map(activity.members.map((member) => [member.id, member]));
@@ -108,6 +119,10 @@ function activitySections(activity: CoreTaskActivity) {
         groups.set(dispatch.memberId, entries);
         sections.push({ dispatch, entries });
       }
+      continue;
+    }
+    if (isUserReply(entry)) {
+      sections.push({ entry });
       continue;
     }
     const receipt =
@@ -209,7 +224,7 @@ function memberTitle(member: Member, fallback: string, shellTitle?: string) {
 
 function dispatchBody(text: string, name: string) {
   const label = name.replace(/[\\`*_{}[\]<>]/gu, "\\$&");
-  return text.replace(/\[\[worker\]\]/giu, () => label);
+  return stripDispatchRole(text).replace(/\[\[worker\]\]/giu, () => label);
 }
 
 function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
@@ -539,11 +554,7 @@ function ActivityCard({
     entry.recipientRole === "worker" ||
     entry.recipientRole === "manager" ||
     !!entry.recipientMemberId;
-  const userReply =
-    (kind === "managerUpdate" || kind === "summary") &&
-    (entry.userFacing ||
-      entry.id.startsWith("sent/") ||
-      (kind === "summary" && entry.recipientRole === "user"));
+  const userReply = isUserReply(entry);
   const stageSummary =
     kind === "managerUpdate" && actorRole === "boss" && !directedUpdate && !userReply;
   const recipientRole = stageSummary
@@ -731,6 +742,7 @@ function ExecutionChatLink({ member, host }: { member: Member; host: ScopedThrea
 }
 
 export function ProjectTaskActivityView({
+  state,
   activity,
   host,
   projectId,
@@ -740,6 +752,7 @@ export function ProjectTaskActivityView({
   onDelete,
   onContinue,
 }: {
+  state?: CoreProjectTask["state"] | "awaitingReview" | "needs_work" | "accepted" | undefined;
   activity: CoreTaskActivity | null;
   host: ScopedThreadRef;
   projectId: ProjectId;
@@ -826,6 +839,7 @@ export function ProjectTaskActivityView({
       return dispatch ? [card, link] : [link, card];
     });
   };
+  const taskKey = activity && coreTaskKeyFromCard(activity.taskId);
   const workers = taskWorkerThreads(activity?.members ?? [], host.environmentId);
   return (
     <section
@@ -860,7 +874,7 @@ export function ProjectTaskActivityView({
           )}
         </div>
         {activity ? (
-          <>
+          <WorkerLinkTask value={taskKey ? { id: taskKey, title: activity.title } : undefined}>
             <header className="mb-4 mt-3 border-b border-border/65 pb-3">
               {(activity.number !== null ||
                 (activity.rootThreadId && activity.rootThreadId !== host.threadId)) && (
@@ -884,6 +898,11 @@ export function ProjectTaskActivityView({
               <h3 className="text-base font-semibold leading-snug break-words">
                 {activity.title || t("projectTasks.untitled")}
               </h3>
+              {state && (
+                <p className="mt-1 text-xs font-medium">
+                  {t("projectTasks.taskStatus", { state: t(`projectTasks.${state}`) })}
+                </p>
+              )}
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 {workers.size > 0 ? (
                   <>
@@ -1055,7 +1074,7 @@ export function ProjectTaskActivityView({
                 </Button>
               </div>
             )}
-          </>
+          </WorkerLinkTask>
         ) : (
           <p className="p-2 text-sm text-muted-foreground">{t("projectActivity.noTask")}</p>
         )}

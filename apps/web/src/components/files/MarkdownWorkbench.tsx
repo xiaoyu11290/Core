@@ -272,7 +272,7 @@ export function MarkdownPassageNote({
   const { locale } = useI18n();
   const zh = locale.startsWith("zh");
   const addComment = useComposerDraftStore((s) => s.addReviewComment);
-  const focusReviewComposer = useFocusFileReviewComposer();
+  const focusReviewComposer = useFocusFileReviewComposer(composerTarget);
   const [note, setNote] = useState("");
   function attach(intent: "ask" | "revise") {
     if (!anchor || !note.trim() || (intent === "revise" && (readOnly || pending))) return;

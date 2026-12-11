@@ -292,20 +292,21 @@ export function createEnvironmentThreadDetailAtoms<E>(
 ) {
   const threadStateValueAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
+    // Resolve dependency handles before reading: a diagnostic label created inside get()
+    // can otherwise keep its caller's obsolete projection alive through its captured stack.
+    const source = threadStateAtom(ref.environmentId, ref.threadId);
     return Atom.make((get) =>
-      AsyncResult.getOrElse(
-        get(threadStateAtom(ref.environmentId, ref.threadId)),
-        () => EMPTY_ENVIRONMENT_THREAD_STATE,
-      ),
+      AsyncResult.getOrElse(get(source), () => EMPTY_ENVIRONMENT_THREAD_STATE),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state-value:${key}`));
   });
 
   const threadAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
+    const state = threadStateValueAtomFamily(key);
     let previousProjection: OrchestrationV2ThreadProjection | null = null;
     let previousValue: EnvironmentThread | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = Option.getOrNull(get(state).data);
       if (projection === previousProjection) return previousValue;
       previousProjection = projection;
       previousValue = projection === null ? null : { environmentId: ref.environmentId, projection };
@@ -317,10 +318,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
   // second. Readers of the thread's structure (runs, requests, which items
   // exist and their status) keep the previous value through those updates.
   const quietThreadAtomFamily = Atom.family((key: string) => {
+    const thread = threadAtomFamily(key);
     let previousProjection: OrchestrationV2ThreadProjection | null = null;
     let previous: EnvironmentThreadStructure | null = null;
     return Atom.make((get) => {
-      const next = get(threadAtomFamily(key));
+      const next = get(thread);
       if (next === null) {
         previousProjection = null;
         previous = null;

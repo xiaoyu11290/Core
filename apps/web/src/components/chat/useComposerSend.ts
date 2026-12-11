@@ -182,6 +182,7 @@ interface ComposerSendInput {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly draftId: DraftId | null;
   readonly draftThread: DraftSessionState | null;
+  readonly projectTaskThreadId?: ThreadId | undefined;
   readonly mainConversationId?: ThreadId | null | undefined;
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly activeThreadKey: string | null;
@@ -1472,6 +1473,9 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode,
           dispatchMode: turnDispatchMode,
+          ...(executionChild && input.projectTaskThreadId
+            ? { projectTaskThreadId: input.projectTaskThreadId }
+            : {}),
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,

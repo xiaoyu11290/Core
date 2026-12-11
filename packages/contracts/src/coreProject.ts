@@ -42,6 +42,12 @@ export function coreTaskCardId(taskKey: string) {
   return taskCardPrefix + taskKey;
 }
 
+export function coreTaskKeyFromCard(card: string) {
+  return card.startsWith(taskCardPrefix) && card.length > taskCardPrefix.length
+    ? ThreadId.make(card.slice(taskCardPrefix.length))
+    : undefined;
+}
+
 export interface CoreConversationRef {
   readonly id: ThreadId;
   readonly historyOrigin?: OrchestrationV2AppThread["historyOrigin"];

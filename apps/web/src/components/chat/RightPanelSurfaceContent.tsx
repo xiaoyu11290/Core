@@ -21,6 +21,8 @@ import { fileBasename, isHostPath, workspaceRelativeFilePath } from "@t3tools/sh
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Activity, lazy, Suspense, useState } from "react";
 import SideChatPane from "./SideChatPane";
+import { RightWorkspace, type useDockableChildTool } from "./RightWorkspace";
+import type { RightWorkspaceSplit, WorkspaceLeaf } from "~/rightWorkspace";
 import { DiscussionFilePane } from "./DiscussionFilePane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -71,6 +73,15 @@ interface RightPanelFileProps {
 }
 
 interface RightPanelSurfaceContentProps {
+  readonly workspace?:
+    | {
+        tabs: readonly RightPanelSurface[];
+        split: RightWorkspaceSplit | undefined;
+        single: WorkspaceLeaf;
+        dock: ReturnType<typeof useDockableChildTool>;
+        titleOf: (surface: RightPanelSurface) => string;
+      }
+    | undefined;
   readonly companion?:
     | {
         discussion: Extract<RightPanelSurface, { kind: "side-chat" }>;
@@ -106,6 +117,27 @@ interface RightPanelSurfaceContentProps {
 const ProjectTaskBoard = lazy(() => import("../sidebar/ProjectTaskBoard"));
 
 export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
+  const { workspace, ...body } = props;
+  if (!workspace) return <WorkspacePaneBody {...body} />;
+  return (
+    <RightWorkspace
+      host={props.threadRef}
+      active={props.surface}
+      {...workspace}
+      render={(surface, visible, focused) => (
+        <WorkspacePaneBody
+          {...body}
+          surface={surface}
+          companion={workspace.split ? undefined : props.companion}
+          activeSurfaceId={focused ? body.activeSurfaceId : null}
+          visible={body.visible && visible}
+        />
+      )}
+    />
+  );
+}
+
+function WorkspacePaneBody(props: RightPanelSurfaceContentProps) {
   const surface =
     props.surface?.kind === "files" && props.projectWorkspace
       ? projectWorkspaceSurface("context")
@@ -329,6 +361,7 @@ function ToolPanel(
           environmentId={surface.environmentId ?? threadRef.environmentId}
           threadId={surface.threadId}
           projectDiscussion={surface.projectRootId !== undefined}
+          task={surface.task}
         />
       );
     case "device":

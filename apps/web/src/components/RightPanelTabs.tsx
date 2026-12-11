@@ -1,7 +1,7 @@
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useSideChatThreadShell } from "./chat/useSideChatThreadShell";
 import { ManagerAvatar } from "./chat/ManagerAvatar";
@@ -28,7 +28,11 @@ import type {
   PullRequestState,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
-import { DiscussionToolbarTarget, WorkspacePanelNavigation } from "./chat/WorkspacePanelNavigation";
+import {
+  DiscussionAddTarget,
+  DiscussionToolbarTarget,
+  WorkspacePanelNavigation,
+} from "./chat/WorkspacePanelNavigation";
 import { panelSurfaceTitle } from "./chat/panelSurfaceTitle";
 import {
   closestCenter,
@@ -59,6 +63,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type ReactNode,
+  use,
   useEffect,
   useEffectEvent,
   useRef,
@@ -106,6 +111,8 @@ import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
+import { FileWorkspaceContext } from "./chat/fileWorkspaceLayout";
+import { WorkspaceDocumentBack } from "./chat/WorkspacePaneControls";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { ProjectContextToolbarTarget } from "./files/projectContextToolbarTarget";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
@@ -117,11 +124,14 @@ export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
   maximized?: boolean;
   hasCompanionDiscussion?: boolean;
+  mainChatTitle?: string | undefined;
   open?: boolean;
   keybindings: ResolvedKeybindingsConfig;
   getShortcutContext: () => ShortcutMatchContext;
   widthOptions?: PreviewPanelWidthOptions;
   layoutControls?: ReactNode;
+  workspaceSplitControl?: ReactNode;
+  workspaceSplitActive?: boolean;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
   activeSurfaceId: string | null;
@@ -1059,21 +1069,38 @@ function OpenSurfaceItem({
 }
 
 export function RightPanelTabs(props: RightPanelTabsProps) {
+  const fileLayout = use(FileWorkspaceContext);
   const { locale, t } = useI18n();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const compactNavigation = props.surfaces.some(
     (surface) => isPinnedProjectTab(surface) || surface.kind === "side-chat",
   );
-  const showsDiscussion = focusedSurface?.kind === "side-chat" || props.hasCompanionDiscussion;
-  const addLabel =
+  const discussionSurface =
     focusedSurface?.kind === "side-chat"
-      ? locale === "zh-CN"
-        ? "添加主对话工具"
-        : "Add main chat tool"
-      : translateWebSource(locale, "Add panel surface");
+      ? focusedSurface
+      : props.hasCompanionDiscussion
+        ? props.surfaces.find(
+            (surface) => surface.kind === "side-chat" && surface.id === fileLayout?.discussionId,
+          )
+        : undefined;
+  const discussionThreadKey =
+    discussionSurface?.kind === "side-chat" && props.environmentId
+      ? scopedThreadKey(
+          scopeThreadRef(
+            discussionSurface.environmentId ?? props.environmentId,
+            discussionSurface.threadId,
+          ),
+        )
+      : null;
+  const showsDiscussion = discussionThreadKey !== null;
+  const addLabel = translateWebSource(locale, "Add panel surface");
   const [discussionToolbarTarget, setDiscussionToolbarTarget] = useState<HTMLDivElement | null>(
     null,
   );
+  const [discussionAddElement, setDiscussionAddElement] = useState<HTMLDivElement | null>(null);
+  const prefersDiscussionAdd =
+    focusedSurface?.kind === "side-chat" ||
+    (props.hasCompanionDiscussion && fileLayout?.owner === "discussion");
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
@@ -1088,9 +1115,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
 
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
-    const inDiscussion =
-      event.target instanceof Element &&
-      event.target.closest("[data-side-chat-pane],[data-discussion-tool-controls]") !== null;
     if (
       resolveShortcutCommand(event, props.keybindings, {
         context: { ...props.getShortcutContext(), rightPanelOpen: true },
@@ -1101,11 +1125,11 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) {
-      if (inDiscussion && discussionToolbarTarget) {
-        const trigger =
-          discussionToolbarTarget.querySelector<HTMLButtonElement>("[data-discussion-tools]");
-        trigger?.focus();
-        trigger?.click();
+      const discussionAddTrigger =
+        discussionAddElement?.querySelector<HTMLButtonElement>("[data-discussion-add]");
+      if (discussionAddTrigger) {
+        discussionAddTrigger.focus();
+        discussionAddTrigger.click();
       } else {
         addSurfaceTriggerRef.current?.focus();
         setAddSurfaceMenuOpen(true);
@@ -1189,6 +1213,49 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+
+  const projectAddActions =
+    props.onOpenProjectView &&
+    PROJECT_WORKSPACE_VIEWS.filter(
+      (view) =>
+        !props.surfaces.some((surface) => surface.kind === "project" && surface.view === view),
+    ).map((view) => {
+      const { Icon, label } = projectWorkspaceTabs[view];
+      return (
+        <MenuItem key={view} onClick={() => props.onOpenProjectView?.(view)}>
+          <Icon />
+          {translateWebSource(locale, label)}
+        </MenuItem>
+      );
+    });
+  const parentSideChat = addSurfaceActions.find((action) => action.label === "Side chat");
+  const discussionAddTarget =
+    discussionAddElement && discussionThreadKey && prefersDiscussionAdd && props.open !== false
+      ? {
+          element: discussionAddElement,
+          threadKey: discussionThreadKey,
+          onShortcut: (event: SurfaceShortcutEvent) =>
+            parentSideChat && surfaceShortcutActionForKey([parentSideChat], event)
+              ? parentSideChat.onClick
+              : undefined,
+          sharedActions: (
+            <>
+              {projectAddActions}
+              {parentSideChat && (
+                <SurfaceMenuItem
+                  available={parentSideChat.available}
+                  disabledReason={parentSideChat.disabledReason}
+                  shortcut={parentSideChat.shortcut}
+                  onClick={parentSideChat.onClick}
+                >
+                  <MessagesSquare />
+                  {translateWebSource(locale, parentSideChat.label)}
+                </SurfaceMenuItem>
+              )}
+            </>
+          ),
+        }
+      : null;
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
@@ -1380,15 +1447,21 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       <div
         className={cn(
           "@container/panelbar flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.mode === "inline" && !props.layoutControls
+            ? fileLayout?.compact
+              ? "pr-20"
+              : "pr-28"
+            : "pr-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
         data-right-panel-tabbar
       >
+        <WorkspaceDocumentBack />
         {compactNavigation ? (
           <WorkspacePanelNavigation
+            mainChatTitle={props.mainChatTitle}
             surfaces={props.surfaces}
             current={focusedSurface}
             environmentId={props.environmentId}
@@ -1472,93 +1545,82 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         )}
 
         {props.open !== false ? (
-          <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
-            <MenuTrigger
-              ref={addSurfaceTriggerRef}
-              render={
-                <Button
-                  aria-label={addLabel}
-                  title={addLabel}
-                  className="shrink-0"
-                  size="icon-xs"
-                  variant="ghost-muted"
-                />
-              }
-            >
-              <Plus className="size-3.5" />
-            </MenuTrigger>
-            <MenuPopup
-              align="start"
-              side="bottom"
-              sideOffset={6}
-              onKeyDownCapture={handleAddSurfaceMenuKeyDown}
-            >
-              {props.onOpenProjectView &&
-                PROJECT_WORKSPACE_VIEWS.filter(
-                  (view) =>
-                    !props.surfaces.some(
-                      (surface) => surface.kind === "project" && surface.view === view,
-                    ),
-                ).map((view) => {
-                  const { Icon, label } = projectWorkspaceTabs[view];
+          <div className="group/workspace-add contents">
+            {prefersDiscussionAdd && <div className="contents" ref={setDiscussionAddElement} />}
+            <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
+              <MenuTrigger
+                ref={addSurfaceTriggerRef}
+                render={
+                  <Button
+                    aria-label={addLabel}
+                    title={addLabel}
+                    className="shrink-0 group-has-[[data-discussion-add]]/workspace-add:hidden"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                  />
+                }
+              >
+                <Plus className="size-3.5" />
+              </MenuTrigger>
+              <MenuPopup
+                align="start"
+                side="bottom"
+                sideOffset={6}
+                onKeyDownCapture={handleAddSurfaceMenuKeyDown}
+              >
+                {projectAddActions}
+                {addSurfaceActions.map((action) => {
+                  const Icon = action.icon;
+                  if (action.label === "Browser" && action.available) {
+                    return (
+                      <MenuSub key={action.label}>
+                        <MenuSubTrigger
+                          className="[&>svg:last-child]:ms-0"
+                          aria-keyshortcuts={action.shortcut}
+                          onClick={(event) => {
+                            const pointerType =
+                              "pointerType" in event.nativeEvent &&
+                              typeof event.nativeEvent.pointerType === "string"
+                                ? event.nativeEvent.pointerType
+                                : undefined;
+                            if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType)) return;
+                            setAddSurfaceMenuOpen(false);
+                            action.onClick();
+                          }}
+                        >
+                          <Icon />
+                          {translateWebSource(locale, action.label)}
+                          <MenuShortcut>{action.shortcut}</MenuShortcut>
+                        </MenuSubTrigger>
+                        <MenuSubPopup className="max-w-56">
+                          {browserProfiles.map((profile) => (
+                            <MenuItem
+                              key={profile.id}
+                              onClick={() => props.onAddBrowserInProfile(profile.id)}
+                            >
+                              <span className="min-w-0 truncate">{profile.name}</span>
+                            </MenuItem>
+                          ))}
+                        </MenuSubPopup>
+                      </MenuSub>
+                    );
+                  }
                   return (
-                    <MenuItem key={view} onClick={() => props.onOpenProjectView?.(view)}>
+                    <SurfaceMenuItem
+                      key={action.label}
+                      available={action.available}
+                      disabledReason={action.disabledReason}
+                      shortcut={action.shortcut}
+                      onClick={action.onClick}
+                    >
                       <Icon />
-                      {translateWebSource(locale, label)}
-                    </MenuItem>
+                      {translateWebSource(locale, action.label)}
+                    </SurfaceMenuItem>
                   );
                 })}
-              {addSurfaceActions.map((action) => {
-                const Icon = action.icon;
-                if (action.label === "Browser" && action.available) {
-                  return (
-                    <MenuSub key={action.label}>
-                      <MenuSubTrigger
-                        className="[&>svg:last-child]:ms-0"
-                        aria-keyshortcuts={action.shortcut}
-                        onClick={(event) => {
-                          const pointerType =
-                            "pointerType" in event.nativeEvent &&
-                            typeof event.nativeEvent.pointerType === "string"
-                              ? event.nativeEvent.pointerType
-                              : undefined;
-                          if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType)) return;
-                          setAddSurfaceMenuOpen(false);
-                          action.onClick();
-                        }}
-                      >
-                        <Icon />
-                        {translateWebSource(locale, action.label)}
-                        <MenuShortcut>{action.shortcut}</MenuShortcut>
-                      </MenuSubTrigger>
-                      <MenuSubPopup className="max-w-56">
-                        {browserProfiles.map((profile) => (
-                          <MenuItem
-                            key={profile.id}
-                            onClick={() => props.onAddBrowserInProfile(profile.id)}
-                          >
-                            <span className="min-w-0 truncate">{profile.name}</span>
-                          </MenuItem>
-                        ))}
-                      </MenuSubPopup>
-                    </MenuSub>
-                  );
-                }
-                return (
-                  <SurfaceMenuItem
-                    key={action.label}
-                    available={action.available}
-                    disabledReason={action.disabledReason}
-                    shortcut={action.shortcut}
-                    onClick={action.onClick}
-                  >
-                    <Icon />
-                    {translateWebSource(locale, action.label)}
-                  </SurfaceMenuItem>
-                );
-              })}
-            </MenuPopup>
-          </Menu>
+              </MenuPopup>
+            </Menu>
+          </div>
         ) : null}
 
         {!compactNavigation && tabsOverflow && (
@@ -1598,6 +1660,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         {focusedSurface?.kind === "project" && focusedSurface.view !== "threads" ? (
           <div className="contents" ref={setContextToolbarTarget} />
         ) : null}
+        {props.workspaceSplitControl}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
@@ -1619,7 +1682,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             : undefined
         }
       >
-        {props.activeSurfaceId === null ? (
+        {props.activeSurfaceId === null && !props.workspaceSplitActive ? (
           <RightPanelEmptyState
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
@@ -1643,8 +1706,16 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           />
         ) : (
           <ProjectContextToolbarTarget value={props.open === false ? null : contextToolbarTarget}>
-            <DiscussionToolbarTarget value={discussionToolbarTarget}>
-              {props.children}
+            <DiscussionToolbarTarget
+              value={
+                discussionToolbarTarget && discussionThreadKey
+                  ? { element: discussionToolbarTarget, threadKey: discussionThreadKey }
+                  : null
+              }
+            >
+              <DiscussionAddTarget value={discussionAddTarget}>
+                {props.children}
+              </DiscussionAddTarget>
             </DiscussionToolbarTarget>
           </ProjectContextToolbarTarget>
         )}

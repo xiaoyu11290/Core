@@ -1,10 +1,8 @@
+import { useAtomRefresh } from "@effect/atom-react";
+import { useProjectTaskBoard } from "./useProjectTaskBoard";
+import { Alert, AlertTitle, AlertDescription, AlertAction } from "../ui/alert";
 import { useRightPanelStore, type ThreadRightPanelState } from "../../rightPanelStore";
-import {
-  scopeProjectRef,
-  scopeThreadRef,
-  scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
-import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthSettingsWriteScope,
   type ResponseContextRecord,
@@ -26,15 +24,10 @@ import {
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { responseContextRecord } from "../../lib/composerContextRecords";
 import { useI18n } from "../../i18n/WebI18nContext";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { threadFamilies } from "../../state/threads";
-import { useQuietThreadProjection, useTaskBoardProjectShells } from "../../state/entities";
-import { useEnvironmentQuery } from "../../state/query";
-import { useDebouncedValue } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -44,7 +37,15 @@ import { ProjectTaskActivityView } from "./ProjectTaskActivity";
 
 type Disposition = NonNullable<ProjectCoordinator["taskDispositions"]>[string];
 type Reply = ((record: ResponseContextRecord) => boolean) | undefined;
-const boardGroups = ["attention", "active", "open", "snoozed", "closed"] as const;
+const boardGroups = [
+  "attention",
+  "needs_work",
+  "active",
+  "awaitingReview",
+  "open",
+  "snoozed",
+  "closed",
+] as const;
 type BoardGroup = (typeof boardGroups)[number];
 const stateIcon = {
   active: [CircleDotIcon, "text-warning"],
@@ -55,6 +56,10 @@ const stateIcon = {
   closed: [CircleCheckIcon, "text-muted-foreground"],
   stopped: [CircleMinusIcon, "text-muted-foreground"],
 } as const;
+
+function displayTaskState(task: CoreProjectTask) {
+  return task.reviewStatus === "pending" ? "awaitingReview" : (task.reviewStatus ?? task.state);
+}
 
 function continueTask(task: CoreProjectTask, host: ScopedThreadRef, onReply: NonNullable<Reply>) {
   if (!task.reply) return;
@@ -117,7 +122,7 @@ function TaskRow({
           className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 text-start text-sm after:absolute after:inset-0"
         >
           <Icon
-            aria-label={t(`projectTasks.${task.state}`)}
+            aria-label={t(`projectTasks.${displayTaskState(task)}`)}
             className={`size-3.5 shrink-0 ${tone}`}
           />
           {task.number !== null && (
@@ -215,102 +220,20 @@ export default function ProjectTaskBoard({
 }) {
   const { t } = useI18n();
   const { environmentId } = root;
-  const enabled = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.coreProjectTasks,
-  );
   const [offset, setOffset] = useState(0);
   const selected = useRightPanelStore(
     (state) => state.byThreadKey[scopedThreadKey(host)]?.taskActivity,
   );
   const setSelected = (activity: ThreadRightPanelState["taskActivity"]) =>
     useRightPanelStore.getState().openProjectView(host, "tasks", activity);
-  const query = useEnvironmentQuery(
-    enabled
-      ? serverEnvironment.coreTaskBoard({
-          environmentId,
-          input: {
-            projectId,
-            rootThreadId: root.threadId,
-            closedOffset: offset,
-            ...(selected
-              ? {
-                  activityTaskId: selected.id,
-                  activityOffset: selected.offset,
-                  activityProgressOnly: true,
-                }
-              : {}),
-          },
-        })
-      : null,
+  const { enabled, query } = useProjectTaskBoard(root, projectId, offset, selected);
+  const refreshOverview = useAtomRefresh(
+    serverEnvironment.coreTaskBoard({
+      environmentId,
+      input: { projectId, rootThreadId: root.threadId, closedOffset: 0 },
+    }),
   );
-  const projection = useQuietThreadProjection(root)?.projection;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the family shells available while the task board is visible.
-  useEffect(
-    () => threadFamilies.mount(appAtomRegistry, environmentId, root.threadId),
-    [environmentId, root.threadId],
-  );
-  const projectThreads = useTaskBoardProjectShells(scopeProjectRef(environmentId, projectId));
-  const children = projectThreads.filter(
-    (thread) =>
-      !thread.deletedAt &&
-      thread.id !== root.threadId &&
-      (thread.lineage.rootThreadId === root.threadId ||
-        thread.lineage.parentThreadId === root.threadId),
-  );
-  const manager =
-    selected?.id === query.data?.activity?.taskId ? query.data?.activity?.manager : null;
-  const managerProjection = useQuietThreadProjection(
-    manager?.threadId
-      ? scopeThreadRef(manager.environmentId ?? environmentId, manager.threadId)
-      : null,
-  )?.projection;
-  const signature = useDebouncedValue(
-    JSON.stringify([
-      managerProjection?.subagents.map((a) => [
-        a.id,
-        a.status,
-        a.progress,
-        a.updatedAt.epochMilliseconds,
-      ]),
-      managerProjection?.runtimeRequests.map((r) => [r.id, r.status]),
-      children.map((thread) => [
-        thread.id,
-        thread.updatedAt,
-        thread.latestRun?.status,
-        thread.source.latestVisibleMessage?.id,
-        thread.source.itemCount,
-        thread.source.visibleItemCount,
-        thread.hasPendingApprovals,
-        thread.hasPendingUserInput,
-        thread.pendingSubagentRequest,
-      ]),
-      projection?.runs.map((r) => [r.id, r.status]),
-      projection?.subagents.map((a) => [a.id, a.status, a.progress, a.updatedAt.epochMilliseconds]),
-      selected &&
-        projection?.turnItems
-          .filter((i) => i.type === "assistant_message" || i.type === "user_input_request")
-          .map((i) => [i.id, i.status]),
-      selected && projection?.runtimeRequests.map((r) => [r.id, r.status]),
-    ]),
-    180,
-  );
-  const previous = useRef(signature);
   const { refresh } = query;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- committed execution changes invalidate the durable paged history.
-  useEffect(() => {
-    if (previous.current !== signature) {
-      previous.current = signature;
-      refresh();
-    }
-  }, [signature, refresh]);
-  const nextWake = query.data?.nextWakeAt;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh once when the earliest snooze expires while the board stays open.
-  useEffect(() => {
-    if (nextWake == null) return;
-    const timer = window.setTimeout(refresh, Math.max(0, nextWake - Date.now()) + 100);
-    return () => window.clearTimeout(timer);
-  }, [nextWake, refresh]);
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const boardScopeKey = `${environmentId}:${projectId}:${root.threadId}`;
@@ -349,6 +272,8 @@ export default function ProjectTaskBoard({
         patch: { projectCoordinators: { [projectId]: { taskDispositions: { [id]: value } } } },
       },
     }).then((result) => {
+      if (result._tag !== "Success") return result;
+      if (selected || offset !== 0) refreshOverview();
       if (
         value === "deleted" &&
         offset > 0 &&
@@ -365,11 +290,17 @@ export default function ProjectTaskBoard({
     return <p className="p-4 text-xs text-muted-foreground">{t("projectTasks.unsupported")}</p>;
   if (query.error)
     return (
-      <div role="alert" className="p-4 text-xs">
-        {query.error}
-        <Button size="xs" variant="ghost" onClick={refresh}>
-          {t("projectTasks.retry")}
-        </Button>
+      <div className="p-3">
+        <Alert variant="error" controlAlignment="first-line">
+          <CircleAlertIcon aria-hidden />
+          <AlertTitle>{t("projectTasks.loadError")}</AlertTitle>
+          <AlertDescription>{query.error}</AlertDescription>
+          <AlertAction>
+            <Button size="xs" variant="ghost" onClick={refresh}>
+              {t("projectTasks.retry")}
+            </Button>
+          </AlertAction>
+        </Alert>
       </div>
     );
   if (!board)
@@ -379,10 +310,14 @@ export default function ProjectTaskBoard({
       </p>
     );
   if (selected) {
-    const selectedTask = [...board.open, ...board.closed].find((task) => task.id === selected.id);
+    const selectedTask =
+      board.activityTask?.id === selected.id
+        ? board.activityTask
+        : [...board.open, ...board.closed].find((task) => task.id === selected.id);
     return (
       <ProjectTaskActivityView
         key={selected.id + "-" + selected.offset}
+        state={selectedTask && displayTaskState(selectedTask)}
         activity={board.activity?.taskId === selected.id ? board.activity : null}
         host={host}
         projectId={projectId}
@@ -419,7 +354,9 @@ export default function ProjectTaskBoard({
   }
   const sections = boardGroups.flatMap((group) => {
     const rows =
-      group === "closed" ? board.closed : board.open.filter((task) => task.state === group);
+      group === "closed"
+        ? board.closed
+        : board.open.filter((task) => displayTaskState(task) === group);
     return rows.length || (group === "closed" && offset) ? [{ group, rows }] : [];
   });
   const selectedGroup = sectionChoice?.scope === boardScopeKey ? sectionChoice.group : undefined;

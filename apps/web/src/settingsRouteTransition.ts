@@ -25,6 +25,14 @@ export function settingsRouteTransition(): NonNullable<
         "--settings-transition-duration",
         `${durationMs}ms`,
       );
+      // A quick Back can replace the opening snapshot before Chromium marks it ready.
+      // The router owns the transition but doesn't observe this expected cancellation.
+      const prior = document.activeViewTransition;
+      if (prior?.types.has("core-settings-open") || prior?.types.has("core-settings-close")) {
+        void prior.ready.catch((error: unknown) => {
+          if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+        });
+      }
       return [opening ? "core-settings-open" : "core-settings-close"];
     },
   };

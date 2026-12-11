@@ -65,6 +65,7 @@ it.each(["assignment history", "linked chats"] as const)(
       return {
         ...worker,
         workerOf: main.id,
+        coreTaskRole: "worker" as const,
         runs: worker.runs.map((run) => ({
           ...run,
           ...(name === "archive" ? {} : { status: "running" as const, completedAt: null }),
@@ -85,7 +86,7 @@ it.each(["assignment history", "linked chats"] as const)(
     });
     const tasks: CoreProjectTask[] = ["Check the measurements", "Review the calibration"].map(
       (title, index) => ({
-        id: `task-${index}`,
+        id: `task:project-task:v2:${index}`,
         revision: `revision-${index}`,
         number: index + 1,
         title,
@@ -149,7 +150,7 @@ it.each(["assignment history", "linked chats"] as const)(
                 kind: "dispatch",
                 memberId: retry,
                 at: "2026-01-01T10:00:02.000Z",
-                text: "派单说明：请 [[worker]] 重新验证移动端。\nFull retry brief",
+                text: "Act as the implementation sub-agent for this task.\n\n派单说明：请 [[worker]] 重新验证移动端。\nFull retry brief",
               },
               {
                 id: "initial-failed",
@@ -252,7 +253,7 @@ it.each(["assignment history", "linked chats"] as const)(
           id: `summary-${task.id}`,
           kind: "summary",
           userFacing: true,
-          memberId: null,
+          memberId: task === tasks[0] ? retry : null,
           at: "2026-01-01T10:00:05.000Z",
           text: `Finished: ${task.title}`,
         });
@@ -416,7 +417,9 @@ it.each(["assignment history", "linked chats"] as const)(
       .element(screen.getByRole("button", { name: "Project review" }))
       .not.toBeInTheDocument();
     if (view === "linked chats") {
-      await taskList.getByRole("button", { name: /Check the measurements/ }).click();
+      const running = screen.getByRole("region", { name: "Active project tasks" });
+      await expect.element(running.getByText("1 task in progress")).toBeVisible();
+      await running.getByRole("link", { name: "Check the measurements" }).click();
       const original = screen.getByRole("link", { name: "Original chat" });
       await original.click();
       await expect
@@ -433,6 +436,24 @@ it.each(["assignment history", "linked chats"] as const)(
       await expect
         .element(screen.getByText(`${second!.id}: question 0`, { exact: true }))
         .toBeVisible();
+      await expect
+        .element(screen.getByText("Discussing task · Check the measurements"))
+        .toBeVisible();
+      const workerEditor = screen.getByTestId("composer-editor").last();
+      await workerEditor.fill("Please check the units");
+      await workerEditor.click();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(dispatchedCommands()).toContainEqual(
+          expect.objectContaining({
+            type: "message.dispatch",
+            text: "Please check the units",
+            threadId: second!.id,
+            projectTaskThreadId: "project-task:v2:0",
+          }),
+        ),
+      );
+
       expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${main.id}`);
       await screen.getByRole("button", { name: "Project tasks", exact: true }).first().click();
       if (taskList.query()) {
@@ -450,6 +471,8 @@ it.each(["assignment history", "linked chats"] as const)(
         name: `${first!.title} Completed`,
       });
       await expect.element(link).toBeVisible();
+      expect(handoff.element().textContent).not.toContain("Act as the implementation");
+      expect(handoff.element().textContent).toContain("重新验证移动端");
       expect(
         link.element().querySelector('[data-testid="project-worker-link-icon"]'),
       ).not.toBeNull();
@@ -1862,7 +1885,7 @@ it("shows recorded directions in Chinese without turning a main update into a ch
   const initial = article("dispatch/measure-initial");
   await expect.element(initial).toHaveAccessibleName("分派任务");
   await expect.element(initial.getByRole("link", { name: new RegExp(first!.title) })).toBeVisible();
-  await expect.element(initial.getByText("任务状态：失败")).toBeVisible();
+  await expect.element(initial.getByText("分派状态：失败")).toBeVisible();
   expect(initial.element().querySelector("time")?.dateTime).toBe(fixture.tasks[0]!.updatedAt);
   expect(participants("dispatch/measure-initial")).toEqual([
     expect.stringContaining("主对话"),

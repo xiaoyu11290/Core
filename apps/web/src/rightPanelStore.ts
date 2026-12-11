@@ -7,6 +7,14 @@ import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/c
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import {
+  oppositeLeaf,
+  placeInWorkspace,
+  validateWorkspaceSplit,
+  type RightWorkspaceSplit,
+  type WorkspaceAxis,
+  type WorkspaceLeaf,
+} from "./rightWorkspace";
 import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
 import { createRightPanelWindowStorage } from "./rightPanelWindowStorage";
@@ -47,6 +55,8 @@ export interface DeviceTabTarget {
   platform: "ios" | "android";
   name: string;
 }
+
+export type ProjectTaskContext = { id: ThreadId; title: string };
 
 export type RightPanelSurface =
   | ReturnType<typeof projectWorkspaceSurface>
@@ -99,6 +109,7 @@ export type RightPanelSurface =
       threadId: ThreadId;
       environmentId?: EnvironmentId;
       projectRootId?: ThreadId;
+      task?: ProjectTaskContext;
     };
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
@@ -115,7 +126,18 @@ export function isWorkspaceDocument(surface: RightPanelSurface | null | undefine
   return surface?.kind === "file" || surface?.kind === "preview";
 }
 
+function keepsDiscussionPair(surface: RightPanelSurface | null | undefined) {
+  return (
+    isWorkspaceDocument(surface) ||
+    surface?.kind === "files" ||
+    (surface?.kind === "project" && surface.view === "context")
+  );
+}
+
 export interface ThreadRightPanelState {
+  workspaceSplit?: RightWorkspaceSplit;
+  /** Keep the surviving pane mounted when its sibling is dismissed. */
+  workspaceSinglePane?: "second";
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
@@ -135,6 +157,10 @@ export interface ThreadPanelVisibility {
 }
 
 interface RightPanelStoreState {
+  splitWorkspace: (ref: ScopedThreadRef, axis: WorkspaceAxis) => void;
+  focusWorkspacePane: (ref: ScopedThreadRef, pane: WorkspaceLeaf) => void;
+  placeWorkspaceSurface: (ref: ScopedThreadRef, pane: WorkspaceLeaf, id: string) => void;
+  closeWorkspacePane: (ref: ScopedThreadRef, pane: WorkspaceLeaf) => void;
   byThreadKey: Record<string, ThreadRightPanelState>;
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
@@ -166,6 +192,7 @@ interface RightPanelStoreState {
     threadId: ThreadId,
     projectRootId?: ThreadId,
     environmentId?: EnvironmentId,
+    task?: ProjectTaskContext,
   ) => void;
   followProjectConversation: (
     from: ScopedThreadRef,
@@ -387,13 +414,34 @@ const updateThreadStateMap = (
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let next = updater(current);
   if (next === current) return byThreadKey;
+  if (
+    next.workspaceSplit &&
+    next.workspaceSplit === current.workspaceSplit &&
+    (current.activeSurfaceId !== next.activeSurfaceId || current.surfaces !== next.surfaces)
+  ) {
+    const valid = validateWorkspaceSplit(next.workspaceSplit, next.surfaces);
+    if (!valid) {
+      next = { ...next };
+      delete next.workspaceSplit;
+    } else {
+      const lost = !!current.workspaceSplit?.[valid.focused] && !valid[valid.focused];
+      const activeChanged =
+        current.activeSurfaceId !== next.activeSurfaceId && next.activeSurfaceId;
+      next = {
+        ...next,
+        workspaceSplit:
+          activeChanged && !lost ? placeInWorkspace(valid, valid.focused, activeChanged) : valid,
+      };
+      if (lost) next.activeSurfaceId = valid[oppositeLeaf(valid.focused)];
+    }
+  }
   if (current.activeSurfaceId !== next.activeSurfaceId || current.surfaces !== next.surfaces) {
     const previous = getActiveRightPanelSurface(current);
     const candidate =
       next.pairedDiscussionId ?? (previous?.kind === "side-chat" ? previous.id : undefined);
     const pair =
       candidate &&
-      isWorkspaceDocument(getActiveRightPanelSurface(next)) &&
+      keepsDiscussionPair(getActiveRightPanelSurface(next)) &&
       next.surfaces.some((tab) => tab.id === candidate && tab.kind === "side-chat")
         ? candidate
         : undefined;
@@ -551,7 +599,23 @@ const selectTool = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ) => {
   const next = userAction(state, threadKey, (current) => {
-    const updated = updater(current);
+    let updated = updater(current);
+    if (
+      updated.workspaceSplit &&
+      updated.activeSurfaceId &&
+      current.activeSurfaceId === updated.activeSurfaceId &&
+      updated.workspaceSplit[oppositeLeaf(updated.workspaceSplit.focused)] ===
+        updated.activeSurfaceId
+    ) {
+      updated = {
+        ...updated,
+        workspaceSplit: placeInWorkspace(
+          updated.workspaceSplit,
+          updated.workspaceSplit.focused,
+          updated.activeSurfaceId,
+        ),
+      };
+    }
     if (updated === current || updated.pairedDiscussionReveal === undefined) return updated;
     const { pairedDiscussionReveal: _reveal, ...rest } = updated;
     return rest;
@@ -560,9 +624,12 @@ const selectTool = (
   const selected = panels[threadKey];
   if (panels === state.byThreadKey || !selected?.isOpen || !selected.activeSurfaceId) return next;
   for (const [hostKey, host] of Object.entries(panels)) {
-    if (!host.isOpen || !host.pairedDiscussionId) continue;
+    const discussionId =
+      host.pairedDiscussionId ??
+      (host.pairedDiscussionReveal !== undefined ? host.activeSurfaceId : null);
+    if (!host.isOpen || host.workspaceSplit || !discussionId) continue;
     const ref = parseScopedThreadKey(hostKey);
-    const discussion = host.surfaces.find((tab) => tab.id === host.pairedDiscussionId);
+    const discussion = host.surfaces.find((tab) => tab.id === discussionId);
     if (!ref || discussion?.kind !== "side-chat") continue;
     if (
       scopedThreadKey(
@@ -572,7 +639,11 @@ const selectTool = (
       continue;
     Object.assign(
       next,
-      updateThread({ ...state, ...next }, hostKey, (current) => activated(current, discussion.id)),
+      updateThread(
+        { ...state, ...next },
+        hostKey,
+        ({ pairedDiscussionReveal: _reveal, ...current }) => activated(current, discussion.id),
+      ),
     );
   }
   return next;
@@ -721,22 +792,35 @@ export function migratePersistedRightPanelState(
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
                 (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+              const workspaceSplit = validateWorkspaceSplit(
+                validThreadState?.workspaceSplit,
+                surfaces,
+              );
               const restored: ThreadRightPanelState = {
+                ...(workspaceSplit ? { workspaceSplit } : {}),
+                ...(validThreadState?.workspaceSinglePane === "second"
+                  ? { workspaceSinglePane: "second" as const }
+                  : {}),
                 isOpen,
                 surfaces,
                 activeSurfaceId,
-                ...(isWorkspaceDocument(surfaces.find((tab) => tab.id === activeSurfaceId)) &&
+                ...(keepsDiscussionPair(surfaces.find((tab) => tab.id === activeSurfaceId)) &&
                 surfaces.some(
                   (tab) =>
                     tab.kind === "side-chat" && tab.id === validThreadState?.pairedDiscussionId,
                 )
                   ? {
                       pairedDiscussionId: validThreadState!.pairedDiscussionId!,
-                      ...(Number.isSafeInteger(validThreadState?.pairedDiscussionReveal) &&
-                      (validThreadState?.pairedDiscussionReveal ?? 0) > 0
-                        ? { pairedDiscussionReveal: validThreadState!.pairedDiscussionReveal! }
-                        : {}),
                     }
+                  : {}),
+                ...(Number.isSafeInteger(validThreadState?.pairedDiscussionReveal) &&
+                (validThreadState?.pairedDiscussionReveal ?? 0) > 0 &&
+                surfaces.some(
+                  (tab) =>
+                    tab.kind === "side-chat" &&
+                    (tab.id === activeSurfaceId || tab.id === validThreadState?.pairedDiscussionId),
+                )
+                  ? { pairedDiscussionReveal: validThreadState!.pairedDiscussionReveal! }
                   : {}),
                 ...(projectViews.size > 0 || validThreadState?.projectTabsInitialized === true
                   ? { projectTabsInitialized: true as const }
@@ -808,6 +892,68 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
       byThreadKey: {},
+      splitWorkspace: (ref, axis) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            if (!current.activeSurfaceId) return current;
+            if (current.workspaceSplit)
+              return current.workspaceSplit.axis === axis
+                ? current
+                : { ...current, workspaceSplit: { ...current.workspaceSplit, axis } };
+            const first = current.workspaceSinglePane ?? "first";
+            return {
+              ...current,
+              isOpen: true,
+              workspaceSplit: {
+                axis,
+                first: null,
+                second: null,
+                [first]: current.activeSurfaceId,
+                focused: oppositeLeaf(first),
+              },
+            };
+          }),
+        ),
+      focusWorkspacePane: (ref, pane) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const split = current.workspaceSplit;
+            if (!split || split.focused === pane) return current;
+            return {
+              ...current,
+              activeSurfaceId: split[pane] ?? current.activeSurfaceId,
+              workspaceSplit: { ...split, focused: pane },
+            };
+          }),
+        ),
+      placeWorkspaceSurface: (ref, pane, id) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            if (!current.workspaceSplit || !current.surfaces.some((tab) => tab.id === id))
+              return current;
+            return {
+              ...current,
+              isOpen: true,
+              activeSurfaceId: id,
+              workspaceSplit: placeInWorkspace(current.workspaceSplit, pane, id),
+            };
+          }),
+        ),
+      closeWorkspacePane: (ref, pane) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const split = current.workspaceSplit;
+            if (!split) return current;
+            const other = oppositeLeaf(pane);
+            const survivor = split[other] ? other : pane;
+            const { workspaceSplit: _split, workspaceSinglePane: _single, ...rest } = current;
+            return {
+              ...rest,
+              activeSurfaceId: split[survivor] ?? current.activeSurfaceId,
+              ...(survivor === "second" ? { workspaceSinglePane: "second" as const } : {}),
+            };
+          }),
+        ),
       pendingMaximizeThreadKey: null,
       requestMaximize: (ref) => set({ pendingMaximizeThreadKey: scopedThreadKey(ref) }),
       consumeMaximizeRequest: (ref) => {
@@ -928,7 +1074,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           }),
         ),
-      openSideChat: (ref, threadId, projectRootId, environmentId = ref.environmentId) => {
+      openSideChat: (ref, threadId, projectRootId, environmentId = ref.environmentId, task) => {
         const remote = ref.environmentId !== environmentId;
         if (!remote && ref.threadId === threadId) return;
         const surface = {
@@ -937,6 +1083,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           threadId,
           ...(projectRootId ? { projectRootId } : {}),
           ...(remote ? { environmentId } : {}),
+          ...(!remote && task ? { task } : {}),
         };
         set((state) =>
           userAction(
@@ -952,14 +1099,30 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               if (isWorkspaceDocument(getActiveRightPanelSurface(current))) {
                 next.activeSurfaceId = current.activeSurfaceId;
                 next.pairedDiscussionId = surface.id;
+              }
+              if (
+                next.pairedDiscussionId === surface.id ||
+                isWorkspaceDocument(
+                  selectActiveRightPanelSurface(state.byThreadKey, { environmentId, threadId }),
+                )
+              ) {
                 next.pairedDiscussionReveal = (current.pairedDiscussionReveal ?? 0) + 1;
               }
-              if (!projectRootId || next.surfaces !== base.surfaces) return next;
+              if (next.surfaces !== base.surfaces) return next;
               return {
                 ...next,
                 surfaces: next.surfaces.map((tab) =>
-                  tab.kind === "side-chat" && tab.id === surface.id && !tab.projectRootId
-                    ? surface
+                  tab.kind === "side-chat" &&
+                  tab.id === surface.id &&
+                  (tab.task?.id !== surface.task?.id ||
+                    tab.task?.title !== surface.task?.title ||
+                    (projectRootId && !tab.projectRootId))
+                    ? {
+                        ...surface,
+                        ...(tab.projectRootId && !projectRootId
+                          ? { projectRootId: tab.projectRootId }
+                          : {}),
+                      }
                     : tab,
                 ),
               };
@@ -1282,7 +1445,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ? previousId
                 : null;
             const neighbor = surfaces[Math.min(index, surfaces.length - 1)] ?? null;
+            const paired =
+              isWorkspaceDocument(current.surfaces[index]) &&
+              surfaces.some((tab) => tab.id === current.pairedDiscussionId)
+                ? current.pairedDiscussionId
+                : undefined;
             const fallbackId =
+              (isWorkspaceDocument(surfaces.find((tab) => tab.id === previous))
+                ? previous
+                : paired) ??
               previous ??
               (current.projectTabsInitialized &&
               neighbor &&
@@ -1290,10 +1461,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               surfaces.some((surface) => surface.id === DEFAULT_PROJECT_SURFACE_ID)
                 ? DEFAULT_PROJECT_SURFACE_ID
                 : (neighbor?.id ?? null));
-            return {
-              ...next,
-              activeSurfaceId: fallbackId,
-            };
+            next.activeSurfaceId = fallbackId;
+            if (
+              isWorkspaceDocument(current.surfaces[index]) &&
+              surfaces.some((tab) => tab.id === fallbackId && tab.kind === "side-chat")
+            ) {
+              // Returning to a discussion must not reopen a different document retained by the child.
+              delete next.pairedDiscussionId;
+              next.pairedDiscussionReveal = (current.pairedDiscussionReveal ?? 0) + 1;
+            }
+            return next;
           });
         }),
       closeOtherSurfaces: (ref, surfaceId) =>

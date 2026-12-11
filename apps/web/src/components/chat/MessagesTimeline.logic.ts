@@ -1512,6 +1512,37 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
   return running;
 }
 
+// Antigravity records its verification notice as an assistant message immediately before the failure.
+function foldVerificationNotices(entries: ReadonlyArray<TimelineEntry>) {
+  let folded: TimelineEntry[] | undefined;
+  let start = 0;
+  for (const [i, entry] of entries.entries()) {
+    if (entry.kind !== "work" || entry.entry.itemType !== "error") continue;
+    const error = entry.entry.projectedItem?.item;
+    const previous = entries[i - 1];
+    const notice = previous?.kind === "message" ? previous.projectedItem?.item : undefined;
+    if (
+      error?.type !== "error" ||
+      error.status !== "failed" ||
+      error.failure.class !== "provider_error" ||
+      error.failure.message !== "Antigravity stopped this turn because of an error." ||
+      notice?.type !== "assistant_message" ||
+      notice.streaming ||
+      notice.attachments?.length ||
+      !notice.runId ||
+      notice.runId !== error.runId ||
+      notice.threadId !== error.threadId ||
+      notice.text.trim() !== "⚠ Verification Required"
+    )
+      continue;
+    folded ??= [];
+    for (let j = start; j < i - 1; j++) folded.push(entries[j]!);
+    folded.push({ ...entry, entry: { ...entry.entry, requiresAntigravityVerification: true } });
+    start = i + 1;
+  }
+  return folded ? folded.concat(entries.slice(start)) : entries;
+}
+
 function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
@@ -1525,7 +1556,7 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = input.timelineEntries;
+  const entries = foldVerificationNotices(input.timelineEntries);
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;

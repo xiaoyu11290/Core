@@ -1,0 +1,110 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { useEffect, useRef } from "react";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { threadFamilies } from "../../state/threads";
+import { useQuietThreadProjection, useTaskBoardProjectShells } from "../../state/entities";
+import { useEnvironmentQuery } from "../../state/query";
+import { useDebouncedValue } from "../../state/queries";
+import { serverEnvironment } from "../../state/server";
+
+export function useProjectTaskBoard(
+  root: ScopedThreadRef,
+  projectId: ProjectId,
+  offset = 0,
+  selected?: { id: string; offset: number } | null,
+) {
+  const { environmentId } = root;
+  const enabled = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.coreProjectTasks,
+  );
+  const query = useEnvironmentQuery(
+    enabled
+      ? serverEnvironment.coreTaskBoard({
+          environmentId,
+          input: {
+            projectId,
+            rootThreadId: root.threadId,
+            closedOffset: offset,
+            ...(selected
+              ? {
+                  activityTaskId: selected.id,
+                  activityOffset: selected.offset,
+                  activityProgressOnly: true,
+                }
+              : {}),
+          },
+        })
+      : null,
+  );
+  const projection = useQuietThreadProjection(root)?.projection;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the family shells available while the task board is visible.
+  useEffect(
+    () => threadFamilies.mount(appAtomRegistry, environmentId, root.threadId),
+    [environmentId, root.threadId],
+  );
+  const projectThreads = useTaskBoardProjectShells(scopeProjectRef(environmentId, projectId));
+  const children = projectThreads.filter(
+    (thread) =>
+      !thread.deletedAt &&
+      thread.id !== root.threadId &&
+      (thread.lineage.rootThreadId === root.threadId ||
+        thread.lineage.parentThreadId === root.threadId),
+  );
+  const manager =
+    selected?.id === query.data?.activity?.taskId ? query.data?.activity?.manager : null;
+  const managerProjection = useQuietThreadProjection(
+    manager?.threadId
+      ? scopeThreadRef(manager.environmentId ?? environmentId, manager.threadId)
+      : null,
+  )?.projection;
+  const signature = useDebouncedValue(
+    JSON.stringify([
+      managerProjection?.subagents.map((a) => [
+        a.id,
+        a.status,
+        a.progress,
+        a.updatedAt.epochMilliseconds,
+      ]),
+      managerProjection?.runtimeRequests.map((r) => [r.id, r.status]),
+      children.map((thread) => [
+        thread.id,
+        thread.updatedAt,
+        thread.latestRun?.status,
+        thread.source.latestVisibleMessage?.id,
+        thread.source.itemCount,
+        thread.source.visibleItemCount,
+        thread.hasPendingApprovals,
+        thread.hasPendingUserInput,
+        thread.pendingSubagentRequest,
+      ]),
+      projection?.runs.map((r) => [r.id, r.status]),
+      projection?.subagents.map((a) => [a.id, a.status, a.progress, a.updatedAt.epochMilliseconds]),
+      selected &&
+        projection?.turnItems
+          .filter((i) => i.type === "assistant_message" || i.type === "user_input_request")
+          .map((i) => [i.id, i.status]),
+      selected && projection?.runtimeRequests.map((r) => [r.id, r.status]),
+    ]),
+    180,
+  );
+  const previous = useRef(signature);
+  const { refresh } = query;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- committed execution changes invalidate the durable paged history.
+  useEffect(() => {
+    if (previous.current !== signature) {
+      previous.current = signature;
+      refresh();
+    }
+  }, [signature, refresh]);
+  const nextWake = query.data?.nextWakeAt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh once when the earliest snooze expires while the board stays open.
+  useEffect(() => {
+    if (nextWake == null) return;
+    const timer = window.setTimeout(refresh, Math.max(0, nextWake - Date.now()) + 100);
+    return () => window.clearTimeout(timer);
+  }, [nextWake, refresh]);
+  return { enabled, query };
+}

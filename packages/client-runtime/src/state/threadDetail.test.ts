@@ -164,6 +164,30 @@ describe("lastVisitedAtAtom", () => {
 describe("quietThreadAtom", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
 
+  it("prepares dependency handles without reading or subscribing to the underlying thread", () => {
+    let definitions = 0;
+    let reads = 0;
+    const source = Atom.make(() => {
+      reads++;
+      return AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE);
+    });
+    const details = createEnvironmentThreadDetailAtoms(() => {
+      definitions++;
+      return source;
+    });
+    const quiet = details.quietThreadAtom(ref);
+    expect(definitions).toBe(1);
+    expect(reads).toBe(0);
+    const registry = AtomRegistry.make();
+    try {
+      expect(registry.get(quiet)).toBeNull();
+      expect(definitions).toBe(1);
+      expect(reads).toBe(1);
+    } finally {
+      registry.dispose();
+    }
+  });
+
   function setup(initial: OrchestrationV2ThreadProjection) {
     const stateAtom = Atom.make(
       AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),

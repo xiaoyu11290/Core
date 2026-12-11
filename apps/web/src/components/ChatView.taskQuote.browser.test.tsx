@@ -27,7 +27,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("requires a quote in task chats and sends the selected passage with its source", async () => {
+it("sends ordinary messages in task chats and preserves optional passage citations", async () => {
   await page.viewport(1440, 900);
   const main = threadWithHistory("quote-main", 1);
   const passage =
@@ -68,21 +68,24 @@ it("requires a quote in task chats and sends the selected passage with its sourc
     )
     .toBeDisabled();
   await editor.fill("Check the quoted result");
-  const send = screen
-    .getByRole("button", {
-      name: /^(Submit message|Quote a passage to comment or follow up before sending\.)$/,
-    })
-    .last();
-  await expect.element(send).toBeDisabled();
+  const send = screen.getByRole("button", { name: "Submit message" }).last();
+  await expect.element(send).toBeEnabled();
   await editor.click();
   await userEvent.keyboard("{Enter}");
-  expect(
-    dispatchedCommands().filter((command) => command.type === "message.dispatch"),
-  ).toHaveLength(0);
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: child.id,
+        text: "Check the quoted result",
+      }),
+    ),
+  );
+  await editor.fill("Follow up on this passage");
   await screen.getByRole("button", { name: "Quote and comment", exact: true }).last().click();
   await expect.element(send).toBeEnabled();
   await screen.getByRole("button", { name: "Cancel reply", exact: true }).click();
-  await expect.element(send).toBeDisabled();
+  await expect.element(send).toBeEnabled();
   await screen.getByText("Answer 0 for quote-worker.", { exact: true }).click();
   const source = document.querySelector<HTMLElement>(
     `[data-assistant-citation-source][data-assistant-citation-thread="${child.id}"]`,
@@ -125,7 +128,7 @@ it("requires a quote in task chats and sends the selected passage with its sourc
   await userEvent.keyboard("{Escape}");
   await send.click();
   await vi.waitFor(() => {
-    const command = dispatchedCommands().find((command) => command.type === "message.dispatch");
+    const command = dispatchedCommands().findLast((command) => command.type === "message.dispatch");
     expect(command?.type === "message.dispatch" ? command.context?.records : []).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

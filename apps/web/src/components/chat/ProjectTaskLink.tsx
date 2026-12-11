@@ -1,4 +1,9 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  coreTaskKeyFromCard,
+  EnvironmentId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { ListChecksIcon } from "lucide-react";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
@@ -13,7 +18,7 @@ export function readProjectTaskHref(href: string) {
   if (!match) return null;
   try {
     const id = decodeURIComponent(match[3]!);
-    if (!id.startsWith("task:") || id.length === 5) return null;
+    if (!coreTaskKeyFromCard(id)) return null;
     return {
       root: {
         environmentId: EnvironmentId.make(decodeURIComponent(match[1]!)),

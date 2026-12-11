@@ -41,6 +41,7 @@ import {
   assistantItem,
   dispatchedCommands,
   emitThreadEvent,
+  isThreadSubscribed,
   hasPendingAssetUrl,
   installFakeEnvironment,
   rejectPendingCommand,
@@ -58,7 +59,10 @@ const PNG = Uint8Array.from(
 );
 
 /** Accepts every attachment upload without sending its bytes, until disposed. */
-function acceptAttachmentUploads(): Disposable & { count: () => number } {
+function acceptAttachmentUploads(): Disposable & {
+  count: () => number;
+  filenames: () => (string | null)[];
+} {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -74,6 +78,7 @@ function acceptAttachmentUploads(): Disposable & { count: () => number } {
   });
   return {
     count: () => send.mock.calls.length,
+    filenames: () => send.mock.calls.map(([body]) => (body instanceof File ? body.name : null)),
     [Symbol.dispose]: () => {
       send.mockRestore();
       status.mockRestore();
@@ -303,6 +308,9 @@ it("an interrupted image-only first send of a new thread says it may not have be
       new ClipboardEvent("paste", { clipboardData: nextFiles, bubbles: true, cancelable: true }),
     );
   await expect.element(page.getByRole("img", { name: "newer.png" })).toBeVisible();
+  // Pasting starts its own background upload. Let the newer draft settle so its request
+  // cannot be mistaken for a retry caused by saving the original attachment.
+  await vi.waitFor(() => expect(_uploads.filenames()).toEqual(["shot.png", "newer.png"]));
   using notices = vi.spyOn(toastManager, "add");
   launch.release();
 
@@ -325,6 +333,7 @@ it("an interrupted image-only first send of a new thread says it may not have be
   expect(new Uint8Array(await (saved as File).arrayBuffer())).toEqual(PNG);
   expect(launch.calls).toHaveLength(sent);
   expect(_uploads.count()).toBe(uploaded);
+  expect(_uploads.filenames()).toEqual(["shot.png", "newer.png"]);
   expect(editor.element().textContent).toContain("next draft");
   await expect
     .element(
@@ -650,6 +659,8 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   await open(other.id, "Answer 2 for other.");
   for (let round = 0; round < 6; round++) {
     await open(updated.id, round === 0 ? "Answer 2 for updated." : `Update ${round - 1}.`);
+    // A cached transcript can paint before the reopened thread has subscribed to live events.
+    await vi.waitFor(() => expect(isThreadSubscribed(updated.id)).toBe(true));
     const update = assistantItem(
       updated.id,
       RunId.make("updated-run-2"),

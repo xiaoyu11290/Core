@@ -440,7 +440,7 @@ describe("rendered Markdown select all", () => {
 });
 
 describe("Markdown workbench", () => {
-  it("keeps one view control at 480px; keyboard opens the tools without squeezing the breadcrumb", async () => {
+  it("keeps file actions and keyboard view selection usable at 480px", async () => {
     using _settings = setup();
     localStorage.removeItem("t3code.renderMarkdown");
     const style = document.createElement("style");
@@ -455,9 +455,11 @@ describe("Markdown workbench", () => {
     const button = screen.getByRole("button", { name: "Markdown view: Write", exact: true });
     await expect.element(button).toBeVisible();
     const header = screen.container.querySelector<HTMLElement>("[data-surface-subheader]")!;
+    await expect.element(screen.getByRole("button", { name: "Reload file" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /file explorer/i })).toBeVisible();
     expect(
-      [...header.querySelectorAll("button")].filter((el) => el.getClientRects().length > 0),
-    ).toHaveLength(1);
+      header.querySelector("[data-file-breadcrumbs]")!.getBoundingClientRect().width,
+    ).toBeGreaterThan(160);
     expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
     (button.element() as HTMLElement).focus();
     await userEvent.keyboard("{ArrowDown}");

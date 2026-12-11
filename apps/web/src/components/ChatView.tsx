@@ -1,6 +1,11 @@
 import { DiscussionTools } from "./chat/DiscussionTools";
+import { createPortal } from "react-dom";
+import {
+  RightWorkspaceSplitControl,
+  DockedChildTool,
+  useDockableChildTool,
+} from "./chat/RightWorkspace";
 import { panelSurfaceTitle } from "./chat/panelSurfaceTitle";
-import { MenuItem } from "./ui/menu";
 import { ConversationHighlight } from "./chat/ConversationHighlight";
 import { WorkerQuotaRecovery } from "./chat/WorkerQuotaRecovery";
 import { PluginCatalogContext } from "./chat/PluginChip";
@@ -13,7 +18,7 @@ import { CoreDispatchBanner } from "./sidebar/CoreDispatchBanner";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
-import { ProjectRunningWorkers } from "./chat/ProjectRunningWorkers";
+import { ProjectRunningTasks } from "./chat/ProjectRunningTasks";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -194,15 +199,14 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
 import { DiscussionFilePane } from "./chat/DiscussionFilePane";
 import {
   FileWorkspaceContext,
-  FILE_DISCUSSION_GROUP_MIN,
   fileWorkspaceWidth,
   useFileWorkspaceLayout,
 } from "./chat/fileWorkspaceLayout";
-import { WorkspacePaneEdges } from "./chat/WorkspacePaneEdges";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
   getActiveRightPanelSurface,
+  isWorkspaceDocument,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -455,6 +459,7 @@ type ChatViewProps =
       /** A discussion opened inside the parent tab. Tools use this discussion’s workspace. */
       embedded?: boolean;
       discussionActions?: ReactNode;
+      projectTaskThreadId?: ThreadId | undefined;
       routeKind: "server";
       draftId?: never;
     }
@@ -777,7 +782,9 @@ export default function ChatView(props: ChatViewProps) {
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const [narrowWorkspace, setNarrowWorkspace] = useState(false);
-  const [fileWidth, setFileWidth] = useState(() => fileWorkspaceWidth(window.innerWidth));
+  const [fileWidth, setFileWidth] = useState<ReturnType<typeof fileWorkspaceWidth>>(() =>
+    fileWorkspaceWidth(window.innerWidth),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the project rail and inspector can resize the chat independently of the window
   useLayoutEffect(() => {
     if (embedded || !workspaceLayoutElement) return;
@@ -1123,10 +1130,27 @@ export default function ChatView(props: ChatViewProps) {
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
   const activeRightPanelSurface = getActiveRightPanelSurface(rightPanelState);
+  const dock = useDockableChildTool(
+    activeThreadRef,
+    embedded ? undefined : rightPanelState.workspaceSplit,
+    rightPanelState.surfaces,
+  );
+  const inheritedDock = use(DockedChildTool);
+  const dockTarget =
+    embedded &&
+    activeThreadRef &&
+    inheritedDock &&
+    scopedThreadKey(activeThreadRef) === scopedThreadKey(inheritedDock.dock.owner) &&
+    activeRightPanelSurface?.id === inheritedDock.dock.surface.id
+      ? inheritedDock.target
+      : null;
   const activeRightPanelKind = activeRightPanelSurface?.kind ?? null;
   const diffOpen = activeRightPanelKind === "diff";
   const pairedDiscussion =
-    rightPanelState.pairedDiscussionId && !embedded && rightPanelState.isOpen
+    isWorkspaceDocument(activeRightPanelSurface) &&
+    rightPanelState.pairedDiscussionId &&
+    !embedded &&
+    rightPanelState.isOpen
       ? rightPanelState.surfaces.find(
           (tab) => tab.kind === "side-chat" && tab.id === rightPanelState.pairedDiscussionId,
         )
@@ -1136,11 +1160,14 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef,
     activeRightPanelSurface,
     companion,
-    companion ? rightPanelState.pairedDiscussionReveal : undefined,
+    companion || activeRightPanelKind === "side-chat"
+      ? rightPanelState.pairedDiscussionReveal
+      : undefined,
     embedded,
     fileWidth,
     rightPanelState.maximized === true,
     workspaceLayoutElement,
+    rightPanelState.workspaceSplit !== undefined,
   );
   // A file is its own focusable workspace, not a second modal inside the discussion sheet.
   const shouldUsePlanSidebarSheet =
@@ -1203,6 +1230,7 @@ export default function ChatView(props: ChatViewProps) {
   const canMaximizeRightPanel = rightPanelOpen;
   const rightPanelMaximized =
     canMaximizeRightPanel &&
+    !dockTarget &&
     (fileLayout
       ? !(embedded
           ? fileLayout.owner === "main" || fileLayout.panes.discussion
@@ -1388,7 +1416,11 @@ export default function ChatView(props: ChatViewProps) {
         )
       : null,
   );
+  const maximizeControlPressed = fileLayout?.panes.file
+    ? fileLayout.focus.solo === true && fileLayout.focus.active === "file"
+    : rightPanelMaximized;
   const fullWidthWorker =
+    !fileLayout?.panes.file &&
     mainConversationId &&
     !embedded &&
     paneThread &&
@@ -3201,6 +3233,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onSend } = useComposerSend({
     mainConversationId,
+    projectTaskThreadId: props.routeKind === "server" ? props.projectTaskThreadId : undefined,
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -3525,6 +3558,23 @@ export default function ChatView(props: ChatViewProps) {
     <RightPanelSurfaceContent
       key={scopedThreadKey(activeThreadRef)}
       surface={renderedRightPanelSurface}
+      workspace={
+        embedded
+          ? undefined
+          : {
+              tabs: renderedRightPanelSurfaces,
+              dock,
+              split: rightPanelState.workspaceSplit,
+              single: rightPanelState.workspaceSinglePane ?? "first",
+              titleOf: (surface) =>
+                panelSurfaceTitle(
+                  surface,
+                  activePreviewState.sessions,
+                  activeTerminalLabelsById,
+                  uiLocale,
+                ),
+            }
+      }
       companion={
         companion && fileLayout ? { discussion: companion, panes: fileLayout.panes } : undefined
       }
@@ -3618,18 +3668,14 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
-      showMaximizeControl={!fileLayout && !shouldUsePlanSidebarSheet}
+      showMaximizeControl={
+        !shouldUsePlanSidebarSheet &&
+        (!fileLayout || (!fileLayout.compact && fileLayout.panes.file))
+      }
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
-      maximized={rightPanelMaximized}
-      actionLabel={
-        fullWidthWorker
-          ? uiLocale === "zh-CN"
-            ? "全宽打开子对话"
-            : "Open discussion at full width"
-          : undefined
-      }
-      onToggleMaximized={fullWidthWorker ? openWorkerFullWidth : toggleRightPanelMaximizedStable}
+      maximized={maximizeControlPressed}
+      onToggleMaximized={toggleRightPanelMaximizedStable}
     >
       {panelToggleControls}
     </WorkspaceTitlebarControls>
@@ -3660,8 +3706,19 @@ export default function ChatView(props: ChatViewProps) {
       />
       {embedded && activeThreadRef && (
         <DiscussionTools
+          threadKey={scopedThreadKey(activeThreadRef)}
           surfaces={rightPanelPresenceValue.surfaces}
-          active={rightPanelOpen && panelShown ? activeRightPanelSurface : null}
+          active={
+            rightPanelOpen &&
+            panelShown &&
+            !(
+              dockTarget &&
+              inheritedDock &&
+              inheritedDock.focused === inheritedDock.dock.sourcePane
+            )
+              ? activeRightPanelSurface
+              : null
+          }
           titleOf={(surface) =>
             panelSurfaceTitle(
               surface,
@@ -3670,66 +3727,46 @@ export default function ChatView(props: ChatViewProps) {
               uiLocale,
             )
           }
-          onActivate={(surface) => {
-            if (
-              fileLayout &&
-              !fileLayout.panes.file &&
-              (surface.kind === "file" || surface.kind === "preview")
-            ) {
-              fileLayout.revealFile();
-            }
-            activateRightPanelSurfaceStable(surface);
-          }}
+          onActivate={activateRightPanelSurfaceStable}
           onClose={closeRightPanelSurfaceStable}
           onBack={
-            fileLayout ? undefined : () => useRightPanelStore.getState().close(activeThreadRef)
+            fileLayout
+              ? undefined
+              : dockTarget && inheritedDock
+                ? () => {
+                    useRightPanelStore
+                      .getState()
+                      .focusWorkspacePane(inheritedDock.host, inheritedDock.dock.sourcePane);
+                    requestAnimationFrame(() =>
+                      workspaceLayoutElement
+                        ?.querySelector<HTMLElement>('[data-workspace-area="conversation"]')
+                        ?.focus({ preventScroll: true }),
+                    );
+                  }
+                : () => useRightPanelStore.getState().close(activeThreadRef)
           }
           onFiles={activeProject && canReadProject ? addFilesSurfaceStable : undefined}
-          onBrowser={browserAvailable && canOperatePreview ? openBrowserPanel : undefined}
+          onBrowser={browserAvailable && canOperatePreview ? createBrowserSurfaceStable : undefined}
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onTerminal={
             activeProject &&
             (canOperateTerminal ||
               (canReadTerminal &&
+                !rightPanelPresenceValue.surfaces.some((surface) => surface.kind === "terminal") &&
                 (panelTerminalIds.size > 0 ||
                   terminalUiState.terminalIds.length > 0 ||
                   activeServerOrderedTerminalIds.length > 0)))
-              ? toggleTerminalVisibilityStable
+              ? canOperateTerminal &&
+                rightPanelPresenceValue.surfaces.some((surface) => surface.kind === "terminal")
+                ? addTerminalSurfaceStable
+                : toggleTerminalVisibilityStable
               : undefined
           }
+          onDiff={isServerThread && isGitRepo ? addDiffSurfaceStable : undefined}
+          onPullRequest={pullRequestSurfaceAvailable ? addPullRequestSurfaceStable : undefined}
+          onPullRequests={pullRequestsSurfaceAvailable ? addPullRequestsSurfaceStable : undefined}
+          onDevice={addDeviceSurfaceStable}
           discussionActions={props.routeKind === "server" ? props.discussionActions : null}
-          newTools={
-            <>
-              {browserAvailable && canOperatePreview && (
-                <MenuItem onClick={() => createBrowserSurface()}>
-                  {uiLocale === "zh-CN" ? "新建浏览器标签" : "New browser tab"}
-                </MenuItem>
-              )}
-              {activeProject && canOperateTerminal && (
-                <MenuItem onClick={addTerminalSurfaceStable}>
-                  {uiLocale === "zh-CN" ? "新建终端" : "New terminal"}
-                </MenuItem>
-              )}
-              {isServerThread && isGitRepo && (
-                <MenuItem onClick={addDiffSurfaceStable}>
-                  {translateWebSource(uiLocale, "Diff")}
-                </MenuItem>
-              )}
-              {pullRequestSurfaceAvailable && (
-                <MenuItem onClick={addPullRequestSurfaceStable}>
-                  {translateWebSource(uiLocale, "Pull request")}
-                </MenuItem>
-              )}
-              {pullRequestsSurfaceAvailable && (
-                <MenuItem onClick={addPullRequestsSurfaceStable}>
-                  {translateWebSource(uiLocale, "Pull requests")}
-                </MenuItem>
-              )}
-              <MenuItem onClick={addDeviceSurfaceStable}>
-                {translateWebSource(uiLocale, "Device")}
-              </MenuItem>
-            </>
-          }
         />
       )}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
@@ -4073,11 +4110,7 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     {isMainConversation && activeThreadRef && activeProject && (
-                      <ProjectRunningWorkers
-                        host={activeThreadRef}
-                        projectId={activeProject.id}
-                        agents={serverProjection?.subagents ?? []}
-                      />
+                      <ProjectRunningTasks host={activeThreadRef} projectId={activeProject.id} />
                     )}
                     <div className="relative has-[[data-companion-family]]:pt-12">
                       <ComposerSurface.Shell
@@ -4521,7 +4554,33 @@ export default function ChatView(props: ChatViewProps) {
         )}
       </div>
 
-      {rightPanelPresent && activeThreadRef && embedded && (
+      {rightPanelPresent &&
+        activeThreadRef &&
+        embedded &&
+        dockTarget &&
+        createPortal(
+          <div
+            data-right-panel-surface-content
+            data-workspace-motion-pane="file"
+            onFocusCapture={(e) => {
+              if (inheritedDock && e.currentTarget.contains(e.target as Node))
+                useRightPanelStore
+                  .getState()
+                  .focusWorkspacePane(inheritedDock.host, inheritedDock.dock.toolPane);
+            }}
+            onPointerDownCapture={(e) => {
+              if (inheritedDock && e.currentTarget.contains(e.target as Node))
+                useRightPanelStore
+                  .getState()
+                  .focusWorkspacePane(inheritedDock.host, inheritedDock.dock.toolPane);
+            }}
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
+          >
+            {rightPanelContent}
+          </div>,
+          dockTarget,
+        )}
+      {rightPanelPresent && activeThreadRef && embedded && !dockTarget && (
         <DiscussionFilePane
           visible={panelShown}
           split={Boolean(fileLayout?.panes.discussion && fileLayout.panes.file)}
@@ -4538,15 +4597,17 @@ export default function ChatView(props: ChatViewProps) {
           inert={!panelShown}
         >
           <ChatRightPanel
-            hasCompanionDiscussion={Boolean(companion)}
-            groupMinWidth={
-              fileLayout?.child &&
-              fileLayout.panes.main &&
-              fileLayout.panes.discussion &&
-              fileLayout.panes.file
-                ? FILE_DISCUSSION_GROUP_MIN
-                : undefined
+            documentSplit={fileLayout !== null || rightPanelState.workspaceSplit !== undefined}
+            hasCompanionDiscussion={Boolean(companion) && !rightPanelState.workspaceSplit}
+            workspaceSplitActive={rightPanelState.workspaceSplit !== undefined}
+            workspaceSplitControl={
+              <RightWorkspaceSplitControl
+                threadRef={activeThreadRef}
+                split={rightPanelState.workspaceSplit}
+                onOpenDiscussionAsMain={fullWidthWorker ? openWorkerFullWidth : undefined}
+              />
             }
+            mainChatTitle={activeThread.title}
             sheet={shouldUsePlanSidebarSheet}
             workspaceLayoutElement={workspaceLayoutElement}
             widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
@@ -4561,17 +4622,8 @@ export default function ChatView(props: ChatViewProps) {
                 <div className="mr-px flex items-center gap-1">
                   <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
                   <RightPanelMaximizeControl
-                    maximized={fullWidthWorker ? false : rightPanelMaximized}
-                    actionLabel={
-                      fullWidthWorker
-                        ? uiLocale === "zh-CN"
-                          ? "全宽打开子对话"
-                          : "Open discussion at full width"
-                        : undefined
-                    }
-                    onToggle={
-                      fullWidthWorker ? openWorkerFullWidth : toggleRightPanelMaximizedStable
-                    }
+                    maximized={maximizeControlPressed}
+                    onToggle={toggleRightPanelMaximizedStable}
                   />
                   {panelToggleControls}
                 </div>
@@ -4579,7 +4631,16 @@ export default function ChatView(props: ChatViewProps) {
             }
             surfaces={renderedRightPanelSurfaces}
             environmentId={activeThreadRef.environmentId}
-            activeSurfaceId={renderedRightPanelSurface?.id ?? null}
+            activeSurfaceId={
+              rightPanelState.workspaceSplit
+                ? (rightPanelState.workspaceSplit[rightPanelState.workspaceSplit.focused] ??
+                  (dock?.toolPane === rightPanelState.workspaceSplit.focused
+                    ? dock.source.id
+                    : null))
+                : companion && fileLayout && !fileLayout.panes.file
+                  ? companion.id
+                  : (renderedRightPanelSurface?.id ?? null)
+            }
             pendingSurfaceIds={pendingFileSurfaceIds}
             previewSessions={activePreviewState.sessions}
             desktopByTabId={activePreviewState.desktopByTabId}
@@ -4625,7 +4686,6 @@ export default function ChatView(props: ChatViewProps) {
         </div>
       ) : null}
 
-      {!embedded && fileLayout && <WorkspacePaneEdges />}
       <RevertConfirmHost
         threadKey={routeThreadKey}
         checkpoints={serverProjection?.checkpoints}
@@ -4655,7 +4715,13 @@ export default function ChatView(props: ChatViewProps) {
         value={activeProviderStatus?.workspaceSnapshots?.find((s) => s.cwd === gitCwd)?.plugins}
       >
         <ProjectPermissionContext value={projectPermissionScope}>
-          <FileWorkspaceContext value={fileLayout}>{content}</FileWorkspaceContext>
+          <FileWorkspaceContext value={fileLayout}>
+            {embedded ? (
+              content
+            ) : (
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
+            )}
+          </FileWorkspaceContext>
         </ProjectPermissionContext>
       </PluginCatalogContext>
     </FileMetadataThreadProvider>

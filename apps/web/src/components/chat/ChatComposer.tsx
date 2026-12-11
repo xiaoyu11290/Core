@@ -988,15 +988,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const childMode =
     isTaskChild || (!!activeThread && usesCoreChildMode(activeThread.lineage, props.projectRootId));
   const composingGoal = !childMode && !!composerDraft.goalMode;
-  const quoteRequired =
-    isTaskChild &&
-    (activeThread?.itemCount ?? 0) > 0 &&
-    !activeThread?.source.pendingRuntimeRequest &&
-    !activePendingProgress &&
-    composerDraft.replyTo?.citation.threadId !== activeThreadId;
   const sendDisabledReason =
     (childMode && isCoreProjectModeCommand(prompt) ? t("coreMenu.mainModesOnly") : null) ??
-    (quoteRequired ? t("projectActivity.quoteRequired") : null) ??
     externalSendDisabledReason ??
     (composingGoal && multipleModelSelections !== null ? t("coreMenu.selectOne") : null) ??
     (!codexPluginPicker && collectCodexPluginMentions(prompt).length > 0

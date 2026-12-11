@@ -37,6 +37,7 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { ChevronRightIcon, CircleAlertIcon, XIcon, RotateCcwIcon } from "lucide-react";
+import { Alert, AlertTitle, AlertDescription, AlertAction } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { useThreadShell } from "../../state/entities";
@@ -301,37 +302,46 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? failureItem.runId
         : null;
     return (
-      <WorkLogRow
+      <Alert
+        variant={workEntry.requiresAntigravityVerification ? "warning" : "error"}
+        controlAlignment="first-line"
         data-v2-item-type="error"
         data-v2-item-visibility={workEntry.projectedItem?.visibility}
-        wrapLabel
-        icon={<CircleAlertIcon className="size-4 text-destructive" />}
-        label={<span className="text-sm font-medium text-destructive">{workEntry.label}</span>}
-        trailing={
+      >
+        <CircleAlertIcon aria-hidden />
+        <AlertTitle>
+          {workEntry.requiresAntigravityVerification
+            ? residualT("chatErrors.antigravityVerification")
+            : workEntry.label}
+        </AlertTitle>
+        <AlertDescription>
+          <p className="whitespace-pre-wrap break-words">
+            {workEntry.requiresAntigravityVerification
+              ? residualT("chatErrors.antigravityVerificationHelp")
+              : (workEntry.detail ?? failureItem.failure.message)}
+          </p>
+          {retryRunId !== null && onRetryWorkspacePreparation && (
+            <div>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => onRetryWorkspacePreparation(retryRunId)}
+              >
+                <RotateCcwIcon aria-hidden />
+                {residualT("chatResidual.copy55")}
+              </Button>
+            </div>
+          )}
+        </AlertDescription>
+        <AlertAction>
           <TimelineRowTimestamp
             createdAt={workEntry.createdAt}
             timestampFormat={timestampFormat}
             alwaysVisible
           />
-        }
-      >
-        <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-          {workEntry.detail ?? failureItem.failure.message}
-        </p>
-        {retryRunId !== null && onRetryWorkspacePreparation ? (
-          <div className="ms-7 pb-1">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => onRetryWorkspacePreparation(retryRunId)}
-            >
-              <RotateCcwIcon aria-hidden />
-              {residualT("chatResidual.copy55")}
-            </Button>
-          </div>
-        ) : null}
-      </WorkLogRow>
+        </AlertAction>
+      </Alert>
     );
   }
   const iconConfig = workToneIcon(workEntry.tone);

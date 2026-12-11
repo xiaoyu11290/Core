@@ -69,6 +69,19 @@ describe("rightPanelStore", () => {
     expect(at(refA).surfaces.some((tab) => tab.id === "file:local-only.md")).toBe(true);
   });
 
+  it("reuses the worker pane while updating and clearing its task context", () => {
+    const store = useRightPanelStore.getState();
+    const pane = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA);
+    for (const title of ["Deck", "Report"]) {
+      const task = { id: ThreadId.make(title), title };
+      store.openSideChat(refA, refB.threadId, refA.threadId, refA.environmentId, task);
+      expect(pane()).toMatchObject({ threadId: refB.threadId, task });
+    }
+    store.openSideChat(refA, refB.threadId, refA.threadId);
+    expect(pane()).not.toHaveProperty("task");
+  });
+
   it("opens remote workers with colliding local ids in their own tabs", () => {
     const store = useRightPanelStore.getState();
     const remote = scopeThreadRef("other" as EnvironmentId, refA.threadId);
@@ -83,6 +96,7 @@ describe("rightPanelStore", () => {
         projectRootId: refA.threadId,
       },
     ]);
+    store.open(refA, "files");
     store.openFile(refA, "review.md");
     const host = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(host().pairedDiscussionId).toBe(`side-chat:${scopedThreadKey(remote)}`);
@@ -92,6 +106,9 @@ describe("rightPanelStore", () => {
     expect(restored.byThreadKey[scopedThreadKey(refA)]?.pairedDiscussionId).toBe(
       host().pairedDiscussionId,
     );
+    store.closeSurface(refA, "file:review.md");
+    expect(host().activeSurfaceId).toBe(`side-chat:${scopedThreadKey(remote)}`);
+    store.openFile(refA, "review.md");
     store.openFile(refB, "unrelated.md");
     expect(host().activeSurfaceId).toBe("file:review.md");
     store.openFile(remote, "remote.md");

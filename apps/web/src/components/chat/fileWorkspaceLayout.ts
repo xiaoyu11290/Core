@@ -1,4 +1,6 @@
 import { useWorkspacePaneMotion } from "~/workspacePaneMotion";
+import { DockedChildTool, ExplicitWorkspaceLeaf } from "./RightWorkspace";
+import type { DraftId } from "~/composerDraftStore";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { createContext, use, useState } from "react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -10,55 +12,22 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 
-// These are widths of the actual workspace after the navigation rail, not screen breakpoints.
-const FILE_SPLIT_MIN = 840;
-const FILE_TRIPLE_MIN = 1280;
-export const FILE_DISCUSSION_GROUP_MIN = FILE_SPLIT_MIN + 2; // nested borders
-export type FileWorkspaceWidth = "compact" | "split" | "wide";
 export type WorkspacePane = "main" | "discussion" | "file";
-type Panes = Record<WorkspacePane, boolean>;
-type Preference = { hidden: readonly WorkspacePane[]; priority: readonly WorkspacePane[] };
-const unchanged: Preference = { hidden: [], priority: [] };
-const all: readonly WorkspacePane[] = ["main", "discussion", "file"];
+export type WorkspacePair = "chats" | "main-file" | "discussion-file";
+type Focus = { pair: WorkspacePair; active: WorkspacePane; solo?: true };
 
-export function fileWorkspaceWidth(px: number): FileWorkspaceWidth {
-  return px >= FILE_TRIPLE_MIN ? "wide" : px >= FILE_SPLIT_MIN ? "split" : "compact";
+export function fileWorkspaceWidth(px: number) {
+  return px >= 840 ? "split" : "compact";
 }
 
-/** Viewport pressure is not a user collapse: widening restores all eligible panes. */
-export function visibleWorkspacePanes(
-  width: FileWorkspaceWidth,
-  child: boolean,
-  owner: "main" | "discussion",
-  discussionFirst: boolean,
-  preference: Preference = unchanged,
-): Panes {
-  const priority = [
-    ...new Set<WorkspacePane>([
-      ...preference.priority,
-      ...(discussionFirst ? ["discussion" as const] : []),
-      "file",
-      owner,
-      ...all,
-    ]),
-  ];
-  const available = priority.filter((pane) => pane !== "discussion" || child);
-  const eligible = available.filter((pane) => !preference.hidden.includes(pane));
-  const visible = (eligible.length ? eligible : available).slice(
-    0,
-    width === "wide" ? 3 : width === "split" ? 2 : 1,
-  );
+export function visibleWorkspacePanes(width: ReturnType<typeof fileWorkspaceWidth>, focus: Focus) {
+  const single = focus.solo || width === "compact";
+  // A document replaces the right-hand view. Only an explicit workspace split adds a pane.
+  const reading = focus.pair !== "chats" && focus.active !== "discussion";
   return {
-    main: visible.includes("main"),
-    discussion: visible.includes("discussion"),
-    file: visible.includes("file"),
-  };
-}
-
-function reveal(preference: Preference, pane: WorkspacePane): Preference {
-  return {
-    hidden: preference.hidden.filter((id) => id !== pane),
-    priority: [pane, ...preference.priority.filter((id) => id !== pane)],
+    main: single ? focus.active === "main" : true,
+    discussion: single ? focus.active === "discussion" : !reading,
+    file: single ? focus.active === "file" : reading,
   };
 }
 
@@ -67,18 +36,15 @@ type FileLayout = {
   container: HTMLElement | null;
   owner: "main" | "discussion";
   revealFile: () => void;
-  preview: boolean;
   child: boolean;
-  panes: Panes;
+  compact: boolean;
+  discussionId: string | undefined;
+  focus: Focus;
+  panes: ReturnType<typeof visibleWorkspacePanes>;
+  backToChat: () => void;
   restorePane: (pane: WorkspacePane) => void;
-  collapsePane: (pane: WorkspacePane) => void;
   togglePanel: (fromDiscussion: boolean) => void;
   toggleMaximized: () => void;
-};
-type Selection = {
-  requestKey: string;
-  preference: Preference;
-  restore?: { action: "panel" | "maximize"; preference: Preference };
 };
 export const FileWorkspaceContext = createContext<FileLayout | null>(null);
 
@@ -89,9 +55,10 @@ export function useFileWorkspaceLayout(
   pairedDiscussion: Extract<RightPanelSurface, { kind: "side-chat" }> | undefined,
   discussionReveal: number | undefined,
   embedded: boolean,
-  width: FileWorkspaceWidth,
+  width: ReturnType<typeof fileWorkspaceWidth>,
   maximized: boolean,
   container: HTMLElement | null,
+  explicitSplit = false,
 ): FileLayout | null {
   const inherited = use(FileWorkspaceContext);
   const discussion = surface?.kind === "side-chat" ? surface : pairedDiscussion;
@@ -115,83 +82,110 @@ export function useFileWorkspaceLayout(
     discussionReveal,
   ]);
   const prepareMotion = useWorkspacePaneMotion(embedded ? null : container, workspaceKey);
-  const [selections, setSelections] = useState<ReadonlyMap<string, Selection>>(() => new Map());
+  const [selection, setSelection] = useState<{
+    workspaceKey: string;
+    requestKey: string;
+    focus: Focus;
+    previous?: Focus;
+  } | null>(null);
 
+  const documentOpen = ownerKey !== null && isWorkspaceDocument(file);
+  const saved =
+    selection?.workspaceKey === workspaceKey && selection.requestKey === requestKey && documentOpen
+      ? selection
+      : null;
+  if (selection && !saved) setSelection(null);
+  if (explicitSplit) return null;
   if (embedded) return inherited;
-  if (!ownerKey || !isWorkspaceDocument(file)) return null;
+  if (!documentOpen) return null;
   const child = childRef !== null;
-  const requested = discussionReveal === undefined ? "file" : "discussion";
-  const visible = (value: Preference) =>
-    visibleWorkspacePanes(width, child, owner, requested === "discussion", value);
-  const saved = selections.get(workspaceKey);
-  const current = saved?.requestKey === requestKey ? saved : null;
-  // Opening an item explicitly reveals it again. Preserve an existing split when it already shows that item.
-  let preference =
-    saved?.preference ??
-    (maximized ? { hidden: ["main", "discussion"] as const, priority: [] } : unchanged);
-  if (saved && !current && (requested === "discussion" || !visible(preference)[requested])) {
-    preference = reveal(preference, requested);
-  }
-  // Consume changes once. A later resize must not replay an old document selection.
-  if (saved && !current) {
-    const next = new Map(selections);
-    next.set(workspaceKey, { requestKey, preference });
-    setSelections(next);
-  }
-  const set = (p: Preference, action?: "panel" | "maximize") => {
-    setSelections((previous) => {
-      const next = new Map(previous);
-      next.delete(workspaceKey);
-      if (next.size >= 32) next.delete(next.keys().next().value!);
-      next.set(workspaceKey, {
-        requestKey,
-        preference: p,
-        ...(action && { restore: { action, preference } }),
-      });
-      return next;
-    });
+  const ownerPair = owner === "main" ? "main-file" : "discussion-file";
+  const focus: Focus =
+    saved?.focus ??
+    (discussionReveal !== undefined && child
+      ? { pair: "chats", active: "discussion" }
+      : { pair: ownerPair, active: "file", ...(maximized && { solo: true as const }) });
+  const panes = visibleWorkspacePanes(width, focus);
+  const set = (next: Focus, previous?: Focus) => {
+    prepareMotion("restore", next.active);
+    setSelection({ workspaceKey, requestKey, focus: next, ...(previous && { previous }) });
   };
-  const panes = visible(preference);
-  const restorePane = (pane: WorkspacePane) => {
-    if (!panes[pane]) prepareMotion("restore", pane);
-    set(reveal(preference, pane));
-  };
-  const collapsePane = (pane: WorkspacePane) => {
-    if (!panes[pane] || !all.some((other) => other !== pane && panes[other])) return;
-    prepareMotion("collapse", pane);
-    set({ priority: preference.priority, hidden: [...new Set([...preference.hidden, pane])] });
+  const select = (pair: WorkspacePair, active: WorkspacePane) => set({ pair, active });
+  const restorePane = (pane: WorkspacePane) =>
+    select(pane === "file" ? ownerPair : pane === "main" ? "main-file" : "discussion-file", pane);
+  const toggleSolo = (pane: WorkspacePane) => {
+    if (focus.solo && focus.active === pane)
+      set(saved?.previous ?? { pair: ownerPair, active: "file" });
+    else set({ pair: focus.pair, active: pane, solo: true }, focus);
   };
   return {
     ownerKey,
     container,
     owner,
     child,
+    compact: width === "compact",
+    discussionId: discussion?.id,
+    focus,
     panes,
-    preview: file?.kind === "preview",
+    backToChat: () => {
+      set({
+        pair: child ? "chats" : ownerPair,
+        active: owner,
+        ...(!child && { solo: true as const }),
+      });
+      // Returning from reading should not summon the software keyboard.
+      requestAnimationFrame(() => {
+        const column = container?.querySelector<HTMLElement>(
+          `[data-chat-column-thread-key="${CSS.escape(ownerKey)}"]`,
+        );
+        column
+          ?.querySelector<HTMLElement>('[data-workspace-area="conversation"]')
+          ?.focus({ preventScroll: true });
+      });
+    },
     restorePane,
-    collapsePane,
     revealFile: () => restorePane("file"),
     togglePanel: (fromDiscussion) => {
-      if (current?.restore?.action === "panel") return set(current.restore.preference);
-      if (child && fromDiscussion) {
-        if (panes.file) set({ hidden: ["file"], priority: ["discussion"] }, "panel");
-        else restorePane("file");
-      } else if (panes.file || panes.discussion)
-        set({ hidden: ["file", "discussion"], priority: ["main"] }, "panel");
-      else set(unchanged);
+      if (!panes.discussion && !panes.file && !focus.solo) {
+        select(focus.pair, focus.pair === "chats" ? "discussion" : "file");
+      } else {
+        toggleSolo(fromDiscussion ? "discussion" : "main");
+      }
     },
-    toggleMaximized: () => {
-      if (current?.restore?.action === "maximize") return set(current.restore.preference);
-      if (panes.file && !panes.main && !panes.discussion) return set(unchanged);
-      set({ hidden: ["main", "discussion"], priority: ["file"] }, "maximize");
-    },
+    toggleMaximized: () => toggleSolo("file"),
   };
 }
 
 /** After staging a file comment, reveal and focus the composer that owns the file, never another thread. */
-export function useFocusFileReviewComposer(): () => void {
+export function useFocusFileReviewComposer(target?: ScopedThreadRef | DraftId): () => void {
   const layout = use(FileWorkspaceContext);
+  const explicit = use(ExplicitWorkspaceLeaf);
+  const docking = use(DockedChildTool);
   return () => {
+    if (explicit && typeof target === "object") {
+      const store = useRightPanelStore.getState();
+      const ownerKey = scopedThreadKey(target);
+      if (docking && scopedThreadKey(docking.dock.owner) === ownerKey) {
+        store.focusWorkspacePane(explicit.host, docking.dock.sourcePane);
+      } else if (scopedThreadKey(explicit.host) === ownerKey) {
+        if (store.byThreadKey[ownerKey]?.maximized) store.setMaximized(explicit.host, false);
+        if (window.innerWidth < 840) store.close(explicit.host);
+      } else {
+        // Hides the local document, retaining its tab, to reveal its own discussion.
+        store.close(target);
+      }
+      const focus = (retry: boolean) => {
+        const editor = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            `[data-chat-column-thread-key="${CSS.escape(ownerKey)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+          ),
+        ).find((el) => !el.closest("[inert],[hidden]"));
+        if (editor) editor.focus({ preventScroll: true });
+        else if (retry) requestAnimationFrame(() => focus(false));
+      };
+      requestAnimationFrame(() => focus(true));
+      return;
+    }
     if (!layout) {
       requestWorkspaceFocus({ area: "composer" });
       return;

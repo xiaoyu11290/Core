@@ -2,11 +2,11 @@ import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
 
 type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "widthOptions" | "maximized"> & {
-  readonly groupMinWidth?: number | undefined;
   readonly sheet: boolean;
   readonly maximized: boolean;
   readonly workspaceLayoutElement: HTMLElement | null;
   readonly widthStorageKey: string;
+  readonly documentSplit: boolean;
   readonly sheetAnimationDurationMs: number;
   readonly onCloseSheet: () => void;
 };
@@ -14,9 +14,9 @@ type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "widthOptions" | "
 export function ChatRightPanel(props: ChatRightPanelProps) {
   const {
     sheet,
-    groupMinWidth,
     workspaceLayoutElement,
     widthStorageKey,
+    documentSplit,
     sheetAnimationDurationMs,
     onCloseSheet,
     maximized,
@@ -32,7 +32,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
         widthOptions={{
           container: workspaceLayoutElement,
           widthStorageKey,
-          minWidth: groupMinWidth,
+          defaultWidth: documentSplit ? "half" : undefined,
         }}
       />
     );

@@ -33,22 +33,35 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
 
 it("keeps both conversations and their active file mounted across focus, restore and width changes", async () => {
   await page.viewport(1880, 950);
-  const main = threadWithHistory("layout-main", 1);
-  const child = { ...threadWithHistory("layout-discussion", 1), workerOf: main.id };
+  const withFile = (id: string, path: string) => {
+    const thread = threadWithHistory(id, 1);
+    return {
+      ...thread,
+      items: thread.items.map((item) =>
+        item.type === "assistant_message"
+          ? { ...item, text: `[${path}](/workspace/render/${path})` }
+          : item,
+      ),
+    };
+  };
+  const main = withFile("layout-main", "main-notes.txt");
+  const child = { ...withFile("layout-discussion", "notes.txt"), workerOf: main.id };
   using _env = installFakeEnvironment([main, child], {
     acceptCommands: true,
     projectOrganization: true,
     coreProjectTasks: true,
     projectRoots: { [PROJECT_ID]: main.id },
   });
-  using _read = answerRpc("projects.readFile", ({ relativePath }: ProjectReadFileInput) =>
-    Effect.succeed({
+  const reads: string[] = [];
+  using _read = answerRpc("projects.readFile", ({ relativePath }: ProjectReadFileInput) => {
+    reads.push(relativePath);
+    return Effect.succeed({
       relativePath,
       contents: relativePath,
       byteLength: relativePath.length,
       truncated: false,
-    }),
-  );
+    });
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     appLocale: "en",
@@ -63,11 +76,10 @@ it("keeps both conversations and their active file mounted across focus, restore
   const childRef = scopeThreadRef(ENVIRONMENT_ID, child.id);
   const panel = useRightPanelStore.getState();
   panel.openSideChat(mainRef, child.id, main.id);
-  panel.openFile(childRef, "notes.txt");
-  const layout = screen.getByRole("button", { name: "Panel layout", exact: true });
-  await expect.element(page.getByRole("separator", { name: "Resize file panel" })).toBeVisible();
-  expect(layout.query()).toBeNull();
-  const workspace = document.querySelector<HTMLElement>('[data-chat-workspace="main"]')!;
+
+  await expect
+    .element(screen.getByRole("button", { name: "Discussion tools", exact: true }))
+    .toBeVisible();
   const column = (role: string) =>
     document.querySelector<HTMLElement>(`[data-chat-workspace="${role}"] > [data-chat-column]`);
   const editor = (role: string) =>
@@ -95,32 +107,48 @@ it("keeps both conversations and their active file mounted across focus, restore
       ).toEqual(flags),
     );
   };
-  const collapse = async (pane: string, divider: string) => {
-    const handle = page.getByRole("separator", { name: divider, exact: true });
-    await handle.hover();
-    const actions = handle.element().nextElementSibling!;
-    const button = page
-      .elementLocator(actions)
-      .getByRole("button", { name: "Collapse " + pane, exact: true });
-    await button.click({ timeout: 4000 });
+  const back = (owner: "main chat" | "discussion") =>
+    screen.getByRole("button", { name: "Back to " + owner, exact: true });
+  const open = async (role: "main" | "embedded") => {
+    const link = column(role)!.querySelector<HTMLAnchorElement>(".chat-markdown-file-link")!;
+    await page.elementLocator(link).click();
   };
-  const restore = (pane: string) =>
-    page.getByRole("button", { name: "Show " + pane, exact: true }).click({ timeout: 4000 });
-  const outer = "Resize workspace panel",
-    inner = "Resize file panel";
-  await show([true, true, true]);
-  expect(Math.min(...panes())).toBeGreaterThanOrEqual(350);
+  await show([true, true, false]);
   await vi.waitFor(() => expect(editor("embedded")).toBeTruthy());
   const mainEditor = editor("main")!,
-    childEditor = editor("embedded")!,
-    host = fileHost()!;
+    childEditor = editor("embedded")!;
   await page.elementLocator(mainEditor).fill("main draft");
   await page.elementLocator(childEditor).fill("side draft");
-  using motions = vi.spyOn(Element.prototype, "animate");
-  const paneMotions = () =>
-    motions.mock.contexts.filter(
-      (el) => el instanceof HTMLElement && el.hasAttribute("data-workspace-motion-pane"),
-    ).length;
+  await open("embedded");
+  await show([true, false, true]);
+  panel.openSideChat(mainRef, child.id, main.id);
+  await show([true, true, false]);
+  await open("embedded");
+  await show([true, false, true]);
+  const sizes = panes();
+  expect(Math.abs(sizes[0]! - sizes[2]!)).toBeLessThan(8);
+  await screen.getByRole("button", { name: "Maximize panel", exact: true }).first().click();
+  await show([false, false, true]);
+  await screen.getByRole("button", { name: "Restore panel size", exact: true }).first().click();
+  await show([true, false, true]);
+  const host = fileHost()!;
+  const filePane = page.elementLocator(host);
+  const hideExplorer = filePane.getByRole("button", { name: "Hide file explorer", exact: true });
+  await hideExplorer.click();
+  await expect
+    .element(filePane.getByRole("separator", { name: "Resize file explorer" }))
+    .not.toBeInTheDocument();
+  await filePane.getByRole("button", { name: "Show file explorer", exact: true }).click();
+  await expect
+    .element(filePane.getByRole("separator", { name: "Resize file explorer" }))
+    .toBeVisible();
+  const previousReads = reads.filter((path) => path === "notes.txt").length;
+  await filePane.getByRole("button", { name: "Reload file", exact: true }).click();
+  await expect
+    .poll(() => reads.filter((path) => path === "notes.txt").length)
+    .toBeGreaterThan(previousReads);
+  expect(childEditor.textContent).toContain("side draft");
+  const inner = "Resize workspace panel";
   const separator = page.getByRole("separator", { name: inner });
   const before = panes()[2]!;
   (separator.element() as HTMLElement).focus();
@@ -136,94 +164,81 @@ it("keeps both conversations and their active file mounted across focus, restore
   handle.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: x + 13 }));
   handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: x + 13 }));
   await vi.waitFor(() => expect(panes()[2]).toBeLessThan(dragStart));
-  expect(paneMotions()).toBe(0);
-  const outerSeam = page.getByRole("separator", { name: outer });
-  (outerSeam.element() as HTMLElement).focus();
-  await userEvent.keyboard("{End}");
-  const beforeOuter = panes()[0]!;
-  await userEvent.keyboard("{ArrowRight}");
-  await vi.waitFor(() => expect(panes()[0]).toBeGreaterThan(beforeOuter));
-  expect(
-    screen.getByRole("button", { name: "Back to discussion", exact: true }).query(),
-  ).toBeNull();
-
-  await collapse("main chat", outer);
-  await show([false, true, true]);
-  const collapsedMain = page.getByRole("button", { name: "Show main chat", exact: true });
-  (collapsedMain.element() as HTMLElement).focus();
+  const switcher = screen.getByRole("button", { name: /^Switch view ·/ });
+  await switcher.click();
+  await page.getByRole("menuitem", { name: /Thread layout-main/ }).click();
+  await show([true, false, true]);
+  expect(fileHost()).toBe(host);
+  await switcher.click();
+  await page.getByRole("menuitem", { name: /Thread layout-discussion/ }).click();
+  await show([true, true, false]);
+  await open("embedded");
+  await show([true, false, true]);
+  expect(fileHost()).toBe(host);
+  const returnToChild = back("discussion");
+  (returnToChild.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(document.activeElement).toBe(mainEditor));
-  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-    await vi.waitFor(() => expect(paneMotions()).toBeGreaterThan(0));
-  await show([true, true, true]);
-  await collapse("side chat", inner);
-  await show([true, false, true]);
-  // The ordinary right panel shortcut restores the previous pair without losing the document.
-  const togglePanel = () =>
-    page
-      .elementLocator(
-        workspace.querySelector<HTMLElement>(
-          ":scope > [data-workspace-titlebar-controls] [data-right-panel-toggle]",
-        )!,
-      )
-      .click({ timeout: 4000 });
-  await togglePanel();
-  await show([true, false, false]);
-  await togglePanel();
-  await show([true, false, true]);
-  panel.openFile(childRef, "another-note.txt");
-  await show([true, false, true]);
-  await restore("side chat");
-  await show([true, true, true]);
-  await collapse("file", inner);
   await show([true, true, false]);
-  const beforePressure = paneMotions();
-  workspace.style.setProperty("max-width", "700px");
-  await show([false, true, false]);
-  workspace.style.removeProperty("max-width");
-  await show([true, true, false]);
-  expect(paneMotions()).toBe(beforePressure);
-  await restore("file");
-  await show([true, true, true]);
+  await vi.waitFor(() => expect(column("embedded")?.contains(document.activeElement)).toBe(true));
+  expect(fileHost()).toBe(host);
   expect(editor("main")).toBe(mainEditor);
   expect(editor("embedded")).toBe(childEditor);
-  expect(fileHost()).toBe(host);
   expect(mainEditor.textContent).toContain("main draft");
   expect(childEditor.textContent).toContain("side draft");
-  panel.openFile(mainRef, "main-notes.txt");
-  await show([true, true, true]);
-  await vi.waitFor(() => expect(fileHost()?.textContent).toContain("main-notes.txt"));
-  expect(editor("embedded")).toBe(childEditor);
-  // Shrinking and growing without folding restores the three panes.
-  workspace.style.setProperty("max-width", "700px");
-  await show([false, false, true]);
-  await restore("side chat");
-  await show([false, true, false]);
-  workspace.style.removeProperty("max-width");
-  await show([true, true, true]);
-  await collapse("side chat", inner);
+  await open("main");
   await show([true, false, true]);
-  workspace.style.setProperty("max-width", "1050px");
-  await show([true, false, true]);
-  panel.openSideChat(mainRef, child.id, main.id);
-  await show([false, true, true]);
   await vi.waitFor(() => expect(fileHost()?.textContent).toContain("main-notes.txt"));
-  panel.closeSurface(mainRef, `side-chat:${child.id}`);
-  await vi.waitFor(() => expect(column("embedded")).toBeNull());
-  expect(page.getByRole("button", { name: "Show side chat", exact: true }).query()).toBeNull();
-  workspace.style.setProperty("max-width", "600px");
-  await show([false, false, true]);
-  await restore("main chat");
+  const outer = page.getByRole("separator", { name: "Resize workspace panel" });
+  (outer.element() as HTMLElement).focus();
+  const oldMain = panes()[0]!;
+  await userEvent.keyboard("{ArrowRight}");
+  await vi.waitFor(() => expect(panes()[0]).toBeGreaterThan(oldMain));
+  await back("main chat").click();
+  await show([true, true, false]);
+
+  // The narrow workspace shows the selected document, with Back returning to the originating chat.
+  await page.viewport(360, 800);
   await show([true, false, false]);
-  expect(editor("main")).toBe(mainEditor);
-  expect(router.state.location.pathname).toBe(path);
-  // Interactive designs use an existing browser tab, not a new editor or a new thread.
-  workspace.style.removeProperty("max-width");
+  await open("main");
+  await show([false, false, true]);
+  await back("main chat").click();
+  await show([true, false, false]);
   panel.openSideChat(mainRef, child.id, main.id);
+  await show([false, true, false]);
+  await open("embedded");
+  await show([false, false, true]);
+  const headerButtonsReachable = () => {
+    const bar = document.querySelector<HTMLElement>("[data-right-panel-tabbar]")!;
+    for (const button of bar.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")) {
+      const box = button.getBoundingClientRect();
+      if (!box.width || !box.height || button.closest("[hidden],[inert]")) continue;
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      expect(button.contains(hit), button.getAttribute("aria-label") ?? undefined).toBe(true);
+    }
+  };
+  headerButtonsReachable();
+  await page.viewport(320, 680);
+  await vi.waitFor(headerButtonsReachable);
+  await switcher.click();
+  await expect.element(page.getByRole("menuitem", { name: "Files", exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await back("discussion").click();
+  await show([false, true, false]);
+  await page.viewport(1880, 950);
+  await show([true, true, false]);
+
+  // A retained file can be reopened from the conversation; Close is still a tab action, not Back.
+  await open("main");
+  await show([true, false, true]);
+  await screen.getByRole("button", { name: "Close file", exact: true }).click();
+  await show([true, true, false]);
+  expect(router.state.location.pathname).toBe(path);
+  await open("embedded");
+  await show([true, false, true]);
+  await screen.getByRole("button", { name: "Close file", exact: true }).click();
+  await show([true, true, false]);
   panel.openBrowser(childRef, "design-review-tab");
-  await show([true, true, true]);
-  await collapse("main chat", outer);
-  await show([false, true, true]);
-  await restore("main chat");
-  await show([true, true, true]);
+  await show([true, false, true]);
+  await back("discussion").click();
+  await show([true, true, false]);
 });

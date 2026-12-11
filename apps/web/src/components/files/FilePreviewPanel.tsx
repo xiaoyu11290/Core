@@ -3,7 +3,16 @@ import { readWebI18n } from "~/i18n/readWebI18n";
 import { filePreviewFailureMessage } from "./filePreviewErrorMessages";
 import { translateWebSource } from "~/i18n/messages";
 import { splitWebTranslation, useI18n } from "~/i18n/WebI18nContext";
-import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import {
+  DownloadIcon,
+  CopyIcon,
+  CheckIcon,
+  Code2Icon,
+  EyeIcon,
+  Table2Icon,
+  RotateCwIcon,
+  PanelRightIcon,
+} from "lucide-react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -1640,6 +1649,15 @@ export default function FilePreviewPanel({
     });
   };
 
+  const reloadFile = () => {
+    if (selectedFilePending) return;
+    if (!isMedia && !isPdf && !isDocument) file.refresh();
+    setFileRefreshRevision((revision) => revision + 1);
+  };
+  const assetRevision = fileRefreshRevision
+    ? JSON.stringify([workspaceMutationId, fileRefreshRevision])
+    : workspaceMutationId;
+
   const handleOpenInBrowser = () => {
     if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
     void (async () => {
@@ -1835,11 +1853,6 @@ export default function FilePreviewPanel({
                     {zh ? "自动换行" : "Word wrap"}
                   </MenuCheckboxItem>
                 )}
-                {!isHostFile && previewPath !== null && (
-                  <MenuCheckboxItem checked={explorerOpen} onCheckedChange={toggleExplorer}>
-                    {zh ? "文件浏览器" : "File explorer"}
-                  </MenuCheckboxItem>
-                )}
                 {canWriteFiles && !isHostFile && cwd && (
                   <MenuItem onClick={() => setCreatingMarkdown(true)}>
                     <FilePlus2Icon />
@@ -1858,6 +1871,27 @@ export default function FilePreviewPanel({
               <Globe2 className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {previewPath !== null && !attachment && (
+            <FileSurfaceAction
+              label={zh ? "重新加载文件" : "Reload file"}
+              onPress={reloadFile}
+              disabled={selectedFilePending}
+            >
+              <RotateCwIcon className="size-3.5" />
+            </FileSurfaceAction>
+          )}
+          {!isHostFile && previewPath !== null && (
+            <FileSurfaceAction
+              label={translateWebSource(
+                locale,
+                showExplorer ? "Hide file explorer" : "Show file explorer",
+              )}
+              pressed={showExplorer}
+              onPress={toggleExplorer}
+            >
+              <PanelRightIcon className="size-3.5" />
+            </FileSurfaceAction>
+          )}
         </div>
       ) : null}
       {creatingMarkdown && canWriteFiles && !isHostFile && (
@@ -1948,7 +1982,7 @@ export default function FilePreviewPanel({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={assetRevision}
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
@@ -1959,7 +1993,7 @@ export default function FilePreviewPanel({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={assetRevision}
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
@@ -1972,7 +2006,7 @@ export default function FilePreviewPanel({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               alt={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={assetRevision}
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
@@ -1983,7 +2017,7 @@ export default function FilePreviewPanel({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               title={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={assetRevision}
             />
           ) : relativePath &&
             absolutePath &&
@@ -2000,7 +2034,7 @@ export default function FilePreviewPanel({
               absolutePath={absolutePath}
               name={relativePath}
               delimiter={renderTable ? tableDelimiter : null}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={assetRevision}
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
@@ -2033,7 +2067,7 @@ export default function FilePreviewPanel({
                 absolutePath={absolutePath}
                 workspaceRoot={cwd}
                 name={relativePath.split(/[\\/]/).at(-1) || relativePath}
-                workspaceMutationId={workspaceMutationId}
+                workspaceMutationId={assetRevision}
                 refreshRevision={fileRefreshRevision}
               />
             </OfficeEditSourceContext.Provider>
@@ -2133,7 +2167,7 @@ export default function FilePreviewPanel({
                 relativePath={relativePath}
                 threadRef={threadRef}
                 contents={file.data.contents}
-                workspaceMutationId={workspaceMutationId}
+                workspaceMutationId={assetRevision}
                 readOnly={markdownReadOnly}
                 onPendingChange={onPendingChange}
               />
@@ -2199,12 +2233,7 @@ export default function FilePreviewPanel({
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
                 {...(previewPath && !isMedia && !isPdf
-                  ? {
-                      onRefreshSelectedFile: () => {
-                        if (!isDocument) file.refresh();
-                        setFileRefreshRevision((value) => value + 1);
-                      },
-                    }
+                  ? { onRefreshSelectedFile: reloadFile }
                   : {})}
               />
             </div>

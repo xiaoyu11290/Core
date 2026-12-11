@@ -50,11 +50,11 @@ and other phone-only settings ignore the filter.
 
 ## Follow work in the main chat
 
-Choose **Project tasks** in the main chat to see each request, its workers and their latest results. Workers assigned to the same request share a task number. The list above the composer shows who is still working. Select a worker to open its conversation alongside the main chat, or use its stop button to interrupt that worker.
+Open **Project tasks** in the main chat to see assignments, progress, questions and deliveries for each task. The strip above the composer counts active tasks. Select a task to see its timeline. The main chat’s progress and final replies appear outside the collapsible work stages.
 
-Open **Project review** to see outcomes across tasks. Select a task in the review, or expand it in the task list and choose **View activity**. The timeline shows each assignment, progress update, worker hand-in and recorded receipt in time order. The closing reply is the main chat's recorded answer after the work settled. For older tasks, the timeline includes the messages and progress still present in the project's history.
+Select an execution chat in a task to discuss that task with its worker. Type directly or quote a specific passage. A worker can contribute to several tasks. Opening its chat from a task carries that task into the discussion. When you open the chat on its own, naming the task or quoting an earlier reply can identify the work you mean. A general question can stay in the worker chat.
 
-Expand a task and select **Continue this task** to send a follow-up with the previous response attached. Follow-ups sent this way and automatic worker reports stay under the original number. You can reopen a closed task or snooze one for an hour. A snoozed worker keeps running.
+For new tasks, **Awaiting review** means the workers have handed in their results. **Changes requested** means the main chat requested revisions. Accepted results appear under **Closed**. Older cards retain their recorded completion convention. Ask the main chat to continue the named task for another round of work, or select **Continue this task** on a card with a previous reply. Closing or snoozing a card controls its place on the board.
 
 ## Pin and archive projects
 

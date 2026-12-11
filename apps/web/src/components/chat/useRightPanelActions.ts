@@ -19,6 +19,7 @@ import {
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
+  isWorkspaceDocument,
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
@@ -59,6 +60,7 @@ interface RightPanelActionsInput {
   readonly rightPanelOpen: boolean;
   readonly canMaximizeRightPanel: boolean;
   readonly fileLayout: {
+    revealFile: () => void;
     togglePanel: (fromDiscussion: boolean) => void;
     toggleMaximized: () => void;
   } | null;
@@ -212,7 +214,19 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
     if (!activeThreadRef) return;
-    useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
+    if (input.fileLayout && isWorkspaceDocument(surface)) input.fileLayout.revealFile();
+    const panels = useRightPanelStore.getState();
+    if (surface.kind === "side-chat") {
+      panels.openSideChat(
+        activeThreadRef,
+        surface.threadId,
+        surface.projectRootId,
+        surface.environmentId,
+        surface.task,
+      );
+    } else {
+      panels.activateSurface(activeThreadRef, surface.id);
+    }
     if (surface.kind === "preview" && surface.resourceId) {
       setActivePreviewTab(activeThreadRef, surface.resourceId);
     }

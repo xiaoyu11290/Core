@@ -23,7 +23,7 @@ const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
 export interface PreviewPanelWidthOptions {
   readonly minWidth?: number | undefined;
   readonly widthStorageKey?: string | undefined;
-  readonly defaultWidth?: number | undefined;
+  readonly defaultWidth?: number | "half" | undefined;
   readonly container?: HTMLElement | null | undefined;
 }
 
@@ -31,12 +31,17 @@ export function usePreviewPanelInlineSize(
   options: PreviewPanelWidthOptions = {},
 ): PreviewPanelInlineSize {
   const container = options.container;
+  const balanced = options.defaultWidth === "half";
+  const [halfWidth, setHalfWidth] = useState(PREVIEW_PANEL_DEFAULT_WIDTH);
   const [maxWidth, setMaxWidth] = useState(() =>
     getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
   );
   const { width, setWidth, handlers } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
-    defaultWidth: options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH,
+    defaultWidth:
+      options.defaultWidth === "half"
+        ? halfWidth
+        : (options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH),
     minWidth: options.minWidth ?? PREVIEW_PANEL_MIN_WIDTH,
     maxWidth: Math.max(maxWidth, options.minWidth ?? PREVIEW_PANEL_MIN_WIDTH),
     edge: "left",
@@ -44,10 +49,11 @@ export function usePreviewPanelInlineSize(
   const observeRow = (host: HTMLElement) => {
     const row = container ?? host.parentElement;
     // Ref callbacks run before paint, so the width is clamped without an over-wide
-    // flash on mount. Only the derived cap is stored: the row resizes every frame
-    // of a sidebar drag, but an unchanged cap skips re-rendering the owner.
+    // flash on mount. A saved drag width still takes precedence over the default.
     const measure = () => {
-      setMaxWidth(getPreviewPanelMaxWidth(window.innerWidth, row?.clientWidth));
+      const available = row?.clientWidth;
+      setMaxWidth(getPreviewPanelMaxWidth(window.innerWidth, available));
+      if (balanced && available) setHalfWidth(Math.round(available / 2));
     };
     measure();
     let frame = 0;

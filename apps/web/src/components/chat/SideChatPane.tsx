@@ -24,7 +24,7 @@ import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import { readLocalApi } from "../../localApi";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { type ProjectTaskContext, useRightPanelStore } from "../../rightPanelStore";
 import {
   useQuietThreadProjection,
   useQuietThreadShell,
@@ -43,6 +43,7 @@ export default function SideChatPane(props: {
   readonly environmentId?: ScopedThreadRef["environmentId"];
   readonly threadId: ThreadId;
   readonly projectDiscussion?: boolean;
+  readonly task?: ProjectTaskContext | undefined;
 }) {
   const { locale: incrementalLocale, t } = useI18n();
   const { parentRef, threadId } = props;
@@ -154,11 +155,19 @@ export default function SideChatPane(props: {
         ) : null
       ) : (
         <BackgroundThreadContext value>
+          {props.task &&
+            (shell.lineage.coreTaskRole === "worker" ||
+              shell.lineage.coreTaskRole === "manager") && (
+              <p className="truncate border-b px-3 py-1 text-xs text-muted-foreground">
+                {t("projectTasks.discussing", { title: props.task.title })}
+              </p>
+            )}
           <ComposerHandleContext value={null}>
             <ChatView
               environmentId={environmentId}
               threadId={threadId}
               routeKind="server"
+              projectTaskThreadId={props.task?.id}
               embedded
               discussionActions={
                 projectPane ? (

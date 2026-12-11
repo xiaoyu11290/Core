@@ -95,3 +95,51 @@ it("moves only real Settings boundaries and reveals the incoming conversation wi
     await media.send("Emulation.setEmulatedMedia", { features: [] });
   }
 });
+
+it("a rapid back skips the old Settings snapshot without losing either navigation", async () => {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    panelAnimationDurationMs: 175,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  const config = router.options.defaultViewTransition;
+  if (!config || typeof config !== "object" || typeof config.types !== "function") {
+    throw new Error("Expected typed Settings transition in Chromium");
+  }
+  const fromLocation = router.buildLocation({ to: "/settings/general" });
+  const toLocation = router.buildLocation({ to: "/" });
+  const commits: string[] = [];
+  const aborted = document.startViewTransition({
+    types: ["core-settings-open"],
+    update: () => {
+      commits.push("open");
+    },
+  });
+  const errors: string[] = [];
+  const observe = (event: PromiseRejectionEvent) => {
+    if (event.promise === aborted.ready) errors.push(event.reason?.name ?? "unknown");
+  };
+  window.addEventListener("unhandledrejection", observe);
+  try {
+    const types = config.types({
+      fromLocation,
+      toLocation,
+      pathChanged: true,
+      hrefChanged: true,
+      hashChanged: false,
+    });
+    if (!types) throw new Error("Expected a closing Settings transition");
+    const closing = document.startViewTransition({
+      types,
+      update: () => {
+        commits.push("back");
+      },
+    });
+    await Promise.all([aborted.finished, closing.finished]);
+    expect(commits).toEqual(["open", "back"]);
+    expect(errors).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", observe);
+  }
+});

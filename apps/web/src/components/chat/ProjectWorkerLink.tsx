@@ -3,14 +3,14 @@ import { VendorAvatar } from "./VendorAvatar";
 import { managerActivityAuthorRef, type ActivityAuthor } from "./managerActivityAuthor";
 import { ManagerAvatar } from "./ManagerAvatar";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore, type ProjectTaskContext } from "../../rightPanelStore";
 import {
   ProviderDriverKind,
   type OrchestrationV2Subagent,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { MouseEvent, ReactNode } from "react";
+import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   CircleIcon,
@@ -28,6 +28,8 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
+
+export const WorkerLinkTask = createContext<ProjectTaskContext | undefined>(undefined);
 
 const states = {
   pending: [CircleIcon, "text-muted-foreground", "排队中", "Queued"],
@@ -123,6 +125,7 @@ export function ProjectWorkerLink({
   size?: "compact" | "default" | undefined;
 }) {
   const { locale } = useI18n();
+  const task = useContext(WorkerLinkTask);
   const compact = appearance === "plain" && size === "compact";
   const waitingForUser =
     shell?.hasPendingUserInput ||
@@ -182,7 +185,7 @@ export function ProjectWorkerLink({
           openWorkerOnClick(event, () =>
             useRightPanelStore
               .getState()
-              .openSideChat(host, target.threadId, host.threadId, target.environmentId),
+              .openSideChat(host, target.threadId, host.threadId, target.environmentId, task),
           )
       : undefined;
   if (appearance === "plain") {

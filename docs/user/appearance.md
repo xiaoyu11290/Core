@@ -23,14 +23,9 @@ of the selected theme.
 
 ## Workspace panels
 
-Open a discussion or file to bring it into view. A wide workspace can show the main chat, side chat,
-and file together. In a narrower workspace, Core prioritizes what you opened and the conversation
-it belongs to. Opening a file from a conversation keeps its comments attached to that conversation.
+Opening a side chat shows it alongside the main chat. Opening a file shows it beside the chat that opened it. Use the back arrow in the panel header to return to the conversation without closing the file. To read the same document beside the other open chat, choose that conversation by name in the panel title. Close the file with its × when you are finished. File comments go back to the chat that opened the file.
 
-Drag a divider to give a pane more room. You can also focus a divider and resize with the arrow keys.
-The divider controls let you collapse either adjacent pane. Use its tab at the workspace edge to
-bring it back. Collapsing a pane doesn't close its tab or discard drafts. If the workspace hides a
-pane because it runs out of room, widening the window can show it again.
+The file and chat initially share the available width equally. Drag the divider or focus it and use the arrow keys to resize. The file header can hide the explorer for more reading space or reload the current file. In a narrow window, opening a file brings it to the front; the same back arrow returns to the chat that opened it. Your chat drafts stay in place.
 
 ## Composer context
 

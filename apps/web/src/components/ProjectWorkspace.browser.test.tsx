@@ -646,9 +646,9 @@ it("shows the dispatch and legacy completion as sentences linking to the worker"
     exact: true,
   });
   await workerEditor.fill("Keep my child draft");
-  await screen.getByRole("button", { name: "Discussion tools" }).click();
+  await screen.getByRole("button", { name: "Add discussion tool" }).click();
   await page
-    .getByRole("menuitem", { name: /^Terminal(?: 1)?$/ })
+    .getByRole("menuitem", { name: /^Terminal(?:\s+T)?$/ })
     .first()
     .click();
   const back = screen.getByRole("button", { name: "Back to discussion", exact: true });

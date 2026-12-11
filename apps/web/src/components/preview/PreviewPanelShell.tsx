@@ -3,7 +3,6 @@ import {
   type FocusEvent,
   type MouseEventHandler,
   type ReactNode,
-  use,
   useLayoutEffect,
   useRef,
   useState,
@@ -17,8 +16,7 @@ import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "~/lib/utils";
 
 import { useI18n } from "~/i18n/WebI18nContext";
-import { FileWorkspaceContext } from "../chat/fileWorkspaceLayout";
-import { WorkspacePaneDivider } from "../chat/WorkspacePaneEdges";
+import { WorkspacePaneDivider } from "../chat/WorkspacePaneControls";
 
 export type PreviewPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
@@ -58,7 +56,6 @@ export function PreviewPanelShell(props: PreviewPanelShellProps) {
   const returnedFocus = useRef(false);
   const focusOrigin = useRef<HTMLElement | null>(null);
   const lastBlurred = useRef<EventTarget | null>(null);
-  const layout = use(FileWorkspaceContext);
   const zh = useI18n().locale === "zh-CN";
   const size = usePreviewPanelInlineSize(props.widthOptions);
   const { width, observeRow } = size;
@@ -172,12 +169,7 @@ export function PreviewPanelShell(props: PreviewPanelShellProps) {
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
       {isInline && !maximized && open ? (
-        <WorkspacePaneDivider
-          {...size}
-          left="main"
-          right={layout?.panes.discussion ? "discussion" : "file"}
-          label={zh ? "调整工作区宽度" : "Resize workspace panel"}
-        />
+        <WorkspacePaneDivider {...size} label={zh ? "调整工作区宽度" : "Resize workspace panel"} />
       ) : null}
       {/* Content stays pinned to the right edge, so closing uncovers the chat
           instead of sliding the tab bar under the title bar controls. */}

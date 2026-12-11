@@ -262,13 +262,35 @@ it("shows parallel project reports as individually linked tasks in the main conv
   entries.push(message("The references are ready.", { role: "assistant", runId }, "references"));
   await using screen = await renderElement(
     <CoreProjectTimeline value="brief">
-      <MessagesTimeline
-        {...baseProps()}
-        mainChatAvatars={{ current: avatar, forRun: () => avatar }}
-        timelineEntries={entries}
-      />
+      <ProjectTaskHistoryContext
+        value={{
+          reports: new Map(),
+          assignments: new Map([
+            [
+              NodeId.make("node-0"),
+              { taskId: "figures", title: "Prepare figures", continuing: false },
+            ],
+            [
+              NodeId.make("node-1"),
+              { taskId: "refs", title: "Audit references", continuing: true },
+            ],
+          ]),
+        }}
+      >
+        <MessagesTimeline
+          {...baseProps()}
+          mainChatAvatars={{ current: avatar, forRun: () => avatar }}
+          timelineEntries={entries}
+        />
+      </ProjectTaskHistoryContext>
     </CoreProjectTimeline>,
   );
+  await expect
+    .element(screen.getByRole("link", { name: "Prepare figures" }))
+    .toHaveAttribute("href", "/environment-local/thread-1?projectTask=task%3Afigures");
+  await expect
+    .element(screen.getByRole("link", { name: "Audit references" }))
+    .toHaveAttribute("href", "/environment-local/thread-1?projectTask=task%3Arefs");
   await expect
     .element(screen.getByText("Two figures verified", { exact: true }))
     .not.toBeInTheDocument();
@@ -1616,6 +1638,39 @@ function usageLimitEntries(resetAt: string) {
     optimisticMessages: [],
   });
 }
+
+it("pairs an Antigravity verification notice with its own failed turn", async () => {
+  setup();
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const notice = v2Item("assistant_message", {
+    updatedAt: at,
+    startedAt: at,
+    messageId: "notice",
+    streaming: false,
+    text: "\n⚠ Verification Required\n",
+  });
+  const failure = v2Item("error", {
+    updatedAt: at,
+    startedAt: at,
+    status: "failed",
+    title: "Provider error",
+    failure: {
+      class: "provider_error",
+      code: null,
+      retryable: null,
+      message: "Antigravity stopped this turn because of an error.",
+    },
+  });
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [notice, failure],
+    optimisticMessages: [],
+  });
+  await using screen = await renderTimeline(entries);
+  await expect
+    .element(screen.getByRole("alert").getByText("Account verification required"))
+    .toBeVisible();
+  expect(screen.text()).not.toContain("⚠ Verification Required");
+});
 
 it("shows recovery instructions for an Antigravity timeout saved by an older build", async () => {
   setup();
