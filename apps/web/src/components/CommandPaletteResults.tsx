@@ -122,6 +122,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   return (
     <CommandListVirtualized>
       <LegendList<CommandPaletteRow>
+        recycleItems={false}
         ref={scrollRef}
         data={props.rows}
         initialScrollOffset={0}

@@ -1,5 +1,6 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
@@ -40,7 +41,6 @@ function ProjectLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAtomValue(allReachableShellsLiveAtom);
-  const router = useRouter();
   const hosts = useAtomValue(environmentServerConfigsAtom);
   const last = readLastUsedProjectKey();
   const eligible = projects.filter(
@@ -63,6 +63,30 @@ function ProjectLanding() {
     ];
   const ready =
     Boolean(config?.enabled && config.rootThreadId) || session.data !== null || session.hasError;
+  if (mostRecentProject) {
+    const project = {
+      environmentId: mostRecentProject.environmentId,
+      projectId: mostRecentProject.id,
+    };
+    return (
+      <OpenLandingProject
+        key={scopedProjectKey(project)}
+        project={project}
+        ready={bootstrapped && ready}
+      />
+    );
+  }
+  if (!bootstrapped) return null;
+  if (projects.some((p) => p.archivedAt == null && !hosts.has(p.environmentId))) {
+    return (
+      <ProjectStartError error="项目所在环境尚未连接。" onRetry={() => window.location.reload()} />
+    );
+  }
+  return <NoProjectsHero />;
+}
+
+function OpenLandingProject({ project, ready }: { project: ScopedProjectRef; ready: boolean }) {
+  const router = useRouter();
   const [error, setError] = useState("");
   const open = useCoreProject(async (ref) => {
     if (router.state.location.pathname !== "/") return;
@@ -73,42 +97,31 @@ function ProjectLanding() {
     });
   }, setError);
   const [attempt, setAttempt] = useState(0);
-  const started = useRef<string | null>(null);
-  const enter = useEffectEvent(async () => {
-    if (!mostRecentProject || router.state.location.pathname !== "/") return;
-    const key = JSON.stringify([mostRecentProject.environmentId, mostRecentProject.id, attempt]);
-    if (started.current === key) return;
-    started.current = key;
+  const started = useRef<number | null>(null);
+  const enter = useEffectEvent(async (currentAttempt: number) => {
+    if (router.state.location.pathname !== "/" || started.current === currentAttempt) return;
+    started.current = currentAttempt;
     try {
-      await open(mostRecentProject.environmentId, mostRecentProject.id);
+      await open(project.environmentId, project.projectId);
     } catch (cause) {
-      if (started.current === key)
+      if (started.current === currentAttempt)
         setError(cause instanceof Error ? cause.message : "请重新打开项目。");
     }
   });
-  // Wait for project and provider settings before resolving the project's persistent main thread.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- open the bound thread once the server and its settings are ready
   useEffect(() => {
-    if (bootstrapped && ready && mostRecentProject) void enter();
-  }, [bootstrapped, ready, mostRecentProject?.environmentId, mostRecentProject?.id, attempt]);
+    if (ready) void enter(attempt);
+  }, [ready, attempt]);
 
-  if (mostRecentProject !== null) {
-    return error ? (
-      <ProjectStartError
-        error={error}
-        onRetry={() => {
-          setError("");
-          setAttempt((value) => value + 1);
-        }}
-      />
-    ) : null;
-  }
-  if (!bootstrapped) return null;
-  if (projects.some((p) => p.archivedAt == null && !hosts.has(p.environmentId))) {
-    return (
-      <ProjectStartError error="项目所在环境尚未连接。" onRetry={() => window.location.reload()} />
-    );
-  }
-  return <NoProjectsHero />;
+  return error ? (
+    <ProjectStartError
+      error={error}
+      onRetry={() => {
+        setError("");
+        setAttempt((value) => value + 1);
+      }}
+    />
+  ) : null;
 }
 
 function ProjectStartError({

@@ -9,6 +9,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -124,6 +126,50 @@ function nativeThreadCreated(projectId: ProjectId, threadId: ThreadId) {
     payload,
   };
 }
+
+it.effect("a main thread cannot reopen between child removal and project removal", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:removing");
+    const otherId = ProjectId.make("project:unrelated");
+    yield* seedProject(projectId);
+    yield* seedProject(otherId);
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({ events: [nativeThreadCreated(projectId, ThreadId.make("thread:main"))] });
+      const removed = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const service = yield* ProjectService.make.pipe(
+        Effect.provideService(
+          EventSink.EventSinkV2,
+          EventSink.EventSinkV2.of({
+            ...sink,
+            commitCommand: (input) =>
+              sink.commitCommand(input).pipe(
+                Effect.tap(() => Deferred.succeed(removed, undefined)),
+                Effect.tap(() => Deferred.await(resume)),
+              ),
+          }),
+        ),
+      );
+      const deletion = yield* service
+        .delete({
+          commandId: CommandId.make("command:removing"),
+          projectId,
+          force: true,
+        })
+        .pipe(Effect.forkChild());
+      yield* Deferred.await(removed);
+      const opening = yield* service
+        .withMainThreadLock(projectId, service.getById(projectId))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const other = yield* service.withMainThreadLock(otherId, service.getById(otherId));
+      assert.isTrue(Option.isSome(other));
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(deletion);
+      assert.isTrue(Option.isNone(yield* Fiber.join(opening)));
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);
 
 it.effect("retries a partial project deletion without repeating child events or cleanup", () =>
   Effect.gen(function* () {

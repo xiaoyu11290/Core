@@ -449,9 +449,9 @@ const make = Effect.gen(function* () {
     fallback?: ModelSelection,
     initializing = false,
   ) {
-    return yield* lock
-      .withLock(
-        "project:" + id,
+    return yield* projects
+      .withMainThreadLock(
+        id,
         Effect.gen(function* () {
           const s = yield* settings.getSettings;
           const project = Option.getOrUndefined(yield* projects.getById(id));

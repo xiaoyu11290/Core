@@ -315,6 +315,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       getDescriptor: unused(),
     }),
     Effect.provideService(ProjectService.ProjectService, {
+      withMainThreadLock: (_id, open) => open,
       create: unused,
       bootstrap: unused,
       update: unused,

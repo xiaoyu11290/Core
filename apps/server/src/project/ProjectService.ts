@@ -138,6 +138,7 @@ export class ProjectService extends Context.Service<
       ProjectServiceError
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
+    readonly withMainThreadLock: KeyedLock.KeyedLock<ProjectId>["withLock"];
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
@@ -189,6 +190,7 @@ export const make = Effect.gen(function* () {
     Effect.provide(ProcessRunner.layer),
   );
   const projectLocks = yield* KeyedLock.make<ProjectId>();
+  const mainThreadLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
 
   const toProject = (
@@ -609,6 +611,8 @@ export const make = Effect.gen(function* () {
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
       return yield* readCommitted(projectId);
     },
+    // Shell subscribers can try to reopen the project after its first child disappears.
+    (deletion, input) => mainThreadLocks.withLock(input.projectId, deletion),
   );
 
   const enrichShell = (shell: OrchestrationProjectShell) =>
@@ -685,6 +689,7 @@ export const make = Effect.gen(function* () {
     create,
     bootstrap,
     update,
+    withMainThreadLock: mainThreadLocks.withLock,
     delete: deleteProject,
     getById,
     getByWorkspaceRoot,

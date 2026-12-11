@@ -193,6 +193,7 @@ function makeHarness(options: HarnessOptions = {}) {
       isGitRepository: options.isGitRepository ?? (() => Effect.succeed(true)),
     }),
     Layer.succeed(ProjectService.ProjectService, {
+      withMainThreadLock: (_id, open) => open,
       create: () => Effect.die("unused"),
       bootstrap: () => Effect.die("unused"),
       update: () => Effect.die("unused"),

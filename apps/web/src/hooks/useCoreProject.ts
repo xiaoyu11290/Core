@@ -1,8 +1,11 @@
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  reportAtomCommandResult,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { useRouter } from "@tanstack/react-router";
 import { buildThreadRouteParams } from "../threadRoutes";
 
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -16,20 +19,29 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../state/server
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useUiStateStore } from "../uiStateStore";
 
+import { readProject } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { environmentThreadShells } from "../state/threads";
 
+const openProjectLabel = "打开项目主会话";
 let latestProjectOpen = 0;
+
+// The sidebar, palette and landing page compete for the same navigation.
+function beginProjectOpen() {
+  const request = ++latestProjectOpen;
+  return () => request === latestProjectOpen;
+}
+
 export function useCoreProject(
   navigate: (ref: ScopedThreadRef) => Promise<unknown>,
   onError?: (message: string) => void,
 ) {
   const open = useOrchestrationCommand(serverEnvironment.coreOpenProject, {
-    reportFailure: true,
-    label: "打开项目主会话",
+    reportFailure: false,
+    label: openProjectLabel,
   });
   return async (environmentId: EnvironmentId, projectId: ProjectId, groupKey?: string) => {
-    const request = ++latestProjectOpen;
+    const isCurrent = beginProjectOpen();
     const host = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
     const saved = host?.settings.projectCoordinators?.[projectId];
 
@@ -49,18 +61,27 @@ export function useCoreProject(
       !useSaved &&
       host &&
       resolveProjectDefaultProviderModelSelection(host.providers, host.settings, projectId);
+    const project = scopeProjectRef(environmentId, projectId);
+    // A newly created project can be opened before its first shell update reaches this client.
+    const hadProject = !useSaved && readProject(project) !== null;
     const result = useSaved
       ? null
       : await open({ environmentId, input: { projectId, ...(fallback ? { fallback } : {}) } });
+    if (!isCurrent()) return null;
+    if (hadProject) {
+      const current = readProject(project);
+      if (!current || current.archivedAt != null) return null;
+    }
     if (result?._tag === "Failure") {
-      if (request === latestProjectOpen && onError) {
+      reportAtomCommandResult(result, { label: openProjectLabel, reportDefect: false });
+      if (onError) {
         const failure = squashAtomCommandFailure(result);
         onError(failure instanceof Error ? failure.message : "无法打开项目主会话。");
       }
       return null;
     }
     const threadId = result?.value ?? root;
-    if (threadId && request === latestProjectOpen) {
+    if (threadId) {
       if (groupKey) useUiStateStore.getState().setSidebarProjectScopeKeys([groupKey]);
       await navigate(scopeThreadRef(environmentId, threadId));
       return threadId;

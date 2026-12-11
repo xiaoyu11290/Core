@@ -115,6 +115,7 @@ function testLayer(
           },
         }),
         Layer.mock(ProjectService)({
+          withMainThreadLock: (_id, open) => open,
           listShells: () => Effect.succeed(saved ? [saved.project as Project] : []),
           getById: () =>
             Effect.succeed(saved ? Option.some(saved.project as Project) : Option.none()),
