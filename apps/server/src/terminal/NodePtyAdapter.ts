@@ -97,7 +97,7 @@ const waitForWindowsPid = (
   Effect.callback<void, PtyAdapter.PtySpawnError>((resume) => {
     const hasPid = () => Number.isInteger(process.pid) && process.pid > 0;
     const failure = (cause: unknown) =>
-      Effect.fail(new PtyAdapter.PtySpawnError({ adapter: "node-pty", shell, cause }));
+      Effect.fail(PtyAdapter.PtySpawnError.fromNative({ adapter: "node-pty", shell, cause }));
 
     if (hasPid()) {
       resume(Effect.void);
@@ -274,7 +274,7 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
           return { nativeProcess, process: new NodePtyProcess(nativeProcess, platform) };
         },
         catch: (cause) =>
-          new PtyAdapter.PtySpawnError({
+          PtyAdapter.PtySpawnError.fromNative({
             adapter: "node-pty",
             shell: input.shell,
             cause,

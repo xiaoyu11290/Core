@@ -157,7 +157,7 @@ class FakePtyAdapter {
     const failure = this.spawnFailures.shift();
     if (failure) {
       return Effect.fail(
-        new PtyAdapter.PtySpawnError({
+        PtyAdapter.PtySpawnError.fromNative({
           adapter: "fake",
           shell: input.shell,
           cause: failure,
@@ -171,7 +171,7 @@ class FakePtyAdapter {
       return Effect.tryPromise({
         try: async () => process,
         catch: (cause) =>
-          new PtyAdapter.PtySpawnError({
+          PtyAdapter.PtySpawnError.fromNative({
             adapter: "fake",
             shell: input.shell,
             cause,
@@ -2033,42 +2033,60 @@ it.layer(
     }),
   );
 
-  it.effect("keeps a startup failure in the snapshot every later attachment receives", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
-      const startupFailure = {
-        type: "snapshot",
-        snapshot: {
-          status: "error",
-          error: expect.stringContaining("Failed to spawn PTY process"),
-        },
-      };
-      const record = (events: TerminalAttachStreamEvent[]) => (event: TerminalAttachStreamEvent) =>
-        Effect.sync(() => events.push(event));
+  it.effect.each([
+    { failure: new Error("forkpty(3) failed."), hint: "Failed to spawn PTY process" },
+    {
+      failure: Object.assign(new Error("posix_spawnp failed. private-detail"), { code: "EMFILE" }),
+      hint: "Too many open files",
+    },
+    {
+      failure: new Error("posix_spawnp failed.", { cause: { code: "EACCES" } }),
+      hint: "Permission denied",
+    },
+  ])(
+    "keeps a startup failure in the snapshot every later attachment receives ($hint)",
+    ({ failure, hint }) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        ptyAdapter.spawnFailures.push(failure);
+        const startupFailure = {
+          type: "snapshot",
+          snapshot: {
+            status: "error",
+            error: expect.stringContaining(hint),
+          },
+        };
+        const record =
+          (events: TerminalAttachStreamEvent[]) => (event: TerminalAttachStreamEvent) =>
+            Effect.sync(() => events.push(event));
 
-      const creating: TerminalAttachStreamEvent[] = [];
-      (yield* manager.attachStream(openInput(), record(creating)))();
-      const resumed: TerminalAttachStreamEvent[] = [];
-      (yield* manager.attachStream({ ...openInput(), resume: true }, record(resumed)))();
-      const observed: TerminalAttachStreamEvent[] = [];
-      (yield* manager.observeStream(
-        { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID },
-        record(observed),
-      ))();
-      expect([creating, resumed, observed]).toMatchObject([
-        [startupFailure],
-        [startupFailure],
-        [startupFailure],
-      ]);
+        const creating: TerminalAttachStreamEvent[] = [];
+        (yield* manager.attachStream(openInput(), record(creating)))();
+        const resumed: TerminalAttachStreamEvent[] = [];
+        (yield* manager.attachStream({ ...openInput(), resume: true }, record(resumed)))();
+        const observed: TerminalAttachStreamEvent[] = [];
+        (yield* manager.observeStream(
+          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID },
+          record(observed),
+        ))();
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+        expect(JSON.stringify(creating)).not.toContain("private-detail");
+        expect([creating, resumed, observed]).toMatchObject([
+          [startupFailure],
+          [startupFailure],
+          [startupFailure],
+        ]);
 
-      const restarted = yield* manager.open(openInput());
-      expect(restarted.status).toBe("running");
-      expect(restarted).not.toHaveProperty("error");
-    }),
+        const restarted = yield* manager.open(openInput());
+        expect(restarted.status).toBe("running");
+        expect(restarted).not.toHaveProperty("error");
+      }),
   );
 
-  it.effect("retries with fallback shells when preferred shell spawn fails", () =>
+  it.effect.each([
+    new Error("posix_spawnp failed."),
+    Object.assign(new Error("spawn failed"), { code: "ENOENT" }),
+  ])("retries with fallback shells when preferred shell spawn fails (%s)", (failure) =>
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
       const missingShell =
@@ -2076,7 +2094,7 @@ it.layer(
       const { manager, ptyAdapter } = yield* createManager(5, {
         shellResolver: () => missingShell,
       });
-      ptyAdapter.spawnFailures.push(new Error("posix_spawnp failed."));
+      ptyAdapter.spawnFailures.push(failure);
 
       const snapshot = yield* manager.open(openInput());
 

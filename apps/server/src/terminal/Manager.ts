@@ -681,52 +681,6 @@ const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(func
   ]);
 });
 
-function isRetryableShellSpawnError(error: PtyAdapter.PtySpawnError): boolean {
-  const queue: unknown[] = [error];
-  const seen = new Set<unknown>();
-  const messages: string[] = [];
-
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || seen.has(current)) {
-      continue;
-    }
-    seen.add(current);
-
-    if (typeof current === "string") {
-      messages.push(current);
-      continue;
-    }
-
-    if (current instanceof Error) {
-      messages.push(current.message);
-      if (current.cause) {
-        queue.push(current.cause);
-      }
-      continue;
-    }
-
-    if (typeof current === "object") {
-      const value = current as { message?: unknown; cause?: unknown };
-      if (typeof value.message === "string") {
-        messages.push(value.message);
-      }
-      if (value.cause) {
-        queue.push(value.cause);
-      }
-    }
-  }
-
-  const message = messages.join(" ").toLowerCase();
-  return (
-    message.includes("posix_spawnp failed") ||
-    message.includes("enoent") ||
-    message.includes("not found") ||
-    message.includes("file not found") ||
-    message.includes("no such file")
-  );
-}
-
 interface TerminalProcessTableSnapshot {
   readonly childrenByParent: ReadonlyMap<number, ReadonlyArray<number>>;
   readonly commandById: ReadonlyMap<number, string>;
@@ -2709,14 +2663,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     session: TerminalSessionState,
     index = 0,
     lastError: PtyAdapter.PtySpawnError | null = null,
-  ): Effect.fn.Return<
-    { process: PtyAdapter.PtyProcess; shell: string; shellLabel: string },
-    PtyAdapter.PtySpawnError
-  > {
+  ): Effect.fn.Return<{ process: PtyAdapter.PtyProcess; shell: string }, PtyAdapter.PtySpawnError> {
     if (index >= shellCandidates.length) {
       return yield* new PtyAdapter.PtySpawnError({
         adapter: "terminal-manager",
-        attemptedShells: shellCandidates.map((candidate) => formatShellCandidate(candidate)),
+        reason: lastError?.reason ?? "unknown",
+        attemptedShells: shellCandidates.map((candidate) => candidate.shell),
         ...(lastError ? { cause: lastError } : {}),
       });
     }
@@ -2727,6 +2679,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         lastError ??
           new PtyAdapter.PtySpawnError({
             adapter: "terminal-manager",
+            reason: "unknown",
             attemptedShells: [],
           })
       );
@@ -2754,12 +2707,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return {
         process: attempt.success,
         shell: candidate.shell,
-        shellLabel: formatShellCandidate(candidate),
       };
     }
 
     const spawnError = attempt.failure;
-    if (!isRetryableShellSpawnError(spawnError)) {
+    if (spawnError.reason !== "missing") {
       return yield* spawnError;
     }
 
@@ -2851,7 +2803,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             }
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
-            startedShell = spawnResult.shellLabel;
+            startedShell = spawnResult.shell;
 
             const processPid = ptyProcess.pid;
             let eventsActivated = false;
@@ -2939,7 +2891,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* Effect.logError("failed to start terminal", {
         threadId: session.threadId,
         terminalId: session.terminalId,
-        cause: error,
+        error: error._tag,
+        ...(error._tag === "PtySpawnError" ? { reason: error.reason } : {}),
         ...(startedShell ? { shell: startedShell } : {}),
       });
     }
