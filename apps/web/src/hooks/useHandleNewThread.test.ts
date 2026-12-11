@@ -282,6 +282,22 @@ describe.each([
     expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
   });
 
+  it("honors the latest new chat request even while both await the same project", async () => {
+    testState.reset(draft, { envMode: null, startFromOrigin: false });
+    const ref = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    const first = useNewThreadHandler()(ref, { prompt: "Earlier" });
+    const second = useNewThreadHandler()(ref, { prompt: "Later" });
+    testState.completeProjectFileRead(null);
+    const [ignored, active] = await Promise.all([first, second]);
+    expect(ignored).toBeNull();
+    expect(active).not.toBeNull();
+    expect(testState.router.navigate).toHaveBeenCalledOnce();
+    expect(testState.draftStore.setPrompt).toHaveBeenCalledExactlyOnceWith(
+      active?.draftId,
+      "Later",
+    );
+  });
+
   it("sets the prompt before the draft shows", async () => {
     testState.reset(draft);
     const pendingOpen = useNewThreadHandler()(

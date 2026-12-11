@@ -10,7 +10,7 @@ test(
     for (let index = 1; index <= 12; index += 1) {
       await t3.thread({ project, title: `Earlier work ${index}`, messages: ["first"] });
     }
-    // Short enough that the Working shelf, below the listed threads, starts out of view.
+    // Keep enough rows below the fold to detect a scroll jump.
     await browser.setViewport({ width: 1280, height: 520 });
     await t3.open();
     await expect(screen.getByRole("button", /^Earlier work 12,/)).toBeVisible();
@@ -30,10 +30,11 @@ test(
     await screen.getByRole("textbox").fill("Give me a short tour");
     await screen.getByRole("textbox").press("Enter");
     await expect(screen.getByRole("button", "Stop generation")).toBeVisible();
-    // The new thread's row mounts in the Working shelf, below the fold.
+    // A delayed landing request must not send this message to the project's main conversation.
     await expect(
       screen.getByRole("button", "Give me a short tour, Working", { exact: false }),
     ).toBeAttached();
+    await expect(browser).not.toHaveURL(/core-main(?:%3A|:)/i);
     await app.screenshot("after-first-send");
 
     expect(await sidebarScrollTop()).toBe(0);

@@ -388,19 +388,23 @@ function OpenHistoricalProject({
   const router = useRouter();
   const [failure, setFailure] = useState("");
   const started = useRef(false);
-  const open = useCoreProject(async (root) => {
-    if (!isThreadRoutePathname(router.state.location.pathname, child)) return;
-    if (root.threadId !== child.threadId)
-      useRightPanelStore
-        .getState()
-        .openSideChat(root, child.threadId, isSideChat ? undefined : root.threadId);
-    await router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(root),
-      replace: true,
-      hash: true,
-    });
-  }, setFailure);
+  const open = useCoreProject(
+    async (root) => {
+      if (!isThreadRoutePathname(router.state.location.pathname, child)) return;
+      if (root.threadId !== child.threadId)
+        useRightPanelStore
+          .getState()
+          .openSideChat(root, child.threadId, isSideChat ? undefined : root.threadId);
+      await router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(root),
+        replace: true,
+        hash: true,
+      });
+    },
+    setFailure,
+    true,
+  );
   const enter = useEffectEvent(() => {
     if (started.current) return;
     started.current = true;

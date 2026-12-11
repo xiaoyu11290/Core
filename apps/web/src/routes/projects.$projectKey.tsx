@@ -40,18 +40,20 @@ function ProjectLink() {
         replace: true,
       }),
     setError,
+    true,
   );
   const enter = useEffectEvent(() => {
-    if (!ready || !member || !group || group.archived || attempted.current === projectKey) return;
-    attempted.current = projectKey;
+    if (!member || !group) return;
     void open(member.environmentId, member.id, group.projectKey).catch((cause) =>
       setError(String(cause)),
     );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolve a project bookmark after its environment publishes the project list
   useEffect(() => {
+    if (!ready || !member || !group || group.archived || attempted.current === projectKey) return;
+    attempted.current = projectKey;
     enter();
-  }, [ready, group?.projectKey, member?.id, projectKey]);
+  }, [ready, group, member, projectKey]);
   if (group?.archived)
     return <Navigate to="/settings/projects" search={{ project: group.projectKey }} replace />;
   if (!ready || (group && !error)) return null;

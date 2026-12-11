@@ -88,14 +88,18 @@ function ProjectLanding() {
 function OpenLandingProject({ project, ready }: { project: ScopedProjectRef; ready: boolean }) {
   const router = useRouter();
   const [error, setError] = useState("");
-  const open = useCoreProject(async (ref) => {
-    if (router.state.location.pathname !== "/") return;
-    await router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(ref),
-      replace: true,
-    });
-  }, setError);
+  const open = useCoreProject(
+    async (ref) => {
+      if (router.state.location.pathname !== "/") return;
+      await router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(ref),
+        replace: true,
+      });
+    },
+    setError,
+    true,
+  );
   const [attempt, setAttempt] = useState(0);
   const started = useRef<number | null>(null);
   const enter = useEffectEvent(async (currentAttempt: number) => {

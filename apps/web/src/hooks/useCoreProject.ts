@@ -3,6 +3,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useRouter } from "@tanstack/react-router";
+import { createThreadOpener } from "./threadOpen";
 import { buildThreadRouteParams } from "../threadRoutes";
 
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -27,24 +28,23 @@ import { environmentThreadShells } from "../state/threads";
 
 const isCoreProjectError = Schema.is(CoreProjectError);
 const openProjectLabel = "打开项目主会话";
-let latestProjectOpen = 0;
-
-// The sidebar, palette and landing page compete for the same navigation.
-function beginProjectOpen() {
-  const request = ++latestProjectOpen;
-  return () => request === latestProjectOpen;
-}
 
 export function useCoreProject(
   navigate: (ref: ScopedThreadRef) => Promise<unknown>,
   onError?: (message: string) => void,
+  automatic = false,
 ) {
+  const router = useRouter();
   const open = useOrchestrationCommand(serverEnvironment.coreOpenProject, {
     reportFailure: false,
     label: openProjectLabel,
   });
-  return async (environmentId: EnvironmentId, projectId: ProjectId, groupKey?: string) => {
-    const isCurrent = beginProjectOpen();
+  const enter = async (
+    isCurrent: () => boolean,
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    groupKey?: string,
+  ) => {
     const host = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
     const saved = host?.settings.projectCoordinators?.[projectId];
 
@@ -93,6 +93,7 @@ export function useCoreProject(
     }
     return null;
   };
+  return createThreadOpener(router, enter, automatic);
 }
 
 export function useOpenProjectMain(replace = false) {
