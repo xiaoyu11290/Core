@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import { CORE_DIRECTOR_TOOLS, CORE_MANAGER_TOOLS } from "@t3tools/shared/coreProjectRole";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
@@ -71,6 +72,7 @@ const removedEnvironmentKeys = new Set([
   "AGY_ACP_CCPA_PROJECT",
   "AGY_ACP_ENABLE_OAUTH",
   "GEMINI_HOME",
+  "T3_ANTIGRAVITY_NODE",
   "AGY_ACP_FORCE_FILE_STORAGE",
   "ANTIGRAVITY_HARNESS_PATH",
   "BROWSER",
@@ -83,6 +85,7 @@ const removedEnvironmentKeys = new Set([
 export interface AntigravityProfile {
   readonly platform: NodeJS.Platform;
   readonly geminiHome: string;
+  readonly nodeExecutable: string;
   readonly acpDirectory: string;
   readonly tokenPath: string;
   readonly tempDirectory: string;
@@ -222,6 +225,7 @@ function antigravityEnvironment(
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
     GEMINI_HOME: profile.geminiHome,
+    T3_ANTIGRAVITY_NODE: profile.nodeExecutable,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     BROWSER: profile.browserCommand,
     PYTHONUNBUFFERED: "1",
@@ -232,14 +236,22 @@ function antigravityEnvironment(
   };
 }
 
-class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkError>()(
-  "AntigravitySkillLinkError",
+class AntigravityDirectoryLinkError extends Schema.TaggedError<AntigravityDirectoryLinkError>()(
+  "AntigravityDirectoryLinkError",
   { link: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Could not link Antigravity user skills at ${this.link}.`;
+    return `Could not link the Antigravity directory at ${this.link}.`;
   }
 }
+
+const linkAntigravityDirectory = Effect.fn("linkAntigravityDirectory")(
+  (target: string, link: string, platform: NodeJS.Platform) =>
+    Effect.tryPromise({
+      try: () => NodeFSP.symlink(target, link, platform === "win32" ? "junction" : "dir"),
+      catch: (cause) => new AntigravityDirectoryLinkError({ link, cause }),
+    }),
+);
 
 /** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills from the real ~/.gemini. */
 const linkAntigravityUserSkills = Effect.fn("linkAntigravityUserSkills")(function* (input: {
@@ -273,7 +285,7 @@ const linkAntigravityUserSkills = Effect.fn("linkAntigravityUserSkills")(functio
         Effect.catch((error) =>
           Effect.tryPromise({
             try: () => NodeFSP.rmdir(link),
-            catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
+            catch: (cause) => new AntigravityDirectoryLinkError({ link, cause }),
           }).pipe(
             Effect.as(undefined),
             Effect.mapError(() => error),
@@ -285,10 +297,7 @@ const linkAntigravityUserSkills = Effect.fn("linkAntigravityUserSkills")(functio
         yield* fs.remove(link);
       }
       yield* fs.makeDirectory(path.dirname(link), { recursive: true });
-      yield* Effect.tryPromise({
-        try: () => NodeFSP.symlink(target, link, input.platform === "win32" ? "junction" : "dir"),
-        catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
-      });
+      yield* linkAntigravityDirectory(target, link, input.platform);
     }).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Antigravity user skills are not linked into the profile.", {
@@ -376,6 +385,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   const profile: AntigravityProfile = {
     platform,
     geminiHome,
+    nodeExecutable: helperExecutable,
     acpDirectory,
     tokenPath: path.join(acpDirectory, "acp_token.json"),
     tempDirectory,
@@ -450,6 +460,65 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   yield* linkAntigravityUserSkills({ profileDirectory: geminiHome, userHome, platform });
   return profile;
 });
+
+// agy 1.5.29 accepts enabledTools in ACP metadata but still executes its built-in tools.
+const encodeHookConfig = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeCoreToolNames = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+export const prepareAntigravityCoordinatorProfile = Effect.fn(
+  "prepareAntigravityCoordinatorProfile",
+)(
+  function* (profile: AntigravityProfile, runDirectory: string, role: "director" | "manager") {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const geminiHome = path.join(runDirectory, "coordinator");
+    const configDirectory = path.join(geminiHome, "config");
+    yield* fs.makeDirectory(configDirectory, { recursive: true, mode: 0o700 });
+    // agy puts account credentials and resumable sessions in app-data-dir beneath gemini-dir.
+    yield* linkAntigravityDirectory(
+      profile.acpDirectory,
+      path.join(geminiHome, "antigravity-acp"),
+      profile.platform,
+    );
+    const allowed = role === "director" ? CORE_DIRECTOR_TOOLS : CORE_MANAGER_TOOLS;
+    const hookSource = `const { readFileSync } = require("node:fs");
+const allowed = new Set(${encodeCoreToolNames(allowed)});
+let decision = "deny";
+try {
+  const { name, args } = JSON.parse(readFileSync(0, "utf8")).toolCall;
+  if (name === "finish" ||
+      (name === "call_mcp_tool" && args?.ServerName === "t3-code" && allowed.has(args.ToolName))) {
+    decision = "allow";
+  }
+} catch {}
+process.stdout.write(JSON.stringify(decision === "allow" ? { decision } : {
+  decision, reason: "Delegate execution to a Core task worker.",
+}));`;
+    const command =
+      profile.platform === "win32"
+        ? '"%T3_ANTIGRAVITY_NODE%" "%GEMINI_HOME%\\config\\core-role.cjs"'
+        : '"$T3_ANTIGRAVITY_NODE" "$GEMINI_HOME/config/core-role.cjs"';
+    const hooks = {
+      "core-role": {
+        PreToolUse: [{ matcher: ".*", hooks: [{ type: "command", command, timeout: 5 }] }],
+      },
+    };
+    yield* fs.writeFileString(path.join(configDirectory, "core-role.cjs"), hookSource, {
+      mode: 0o600,
+    });
+    yield* fs.writeFileString(path.join(configDirectory, "hooks.json"), encodeHookConfig(hooks), {
+      mode: 0o600,
+    });
+    return { ...profile, geminiHome };
+  },
+  Effect.mapError(
+    (cause) =>
+      new AcpErrors.AcpTransportError({
+        detail: "Could not prepare the Antigravity project coordinator's tool policy.",
+        cause,
+      }),
+  ),
+);
 
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: {

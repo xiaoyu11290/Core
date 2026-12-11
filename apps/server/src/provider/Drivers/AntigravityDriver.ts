@@ -39,6 +39,7 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  prepareAntigravityCoordinatorProfile,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
@@ -274,6 +275,16 @@ export const AntigravityDriver: ProviderDriver<
               ),
             ),
       );
+      const launchProfile = input.coordinatorRole
+        ? yield* prepareAntigravityCoordinatorProfile(
+            profile,
+            runtimeTempDirectory,
+            input.coordinatorRole,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          )
+        : profile;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...input,
         runtimeVersion: executable.version,
@@ -286,7 +297,7 @@ export const AntigravityDriver: ProviderDriver<
         childProcessSpawner: spawner,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
-          profile,
+          profile: launchProfile,
           cwd: input.cwd,
           baseEnv: processEnvironment,
           auth,

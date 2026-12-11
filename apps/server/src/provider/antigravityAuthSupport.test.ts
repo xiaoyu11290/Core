@@ -1,6 +1,7 @@
 import * as Sink from "effect/Sink";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -31,6 +32,7 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   parseAntigravityAuthorizationUrl,
+  prepareAntigravityCoordinatorProfile,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
 } from "./antigravityAuthSupport.ts";
@@ -49,6 +51,7 @@ describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
     platform: "linux",
     geminiHome: "/t3/userdata/providers/antigravity/profile",
+    nodeExecutable: "/usr/bin/node",
     acpDirectory: "/t3/userdata/providers/antigravity/profile/antigravity-acp",
     tokenPath: "/t3/userdata/providers/antigravity/profile/antigravity-acp/acp_token.json",
     tempDirectory: "/t3/userdata/providers/antigravity/profile/antigravity-acp/tmp",
@@ -99,6 +102,7 @@ describe("Antigravity process environment", () => {
         PATH: "/usr/bin",
         CUSTOM_SETTING: "keep-this",
         GEMINI_HOME: profile.geminiHome,
+        T3_ANTIGRAVITY_NODE: profile.nodeExecutable,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
         ANTIGRAVITY_HARNESS_PATH: "/release/harness",
         BROWSER: profile.browserCommand,
@@ -171,6 +175,7 @@ describe("Antigravity process environment", () => {
 
   it("isolates TEMP and TMP to the profile directory on Windows", () => {
     const windowsProfile: AntigravityProfile = {
+      nodeExecutable: "C:/Program Files/nodejs/node.exe",
       platform: "win32",
       geminiHome: "C:\\state\\providers\\antigravity\\profile",
       acpDirectory: "C:\\state\\providers\\antigravity\\profile\\antigravity-acp",
@@ -578,6 +583,73 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }
       expect(yield* fs.exists(profileDirectory)).toBe(false);
     }).pipe(Effect.provideService(HostProcess.IsExecutable, true)),
+  );
+
+  it.effect(
+    "guards native coordinator actions while keeping the account and worker profile usable",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const account = yield* prepareAntigravityProfile({
+          profileDirectory: path.join(directory, "account"),
+          userHome: directory,
+        });
+        yield* fs.writeFileString(account.tokenPath, "synthetic-login");
+        const hookConfig = Schema.fromJsonString(
+          Schema.Struct({
+            "core-role": Schema.Struct({
+              PreToolUse: Schema.Tuple([
+                Schema.Struct({
+                  hooks: Schema.Tuple([Schema.Struct({ command: Schema.String })]),
+                }),
+              ]),
+            }),
+          }),
+        );
+        const callCore = (ToolName: string, ServerName = "t3-code") => ({
+          name: "call_mcp_tool",
+          args: { ServerName, ToolName, Arguments: {} },
+        });
+        for (const role of ["director", "manager"] as const) {
+          const runDirectory = path.join(directory, "active run", role);
+          const launch = yield* prepareAntigravityCoordinatorProfile(account, runDirectory, role);
+          const env = buildAntigravityAcpSpawnInput({
+            profile: launch,
+            cwd: directory,
+            installation: { executablePath: "agy", harnessPath: null },
+          }).env;
+          const hooks = yield* fs.readFileString(
+            path.join(launch.geminiHome, "config", "hooks.json"),
+          );
+          const config = yield* Schema.decodeEffect(hookConfig)(hooks);
+          const command = config["core-role"].PreToolUse[0].hooks[0].command;
+          for (const [toolCall, decision] of [
+            [callCore("delegate_task"), "allow"],
+            [callCore("t3_thread_read"), role === "manager" ? "allow" : "deny"],
+            [callCore("delegate_task", "external"), "deny"],
+            [{ name: "read_file" }, "deny"],
+            [{ name: "search_web" }, "deny"],
+            [{ name: "run_command" }, "deny"],
+          ] as const) {
+            const output = yield* spawner.string(
+              ChildProcess.make(command, [], {
+                shell: true,
+                env,
+                stdin: Stream.make(encode(encodeUnknownJson({ toolCall }))),
+              }),
+            );
+            expect(decodeJson(output)).toMatchObject({ decision });
+          }
+          const sessionToken = path.join(launch.geminiHome, "antigravity-acp", "acp_token.json");
+          expect(yield* fs.readFileString(sessionToken)).toBe("synthetic-login");
+          yield* fs.remove(runDirectory, { recursive: true });
+        }
+        expect(yield* fs.readFileString(account.tokenPath)).toBe("synthetic-login");
+        expect(yield* fs.exists(path.join(account.geminiHome, "config", "hooks.json"))).toBe(false);
+      }),
   );
 
   it.effect("preflights the no-browser helper and creates private directories only", () =>
