@@ -652,8 +652,8 @@ const layerTelemetry = Layer.unwrap(
         const tracePath = environment.path.join(environment.logDir, "desktop.trace.ndjson");
         const sink = yield* makeTraceSink({
           filePath: tracePath,
-          maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
-          maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
+          maxBytes: SharedObservability.DEFAULT_TRACE_MAX_BYTES,
+          maxFiles: SharedObservability.DEFAULT_TRACE_MAX_FILES,
           batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
         });
         // Unscoped: Electron can exit without closing the app scope, e.g. when the display drops.
@@ -673,8 +673,8 @@ const layerTelemetry = Layer.unwrap(
               );
         const tracer = yield* makeLocalFileTracer({
           filePath: tracePath,
-          maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
-          maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
+          maxBytes: SharedObservability.DEFAULT_TRACE_MAX_BYTES,
+          maxFiles: SharedObservability.DEFAULT_TRACE_MAX_FILES,
           batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
           sink,
           ...(delegate ? { delegate } : {}),

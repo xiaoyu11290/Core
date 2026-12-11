@@ -61,6 +61,9 @@ export const DEFAULT_SIGNAL_EXPORT: SignalExport = {
   exportIntervalMs: 10_000,
 };
 
+export const DEFAULT_TRACE_MAX_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_TRACE_MAX_FILES = 3;
+
 const FLUSH_BUFFER_THRESHOLD = 256;
 
 export type TraceAttributes = Readonly<Record<string, unknown>>;
@@ -521,8 +524,16 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
   yield* Effect.addFinalizer(() => flush.pipe(Effect.ignore));
   yield* Effect.forkScoped(
     Queue.take(flushRequests).pipe(
-      Effect.timeoutOption(`${options.batchWindowMs} millis`),
-      Effect.andThen(flush),
+      Effect.andThen(
+        Effect.suspend(() => {
+          if (!buffer.length) return Effect.void;
+          if (buffer.length >= FLUSH_BUFFER_THRESHOLD) return flush;
+          return Queue.take(flushRequests).pipe(
+            Effect.timeoutOption(`${options.batchWindowMs} millis`),
+            Effect.andThen(flush),
+          );
+        }),
+      ),
       Effect.forever,
     ),
   );
@@ -540,7 +551,7 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
         }
         buffer.push({ text, bytes });
         bufferBytes += bytes;
-        if (buffer.length >= FLUSH_BUFFER_THRESHOLD) {
+        if (buffer.length === 1 || buffer.length === FLUSH_BUFFER_THRESHOLD) {
           Queue.offerUnsafe(flushRequests, undefined);
         }
       } catch {

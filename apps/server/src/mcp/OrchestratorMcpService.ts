@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/coreModelGuidance";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import {
+  isProjectReport,
   projectMemoryEntries,
   projectReportId,
   readProjectMemory,
@@ -2883,24 +2884,32 @@ const make = Effect.gen(function* () {
         const config = settings.projectCoordinators[projectId];
         if (!config?.enabled || config.rootThreadId !== caller.thread.threadId)
           return yield* failure("capability_denied", "只有本项目的主会话能够验收成果。");
-        const entry = projectMemoryEntries(config, records.subagents).find(
-          (item) => item.id === input.entryId && item.id.startsWith("r/"),
+        const assignment = records.subagents.find(
+          (task) => projectReportId(task.id) === input.entryId,
         );
-        const assignment =
-          entry && records.subagents.find((task) => projectReportId(task.id) === entry.id);
-        if (!entry || !assignment || reportRevision(entry) !== input.revision)
+        if (
+          !assignment ||
+          !isProjectReport(assignment, config.rootThreadId) ||
+          reportRevision({
+            id: input.entryId,
+            source: assignment.childThreadId,
+            text: assignment.result,
+          }) !== input.revision
+        )
           return yield* failure("invalid_request", "成果已更新或不属于本项目。请重新读取该条目。");
         const latest = latestCoreTaskForOwner(
           records.subagents.filter((task) =>
             assignment.projectTaskThreadId
-              ? task.projectTaskThreadId === assignment.projectTaskThreadId
+              ? task.projectTaskThreadId === assignment.projectTaskThreadId &&
+                (!isIndependentProjectTaskId(assignment.projectTaskThreadId) ||
+                  task.stageTitle === assignment.stageTitle)
               : task.id === assignment.id ||
                 task.quote?.delegatedTaskId === assignment.id ||
                 (!task.projectTaskThreadId &&
                   assignment.runId !== null &&
                   task.runId === assignment.runId),
           ),
-          entry.source,
+          assignment.childThreadId,
         );
         if (latest && latest.id !== assignment.id)
           return yield* failure(
@@ -2912,7 +2921,7 @@ const make = Effect.gen(function* () {
             projectCoordinators: {
               [projectId]: {
                 reportReviews: {
-                  [entry.id]: {
+                  [input.entryId]: {
                     revision: input.revision,
                     outcome: input.outcome,
                     note: input.note,
@@ -2928,12 +2937,7 @@ const make = Effect.gen(function* () {
           (input.outcome !== "accepted" ||
             activeGoal?.status !== "active" ||
             ThreadManagementService.latestActiveRun(records)?.projectGoalAtStart !==
-              activeGoal.objective ||
-            records.subagents.some(
-              (task) =>
-                task.origin === "app_owned" &&
-                ["pending", "running", "waiting"].includes(task.status),
-            ))
+              activeGoal.objective)
         )
           return yield* failure("invalid_request", "验收已记录。目标已更新或仍有未完成的分工。");
         if (activeGoal?.status === "active") {
@@ -2953,7 +2957,14 @@ const make = Effect.gen(function* () {
                 status: input.completeGoal ? "complete" : "active",
               },
             })
-            .pipe(Effect.mapError(threadManagementFailure));
+            .pipe(
+              Effect.mapError((error) => {
+                const message = userFacingDispatchErrorMessage(error);
+                return message
+                  ? failure("orchestration_error", message)
+                  : threadManagementFailure(error);
+              }),
+            );
         }
         return { recorded: true };
       },

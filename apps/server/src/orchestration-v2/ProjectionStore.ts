@@ -1,3 +1,5 @@
+import { goalDeliveriesAccepted } from "./CoreProjectTaskBoard.ts";
+import { projectDeliveryRevision } from "@t3tools/shared/coreProjectMemory";
 import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
 import { readCoreTaskRouting, type CoreTaskRouting } from "./CoreTaskRouting.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
@@ -71,6 +73,7 @@ import {
   OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema,
   OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
+  type ProjectCoordinator,
   orchestrationV2RunWorkStartedAt,
   RunId,
   MessageId,
@@ -512,6 +515,11 @@ export interface OlderSettledThreadsListing {
 }
 
 export interface ProjectionStoreV2Shape {
+  readonly goalDeliveriesAccepted: (
+    threadId: ThreadId,
+    objective: string,
+    reviews: ProjectCoordinator["reportReviews"],
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getCoreTaskRouting: (
     threadId: ThreadId,
     runId: RunId,
@@ -2632,6 +2640,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 completed_at,
                 updated_at,
                 completion_delivery_state,
+                report_revision,
                 payload_json
               )
               VALUES (
@@ -2650,6 +2659,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${nullableStringField(payload, "completedAt")},
                 ${stringField(payload, "updatedAt")},
                 ${event.payload.completionDelivery?.state ?? null},
+                ${event.payload.origin === "app_owned" && event.payload.status === "completed" ? projectDeliveryRevision(event.payload.id, event.payload.childThreadId, event.payload.result) : null},
                 ${payloadJson}
               )
               ON CONFLICT(subagent_id)
@@ -2667,6 +2677,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 started_at = excluded.started_at,
                 completed_at = excluded.completed_at,
                 updated_at = excluded.updated_at,
+                report_revision = excluded.report_revision,
                 completion_delivery_state = COALESCE(
                   excluded.completion_delivery_state,
                   orchestration_v2_projection_subagents.completion_delivery_state
@@ -9380,6 +9391,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     return {
       apply,
+      goalDeliveriesAccepted: (threadId, objective, reviews) =>
+        goalDeliveriesAccepted(threadId, objective, reviews).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+        ),
       getCoreTaskRouting: (threadId, runId) =>
         readCoreTaskRouting(threadId, runId).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),

@@ -904,10 +904,7 @@ it("removes a non-executing task from the board or detail with just a dispositio
 
   const taskList = _screen.getByRole("region", { name: "Project tasks" });
   if (!taskList.query()) {
-    await _screen
-      .getByRole("navigation", { name: "Thread breadcrumb" })
-      .getByRole("button", { name: "Project tasks", exact: true })
-      .click();
+    await _screen.getByRole("button", { name: "Project tasks", exact: true }).first().click();
   }
   await expect.element(taskList).toBeVisible();
 
@@ -921,8 +918,10 @@ it("removes a non-executing task from the board or detail with just a dispositio
 
   const sections = taskList.element().querySelectorAll<HTMLDetailsElement>("details");
   expect([...sections].map((group) => group.open)).toEqual([true, false]);
+  expect(sections[1]!.querySelector("[data-project-task]")).toBeNull();
   await page.elementLocator(sections[1]!.querySelector("summary")!).click();
   expect([...sections].map((group) => group.open)).toEqual([false, true]);
+  expect(sections[0]!.querySelector("[data-project-task]")).toBeNull();
   const doneRow = page.elementLocator(
     taskList.element().querySelector('[data-project-task="task-done-row"]')!,
   );

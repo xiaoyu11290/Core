@@ -24,6 +24,7 @@ import {
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
+import { groupBy } from "effect/Array";
 import { useRef, useState } from "react";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { responseContextRecord } from "../../lib/composerContextRecords";
@@ -113,7 +114,11 @@ function TaskRow({
   };
   const label = task.title || t("projectTasks.untitled");
   return (
-    <li data-project-task={task.id} data-task-state={task.state} className="group/task">
+    <li
+      data-project-task={task.id}
+      data-task-state={task.state}
+      className="group/task [contain-intrinsic-block-size:auto_2rem] [content-visibility:auto]"
+    >
       <div className="relative flex min-h-8 items-center gap-1 rounded-md px-1.5 hover:bg-accent/60 focus-within:bg-accent/60">
         <button
           type="button"
@@ -352,11 +357,9 @@ export default function ProjectTaskBoard({
       />
     );
   }
+  const openGroups = groupBy(board.open, displayTaskState);
   const sections = boardGroups.flatMap((group) => {
-    const rows =
-      group === "closed"
-        ? board.closed
-        : board.open.filter((task) => displayTaskState(task) === group);
+    const rows = group === "closed" ? board.closed : (openGroups[group] ?? []);
     return rows.length || (group === "closed" && offset) ? [{ group, rows }] : [];
   });
   const selectedGroup = sectionChoice?.scope === boardScopeKey ? sectionChoice.group : undefined;
@@ -395,48 +398,52 @@ export default function ProjectTaskBoard({
                 {t(`projectTasks.${group}`)}
                 <span className="font-normal tabular-nums">{count}</span>
               </summary>
-              <ul>
-                {rows.map((task) => (
-                  <TaskRow
-                    key={task.id}
-                    task={task}
-                    writable={writable}
-                    change={change}
-                    onActivity={() => {
-                      setSectionChoice({ scope: boardScopeKey, group });
-                      setSelected({ id: task.id, offset: 0 });
-                    }}
-                  />
-                ))}
-              </ul>
-              {group === "closed" && (offset > 0 || offset + rows.length < count) && (
-                <div className="flex items-center justify-end gap-1 py-1 text-xs text-muted-foreground">
-                  {rows.length > 0 &&
-                    t("projectTasks.page", {
-                      start: offset + 1,
-                      end: offset + rows.length,
-                      total: count,
-                    })}
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-xs"
-                    aria-label={t("projectTasks.previous")}
-                    disabled={!offset}
-                    onClick={() => setOffset(Math.max(0, offset - 20))}
-                  >
-                    <ChevronLeftIcon />
-                  </Button>
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-xs"
-                    aria-label={t("projectTasks.next")}
-                    disabled={offset + rows.length >= count}
-                    onClick={() => setOffset(offset + rows.length)}
-                  >
-                    <ChevronRightIcon />
-                  </Button>
-                </div>
+              {expandedGroup === group && (
+                <ul>
+                  {rows.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      writable={writable}
+                      change={change}
+                      onActivity={() => {
+                        setSectionChoice({ scope: boardScopeKey, group });
+                        setSelected({ id: task.id, offset: 0 });
+                      }}
+                    />
+                  ))}
+                </ul>
               )}
+              {expandedGroup === group &&
+                group === "closed" &&
+                (offset > 0 || offset + rows.length < count) && (
+                  <div className="flex items-center justify-end gap-1 py-1 text-xs text-muted-foreground">
+                    {rows.length > 0 &&
+                      t("projectTasks.page", {
+                        start: offset + 1,
+                        end: offset + rows.length,
+                        total: count,
+                      })}
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={t("projectTasks.previous")}
+                      disabled={!offset}
+                      onClick={() => setOffset(Math.max(0, offset - 20))}
+                    >
+                      <ChevronLeftIcon />
+                    </Button>
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={t("projectTasks.next")}
+                      disabled={offset + rows.length >= count}
+                      onClick={() => setOffset(offset + rows.length)}
+                    >
+                      <ChevronRightIcon />
+                    </Button>
+                  </div>
+                )}
             </details>
           );
         })

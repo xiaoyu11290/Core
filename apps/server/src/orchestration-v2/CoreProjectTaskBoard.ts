@@ -12,7 +12,7 @@ import {
   type ProjectCoordinator,
   type ThreadId,
 } from "@t3tools/contracts";
-import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
+import { projectReportId, projectReviewStageKey } from "@t3tools/shared/coreProjectMemory";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -39,6 +39,8 @@ type BossRunRow = {
 };
 
 type RootSubagentRow = CoreTaskMember & {
+  stageTitle: string | null;
+  reportRevision: string | null;
   rootThreadId: ThreadId;
   runId: string | null;
   startedAt: string;
@@ -77,6 +79,7 @@ type TaskGroup = {
   rootThreadId: ThreadId;
   includeLocalProgress: boolean;
   requiresReview: boolean;
+  reviewStages: Map<string, RootSubagentRow>;
   isThreeTier: boolean;
   revision: string;
   number: number | null;
@@ -154,12 +157,14 @@ function taskState(
   verdicts: ReadonlyMap<string, "accepted" | "needs_work">,
 ) {
   const workers = [...task.workers.values()];
-  const members = [...task.members.values()];
+  const members = task.requiresReview
+    ? [...task.reviewStages.values()]
+    : [...task.members.values()];
   const executing = task.isThreeTier
     ? task.running ||
       (task.manager !== null && isOrchestrationV2WorkActive(task.manager.status)) ||
       workers.some((worker) => isOrchestrationV2WorkActive(worker.status))
-    : task.running || members.some((member) => isOrchestrationV2WorkActive(member.status));
+    : task.running || workers.some((member) => isOrchestrationV2WorkActive(member.status));
 
   const directManagerFailure =
     task.isThreeTier &&
@@ -181,7 +186,8 @@ function taskState(
       : task.lastRun === "failed" || members.some((member) => member.status === "failed")
   )
     state = "attention";
-  else if (override === "open" || typeof override === "object") state = "open";
+  else if (override === "open" || (typeof override === "object" && !task.requiresReview))
+    state = "open";
   else if (
     task.isThreeTier
       ? task.manager?.status === "interrupted" ||
@@ -209,6 +215,51 @@ function taskState(
   } else state = "completed";
   return { state, executing };
 }
+
+export const goalDeliveriesAccepted = Effect.fn("CoreProjects.goalDeliveriesAccepted")(function* (
+  threadId: ThreadId,
+  objective: string,
+  reviews: ProjectCoordinator["reportReviews"],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    id: string;
+    owner: string;
+    stage: string | null;
+    card: string;
+    revision: string | null;
+    status: CoreTaskMember["status"];
+    inGoal: number;
+  }>`
+    SELECT s.subagent_id AS id, COALESCE(s.child_thread_id, s.subagent_id) AS owner,
+      COALESCE(json_extract(s.payload_json,'$.projectTaskThreadId'),s.child_thread_id,s.subagent_id) AS card,
+      json_extract(s.payload_json,'$.stageTitle') AS stage, s.report_revision AS revision, s.status,
+      json_extract(r.payload_json,'$.projectGoalAtStart')=${objective} AS inGoal
+    FROM orchestration_v2_projection_subagents s
+    LEFT JOIN orchestration_v2_projection_runs r ON r.thread_id=s.thread_id AND r.run_id=s.run_id
+    WHERE s.thread_id=${threadId} AND s.origin='app_owned' AND COALESCE(r.status,'')!='rolled_back'
+      AND (COALESCE(json_extract(s.payload_json,'$.createdBy'),'')!='user' OR
+        (json_type(s.payload_json,'$.followupToAssignmentId') IS NOT 'text' AND json_type(s.payload_json,'$.quote') IS NOT 'object'))
+    ORDER BY s.started_at,s.rowid`;
+  const cards = new Set(rows.filter((row) => row.inGoal).map((row) => row.card));
+  const stages = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    if (!cards.has(row.card)) continue;
+    if (isOrchestrationV2WorkActive(row.status)) return false;
+    stages.set(projectReviewStageKey(row.owner, row.stage, row.card), row);
+  }
+  return (
+    stages.size > 0 &&
+    [...stages.values()].every((row) => {
+      const review = reviews?.[projectReportId(row.id)];
+      return (
+        row.status === "completed" &&
+        review?.outcome === "accepted" &&
+        review.revision === row.revision
+      );
+    })
+  );
+});
 
 export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(function* (
   input: CoreTaskBoardInput,
@@ -286,6 +337,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         CASE WHEN displaced.thread_id IS NULL THEN s.child_thread_id END AS rawChildThreadId,
         displaced.thread_id IS NOT NULL AS displacedChild, child.title AS childTitle,
         json_extract(child.payload_json,'$.lineage.coreTaskRole') AS coreTaskRole,
+        json_extract(s.payload_json,'$.stageTitle') AS stageTitle, s.report_revision AS reportRevision,
         json_extract(s.payload_json,'$.projectTaskThreadId') AS projectTaskThreadId,
         json_extract(child.payload_json,'$.lineage.projectTaskThreadId') AS lineageTaskThreadId,
         json_extract(s.payload_json,'$.projectTaskTitle') AS projectTaskTitle,
@@ -530,6 +582,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         id: taskId,
         rootThreadId: row.rootThreadId,
         includeLocalProgress: isManager,
+        reviewStages: new Map(),
         requiresReview: !isManager && isIndependentProjectTaskId(row.projectTaskThreadId),
         isThreeTier: isManager,
         revision: row.id,
@@ -567,6 +620,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     // Direct discussion follows an existing stage without changing the card's work state.
     if (row.directDiscussion) continue;
     group.revision = row.id;
+    if (group.requiresReview)
+      group.reviewStages.set(projectReviewStageKey(memberDedupKey(member), row.stageTitle), row);
     if (!isManager) {
       upsertMember(group.workers, member);
       upsertMember(group.members, member);
@@ -690,32 +745,12 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const counts: Record<string, number> = {};
 
   const verdicts = new Map<string, "accepted" | "needs_work">();
-  if (config.reportReviews && Object.keys(config.reportReviews).length) {
-    const reviewed = [...groups.values()]
-      .filter((group) => group.requiresReview)
-      .flatMap((group) =>
-        [...group.members.values()]
-          .filter(
-            (member) =>
-              member.status === "completed" && config.reportReviews?.[projectReportId(member.id)],
-          )
-          .map((member) => member.id),
-      );
-    if (reviewed.length) {
-      const reports = yield* sql<{ id: string; source: ThreadId | null; text: string | null }>`
-        SELECT s.subagent_id AS id, s.child_thread_id AS source, json_extract(s.payload_json,'$.result') AS text
-        FROM json_each(${encodeIds(reviewed)}) ids
-        CROSS JOIN orchestration_v2_projection_subagents s ON s.subagent_id=ids.value`;
-      for (const report of reports) {
-        const id = projectReportId(report.id);
-        const review = config.reportReviews[id];
-        if (
-          review &&
-          report.source &&
-          report.text &&
-          review.revision === reportRevision({ id, source: report.source, text: report.text })
-        )
-          verdicts.set(report.id, review.outcome);
+  if (config.reportReviews) {
+    for (const group of groups.values()) {
+      for (const stage of group.reviewStages.values()) {
+        if (stage.status !== "completed" || !stage.reportRevision) continue;
+        const review = config.reportReviews[projectReportId(stage.id)];
+        if (review?.revision === stage.reportRevision) verdicts.set(stage.id, review.outcome);
       }
     }
   }

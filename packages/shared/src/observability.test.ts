@@ -1,5 +1,7 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
+import * as TestClock from "effect/testing/TestClock";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -302,6 +304,43 @@ describe("observability", () => {
           );
           assert.isTrue(yield* Ref.get(closed));
         }),
+    );
+
+    it.effect("arms a batch timer only while trace records are waiting", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const clock = yield* Clock.Clock;
+        const timerStarted = yield* Deferred.make<void>();
+        const flushed = yield* Deferred.make<void>();
+        let timers = 0;
+        const sink = yield* makeTraceSink({
+          filePath: path.join(dir, "idle.ndjson"),
+          maxBytes: 1024,
+          maxFiles: 1,
+          batchWindowMs: 1000,
+          onFlush: () => Deferred.succeed(flushed, undefined).pipe(Effect.asVoid),
+        }).pipe(
+          Effect.provideService(Clock.Clock, {
+            ...clock,
+            sleep: (duration) =>
+              Effect.gen(function* () {
+                timers++;
+                yield* Deferred.succeed(timerStarted, undefined);
+                yield* clock.sleep(duration);
+              }),
+          }),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(timers, 0);
+        sink.push(makeRecord("one"));
+        yield* Deferred.await(timerStarted);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(flushed);
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(timers, 1);
+      }),
     );
 
     it.effect("writes buffered records synchronously for process exit", () =>

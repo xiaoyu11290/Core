@@ -5913,6 +5913,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         yield* discuss("shared-stage", "Recheck Source review");
         yield* discuss("both-tasks", "Recheck Research report and Operator guide: Source review");
         yield* discuss("different-task-stage", "Recheck Operator guide: Layout");
+        yield* send("mixed-stages", "Recheck the Research report: Source review and Layout");
+        const mixed = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+          (run) => run.userMessageId === "message:project-free-text:mixed-stages",
+        );
+        assert.equal(mixed?.projectTaskThreadId, report.projectTaskThreadId);
+        assert.isUndefined(mixed?.delegatedTaskId);
         yield* send("named-both", "Recheck the Research report, specifically its Source review");
         const named = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
           (round) => round.prompt === "Recheck the Research report, specifically its Source review",

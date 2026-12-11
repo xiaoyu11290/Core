@@ -35,6 +35,22 @@ export function projectReportId(taskId: string) {
   return entryId("r", taskId);
 }
 
+export function projectDeliveryRevision(
+  id: string,
+  source: ThreadId | null,
+  text: string | null | undefined,
+) {
+  return source && text ? reportRevision({ id: projectReportId(id), source, text }) : null;
+}
+
+export function projectReviewStageKey(
+  owner: string,
+  stage: string | undefined | null,
+  card?: string,
+) {
+  return JSON.stringify([card ?? "", owner, stage ?? ""]);
+}
+
 export function isDirectProjectDiscussion(
   assignment: Pick<OrchestrationV2Subagent, "createdBy" | "followupToAssignmentId" | "quote">,
 ) {
@@ -135,6 +151,19 @@ export function reportedFiles(text: string): string[] {
   return [...files];
 }
 
+export function isProjectReport(
+  task: OrchestrationV2Subagent,
+  rootThreadId: ProjectCoordinator["rootThreadId"],
+): task is OrchestrationV2Subagent & { childThreadId: ThreadId; result: string } {
+  return (
+    task.threadId === rootThreadId &&
+    task.origin === "app_owned" &&
+    task.status === "completed" &&
+    !isDirectProjectDiscussion(task) &&
+    Boolean(task.childThreadId && task.result?.trim())
+  );
+}
+
 export function projectMemoryEntries(
   config: ProjectCoordinator,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
@@ -153,15 +182,7 @@ export function projectMemoryEntries(
     });
   }
   for (const task of tasks) {
-    if (
-      task.threadId !== config.rootThreadId ||
-      task.origin !== "app_owned" ||
-      task.status !== "completed" ||
-      isDirectProjectDiscussion(task) ||
-      !task.childThreadId ||
-      !task.result?.trim()
-    )
-      continue;
+    if (!isProjectReport(task, config.rootThreadId)) continue;
     const entry: MemoryEntry = {
       id: projectReportId(task.id),
       title: oneLine(task.projectTaskTitle || task.title || task.result, 65),

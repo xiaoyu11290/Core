@@ -5295,6 +5295,7 @@ describe("OrchestratorMcpService thread stop", () => {
           },
         };
         const settings = ServerSettings.layerTest({
+          responseStreamingMode: "turn",
           projectCoordinators,
           ...(scenario === "stages"
             ? { coreModelUsageNotes: { [instanceId]: { editor: "文稿编辑" } } }
@@ -5353,7 +5354,7 @@ describe("OrchestratorMcpService thread stop", () => {
             databaseLayer: database,
             runEffectWorker: scenario === "plan-queue",
             runContinuationWorker: true,
-            projectCoordinators,
+            settingsLayer: settings.pipe(Layer.orDie),
           },
         );
         const threads = ThreadManagementService.layer.pipe(
@@ -5402,6 +5403,17 @@ describe("OrchestratorMcpService thread stop", () => {
             createdBy: "user",
             creationSource: "web",
           });
+          if (scenario === "components")
+            yield* engine.dispatch({
+              type: "thread.metadata.update",
+              threadId,
+              commandId: CommandId.make("components-goal"),
+              managedGoal: {
+                managed: true,
+                objective: "Deliver visuals and interactions",
+                status: "active",
+              },
+            });
           const started = (parent: boolean) =>
             engine.streamDomainEvents.pipe(
               Stream.filter(
@@ -6291,6 +6303,43 @@ describe("OrchestratorMcpService thread stop", () => {
               settled.subagents.map((t) => t.status),
               ["completed", "completed"],
             );
+            if (scenario === "components") {
+              const caller = { ...scope, coreProjectMain: true };
+              const [visual, interactions] = settled.subagents;
+              const review = (
+                task: typeof visual,
+                outcome: "accepted" | "needs_work",
+                completeGoal = false,
+              ) => {
+                if (!task?.childThreadId || !task.result) throw Error("Missing component delivery");
+                const entryId = projectReportId(task.id);
+                return mcp.reviewProjectReport(caller, {
+                  entryId,
+                  revision: reportRevision({
+                    id: entryId,
+                    source: task.childThreadId,
+                    text: task.result,
+                  }),
+                  outcome,
+                  completeGoal,
+                  note: "Checked the component",
+                });
+              };
+              yield* review(visual, "needs_work");
+              assert.include(
+                (yield* Effect.flip(review(interactions, "accepted", true))).message,
+                "未通过验收的交付",
+              );
+              assert.equal(
+                (yield* engine.getThreadProjection(threadId)).thread.managedGoal?.status,
+                "active",
+              );
+              yield* review(visual, "accepted", true);
+              assert.equal(
+                (yield* engine.getThreadProjection(threadId)).thread.managedGoal?.status,
+                "complete",
+              );
+            }
             const deliveredIds = settled.messages.flatMap(
               (m) => m.delegatedCompletion?.taskIds ?? [],
             );

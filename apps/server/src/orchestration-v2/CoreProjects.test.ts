@@ -17,7 +17,7 @@ import {
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
+import { projectReportId, projectDeliveryRevision } from "@t3tools/shared/coreProjectMemory";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
@@ -35,6 +35,7 @@ import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService, layerTest as settingsLayer } from "../serverSettings.ts";
+import { goalDeliveriesAccepted } from "./CoreProjectTaskBoard.ts";
 import { CoreProjects, layer } from "./CoreProjects.ts";
 import { coreTaskSendIssue, newCoreTaskIssue } from "./CoreTaskRouting.ts";
 import { ThreadLaunchService } from "./ThreadLaunchService.ts";
@@ -595,19 +596,28 @@ it.effect("keeps a new task open until the current results of all its workers ar
     const key = "project-task:v2:review";
     const input = { projectId, rootThreadId: threadId, closedOffset: 0 };
     const delivery = "Evidence ".repeat(40);
-    for (const worker of ["research", "design"]) {
-      yield* sql`INSERT INTO orchestration_v2_projection_subagents
-        (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,completed_at,payload_json)
-        VALUES (${worker},${threadId},'node','codex',${worker},'app_owned','completed',${at},${at},${at},
-          ${JSON.stringify({ projectTaskThreadId: key, projectTaskTitle: "Two-page deck", result: delivery + worker })})`;
-    }
-    const review = (worker: string, outcome: "accepted" | "needs_work") => {
-      const id = projectReportId(worker);
-      const revision = reportRevision({
-        id,
-        source: ThreadId.make(worker),
-        text: delivery + worker,
-      });
+    const add = (
+      id: string,
+      worker: string,
+      stage: string,
+    ) => sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,completed_at,payload_json,report_revision)
+        VALUES (${id},${threadId},'node','codex',${worker},'app_owned','completed',${at},${at},${at},
+          ${JSON.stringify({ projectTaskThreadId: key, projectTaskTitle: "Two-page deck", stageTitle: stage, result: delivery + id })},
+          ${projectDeliveryRevision(id, ThreadId.make(worker), delivery + id)})`;
+    yield* add("research", "research", "Sources");
+    yield* add("design", "design", "Layout");
+    const review = (
+      assignment: string,
+      outcome: "accepted" | "needs_work",
+      worker = assignment,
+    ) => {
+      const id = projectReportId(assignment);
+      const revision = projectDeliveryRevision(
+        assignment,
+        ThreadId.make(worker),
+        delivery + assignment,
+      )!;
       return settings.updateSettings({
         projectCoordinators: {
           [projectId]: {
@@ -621,23 +631,51 @@ it.effect("keeps a new task open until the current results of all its workers ar
       reviewStatus: "pending",
       executing: false,
     });
-    yield* review("research", "accepted");
-    assert.equal((yield* core.taskBoard(input)).open[0]?.reviewStatus, "pending");
-    yield* review("design", "needs_work");
+    yield* review("research", "needs_work");
+    yield* add("research-tables", "research", "Tables");
+    yield* review("research-tables", "accepted", "research");
+    yield* review("design", "accepted");
+    const task = (yield* core.taskBoard(input)).open[0]!;
+    assert.equal(task.members.length, 2);
+    assert.equal(task.reviewStatus, "needs_work");
+    yield* settings.updateSettings({
+      projectCoordinators: {
+        [projectId]: {
+          taskDispositions: {
+            [task.revision]: { snoozedUntil: (yield* Clock.currentTimeMillis) + 60_000 },
+          },
+        },
+      },
+    });
+    assert.equal((yield* core.taskBoard(input)).open[0]?.state, "snoozed");
+    yield* TestClock.adjust("1 minute");
     assert.deepInclude((yield* core.taskBoard(input)).open[0], {
       state: "attention",
       reviewStatus: "needs_work",
     });
-    yield* review("design", "accepted");
+    yield* review("research", "accepted");
     assert.deepInclude((yield* core.taskBoard(input)).closed[0], {
       state: "completed",
       reviewStatus: "accepted",
     });
-    yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${delivery + "design edited"}) WHERE subagent_id='design'`;
-    assert.deepInclude((yield* core.taskBoard(input)).open[0], {
-      state: "open",
-      reviewStatus: "pending",
-    });
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES ('review-goal',${threadId},1,'codex','completed',${at},'{"projectGoalAtStart":"Publish"}')`;
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET run_id='review-goal' WHERE subagent_id='design'`;
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id,thread_id,parent_node_id,provider,origin,status,started_at,updated_at,payload_json)
+      VALUES ('other',${threadId},'node','codex','app_owned','running',${at},${at},'{"projectTaskThreadId":"unrelated"}')`;
+    const reviews = (yield* settings.getSettings).projectCoordinators[projectId]?.reportReviews;
+    assert.isTrue(yield* goalDeliveriesAccepted(threadId, "Publish", reviews));
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${delivery + "design edited"}), report_revision=${projectDeliveryRevision("design", ThreadId.make("design"), delivery + "design edited")} WHERE subagent_id='design'`;
+    assert.isFalse(yield* goalDeliveriesAccepted(threadId, "Publish", reviews));
+    assert.deepInclude(
+      (yield* core.taskBoard(input)).open.find((row) => row.id === task.id),
+      {
+        state: "open",
+        reviewStatus: "pending",
+      },
+    );
   }).pipe(Effect.provide(testLayer([]))),
 );
 

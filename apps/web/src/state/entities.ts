@@ -149,9 +149,11 @@ export function useThreadShellsForProjectRefs(
 
 /** Project task journals need durable activity boundaries, not transient assistant text. */
 export function useTaskBoardProjectShells(
-  ref: ScopedProjectRef,
+  ref: ScopedProjectRef | null,
 ): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.taskBoardProjectShellsAtom(ref));
+  return useAtomValue(
+    ref ? environmentThreadShells.taskBoardProjectShellsAtom(ref) : EMPTY_THREAD_SHELLS_ATOM,
+  );
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {

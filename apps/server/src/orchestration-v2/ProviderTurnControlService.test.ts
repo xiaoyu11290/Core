@@ -211,6 +211,7 @@ it.effect(
         ProjectionStore.ProjectionStoreV2,
         ProjectionStore.ProjectionStoreV2.of({
           projectPermissionTargets: () => Effect.succeed([]),
+          goalDeliveriesAccepted: () => Effect.die("unused goalDeliveriesAccepted"),
           getCoreTaskRouting: () => Effect.succeed(null),
           apply: () => Effect.void,
           getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),

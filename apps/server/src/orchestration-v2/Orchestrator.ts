@@ -4336,6 +4336,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
+      command.type === "thread.metadata.update" &&
+      command.expectedManagedGoal !== undefined &&
+      command.managedGoal?.status === "complete"
+    ) {
+      const config = (yield* serverSettings.getSettings.pipe(mapDispatchError(command)))
+        .projectCoordinators[thread.projectId];
+      if (
+        !config?.enabled ||
+        config.rootThreadId !== thread.id ||
+        !(yield* projectionStore
+          .goalDeliveriesAccepted(thread.id, command.expectedManagedGoal, config.reportReviews)
+          .pipe(mapDispatchError(command)))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "验收已记录。当前目标仍有未通过验收的交付，不能完成。",
+        });
+      }
+    }
+    if (
       (command.type === "thread.metadata.update" ||
         command.type === "thread.interaction-mode.set") &&
       command.expectedIdle

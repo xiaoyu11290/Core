@@ -39,13 +39,16 @@ export function useProjectTaskBoard(
         })
       : null,
   );
-  const projection = useQuietThreadProjection(root)?.projection;
+  const projection = useQuietThreadProjection(enabled ? root : null)?.projection;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the family shells available while the task board is visible.
   useEffect(
-    () => threadFamilies.mount(appAtomRegistry, environmentId, root.threadId),
-    [environmentId, root.threadId],
+    () =>
+      enabled ? threadFamilies.mount(appAtomRegistry, environmentId, root.threadId) : undefined,
+    [enabled, environmentId, root.threadId],
   );
-  const projectThreads = useTaskBoardProjectShells(scopeProjectRef(environmentId, projectId));
+  const projectThreads = useTaskBoardProjectShells(
+    enabled ? scopeProjectRef(environmentId, projectId) : null,
+  );
   const children = projectThreads.filter(
     (thread) =>
       !thread.deletedAt &&
