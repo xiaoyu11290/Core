@@ -25,9 +25,63 @@
     min-width: 2.25rem;
   }
 }
+[data-project-chat-directory] > [data-slot="collapsible-panel"] {
+  transition-duration: 0s;
+}
+[data-project-hover-indicator] {
+  display: none;
+}
+@supports (position-anchor: --sidebar-hover-project) and (top: anchor(top)) {
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    [data-project-directory] {
+      isolation: isolate;
+      anchor-scope: --sidebar-hover-project;
+    }
+    [data-panel-animations="true"] [data-project-hover-anchor] {
+      anchor-name: --sidebar-hover-project;
+    }
+    [data-panel-animations="true"]
+      [data-project-hover-anchor]:hover:not([data-current]):not(:has(:focus-visible)) {
+      background-color: transparent;
+    }
+    [data-panel-animations="true"] [data-project-hover-indicator] {
+      display: block;
+      position: absolute;
+      position-anchor: --sidebar-hover-project;
+      top: anchor(top);
+      left: anchor(left);
+      width: anchor-size(width);
+      height: anchor-size(height);
+      z-index: -1;
+      pointer-events: none;
+      border-radius: var(--radius-md);
+      background: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+      opacity: 0;
+      transition: opacity min(110ms, var(--panel-animation-duration)) var(--sidebar-ease);
+    }
+    [data-project-hover-indicator][data-visible] {
+      opacity: 1;
+    }
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
+  [data-panel-animations="true"] [data-project-chat-directory] > [data-slot="collapsible-panel"] {
+    transition-duration: var(--panel-animation-duration);
+    transition-timing-function: var(--sidebar-ease);
+  }
+  [data-panel-animations="true"] [data-project-children] {
+    transition:
+      opacity min(160ms, var(--panel-animation-duration)) var(--sidebar-ease),
+      translate var(--panel-animation-duration) var(--sidebar-ease);
+  }
+  [data-panel-animations="true"]
+    [data-slot="collapsible-panel"]:is([data-starting-style], [data-ending-style]:not([data-open]))
+    > [data-project-children] {
+    opacity: 0;
+    translate: 0 -4px;
+  }
   [data-panel-animations="true"] [data-directory-chevron] {
-    transition: rotate var(--motion-surface) var(--motion-ease-enter);
+    transition: rotate var(--panel-animation-duration) var(--sidebar-ease);
   }
   [data-panel-animations="true"] [data-project-actions] {
     transition: opacity var(--motion-surface) var(--motion-ease-enter);

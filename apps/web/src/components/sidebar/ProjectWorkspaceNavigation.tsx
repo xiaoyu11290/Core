@@ -350,7 +350,7 @@ export function ProjectWorkspaceNavigation({
             )}
           </div>
         </div>
-        {card !== null && !project.isScratch && (
+        {!project.isScratch && (
           <PopoverPopup
             side={isMobile ? "bottom" : "right"}
             align="start"

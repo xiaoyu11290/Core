@@ -952,6 +952,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   margin-left: var(--live-activity-focus-width);
 }
 
+[data-slot="sidebar-wrapper"] {
+  --sidebar-ease: cubic-bezier(0.22, 0.76, 0.22, 1);
+}
+
+/* Only the drawer's spacer interpolates. The fixed-width contents ride its inner edge. */
+@property --sidebar-reveal {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
 @property --assistant-citation-highlight-opacity {
   syntax: "<number>";
   inherits: true;

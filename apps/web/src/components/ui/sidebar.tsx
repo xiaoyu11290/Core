@@ -384,7 +384,11 @@ function Sidebar({
   return (
     <SidebarInstanceContext value={instanceContextValue}>
       <div
-        className="group peer hidden text-sidebar-foreground md:block"
+        className={cn(
+          "group peer hidden text-sidebar-foreground md:block",
+          collapsible === "offcanvas" && "relative shrink-0",
+          collapsible === "offcanvas" && side === "right" && "order-last",
+        )}
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
         inert={offcanvasCollapsed}
@@ -395,10 +399,11 @@ function Sidebar({
       >
         <div
           className={cn(
-            "relative w-(--sidebar-width) bg-transparent",
-            "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-drawer",
-            "group-data-[collapsible=offcanvas]:w-0",
-            "group-data-[side=right]:rotate-180",
+            "relative bg-transparent",
+            collapsible === "offcanvas"
+              ? "w-[calc(var(--sidebar-width)*var(--sidebar-reveal))] group-data-[collapsible=offcanvas]:[--sidebar-reveal:0] motion-safe:[[data-panel-animations=true]_&]:transition-[--sidebar-reveal]"
+              : "w-(--sidebar-width) [[data-panel-animations=true]_&]:transition-[width]",
+            "[[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-[var(--sidebar-ease)]",
             variant === "floating" || variant === "inset"
               ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
               : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
@@ -407,11 +412,13 @@ function Sidebar({
         />
         <div
           className={cn(
-            "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
-            "[[data-panel-animations=true]_&]:transition-[translate,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-drawer",
-            side === "left"
-              ? "left-0 group-data-[collapsible=offcanvas]:-translate-x-full"
-              : "right-0 group-data-[collapsible=offcanvas]:translate-x-full",
+            "inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
+            collapsible === "offcanvas"
+              ? cn("absolute", side === "left" ? "right-0" : "left-0")
+              : cn(
+                  "fixed [[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-drawer",
+                  side === "left" ? "left-0" : "right-0",
+                ),
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
               : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
@@ -690,7 +697,6 @@ function SidebarRail({
             className={cn(
               /* A collapsed offcanvas rail overlaps the native scrollbar on Windows and Linux. */
               "-translate-x-1/2 group-data-[side=left]:-right-4 absolute inset-y-0 z-20 hidden w-4 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border group-data-[side=right]:left-0 sm:flex [[data-collapsible=offcanvas][data-state=collapsed]_&]:pointer-events-none",
-              "[[data-panel-animations=true]_&]:transition-[left,right,translate] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-drawer",
               "touch-none",
               canResize &&
                 "outline-none before:pointer-events-none before:absolute before:top-1/2 before:left-1/2 before:h-9 before:w-[3px] before:-translate-1/2 before:rounded-full before:bg-sidebar-foreground/40 before:opacity-0 hover:before:opacity-100 focus-visible:before:bg-ring focus-visible:before:opacity-100 focus-visible:after:bg-ring/45 motion-safe:before:transition-opacity motion-safe:before:duration-150",

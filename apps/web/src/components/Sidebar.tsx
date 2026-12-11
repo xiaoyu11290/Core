@@ -16,6 +16,7 @@ import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
 import { localizeSnoozePresetLabel } from "./threadActionMenu.logic";
 import { attachSidebarTree } from "../lib/sidebarTree";
+import { attachProjectHoverIndicator } from "./sidebar/projectHover";
 import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -3247,6 +3248,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             Search owns its listbox keys, and drag animation belongs only to the shelf. */}
         <SidebarGroup
           ref={isSearchingThreads ? undefined : attachSidebarTree}
+          data-project-directory=""
           className="flex-1"
           role="presentation"
         >
@@ -3381,6 +3383,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 </Button>
               </div>
             )}
+          {!isSearchingThreads && (
+            <span
+              aria-hidden="true"
+              data-project-hover-indicator=""
+              ref={attachProjectHoverIndicator}
+            />
+          )}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <TooltipProvider

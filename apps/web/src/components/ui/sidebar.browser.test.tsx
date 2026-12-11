@@ -17,12 +17,17 @@ function CollapseFromInside() {
 }
 
 function Harness(props: {
+  readonly animations?: boolean;
   readonly onResize?: (width: number) => void;
   readonly side?: "left" | "right";
   readonly shouldAcceptWidth?: (input: { nextWidth: number }) => boolean;
 }) {
   return (
-    <SidebarProvider defaultOpen>
+    <SidebarProvider
+      defaultOpen
+      data-panel-animations={props.animations}
+      style={{ "--panel-animation-duration": "175ms" } as React.CSSProperties}
+    >
       <Sidebar
         side={props.side ?? "left"}
         collapsible="offcanvas"
@@ -84,6 +89,20 @@ describe("Sidebar", () => {
       );
     },
   );
+
+  it("applies a new expanded width immediately with drawer animations enabled", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(<Harness animations />, { router: false });
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+    const gap = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
+    const pane = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+    expect(pane.getBoundingClientRect().width).toBe(256);
+
+    wrapper.style.setProperty("--sidebar-width", "320px");
+
+    expect(gap.getBoundingClientRect().width).toBe(320);
+    expect(pane.getBoundingClientRect().width).toBe(320);
+  });
 
   it("respects the main pane's minimum usable width for keyboard resizing", async () => {
     await page.viewport(1280, 800);

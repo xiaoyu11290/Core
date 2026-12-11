@@ -52,7 +52,7 @@ it("animates deliberate changes only within their own workspace, not automatic r
   expect(animations.mock.contexts).toContain(file);
   animations.mockClear();
   await toggle.click();
-  expect(animations.mock.contexts).toContain(
+  expect(animations.mock.contexts).not.toContain(
     screen.container.querySelector("[data-workspace-motion-pane=main]"),
   );
   animations.mockClear();

@@ -408,6 +408,7 @@ export const make = Effect.gen(function* () {
   let mainClosedDuringStartup = false;
   const splashWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
+  const clock = yield* Clock.Clock;
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
@@ -577,6 +578,16 @@ export const make = Effect.gen(function* () {
       );
       return pendingBoundsPersistFiber;
     };
+    let persistBoundsAt = 0;
+    const persistAfterMove = Effect.gen(function* () {
+      let remaining = persistBoundsAt - clock.currentTimeMillisUnsafe();
+      while (remaining > 0) {
+        yield* Effect.sleep(remaining);
+        remaining = persistBoundsAt - clock.currentTimeMillisUnsafe();
+      }
+      boundsPersistFiber = undefined;
+      void persistCurrentBounds();
+    });
     const scheduleBoundsPersist = () => {
       const state = readPersistableState();
       if (
@@ -589,21 +600,8 @@ export const make = Effect.gen(function* () {
         return;
       }
       boundsPersistenceEnabled = true;
-      if (boundsPersistFiber !== undefined) {
-        const fiber = boundsPersistFiber;
-        boundsPersistFiber = undefined;
-        runFork(Fiber.interrupt(fiber));
-      }
-      boundsPersistFiber = runFork(
-        Effect.sleep(MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              boundsPersistFiber = undefined;
-              void persistCurrentBounds();
-            }),
-          ),
-        ),
-      );
+      persistBoundsAt = clock.currentTimeMillisUnsafe() + MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS;
+      boundsPersistFiber ??= runFork(persistAfterMove);
     };
     const clearBoundsPersist = () => {
       if (boundsPersistFiber === undefined) {

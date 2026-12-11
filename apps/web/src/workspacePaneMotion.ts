@@ -3,15 +3,14 @@ import { usePanelAnimationSettings } from "./panelAnimations";
 
 type Pane = "main" | "discussion" | "file";
 type Action = "collapse" | "restore";
-type Bounds = { element: HTMLElement; left: number; width: number };
+type Bounds = { element: HTMLElement; left: number };
 
 function visiblePanes(container: HTMLElement): Map<Pane, Bounds> {
   const panes = new Map<Pane, Bounds>();
   for (const element of container.querySelectorAll<HTMLElement>("[data-workspace-motion-pane]")) {
     const name = element.dataset.workspaceMotionPane as Pane;
     const { left, width } = element.getBoundingClientRect();
-    if (width > 1 && !element.closest("[inert], [hidden]"))
-      panes.set(name, { element, left, width });
+    if (width > 1 && !element.closest("[inert], [hidden]")) panes.set(name, { element, left });
   }
   return panes;
 }
@@ -50,19 +49,19 @@ export function useWorkspacePaneMotion(container: HTMLElement | null, workspaceK
     )
       return;
     const after = visiblePanes(container);
-    for (const [pane, { element, left, width }] of after) {
+    for (const entry of after) {
+      const [pane, { element, left }] = entry;
       const old = change.before.get(pane);
       const revealed = change.action === "restore" && pane === change.pane && !old;
-      if (!revealed && (!old || (Math.abs(old.width - width) < 1 && Math.abs(old.left - left) < 1)))
-        continue;
-      // Small compositor-only cue on the new layout. No duplicate editor,
-      // delayed hit testing, screenshots, or frame-by-frame layout measurement.
-      const offset = old ? Math.max(-6, Math.min(6, old.left - left)) : pane === "main" ? -6 : 6;
+      if (!revealed && (!old || Math.abs(old.left - left) < 1)) continue;
+      const offset = old ? old.left - left : pane === "main" ? -8 : 8;
       const animation = element.animate(
-        [
-          { opacity: revealed ? 0.78 : 0.91, translate: `${offset}px 0` },
-          { opacity: 1, translate: "0 0" },
-        ],
+        revealed
+          ? [
+              { opacity: 0.8, translate: `${offset}px 0` },
+              { opacity: 1, translate: "0 0" },
+            ]
+          : [{ translate: `${offset}px 0` }, { translate: "0 0" }],
         { duration: durationMs, easing: "cubic-bezier(.2,.7,.25,1)" },
       );
       running.current.push(animation);
@@ -74,8 +73,9 @@ export function useWorkspacePaneMotion(container: HTMLElement | null, workspaceK
 
   return (action: Action, pane: Pane) => {
     if (!active || !container) return;
+    const before = visiblePanes(container);
     for (const animation of running.current) animation.cancel();
     running.current = [];
-    pending.current = { container, workspaceKey, before: visiblePanes(container), action, pane };
+    pending.current = { container, workspaceKey, before, action, pane };
   };
 }
