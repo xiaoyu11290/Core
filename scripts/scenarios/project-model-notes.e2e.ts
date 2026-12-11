@@ -7,14 +7,25 @@ test(
   async ({ t3, app, screen }) => {
     await t3.project("Research");
     await t3.open();
-    await screen.getByRole("button", /^(Project actions|项目操作)$/).tap();
-    await screen.getByRole("menuitem", /^(Model notes|模型备注)$/).tap();
-    const project = screen.getByRole("button", "Research", { exact: true });
-    await expect(project).toHaveAttribute("aria-pressed", "true");
+    await expect(screen.getByRole("heading", /Research-Core/)).toBeVisible();
+    await screen.getByRole("button", "Project actions").tap();
+    await screen.getByRole("button", "Edit project", { exact: true }).tap();
+    const instructions = screen.getByRole("textbox", "Project instructions");
+    await instructions.fill("Include a source for each claim");
+    await screen.getByRole("button", "Save instructions").tap();
+    await expect(screen.getByRole("button", "Save instructions")).toBeDisabled();
+    const main = screen.getByText("Main chat & tasks", { exact: true });
+    await main.tap();
+    const projectNotes = screen.getByText("Agents and models for Research", { exact: true });
+    await expect(projectNotes).toBeVisible();
+    await expect(screen.getByRole("textbox", "Find models or routing notes")).toBeVisible();
     await app.screenshot("project-notes");
-    await screen.getByRole("button", /^(Shared notes|通用备注)$/).tap();
-    await expect(project).toHaveAttribute("aria-pressed", "false");
-    await project.tap();
-    await expect(project).toHaveAttribute("aria-pressed", "true");
+    await screen.getByText("Available models", { exact: true }).first().tap();
+    await expect(screen.getByRole("button", "Assignment preferences")).toBeVisible();
+    await expect(projectNotes).toBeHidden();
+    await main.tap();
+    await expect(projectNotes).toBeVisible();
+    await screen.getByText("Projects", { exact: true }).tap();
+    await expect(instructions).toHaveValue("Include a source for each claim");
   },
 );

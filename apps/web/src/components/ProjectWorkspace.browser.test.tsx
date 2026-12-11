@@ -52,11 +52,12 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("opens the main chat without a dashboard and keeps linked discussions and their drafts", async () => {
+async function openWorkspace() {
+  await using stack = new AsyncDisposableStack();
   const previousExpansion = useUiStateStore.getState().projectExpandedById;
-  using _expansion = {
+  stack.use({
     [Symbol.dispose]: () => useUiStateStore.setState({ projectExpandedById: previousExpansion }),
-  };
+  });
   useUiStateStore.setState({ projectExpandedById: {} });
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("project-main", 1), title: "Research workspace" };
@@ -101,19 +102,21 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     projectId: ProjectId.make("new-project"),
     title: "New workspace main",
   };
-  using _environment = installFakeEnvironment(
-    [main, child, second, running, notes, other, scratch, discard, newMain],
-    {
-      acceptCommands: true,
-      projectOrganization: true,
-      projectRoots: { [PROJECT_ID]: main.id, [otherId]: other.id },
-      newProjectsRoot: "/workspace/projects",
-      extraProjects: [
-        { id: otherId, title: "Field notes", pinnedAt: "2026-01-01T00:00:00.000Z" },
-        { id: scratch.projectId, title: "scratch" },
-        { id: newMain.projectId, title: "New workspace" },
-      ],
-    },
+  stack.use(
+    installFakeEnvironment(
+      [main, child, second, running, notes, other, scratch, discard, newMain],
+      {
+        acceptCommands: true,
+        projectOrganization: true,
+        projectRoots: { [PROJECT_ID]: main.id, [otherId]: other.id },
+        newProjectsRoot: "/workspace/projects",
+        extraProjects: [
+          { id: otherId, title: "Field notes", pinnedAt: "2026-01-01T00:00:00.000Z" },
+          { id: scratch.projectId, title: "scratch" },
+          { id: newMain.projectId, title: "New workspace" },
+        ],
+      },
+    ),
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -121,9 +124,8 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     confirmThreadDelete: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  using _projectFile = answerRpc(
-    "projects.readFile",
-    ({ relativePath }: { relativePath: string }) =>
+  stack.use(
+    answerRpc("projects.readFile", ({ relativePath }: { relativePath: string }) =>
       Effect.succeed({
         relativePath,
         contents: "",
@@ -131,15 +133,16 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
         truncated: false,
         exists: false,
       }),
+    ),
   );
   const openProject = vi.fn(({ projectId }: { projectId: ProjectId }) => {
     expect(projectId).toBe(newMain.projectId);
     return Effect.succeed(newMain.id);
   });
-  using _scratch = answerRpc("projects.ensureScratch", () =>
-    Effect.succeed({ projectId: scratch.projectId }),
+  stack.use(
+    answerRpc("projects.ensureScratch", () => Effect.succeed({ projectId: scratch.projectId })),
   );
-  using _open = answerRpc("core.openProject", openProject);
+  stack.use(answerRpc("core.openProject", openProject));
   const launch = vi.fn((input: OrchestrationV2ThreadLaunchInput) => {
     const thread = {
       ...threadWithHistory(input.threadId!, 0),
@@ -153,11 +156,36 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
       sequence: 1,
     });
   });
-  using _launch = answerRpc("orchestration.launchThread", launch);
+  stack.use(answerRpc("orchestration.launchThread", launch));
   const path = `/${ENVIRONMENT_ID}/${main.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
-  await using screen = await render(<AppRoot router={router} />, { router: false });
+  // AppRoot mounts its own router.
+  const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const environment = stack.move();
+  return {
+    screen,
+    main,
+    child,
+    second,
+    running,
+    notes,
+    other,
+    otherId,
+    scratch,
+    discard,
+    newMain,
+    openProject,
+    launch,
+    path,
+    router,
+    [Symbol.asyncDispose]: () => environment.disposeAsync(),
+  };
+}
+
+it("opens the main chat without a dashboard and keeps linked discussions and their drafts", async () => {
+  await using workspace = await openWorkspace();
+  const { screen, main, child, second, running, notes, router } = workspace;
   const discussions = screen.getByRole("region", { name: "Discussions" });
   const left = screen.getByRole("navigation", { name: "render", exact: true });
   const header = left.getByRole("button", { name: "render", exact: true });
@@ -324,6 +352,31 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   await header.click();
   await expect.element(left.getByText(second.title)).not.toBeInTheDocument();
   await expect.element(mainEditor).toHaveTextContent("Keep this draft");
+});
+
+it("keeps the draft and destination separate across project and standalone chat actions", async () => {
+  await using workspace = await openWorkspace();
+  const {
+    screen,
+    main,
+    second,
+    other,
+    otherId,
+    scratch,
+    discard,
+    newMain,
+    openProject,
+    launch,
+    path,
+    router,
+  } = workspace;
+  const left = screen.getByRole("navigation", { name: "render", exact: true });
+  await left.getByText(second.title, { exact: true }).click();
+  const planEditor = screen.getByRole("textbox", { name: "Message " + second.title, exact: true });
+  await planEditor.fill("Keep the plan");
+  await left.getByRole("button", { name: "Collapse render" }).click();
+  await left.getByRole("button", { name: "render", exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toBe(path);
   const otherProject = screen.getByRole("navigation", { name: "Field notes" });
   const mutate = vi.fn(() => Effect.never);
   using _unpin = answerRpc("projects.mutate", mutate);

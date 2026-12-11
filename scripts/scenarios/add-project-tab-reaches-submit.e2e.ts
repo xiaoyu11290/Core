@@ -7,7 +7,7 @@ test(
   WEB,
   async ({ t3, app, screen, browser }) => {
     await t3.open();
-    await screen.getByRole("button", "Complete setup", { exact: true }).tap();
+    await screen.getByRole("button", "Skip setup", { exact: true }).tap();
     await screen.getByRole("button", "Add project", { exact: true }).tap();
     await screen.getByText("Git URL").tap();
     await screen.getByRole("combobox").fill("https://github.com/pingdotgg/t3code.git");

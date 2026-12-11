@@ -450,13 +450,26 @@ export const materializeMuseReplayWorkspace = Effect.fn("materializeMuseReplayWo
     );
     return {
       ...plain,
-      entries: plain.entries.map((entry, index) =>
-        entry.type === "expect_outbound" &&
-        isRecord(entry.frame) &&
-        entry.frame.method === "turn/start"
-          ? turnStarts.entries[index]!
-          : entry,
-      ),
+      entries: plain.entries.map((entry, index) => {
+        if (entry.type !== "expect_outbound" || !isRecord(entry.frame)) return entry;
+        const { method, params } = entry.frame;
+        if (method === "turn/start") return turnStarts.entries[index]!;
+        // Keep the live recordings intact. Only the display title changed in the Core fork.
+        if (
+          method !== "initialize" ||
+          !isRecord(params) ||
+          !isRecord(params.clientInfo) ||
+          params.clientInfo.title !== "T3 Code"
+        )
+          return entry;
+        return {
+          ...entry,
+          frame: {
+            ...entry.frame,
+            params: { ...params, clientInfo: { ...params.clientInfo, title: "Core" } },
+          },
+        };
+      }),
     };
   },
 );
