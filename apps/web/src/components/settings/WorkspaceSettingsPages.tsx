@@ -4,7 +4,6 @@ import { useI18n } from "~/i18n/WebI18nContext";
 import { useEnvironmentScope } from "~/state/session";
 import { ProjectMemoryLibrary } from "../sidebar/ProjectMemoryLibrary";
 import { AppSources } from "./DataImportSettings";
-import { ProjectDirectoryScan } from "./ProjectDirectoryScan";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
@@ -105,27 +104,5 @@ function MemoryEntries({ project, config, view }: MemoryProps & { view: "decisio
         />
       </div>
     </SettingsSection>
-  );
-}
-
-export function WorkspaceIndexSettings() {
-  const { locale } = useI18n();
-  const { environment } = useSettingsScope();
-  return (
-    <SettingsPageContainer>
-      <SettingsSection title={locale === "zh-CN" ? "发现工作区" : "Discover workspaces"}>
-        {environment ? (
-          <ProjectDirectoryScan
-            environmentId={environment.environmentId}
-            label={environment.label}
-            base={environment.serverConfig?.settings.addProjectBaseDirectory ?? ""}
-          />
-        ) : (
-          <p className="px-4 py-3">
-            {locale === "zh-CN" ? "请先连接环境。" : "Connect an environment first."}
-          </p>
-        )}
-      </SettingsSection>
-    </SettingsPageContainer>
   );
 }

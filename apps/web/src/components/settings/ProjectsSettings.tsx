@@ -4,6 +4,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { LayersIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
+import { ProjectDirectoryScan } from "./ProjectDirectoryScan";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
@@ -97,7 +98,7 @@ export function ProjectsSettings() {
   const { locale } = useI18n();
   const translate = (source: string) => translateWebSource(locale, source);
 
-  const { search: value, scope, selectScope } = useSettingsScope();
+  const { search: value, scope, selectScope, connectedEnvironments } = useSettingsScope();
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
@@ -136,6 +137,25 @@ export function ProjectsSettings() {
       ) : (
         <SettingsPageContainer>
           <NewProjectSettings />
+          <SettingsSection
+            id="section-workspace-index"
+            title={locale === "zh-CN" ? "发现已有项目" : "Discover existing projects"}
+          >
+            {connectedEnvironments.length ? (
+              connectedEnvironments.map((environment) => (
+                <ProjectDirectoryScan
+                  key={environment.environmentId}
+                  environmentId={environment.environmentId}
+                  label={environment.label}
+                  base={environment.serverConfig?.settings.addProjectBaseDirectory ?? ""}
+                />
+              ))
+            ) : (
+              <p className="px-4 py-3">
+                {locale === "zh-CN" ? "请先连接环境。" : "Connect an environment first."}
+              </p>
+            )}
+          </SettingsSection>
           <SettingsScopeNotice inline target="project">
             {locale === "zh-CN"
               ? "选择项目，管理它的文件夹和设置。"

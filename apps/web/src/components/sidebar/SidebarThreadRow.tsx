@@ -1148,6 +1148,28 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       <TooltipPopup side="top">{t("sidebar.unsentDraft")}</TooltipPopup>
     </Tooltip>
   ) : null;
+  const discardDraftButton = hasUnsentDraft ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={t("sidebar.discardDraft")}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={handleDiscardDraftClick}
+            className={cn(
+              "inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              variant !== "card" &&
+                "pointer-events-none absolute end-6 opacity-0 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100 group-focus-within/sidebar-row:pointer-events-auto group-focus-within/sidebar-row:opacity-100 pointer-coarse:static pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+            )}
+          />
+        }
+      >
+        <XIcon aria-hidden className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipPopup side="top">{t("sidebar.discardDraft")}</TooltipPopup>
+    </Tooltip>
+  ) : null;
   const showPin =
     props.isPinned && (!sortable?.isDragging || (props.dragOverPinned && props.dropVerb === null));
   const pinIndicator = showPin ? (
@@ -1354,7 +1376,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <span
                   className={cn(
                     "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",
-                    inFolder && "[[data-project-children]_&]:min-w-6",
+                    hasUnsentDraft ? "min-w-12" : inFolder && "[[data-project-children]_&]:min-w-6",
                     props.sweepAction !== null && "hidden",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   )}
@@ -1362,8 +1384,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <span
                     className={cn(
                       "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                      inFolder && "group-focus-within/sidebar-row:opacity-0",
-                      (!isWoke || inFolder) && "group-any-hover/sidebar-row:opacity-0",
+                      (inFolder || hasUnsentDraft) && "group-focus-within/sidebar-row:opacity-0",
+                      (!isWoke || inFolder || hasUnsentDraft) &&
+                        "group-any-hover/sidebar-row:opacity-0",
+                      hasUnsentDraft && "pointer-coarse:hidden",
                     )}
                   >
                     {variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
@@ -1417,6 +1441,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       </span>
                     )}
                   </span>
+                  {discardDraftButton}
                   {inFolder ? (
                     <button
                       type="button"
@@ -1648,23 +1673,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         snoozeMenuOpen && "pointer-events-auto static opacity-100",
                       )}
                     >
-                      {hasUnsentDraft ? (
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <button
-                                type="button"
-                                aria-label={t("sidebar.discardDraft")}
-                                onClick={handleDiscardDraftClick}
-                                className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                              />
-                            }
-                          >
-                            <XIcon className="size-3.5" />
-                          </TooltipTrigger>
-                          <TooltipPopup side="top">{t("sidebar.discardDraft")}</TooltipPopup>
-                        </Tooltip>
-                      ) : null}
+                      {discardDraftButton}
                       {showSnoozeButton ? (
                         <SnoozeMenuButton
                           open={snoozeMenuOpen}

@@ -97,6 +97,7 @@ describe("searchSettings", () => {
   it("resolves merged settings bookmarks to a specific control and retains scope", () => {
     const axes = { machine: "desktop", project: "paper", checkout: "main" };
     for (const [oldPath, page, anchor] of [
+      ["/settings/workspace-index", "/settings/projects", "section-workspace-index"],
       ["/settings/chat", "/settings/general", "composer"],
       ["/settings/companions", "/settings/appearance", "composer-companions"],
       ["/settings/worktrees", "/settings/source-control", "worktree-creation"],

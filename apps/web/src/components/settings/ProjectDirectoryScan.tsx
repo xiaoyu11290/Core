@@ -174,9 +174,10 @@ export function ProjectDirectoryScan({
             : "Find projects in this folder, its immediate children and agent history, and check directory access."
         }
         control={
-          <div className="flex min-w-0 flex-wrap gap-2">
+          <div className="flex w-full min-w-0 items-center gap-2">
             <Input
               size="sm"
+              className="min-w-0 flex-1"
               value={folder ?? base}
               placeholder="~/"
               aria-label={zh ? "扫描目录" : "Directory to scan"}
@@ -217,9 +218,11 @@ export function ProjectDirectoryScan({
             description={path}
             control={
               <div className="flex items-center gap-2 text-xs">
-                <span>
-                  {usable ? (zh ? "目录可读" : "Readable") : zh ? "目录不可用" : "Unavailable"}
-                </span>
+                {!added || !usable ? (
+                  <span className="text-muted-foreground">
+                    {usable ? (zh ? "目录可读" : "Readable") : zh ? "目录不可用" : "Unavailable"}
+                  </span>
+                ) : null}
                 {added ? (
                   <span>{zh ? "已添加" : "Added"}</span>
                 ) : (

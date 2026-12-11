@@ -75,12 +75,7 @@ export function SettingsScopeSentence() {
   const { view } = useSearch({ strict: false });
   const machineOnly =
     (pathname === "/settings/memory" && view === "documents") ||
-    [
-      "/settings/import",
-      "/settings/models",
-      "/settings/workspace-index",
-      "/settings/providers",
-    ].includes(pathname);
+    ["/settings/import", "/settings/models", "/settings/providers"].includes(pathname);
   const { environments } = useEnvironments();
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {

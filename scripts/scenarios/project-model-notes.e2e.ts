@@ -5,10 +5,13 @@ test(
   "Project actions open model notes scoped to that project",
   WEB,
   async ({ t3, app, screen }) => {
+    await t3.project("Planning");
     await t3.project("Research");
     await t3.open();
+    const research = screen.getByRole("navigation", "Research");
+    await research.getByRole("button", "Research", { exact: true }).tap();
     await expect(screen.getByRole("heading", /Research-Core/)).toBeVisible();
-    await screen.getByRole("button", "Project actions").tap();
+    await research.getByRole("button", "Project actions").tap();
     await screen.getByRole("button", "Edit project", { exact: true }).tap();
     const instructions = screen.getByRole("textbox", "Project instructions");
     await instructions.fill("Include a source for each claim");

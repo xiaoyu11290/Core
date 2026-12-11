@@ -13,15 +13,20 @@ test(
     // Short enough that the Working shelf, below the listed threads, starts out of view.
     await browser.setViewport({ width: 1280, height: 520 });
     await t3.open();
-    await expect(screen.getByRole("button", "Earlier work 12", { exact: false })).toBeVisible();
+    await expect(screen.getByRole("button", /^Earlier work 12,/)).toBeVisible();
     const sidebarScrollTop = () =>
-      browser.evaluate(
-        () =>
-          document.querySelector("[data-sidebar-row]")?.closest("[data-slot=scroll-area-viewport]")
-            ?.scrollTop ?? -1,
-      );
+      browser.evaluate(() => {
+        const viewport = document
+          .querySelector("[data-sidebar-row]")
+          ?.closest("[data-slot=scroll-area-viewport]");
+        if (!viewport || viewport.scrollHeight <= viewport.clientHeight) {
+          throw new Error("The sidebar must overflow for this check.");
+        }
+        return viewport.scrollTop;
+      });
     expect(await sidebarScrollTop()).toBe(0);
 
+    await screen.getByRole("button", "New thread in demo").tap();
     await screen.getByRole("textbox").fill("Give me a short tour");
     await screen.getByRole("textbox").press("Enter");
     await expect(screen.getByRole("button", "Stop generation")).toBeVisible();

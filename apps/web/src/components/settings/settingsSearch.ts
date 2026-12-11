@@ -24,7 +24,6 @@ export type SettingsPath =
   | "/settings/import"
   | "/settings/models"
   | "/settings/memory"
-  | "/settings/workspace-index"
   | "/settings/core"
   | "/settings/projects"
   | "/settings/attention"
@@ -105,7 +104,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/import": msg("Data import"),
   "/settings/models": msg("Available models"),
   "/settings/memory": msg("Memory library"),
-  "/settings/workspace-index": msg("Project discovery"),
   "/settings/core": msg("Main chat & tasks"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
@@ -312,7 +310,8 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "section-workspace-index",
     title: "Project discovery",
-    to: "/settings/workspace-index",
+    to: "/settings/projects",
+    scope: "environment-defaults",
     searchTerms: ["Workspace index 工作区索引 发现工作区 扫描项目"],
   },
   {
@@ -1599,7 +1598,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/import": "environment",
   "/settings/models": "environment",
   "/settings/memory": null,
-  "/settings/workspace-index": "environment",
   "/settings/core": null,
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
@@ -1627,6 +1625,7 @@ const MERGED_SETTINGS_PAGES: Readonly<Record<string, readonly [SettingsPath, str
   {
     "/settings/chat": ["/settings/general", "composer"],
     "/settings/companions": ["/settings/appearance", "composer-companions"],
+    "/settings/workspace-index": ["/settings/projects", "section-workspace-index"],
     "/settings/worktrees": ["/settings/source-control", "worktree-creation"],
     "/settings/diffs": ["/settings/source-control", "diffs"],
   };
