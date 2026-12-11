@@ -19,8 +19,8 @@ test(
     await t3.open(thread);
     await expect(screen.getByText("fixture turn complete", { exact: false })).toBeVisible();
 
-    await browser.keyboard.press("Control+p");
-    await screen.getByPlaceholder("Search files…").fill("contacts.rtf");
+    await browser.keyboard.press("ControlOrMeta+p");
+    await screen.getByPlaceholder("Search files...").fill("contacts.rtf");
     await screen.getByRole("option", "contacts.rtf", { exact: false }).tap();
 
     // The first document preview loads its worker, which a cold Vite cache optimizes on demand.
