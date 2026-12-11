@@ -104,7 +104,7 @@ export function resolveCoreChildFollowup(
   if (!stageTitle && (stages.length > 0 || active.length > 0) && stageNames.size > 1) {
     return {
       assignment: undefined,
-      taskId: undefined,
+      taskId: taskId ? selectedTask : undefined,
       choices: [...stageNames].filter((stage): stage is string => stage !== undefined),
     };
   }

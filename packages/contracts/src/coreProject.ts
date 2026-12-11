@@ -26,6 +26,22 @@ export function coreProjectMainThreadId(projectId: ProjectId): ThreadId {
   return ThreadId.make(`core-main:${projectId}`);
 }
 
+const projectTaskPrefix = "project-task:v2:";
+
+export function newProjectTaskId(commandId: CommandId) {
+  return ThreadId.make(projectTaskPrefix + commandId);
+}
+
+export function isIndependentProjectTaskId(id: string | null) {
+  return id?.startsWith(projectTaskPrefix) === true;
+}
+
+const taskCardPrefix = "task:";
+
+export function coreTaskCardId(taskKey: string) {
+  return taskCardPrefix + taskKey;
+}
+
 export interface CoreConversationRef {
   readonly id: ThreadId;
   readonly historyOrigin?: OrchestrationV2AppThread["historyOrigin"];
@@ -293,6 +309,7 @@ const CoreProjectTask = Schema.Struct({
     "stopped",
     "closed",
   ]),
+  reviewStatus: Schema.optionalKey(Schema.Literals(["pending", "needs_work", "accepted"])),
   executing: Schema.Boolean,
   members: Schema.Array(CoreTaskMember),
   manager: Schema.optionalKey(Schema.NullOr(CoreTaskMember)),
@@ -301,6 +318,7 @@ const CoreProjectTask = Schema.Struct({
 });
 export type CoreProjectTask = typeof CoreProjectTask.Type;
 export const CoreTaskBoard = Schema.Struct({
+  activityTask: Schema.optionalKey(CoreProjectTask),
   open: Schema.Array(CoreProjectTask),
   closed: Schema.Array(CoreProjectTask),
   closedTotal: NonNegativeInt,

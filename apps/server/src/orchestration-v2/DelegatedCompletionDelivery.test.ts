@@ -8,6 +8,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
 import {
+  ComposerContextId,
+  EnvironmentId,
   CheckpointId,
   CommandId,
   EventId,
@@ -5645,6 +5647,73 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
 it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
   "project task attribution",
   (it) => {
+    it.effect(
+      "settles the first assignment while the same worker is busy with an unrelated turn",
+      () =>
+        Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const parentThreadId = ThreadId.make("initial-scope-root");
+          const projectId = ProjectId.make("initial-scope-project");
+          const parentRunId = RunId.make("initial-scope-run");
+          const rootNodeId = NodeId.make("initial-scope-node");
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make("initial-scope-seed"),
+            deliveryState: "acknowledged",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: "initial-scope-worker",
+            completionWake: "settled_only",
+            continuationPending: false,
+            runStatus: "completed",
+            now,
+          });
+          const { runs } = yield* engine.getThreadProjection(child.childThreadId);
+          const first = runs[0]!;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("first-assignment-owner"),
+                threadId: child.childThreadId,
+                occurredAt: now,
+                type: "run.updated",
+                payload: {
+                  ...first,
+                  delegatedTaskId: child.taskId,
+                  projectTaskThreadId: ThreadId.make("project-task:v2:first"),
+                },
+              },
+              runEvent({
+                threadId: child.childThreadId,
+                runId: RunId.make("worker-private-discussion"),
+                ordinal: 2,
+                status: "running",
+                now,
+              }),
+            ],
+          });
+          yield* engine.recoverDelegatedTasks;
+          const task = (yield* engine.getThreadProjection(parentThreadId)).subagents.find(
+            (row) => row.id === child.taskId,
+          );
+          assert.equal(task?.status, "completed");
+          assert.equal(
+            (yield* engine.getThreadProjection(child.childThreadId)).runs.at(-1)?.status,
+            "running",
+          );
+        }),
+    );
+
     it.effect("attributes free text to the named task on a reused project child", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5686,10 +5755,103 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
-        const before = yield* orchestrator.getThreadProjection(child.childThreadId);
-        const ambiguous = yield* Effect.exit(send("ambiguous", "Can you check that again?"));
-        assert.isTrue(Exit.isFailure(ambiguous));
-        assert.deepEqual(yield* orchestrator.getThreadProjection(child.childThreadId), before);
+        const discuss = (key: string, text: string) =>
+          Effect.gen(function* () {
+            const before = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+            yield* send(key, text);
+            const run = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+              (candidate) => candidate.userMessageId === `message:project-free-text:${key}`,
+            );
+            assert.isDefined(run);
+            assert.isUndefined(run?.delegatedTaskId);
+            assert.isUndefined(run?.projectTaskThreadId);
+            assert.deepEqual(
+              (yield* orchestrator.getThreadProjection(parentThreadId)).subagents,
+              before,
+            );
+          });
+        yield* discuss("ambiguous", "Can you check that again?");
+        const conversation = yield* orchestrator.getThreadProjection(child.childThreadId);
+        const unassigned = conversation.runs.find(
+          (run) => run.userMessageId === "message:project-free-text:ambiguous",
+        )!;
+        const quoted = {
+          id: TurnItemId.make("unassigned-reply"),
+          messageId: MessageId.make("unassigned-reply"),
+          text: "I can check that.",
+          type: "assistant_message" as const,
+          threadId: child.childThreadId,
+          runId: unassigned.id,
+          nodeId: unassigned.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed" as const,
+          title: "Reply",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          streaming: false,
+        };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("unassigned-reply"),
+              type: "turn-item.updated",
+              threadId: child.childThreadId,
+              occurredAt: now,
+              payload: quoted,
+            },
+          ],
+        });
+        const beforeQuote = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("quote-unassigned"),
+          messageId: MessageId.make("quote-unassigned"),
+          threadId: child.childThreadId,
+          createdBy: "user",
+          creationSource: "web",
+          text: "I meant this question",
+          attachments: [],
+          projectTaskThreadId: report.projectTaskThreadId,
+          dispatchMode: { type: "start_immediately" },
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                kind: "response",
+                contextId: ComposerContextId.make("quote-unassigned"),
+                label: "Quoted question",
+                itemId: quoted.id,
+                citation: {
+                  version: 1,
+                  environmentId: EnvironmentId.make("test"),
+                  threadId: child.childThreadId,
+                  messageId: quoted.messageId,
+                  text: quoted.text,
+                  start: 0,
+                  end: quoted.text.length,
+                  prefix: "",
+                  suffix: "",
+                },
+              },
+            ],
+          },
+        });
+        const quotedRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+          (candidate) => candidate.userMessageId === "quote-unassigned",
+        );
+        assert.isDefined(quotedRun);
+        assert.isUndefined(quotedRun?.projectTaskThreadId);
+        assert.isUndefined(quotedRun?.delegatedTaskId);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents,
+          beforeQuote,
+        );
         yield* send("report", "Does the Research report include the source material?");
         const { runs } = yield* orchestrator.getThreadProjection(child.childThreadId);
         const run = runs.find((row) => row.userMessageId === "message:project-free-text:report")!;
@@ -5748,16 +5910,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
         });
-        const sharedStageOnly = yield* Effect.exit(send("shared-stage", "Recheck Source review"));
-        assert.isTrue(Exit.isFailure(sharedStageOnly));
-        const namedBothTasks = yield* Effect.exit(
-          send("both-tasks", "Recheck Research report and Operator guide: Source review"),
-        );
-        assert.isTrue(Exit.isFailure(namedBothTasks));
-        const conflictingStage = yield* Effect.exit(
-          send("different-task-stage", "Recheck Operator guide: Layout"),
-        );
-        assert.isTrue(Exit.isFailure(conflictingStage));
+        yield* discuss("shared-stage", "Recheck Source review");
+        yield* discuss("both-tasks", "Recheck Research report and Operator guide: Source review");
+        yield* discuss("different-task-stage", "Recheck Operator guide: Layout");
         yield* send("named-both", "Recheck the Research report, specifically its Source review");
         const named = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
           (round) => round.prompt === "Recheck the Research report, specifically its Source review",

@@ -1,4 +1,6 @@
 import {
+  isIndependentProjectTaskId,
+  coreTaskCardId,
   isOrchestrationV2WorkActive,
   RunId,
   type CoreProjectTask,
@@ -10,6 +12,7 @@ import {
   type ProjectCoordinator,
   type ThreadId,
 } from "@t3tools/contracts";
+import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -73,6 +76,7 @@ type TaskGroup = {
   id: string;
   rootThreadId: ThreadId;
   includeLocalProgress: boolean;
+  requiresReview: boolean;
   isThreeTier: boolean;
   revision: string;
   number: number | null;
@@ -147,6 +151,7 @@ function taskState(
   task: TaskGroup,
   override: NonNullable<ProjectCoordinator["taskDispositions"]>[string] | undefined,
   now: number,
+  verdicts: ReadonlyMap<string, "accepted" | "needs_work">,
 ) {
   const workers = [...task.workers.values()];
   const members = [...task.members.values()];
@@ -188,7 +193,20 @@ function taskState(
         members.some((member) => member.status === "interrupted" || member.status === "cancelled")
   )
     state = "stopped";
-  else state = "completed";
+  else if (task.requiresReview && members.length) {
+    const reviewStatus = members.some((member) => verdicts.get(member.id) === "needs_work")
+      ? "needs_work"
+      : members.every((member) => verdicts.get(member.id) === "accepted")
+        ? "accepted"
+        : "pending";
+    state =
+      reviewStatus === "accepted"
+        ? "completed"
+        : reviewStatus === "needs_work"
+          ? "attention"
+          : "open";
+    return { state, executing, reviewStatus } as const;
+  } else state = "completed";
   return { state, executing };
 }
 
@@ -371,7 +389,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const taskIdOf = (row: RootSubagentRow) =>
     row.coreTaskRole === "manager"
       ? `manager:${row.rawChildThreadId ?? row.id}`
-      : `task:${row.projectTaskThreadId ?? row.rawChildThreadId ?? row.id}`;
+      : coreTaskCardId(row.projectTaskThreadId ?? row.rawChildThreadId ?? row.id);
   const dispatchTargetsByRun = new Map<string, Set<string>>();
   for (const row of scopedSubagents) {
     if (!row.runId) continue;
@@ -512,6 +530,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         id: taskId,
         rootThreadId: row.rootThreadId,
         includeLocalProgress: isManager,
+        requiresReview: !isManager && isIndependentProjectTaskId(row.projectTaskThreadId),
         isThreeTier: isManager,
         revision: row.id,
         number: null,
@@ -670,9 +689,42 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   let nextWakeAt: number | null = null;
   const counts: Record<string, number> = {};
 
+  const verdicts = new Map<string, "accepted" | "needs_work">();
+  if (config.reportReviews && Object.keys(config.reportReviews).length) {
+    const reviewed = [...groups.values()]
+      .filter((group) => group.requiresReview)
+      .flatMap((group) =>
+        [...group.members.values()]
+          .filter(
+            (member) =>
+              member.status === "completed" && config.reportReviews?.[projectReportId(member.id)],
+          )
+          .map((member) => member.id),
+      );
+    if (reviewed.length) {
+      const reports = yield* sql<{ id: string; source: ThreadId | null; text: string | null }>`
+        SELECT s.subagent_id AS id, s.child_thread_id AS source, json_extract(s.payload_json,'$.result') AS text
+        FROM json_each(${encodeIds(reviewed)}) ids
+        CROSS JOIN orchestration_v2_projection_subagents s ON s.subagent_id=ids.value`;
+      for (const report of reports) {
+        const id = projectReportId(report.id);
+        const review = config.reportReviews[id];
+        if (
+          review &&
+          report.source &&
+          report.text &&
+          review.revision === reportRevision({ id, source: report.source, text: report.text })
+        )
+          verdicts.set(report.id, review.outcome);
+      }
+    }
+  }
+  const states = new Map<string, ReturnType<typeof taskState>>();
   for (const group of groups.values()) {
     const override = config.taskDispositions?.[group.revision];
-    const { state, executing } = taskState(group, override, now);
+    const status = taskState(group, override, now, verdicts);
+    const { state, executing } = status;
+    states.set(group.id, status);
     if (!executing && override === "deleted") continue;
     counts[state] = (counts[state] ?? 0) + 1;
     if (state === "snoozed" && typeof override === "object")
@@ -693,8 +745,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       manager: group.manager,
       workers,
       sourceRequest: group.sourceRequest,
-      state,
-      executing,
+      ...status,
     });
   }
 
@@ -704,14 +755,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     a.id.localeCompare(b.id);
   const page = closed.sort(byRecent).slice(input.closedOffset, input.closedOffset + closedPageSize);
   const visible = new Set([...open, ...page].map((t) => t.id));
-  const selectedGroup = input.activityTaskId ? groups.get(input.activityTaskId) : undefined;
-  const selectedOverride = selectedGroup
-    ? config.taskDispositions?.[selectedGroup.revision]
-    : undefined;
+  const offPageTask =
+    input.activityTaskId && !visible.has(input.activityTaskId)
+      ? closed.find((task) => task.id === input.activityTaskId)
+      : undefined;
   const selected =
-    selectedGroup &&
-    !(selectedOverride === "deleted" && !taskState(selectedGroup, selectedOverride, now).executing)
-      ? selectedGroup
+    input.activityTaskId && (offPageTask || visible.has(input.activityTaskId))
+      ? groups.get(input.activityTaskId)
       : undefined;
   if (selected) visible.add(selected.id);
 
@@ -784,10 +834,13 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       .sort((a, b) => a.ordinal - b.ordinal);
     const latest = candidates.at(-1);
     if (!latest) continue;
-    const { state, executing } = taskState(group, config.taskDispositions?.[group.revision], now);
+    const status = states.get(group.id);
+    if (!status) continue;
+    const { state, executing } = status;
     const isSummary =
       latest.runStatus === "completed" &&
       !executing &&
+      (!group.requiresReview || status.reviewStatus === "accepted") &&
       state !== "active" &&
       !group.missingOutcomeTime &&
       latest.beganAt >= group.summaryAfter;
@@ -831,6 +884,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
 
   const withReply = (task: CoreProjectTask) => ({ ...task, reply: replies.get(task.id) ?? null });
   return {
+    ...(offPageTask ? { activityTask: withReply(offPageTask) } : {}),
     open: open.sort(byRecent).map(withReply),
     closed: page.map(withReply),
     closedTotal: closed.length,

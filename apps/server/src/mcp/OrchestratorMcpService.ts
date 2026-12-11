@@ -28,6 +28,7 @@ import {
   type RunId,
   type ProjectChildState,
   coreTaskRole,
+  isIndependentProjectTaskId,
   isOwnedExecutionThread,
   isProjectWorker,
   isProjectTaskBranch,
@@ -98,6 +99,7 @@ import {
   projectExcludedModels,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
+  newProjectTaskId,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -727,10 +729,15 @@ function directAppOwnedChildTasks(
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined) &&
       task.childThreadId === target.thread.id,
   );
+  const legacyOriginal =
+    original && !isIndependentProjectTaskId(original.projectTaskThreadId ?? null);
   const taskIds = new Set(
     target.runs
       .filter((run) => returnedRunIds.has(run.id))
-      .map((run) => run.delegatedTaskId ?? original?.id),
+      .map(
+        (run) =>
+          run.delegatedTaskId ?? (legacyOriginal || run.ordinal === 1 ? original?.id : undefined),
+      ),
   );
   return parent.subagents.filter(
     (task) =>
@@ -1944,8 +1951,14 @@ const make = Effect.gen(function* () {
       (yield* threadManagement
         .delegatedTaskResultPending(task.childThreadId, childRun?.delegatedTaskId)
         .pipe(Effect.mapError(threadManagementFailure)));
+    const scopedRuns = isIndependentProjectTaskId(task.projectTaskThreadId ?? null)
+      ? followupRuns
+      : undefined;
+    const taskHistory = scopedRuns
+      ? { messages: childControls.messages, runs: scopedRuns }
+      : childControls;
     const terminalRun = latestTerminalResultRun(
-      childControls,
+      taskHistory,
       childRun,
       heldForRestart ? taskResultRun : undefined,
     );
@@ -2040,7 +2053,7 @@ const make = Effect.gen(function* () {
       childNodeId: task.id,
       status,
       workState,
-      hasPendingChildRuns: hasPendingChildRuns(childProjection, childRun),
+      hasPendingChildRuns: hasPendingChildRuns(taskHistory, childRun),
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
@@ -2057,12 +2070,17 @@ const make = Effect.gen(function* () {
           : latestTerminalResultContextTransferId,
       hasPendingQuestion:
         !isTerminalTaskStatus(status) &&
-        childControls.runtimeRequests.some(
-          (request) =>
-            request.kind === "user_input" &&
-            request.status === "pending" &&
-            request.responseCapability.type === "live",
-        ),
+        childControls.runtimeRequests.some((request) => {
+          if (
+            request.kind !== "user_input" ||
+            request.status !== "pending" ||
+            request.responseCapability.type !== "live"
+          )
+            return false;
+          if (scopedRuns === undefined) return true;
+          const runId = childControls.nodes.find((node) => node.id === request.nodeId)?.runId;
+          return scopedRuns.some((run) => run.id === runId);
+        }),
       pendingApproval:
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
           ? null
@@ -4176,7 +4194,7 @@ const make = Effect.gen(function* () {
         latestCoreTaskForOwner(assignments, input.threadId);
       const projectTaskThreadId =
         input.newProjectTaskTitle && ownerRun
-          ? ThreadId.make(`project-task:${commandId}`)
+          ? newProjectTaskId(commandId)
           : (matched?.projectTaskThreadId ?? requestedTask ?? previous?.projectTaskThreadId);
       const projectTaskTitle =
         input.newProjectTaskTitle ??

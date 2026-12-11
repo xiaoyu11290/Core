@@ -562,8 +562,9 @@ export function childReportParticipation(
     runs
       .filter(
         (run) =>
-          (run.projectTaskThreadId ?? originalTask) ===
-            (resultRun.projectTaskThreadId ?? originalTask) &&
+          (run.projectTaskThreadId ?? (run.ordinal === 1 ? originalTask : undefined)) ===
+            (resultRun.projectTaskThreadId ??
+              (resultRun.ordinal === 1 ? originalTask : undefined)) &&
           run.ordinal <= resultRun.ordinal &&
           (run.id === resultRun.id || run.startedAt !== null),
       )

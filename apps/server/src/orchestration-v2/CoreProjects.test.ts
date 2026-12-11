@@ -17,6 +17,7 @@ import {
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { projectReportId, reportRevision } from "@t3tools/shared/coreProjectMemory";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
@@ -585,6 +586,61 @@ it.effect("remembers only exact project decisions from the latest human message,
   }).pipe(Effect.provide(testLayer([]))),
 );
 
+it.effect("keeps a new task open until the current results of all its workers are accepted", () =>
+  Effect.gen(function* () {
+    const core = yield* CoreProjects;
+    const sql = yield* SqlClient.SqlClient;
+    const settings = yield* ServerSettingsService;
+    const at = "2026-10-03T10:00:00.000Z";
+    const key = "project-task:v2:review";
+    const input = { projectId, rootThreadId: threadId, closedOffset: 0 };
+    const delivery = "Evidence ".repeat(40);
+    for (const worker of ["research", "design"]) {
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,completed_at,payload_json)
+        VALUES (${worker},${threadId},'node','codex',${worker},'app_owned','completed',${at},${at},${at},
+          ${JSON.stringify({ projectTaskThreadId: key, projectTaskTitle: "Two-page deck", result: delivery + worker })})`;
+    }
+    const review = (worker: string, outcome: "accepted" | "needs_work") => {
+      const id = projectReportId(worker);
+      const revision = reportRevision({
+        id,
+        source: ThreadId.make(worker),
+        text: delivery + worker,
+      });
+      return settings.updateSettings({
+        projectCoordinators: {
+          [projectId]: {
+            reportReviews: { [id]: { revision, outcome, note: "Checked" } },
+          },
+        },
+      });
+    };
+    assert.deepInclude((yield* core.taskBoard(input)).open[0], {
+      state: "open",
+      reviewStatus: "pending",
+      executing: false,
+    });
+    yield* review("research", "accepted");
+    assert.equal((yield* core.taskBoard(input)).open[0]?.reviewStatus, "pending");
+    yield* review("design", "needs_work");
+    assert.deepInclude((yield* core.taskBoard(input)).open[0], {
+      state: "attention",
+      reviewStatus: "needs_work",
+    });
+    yield* review("design", "accepted");
+    assert.deepInclude((yield* core.taskBoard(input)).closed[0], {
+      state: "completed",
+      reviewStatus: "accepted",
+    });
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${delivery + "design edited"}) WHERE subagent_id='design'`;
+    assert.deepInclude((yield* core.taskBoard(input)).open[0], {
+      state: "open",
+      reviewStatus: "pending",
+    });
+  }).pipe(Effect.provide(testLayer([]))),
+);
+
 it.effect("keeps workers, result wakes and retries on their original project task", () =>
   Effect.gen(function* () {
     const core = yield* CoreProjects;
@@ -730,6 +786,13 @@ it.effect("keeps workers, result wakes and retries on their original project tas
           '{"projectTaskThreadId":"release-notes","projectTaskTitle":"Release notes","remoteChild":{"threadId":"remote-editor","environmentId":"other"}}')`;
     }
     const scoped = yield* core.taskBoard({ ...input, activityTaskId: "task:release-notes" });
+    const offPage = yield* core.taskBoard({
+      ...input,
+      closedOffset: 20,
+      activityTaskId: "task:release-notes",
+    });
+    assert.isEmpty(offPage.closed);
+    assert.deepInclude(offPage.activityTask, { id: "task:release-notes", state: "completed" });
     assert.equal(scoped.closedTotal, 2);
     assert.equal(scoped.closed.find((task) => task.id === "task:release-notes")?.members.length, 1);
   }).pipe(Effect.provide(testLayer([]))),

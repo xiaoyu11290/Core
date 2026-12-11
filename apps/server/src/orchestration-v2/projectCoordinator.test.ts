@@ -689,6 +689,17 @@ it("always reports the original handoff and distinguishes an active child conver
     projectTaskThreadId: ThreadId.make("slides"),
   };
   const current = { ...run, ordinal: 2, projectTaskThreadId: ThreadId.make("paper") };
+  const unscoped = { ...run, id: RunId.make("chat-only"), ordinal: 2 };
+  const original = { ...earlier, ordinal: 3 };
+  expect(
+    childReportParticipation(
+      [{ ...message, runId: unscoped.id }],
+      [unscoped, original],
+      original,
+      true,
+      earlier.projectTaskThreadId,
+    ),
+  ).toBeUndefined();
   expect(
     childReportParticipation(
       [...three.map((entry) => ({ ...entry, runId: earlier.id })), message],
