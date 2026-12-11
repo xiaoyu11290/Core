@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { NodeId, ThreadId, type OrchestrationV2Subagent } from "@t3tools/contracts";
 import { delegatedCompletionWakeDetail } from "./delegatedCompletionWakeDetail.ts";
+import { projectReportId } from "@t3tools/shared/coreProjectMemory";
 
 const task = {
   id: NodeId.make("reply-1"),
@@ -41,6 +42,11 @@ describe("parent completion wake", () => {
     const regular = delegatedCompletionWakeDetail([task.id], [plain], project);
     expect(regular).toContain(task.result);
     expect(regular).toContain("revision=");
+    const page = { ...plain, result: "已发布到任务对话的 snow-globe.html" };
+    expect(delegatedCompletionWakeDetail([page.id], [page], project)).toContain(
+      `html_render(${JSON.stringify({ taskId: projectReportId(page.id) })})`,
+    );
+    expect(regular).not.toContain("html_render(");
     expect(
       delegatedCompletionWakeDetail([task.id], [{ ...task, status: "failed" }], project),
     ).toContain(task.result);

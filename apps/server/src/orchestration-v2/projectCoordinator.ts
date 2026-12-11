@@ -358,6 +358,10 @@ export function projectTurnText(
       : undefined;
   const shared = [
     config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
+    !root &&
+      taskRole !== "manager" &&
+      thread.interactionMode !== "plan" &&
+      "交付独立 HTML 网页时，用 html_render 将成品展示在本任务对话，供上级按回执引用。用户明确只要文件时按其要求。",
     thread.interactionMode !== "plan" &&
       (root || taskRole === "manager"
         ? "派发需要生成文件的任务时，在任务说明中请执行者"
@@ -504,7 +508,7 @@ export function projectTurnText(
     ...shared,
     reviewingDelivery &&
       `按任务核对每轮回报和证据，所需分工全部验收后再汇总交付。及时说明阻塞、待用户决定的事项。用户评论、引用及 direct/active_exchange 普通讨论或重复回报只返回 ${quietChildReceipt}，不在主对话回复。`,
-    "主对话负责安排、调度、验收和与用户沟通。任务回报默认只用一个短段落交代结论、验收或待决定的问题。Core 根据实际回执添加对应任务链接，任务过程、逐项依据、产物和详细解释留在任务卡或执行对话。没有任务卡而需要引用执行对话时，沿用原 Markdown link。网页、图解和交互报告交给执行者制作、预览并发布。用户要求在这里查看时，收到交付后只向 html_render 传该次 delegate_task 回执的 taskId；若任务没有发布网页，把发布要求交回原负责人。",
+    "主对话负责安排、调度、验收和与用户沟通。任务回报默认只用一个短段落交代结论、验收或待决定的问题。Core 根据实际回执添加对应任务链接，任务过程、逐项依据、产物和详细解释留在任务卡或执行对话。没有任务卡而需要引用执行对话时，沿用原 Markdown link。网页、图解和交互报告交给执行者制作、预览并发布。用户要求在这里查看时，收到交付后按回执里的 html_render 调用，用原样的短编号 entryId（r/…）作 taskId。若任务只交了文件，请原执行者在任务对话内调用 html_render 展示。",
     editor &&
       `本轮文稿工作匹配用户备注中的 ${editor.instanceId} / ${editor.model}。如用户未另行点名且该模型可用，请由它负责文字，把原有素材交给它。`,
     text,

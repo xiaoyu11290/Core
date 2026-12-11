@@ -2,7 +2,7 @@ import type { NodeId, ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
-import { isProjectReport } from "@t3tools/shared/coreProjectMemory";
+import { isProjectReport, projectReportId } from "@t3tools/shared/coreProjectMemory";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   clampHtmlRenderHeight,
@@ -581,19 +581,29 @@ const make = Effect.gen(function* () {
 
   const showDelivery = Effect.fn("HtmlRender.showDelivery")(function* (
     threadId: ThreadId,
-    taskId: NodeId,
+    receipt: NodeId,
   ) {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const unavailable = () =>
       new HtmlRenderDeliveryError({
         message:
-          "This assignment has no delivered page here. Use the taskId of your completed delegate_task. Ask its owner to publish the page with html_render if needed.",
+          "This receipt has no delivered page here. Copy the report entryId (r/...) from the completed assignment. If it has no page, ask its owner to use html_render inside the task chat.",
       });
+    const short = /^r\/[0-9a-f]{20}$/.test(receipt);
     const parent = yield* threads
-      .getThreadRecords(threadId, ["subagents"], { subagentIds: [taskId] })
+      .getThreadRecords(
+        threadId,
+        ["subagents"],
+        short ? { completedAppOwnedReportsOnly: true } : { subagentIds: [receipt] },
+      )
       .pipe(Effect.mapError(unavailable));
-    const task = parent.subagents.find((row) => row.id === taskId);
-    if (!task || !isProjectReport(task, threadId)) return yield* unavailable();
+    const matches = parent.subagents.filter(
+      (row) => (short ? projectReportId(row.id) : row.id) === receipt,
+    );
+    const task = matches[0];
+    if (matches.length !== 1 || !task || !isProjectReport(task, threadId))
+      return yield* unavailable();
+    const taskId = task.id;
     const child = yield* threads
       .getThreadRecords(task.childThreadId, ["runs", "contextTransfers"], {
         contextTransferStatuses: ["consumed"],
@@ -671,7 +681,7 @@ const make = Effect.gen(function* () {
                 "The delivered HTML attachment could not be read or shown. Ask its owner to publish it again.",
             }),
         ),
-        Effect.andThen(mcpSessions.recordHtmlRender(threadId, { taskId }, reference)),
+        Effect.andThen(mcpSessions.recordHtmlRender(threadId, { taskId: receipt }, reference)),
         Effect.onError(() => fileSystem.remove(destination, { force: true }).pipe(Effect.ignore)),
         Effect.uninterruptible,
         Effect.as(reference),

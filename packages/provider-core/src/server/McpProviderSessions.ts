@@ -69,8 +69,7 @@ interface PageInput {
 
 const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput): number => {
   if (input.taskId != null) {
-    if (input.html != null || input.path != null || input.title != null || input.height != null)
-      return -1;
+    if (input.html != null || input.path != null) return -1;
     return kept.findIndex((page) => "taskId" in page && page.taskId === input.taskId);
   }
   const height =

@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { projectReportId } from "@t3tools/shared/coreProjectMemory";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
@@ -167,6 +168,12 @@ describe("HtmlRender", () => {
         yield* sessions.takeHtmlRender(director, { taskId: task, html: "<p>New</p>" }),
       ).toBeUndefined();
       expect(yield* sessions.takeHtmlRender(director, { taskId: task })).toEqual(shown);
+      const receipt = NodeId.make(projectReportId(task));
+      const shownByReceipt = yield* show(director, receipt);
+      expect(shownByReceipt).toMatchObject({ title: globe.title, height: globe.height });
+      expect(yield* sessions.takeHtmlRender(director, { taskId: receipt, height: 999 })).toEqual(
+        shownByReceipt,
+      );
       expect((yield* show(director, earlier)).title).toBe(old.title);
       expect((yield* show(director, NodeId.make("unknown")).pipe(Effect.flip))._tag).toBe(
         "HtmlRenderDeliveryError",

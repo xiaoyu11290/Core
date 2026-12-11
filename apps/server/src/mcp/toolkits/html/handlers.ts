@@ -55,7 +55,7 @@ const needsDelegation = () =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
     message:
-      "Use delegate_task for creating or previewing a page. After delivery, call html_render with only the completed assignment's taskId.",
+      "Use delegate_task for creating or previewing a page. To show a delivered page, copy its report entryId (r/...) into taskId. Omit html and path.",
   });
 
 const handlers = {
@@ -85,13 +85,7 @@ const handlers = {
       const htmlRender = yield* HtmlRender.HtmlRender;
       let reference;
       if (coordinatesWork(scope)) {
-        if (
-          input.taskId === undefined ||
-          input.path !== undefined ||
-          input.html !== undefined ||
-          input.title !== undefined ||
-          input.height !== undefined
-        )
+        if (input.taskId === undefined || input.path !== undefined || input.html !== undefined)
           return yield* needsDelegation();
         reference = yield* htmlRender
           .showDelivery(thread.threadId, input.taskId)

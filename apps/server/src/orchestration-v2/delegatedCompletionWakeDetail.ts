@@ -77,15 +77,19 @@ export function delegatedCompletionWakeDetail(
             ? task.childThreadId
             : null;
         let header = label;
+        const entryId = projectReportId(taskId);
+        const showPage =
+          source && /\.html?\b|\bhtml_render\b|网页/iu.test(task.result)
+            ? ` To show this assignment's published page, call html_render(${JSON.stringify({ taskId: entryId })}).`
+            : "";
         if (Buffer.byteLength(task.result) <= remainingBytes) {
           if (source) {
-            const id = projectReportId(taskId);
-            const revision = reportRevision({ id, source, text: task.result });
-            header += ` sourceThreadId=${source} entryId=${id} revision=${revision}`;
-            const review = project?.reportReviews?.[id];
+            const revision = reportRevision({ id: entryId, source, text: task.result });
+            header += ` sourceThreadId=${source} entryId=${entryId} revision=${revision}`;
+            const review = project?.reportReviews?.[entryId];
             if (review?.revision === revision) header += ` [${review.outcome}: ${review.note}]`;
           }
-          const detail = `${header}:\n${task.result}`;
+          const detail = `${header}:\n${task.result}${showPage}`;
           const bytes = Buffer.byteLength(detail);
           if (bytes <= remainingBytes) {
             remainingBytes -= bytes;
@@ -93,7 +97,7 @@ export function delegatedCompletionWakeDetail(
           }
         }
         if (source)
-          return `${label}. Read t3_project_memory with entryId=${projectReportId(taskId)} for the report and revision.`;
+          return `${label}. Read t3_project_memory with entryId=${entryId} for the report and revision.${showPage}`;
       }
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })

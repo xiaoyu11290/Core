@@ -77,10 +77,12 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
 
 // This affects only the caller's thread, not its workspace, so read-only sandboxes and plan mode may use it.
 const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
-  description: `Show a finished HTML page inline. A Core project director or task manager passes only the taskId from a completed delegate_task to show its delivered page. Execution agents and ordinary chats pass html or path, title, and height. Do not restate the page. Frame fits height to ${HTML_RENDER_MAX_FIT_HEIGHT}px. On mobile, content past the given height scrolls. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE}`,
+  description: `Show a finished HTML page inline. A Core project director or task manager passes the completed report entryId (r/...) as taskId to show its delivered page. Execution agents and ordinary chats pass html or path, title, and height. Do not restate the page. Frame fits height to ${HTML_RENDER_MAX_FIT_HEIGHT}px. On mobile, content past the given height scrolls. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE}`,
   parameters: Schema.Struct({
     taskId: Schema.optional(
-      NodeId.annotate({ description: "Delegation receipt for the delivered page. Pass alone." }),
+      NodeId.annotate({
+        description: "Copy the HTML delivery report's entryId (r/...) or its exact taskId.",
+      }),
     ),
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
