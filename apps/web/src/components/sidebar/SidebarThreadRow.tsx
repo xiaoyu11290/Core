@@ -1276,6 +1276,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     return (
       <li
         data-thread-item={threadKey}
+        data-order-group={inFolder ? (thread.pinnedAt != null ? "pinned" : "regular") : undefined}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(

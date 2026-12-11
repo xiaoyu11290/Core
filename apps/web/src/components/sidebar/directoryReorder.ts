@@ -1,8 +1,55 @@
 import { useRef, type DragEvent, type KeyboardEvent } from "react";
 
 type Edge = "before" | "after";
-type Row = { node: HTMLElement; key: string; y: number; height: number };
-type Placement = { row: Row; edge: Edge };
+type Row = { node: HTMLElement; key: string; y: number; height: number; split: number };
+const settleId = "directory-settle";
+
+function cancelSettle(node: HTMLElement, subtree = false) {
+  for (const effect of node.getAnimations({ subtree })) if (effect.id === settleId) effect.cancel();
+}
+
+// Keep a moving row at its visual position while React commits the new order.
+function settle(container: HTMLElement, nodes: Iterable<HTMLElement>, reveal?: HTMLElement) {
+  if (
+    !container.closest('[data-panel-animations="true"]') ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  const style = getComputedStyle(container);
+  const duration = Math.min(210, parseFloat(style.getPropertyValue("--panel-animation-duration")));
+  if (!(duration > 0)) return;
+  const easing = style.getPropertyValue("--sidebar-ease").trim() || "ease-out";
+  const top = container.getBoundingClientRect().top;
+  const start = Array.from(nodes, (node) => ({ node, y: node.getBoundingClientRect().top - top }));
+  for (const { node } of start) cancelSettle(node);
+  requestAnimationFrame(() => {
+    if (!container.isConnected || container.hasAttribute("data-reorder-list")) return;
+    reveal?.querySelector(':scope > [data-slot="collapsible-panel"]')?.animate(
+      [
+        { clipPath: "inset(0 0 100%)", opacity: 0 },
+        { clipPath: "inset(0)", opacity: 1 },
+      ],
+      { id: settleId, duration, easing },
+    );
+    const origin = container.getBoundingClientRect().top;
+    const offsets = start.map(({ node, y }) => y + origin - node.getBoundingClientRect().top);
+    start.forEach(({ node }, i) => {
+      const dy = offsets[i]!;
+      if (node.parentElement !== container || Math.abs(dy) < 0.5) return;
+      node.animate(
+        [
+          { transform: `translateY(${dy}px)`, backgroundColor: "var(--sidebar)" },
+          { transform: "none", backgroundColor: "var(--sidebar)" },
+        ],
+        {
+          id: settleId,
+          duration,
+          easing,
+        },
+      );
+    });
+  });
+}
 
 function rowsFor(container: HTMLElement, target: EventTarget, project: boolean) {
   if (!(target instanceof Element)) return;
@@ -17,32 +64,41 @@ function rowsFor(container: HTMLElement, target: EventTarget, project: boolean) 
     const key = project ? node.dataset.reorderProject : node.dataset.threadItem;
     if (!key) continue;
     const rect = node.getBoundingClientRect();
-    rows.push({ node, key, y: rect.top - top, height: rect.height });
+    const heading = project
+      ? node.querySelector(":scope > [data-project-heading]")?.getBoundingClientRect()
+      : undefined;
+    const handle = heading ?? rect;
+    rows.push({
+      node,
+      key,
+      y: rect.top - top,
+      height: rect.height,
+      split: handle.top - top + handle.height / 2,
+    });
   }
   const index = rows.findIndex((row) => row.node === source);
-  if (index >= 0 && rows.length > 1) return { index, rows };
+  if (index >= 0 && rows.length > 1) return { index, rows, selector };
 }
 
 // Read the resting layout once. Crossing a moving row must not change the drop target.
-function begin(container: HTMLElement, rows: Row[], index: number) {
+function begin(
+  container: HTMLElement,
+  { rows, index, selector }: NonNullable<ReturnType<typeof rowsFor>>,
+) {
   const from = rows[index]!;
-  let placement: Placement | undefined;
+  let landing = index;
   const shifted = new Set<HTMLElement>();
-  const preview = (next?: Placement) => {
-    if (next?.row === placement?.row && next?.edge === placement?.edge) return;
-    placement = next;
+  const preview = (slot = index) => {
+    if (landing === slot) return;
+    landing = slot;
     const offsets = new Map<HTMLElement, number>();
-    if (next && next.row !== from) {
-      const to = rows.indexOf(next.row);
-      const slot = to + Number(next.edge === "after");
-      if (slot < index) {
-        for (const row of rows.slice(slot, index)) offsets.set(row.node, from.height);
-        offsets.set(from.node, rows[slot]!.y - from.y);
-      } else if (slot > index + 1) {
-        for (const row of rows.slice(index + 1, slot)) offsets.set(row.node, -from.height);
-        const last = rows[slot - 1]!;
-        offsets.set(from.node, last.y + last.height - from.y - from.height);
-      }
+    if (slot < index) {
+      for (const row of rows.slice(slot, index)) offsets.set(row.node, from.height);
+      offsets.set(from.node, rows[slot]!.y - from.y);
+    } else if (slot > index + 1) {
+      for (const row of rows.slice(index + 1, slot)) offsets.set(row.node, -from.height);
+      const last = rows[slot - 1]!;
+      offsets.set(from.node, last.y + last.height - from.y - from.height);
     }
     for (const node of shifted) if (!offsets.has(node)) node.style.removeProperty("--reorder-y");
     shifted.clear();
@@ -53,25 +109,64 @@ function begin(container: HTMLElement, rows: Row[], index: number) {
   };
   from.node.setAttribute("data-reordering", "");
   container.setAttribute("data-reorder-list", "");
+  const group = from.node.dataset.orderGroup;
+  const threads = () => from.node.querySelectorAll("[data-thread-item]").length;
+  const count = threads();
+  // The expanded children fold away; keep the scroll range and hit-test the compact list.
+  const folded = from.height - from.node.getBoundingClientRect().height;
+  if (folded > 0) {
+    from.height -= folded;
+    for (const row of rows.slice(index + 1)) {
+      row.y -= folded;
+      row.split -= folded;
+    }
+    container.style.setProperty("--reorder-space", folded + "px");
+  }
   const move = (event: DragEvent<HTMLElement>) => {
     const y = event.clientY - container.getBoundingClientRect().top;
-    const row = rows.find((item) => y >= item.y && y < item.y + item.height);
+    const to = rows.findIndex((item) => y >= item.y && y < item.y + item.height);
+    const row = rows[to];
     if (!row || row === from) {
       preview();
       return;
     }
-    const edge = y < row.y + row.height / 2 ? "before" : "after";
-    preview({ row, edge });
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
+    const edge = y < row.split ? "before" : "after";
+    const slot = to + Number(edge === "after");
+    if (slot === index || slot === index + 1) {
+      preview();
+      return;
+    }
+    if (event.type === "drop") {
+      const current = [...container.querySelectorAll<HTMLElement>(":scope > " + selector)].filter(
+        (node) => node.dataset.orderGroup === group,
+      );
+      if (
+        current.length !== rows.length ||
+        threads() !== count ||
+        rows.some(
+          ({ node, height }, i) => current[i] !== node || Math.round(height) !== node.offsetHeight,
+        )
+      )
+        return;
+    }
+    preview(slot);
     return { source: from.key, target: row.key, edge } as const;
   };
+  const events = new AbortController();
   const finish = () => {
+    events.abort();
+    if (folded > 0) {
+      for (const row of rows.slice(index)) shifted.add(row.node);
+      container.style.removeProperty("--reorder-space");
+    }
+    if (shifted.size) settle(container, shifted, folded > 0 ? from.node : undefined);
     preview();
     container.removeAttribute("data-reorder-list");
     from.node.removeAttribute("data-reordering");
   };
-  return { move, finish, leave: () => preview() };
+  return { move, finish, leave: () => preview(), signal: events.signal };
 }
 
 export function useDirectoryReorder(
@@ -86,8 +181,23 @@ export function useDirectoryReorder(
   return {
     onDragStart(event: DragEvent<HTMLElement>) {
       end();
+      cancelSettle(event.currentTarget, true);
       const list = rowsFor(event.currentTarget, event.target, kind === "project");
-      if (list) drag.current = begin(event.currentTarget, list.rows, list.index);
+      if (!list) return;
+      const session = begin(event.currentTarget, list);
+      drag.current = session;
+      const { signal } = session;
+      window.addEventListener("blur", end, { signal });
+      window.addEventListener("dragstart", end, { capture: true, signal });
+      window.addEventListener("dragend", end, { capture: true, signal });
+      window.addEventListener("drop", end, { signal });
+      window.addEventListener(
+        "keydown",
+        (e) => {
+          if (e.key === "Escape") end();
+        },
+        { signal },
+      );
     },
     onDragOver(event: DragEvent<HTMLElement>) {
       drag.current?.move(event);
@@ -96,7 +206,6 @@ export function useDirectoryReorder(
       const target = event.relatedTarget ?? document.elementFromPoint(event.clientX, event.clientY);
       if (!(target instanceof Node) || !event.currentTarget.contains(target)) drag.current?.leave();
     },
-    onDragEnd: end,
     onDrop(event: DragEvent<HTMLElement>) {
       const placement = drag.current?.move(event);
       end();
@@ -120,7 +229,9 @@ export function useDirectoryReorder(
       const next = list.rows[list.index + (up ? -1 : 1)];
       if (!next) return;
       const focused = event.target;
-      commit(list.rows[list.index]!.key, next.key, up ? "before" : "after");
+      const source = list.rows[list.index]!;
+      settle(event.currentTarget, [source.node, next.node]);
+      commit(source.key, next.key, up ? "before" : "after");
       requestAnimationFrame(() => {
         if (
           !focused.isConnected ||

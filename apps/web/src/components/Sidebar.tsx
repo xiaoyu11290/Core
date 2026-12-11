@@ -1285,7 +1285,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (preference?.length) {
       const ranks = new Map(preference.map((key, rank) => [key, rank]));
       allRows.sort(
-        (a, b) => (ranks.get(threadShellKey(a)) ?? -1) - (ranks.get(threadShellKey(b)) ?? -1),
+        (a, b) =>
+          Number(b.pinnedAt != null) - Number(a.pinnedAt != null) ||
+          (ranks.get(threadShellKey(a)) ?? -1) - (ranks.get(threadShellKey(b)) ?? -1),
       );
     } else if (allRows.some((thread) => thread.pinnedAt != null)) {
       // Without a manual directory order, pins stay ahead of ordinary conversations' activity.

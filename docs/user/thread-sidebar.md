@@ -13,6 +13,10 @@ The project row opens its main conversation. When the project has other chats or
 its folder icon to expand them. Standalone chats appear below the projects. Open a conversation's **…** menu to
 archive or delete it. Archived chats can be restored in **Settings → Projects → Archive**.
 
+Drag a project by its title or move a conversation within its project. With the row focused,
+press Option + ↑ or ↓ on Mac, or Alt + ↑ or ↓ elsewhere. Pinned items stay above other rows.
+Moving a project switches to manual sorting. Dropping it back in place keeps your current sort.
+
 Use the project's main conversation to coordinate work. If you ask it to explain or revise an
 existing deliverable, it hands the request back to the worker that produced it. Open that
 conversation in **Discussions** to read the explanation or continue working with the agent.

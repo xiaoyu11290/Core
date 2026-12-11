@@ -67,6 +67,12 @@
     [data-project-hover-indicator][data-visible] {
       opacity: 1;
     }
+    [data-project-directory]:has(
+        [data-project-hover-anchor]:is([data-current], [aria-current="page"])
+      )
+      [data-project-hover-indicator] {
+      opacity: 0;
+    }
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -118,15 +124,34 @@
 }
 
 [data-reorder-list] > :is([data-reorder-project], [data-thread-item]) {
+  /* Keep the native drop target still as the rows move under the pointer. */
+  pointer-events: none;
   translate: 0 var(--reorder-y, 0px);
 }
 [data-reorder-list] > [data-reordering] {
-  opacity: 0.42;
-  background: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
-  border-radius: var(--radius-lg);
-  outline: 1px dashed color-mix(in srgb, var(--sidebar-foreground) 34%, transparent);
+  position: relative;
+  background: color-mix(in srgb, var(--ring) 7%, transparent);
+  border-radius: var(--radius-md);
+  outline: 1px solid color-mix(in srgb, var(--ring) 18%, transparent);
   outline-offset: -1px;
-  pointer-events: none;
+}
+[data-project-directory][data-reorder-list] {
+  padding-block-end: var(--reorder-space, 0);
+  overflow-anchor: none;
+}
+[data-reordering] > [data-slot="collapsible-panel"] {
+  display: none;
+}
+[data-reorder-list] > [data-reordering] > * {
+  opacity: 0;
+}
+[data-reorder-list] > [data-reordering]::after {
+  content: "";
+  position: absolute;
+  inset: 2px 5px auto;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ring);
 }
 [data-project-directory]:has([data-reorder-list]) [data-project-hover-indicator],
 [data-project-directory][data-reorder-list] [data-project-hover-indicator] {
@@ -135,9 +160,7 @@
 @media (prefers-reduced-motion: no-preference) {
   [data-panel-animations="true"]
     [data-reorder-list]
-    > :is([data-reorder-project], [data-thread-item]) {
-    transition:
-      translate min(205ms, var(--panel-animation-duration)) var(--sidebar-ease),
-      opacity 110ms ease-out;
+    > :is([data-reorder-project], [data-thread-item]):not([data-reordering]) {
+    transition: translate min(200ms, var(--panel-animation-duration)) var(--sidebar-ease);
   }
 }

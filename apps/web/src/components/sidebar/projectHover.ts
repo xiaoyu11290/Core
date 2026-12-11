@@ -5,7 +5,10 @@ export function attachProjectHoverIndicator(indicator: HTMLSpanElement | null) {
   let anchor: HTMLElement | null = null;
   let travel: Animation | undefined;
 
-  const hide = () => indicator.removeAttribute("data-visible");
+  const hide = () => {
+    travel?.cancel();
+    indicator.removeAttribute("data-visible");
+  };
   const onHover = (event: PointerEvent) => {
     const target =
       event.pointerType === "mouse" && event.buttons === 0 && event.target instanceof Element
@@ -15,6 +18,7 @@ export function attachProjectHoverIndicator(indicator: HTMLSpanElement | null) {
         : null;
     if (
       !target ||
+      target.closest("[data-reorder-list]") ||
       target.hasAttribute("data-current") ||
       target.getAttribute("aria-current") === "page"
     )

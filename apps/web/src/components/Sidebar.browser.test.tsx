@@ -538,26 +538,29 @@ it("reorders conversations within a project without opening the dropped conversa
   const rows = () => [...nav.querySelectorAll("[data-thread-item] [data-sidebar-row]")];
   expect(rows()).toHaveLength(2);
   const [from, to] = rows();
-  const rowBottom = to!.getBoundingClientRect().bottom - 1;
+  const item = (row: Element) => row.closest("[data-thread-item]")!.getBoundingClientRect();
+  const start = item(from!);
+  const destination = item(to!);
+  const landingY = destination.top + destination.height * 0.75;
   const transfer = new DataTransfer();
   using image = vi.spyOn(transfer, "setDragImage");
   const path = screen.router!.state.location.pathname;
-  for (const [type, el] of [
-    ["dragstart", from],
-    ["dragover", to],
-    ["drop", to],
-  ] as const) {
-    await act(() => {
+  await act(() => {
+    for (const [type, el, clientY] of [
+      ["dragstart", from, start.top + start.height / 2],
+      ["dragover", to, landingY],
+      ["drop", to, landingY],
+    ] as const) {
       el!.dispatchEvent(
         new DragEvent(type, {
           dataTransfer: transfer,
           bubbles: true,
           cancelable: true,
-          clientY: rowBottom,
+          clientY,
         }),
       );
-    });
-  }
+    }
+  });
   expect(image).toHaveBeenCalledTimes(1);
   const preview = image.mock.calls[0]![0];
   expect([first.title, second.title]).toContain(preview.textContent);
@@ -586,6 +589,12 @@ it("reorders conversations within a project without opening the dropped conversa
   await drag(heading, "dragstart", heading.getBoundingClientRect().top);
   expect(projectImage.mock.calls[0]![0].textContent).toBe(folder.title);
   const bounds = target.getBoundingClientRect();
+  const orderBeforeDrop = useUiStateStore.getState().projectOrder;
+  await drag(target, "dragover", bounds.top + 1);
+  await drag(target, "drop", bounds.top + 1);
+  await drag(heading, "dragend", bounds.top + 1);
+  expect(useUiStateStore.getState().projectOrder).toBe(orderBeforeDrop);
+  await drag(heading, "dragstart", heading.getBoundingClientRect().top);
   await drag(target, "dragover", bounds.top + 1);
   expect(nav.style.getPropertyValue("--reorder-y")).toBe("");
   await drag(target, "dragover", bounds.bottom - 1);
@@ -607,5 +616,51 @@ it("reorders conversations within a project without opening the dropped conversa
   await vi.waitFor(() =>
     expect(heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(),
   );
+  const expanded = heading.getBoundingClientRect();
+  await drag(target, "dragstart", target.getBoundingClientRect().top);
+  await drag(heading, "dragover", expanded.bottom - 1);
+  expect(nav.style.getPropertyValue("--reorder-y")).toBe("");
+  await drag(heading, "dragover", expanded.top + 1);
+  expect(nav.style.getPropertyValue("--reorder-y")).not.toBe("");
+  window.dispatchEvent(new Event("blur"));
+  expect(nav.style.getPropertyValue("--reorder-y")).toBe("");
+  await drag(heading, "drop", expanded.top + 1);
+  await drag(target, "dragend", expanded.top + 1);
+  expect(heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  await drag(heading, "dragstart", expanded.top);
+  await drag(target, "dragover", bounds.bottom - 1);
+  // A native drag can lose its dragend if the source was detached.
+  await drag(document.body, "dragstart", 0);
+  expect(nav.hasAttribute("data-reordering")).toBe(false);
+  await drag(document.body, "dragend", 0);
+
+  await drag(heading, "dragstart", expanded.top);
+  await drag(target, "dragover", bounds.bottom - 1);
+  vi.mocked(useQuietThreadShells).mockReturnValue([first, second, threadShell(folder.id, 3)]);
+  await screen.rerender(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  expect(rows()).toHaveLength(3);
+  await drag(target, "drop", bounds.bottom - 1);
+  expect(heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  const pinned = from!.textContent!.includes(first.title) ? first : second;
+  vi.mocked(useQuietThreadShells).mockReturnValue(
+    [first, second].map((thread) =>
+      thread === pinned ? { ...thread, pinnedAt: folder.createdAt } : thread,
+    ),
+  );
+  await screen.rerender(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  expect(rows()).toEqual([from, to]);
+  (from as HTMLElement).focus();
+  await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+  expect(rows()).toEqual([from, to]);
   expect(screen.router!.state.location.pathname).toBe(path);
 });
