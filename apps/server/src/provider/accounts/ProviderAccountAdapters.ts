@@ -65,6 +65,11 @@ export interface AccountValidationOutcome {
 
 /** Injectable probe hooks for CLI/SDK-driven probes (Codex app-server, Claude SDK, DeepSeek Harness). */
 export interface ProviderAccountProbeHooksShape {
+  readonly verifyCodexIdentityToken?: (
+    token: string,
+    historical: boolean,
+    observedWorkspaceHash?: string,
+  ) => Effect.Effect<string | undefined>;
   readonly probeCodex?: (input: {
     readonly refreshToken?: boolean | undefined;
     readonly account: ProviderAccount;
@@ -822,14 +827,21 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
       case "codex": {
         if (hooks.probeCodex) {
           const res = yield* hooks.probeCodex({ account, env, instanceConfig });
-          if (
-            res.unauthorized ||
-            (input.verifyAccount && account.authMethod !== "api-key" && res.verified !== true)
-          ) {
+          if (res.unauthorized) {
             return {
               valid: false,
               status: "needs-reauth",
               reason: res.errorMessage ?? "Codex account requires sign-in.",
+            };
+          }
+          if (
+            !res.verified &&
+            (res.errorMessage || (input.verifyAccount && account.authMethod !== "api-key"))
+          ) {
+            return {
+              valid: false,
+              status: "unknown",
+              reason: res.errorMessage ?? "Codex account verification was unavailable.",
             };
           }
           const identity: ProviderAccountIdentity = {

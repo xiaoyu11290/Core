@@ -83,6 +83,12 @@ import {
   unavailableReason,
   resolveFailoverPolicy,
 } from "./ProviderAccountFailover.ts";
+import {
+  makeCodexIdentityVerifier,
+  managedCodexOAuth,
+  readManagedCodexFile,
+  managedCodexIdToken,
+} from "./CodexManagedIdentity.ts";
 import { removeManagedAccountSlot, writeManagedSlotFile } from "./ManagedAccountSlot.ts";
 import { removeAccountSecret, writeAccountSecret } from "./ProviderAccountSecretVault.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -258,6 +264,9 @@ const make = Effect.gen(function* () {
     probeHooksOpt,
     () => ({}),
   );
+
+  const verifyCodexIdentityToken =
+    probeHooks.verifyCodexIdentityToken ?? (yield* makeCodexIdentityVerifier);
 
   // Serializes all account mutations and switches to prevent concurrent route/version races.
   const mutationLock = yield* Semaphore.make(1);
@@ -497,7 +506,11 @@ const make = Effect.gen(function* () {
 
   const addAccount = (
     input: ProviderAccountsAddInput,
-    signedIn?: { readonly driverKind: ProviderDriverKind; readonly profilePath?: string },
+    signedIn?: {
+      readonly driverKind: ProviderDriverKind;
+      readonly profilePath?: string;
+      readonly reconnect?: { readonly accountId: ProviderAccountId; readonly revision: number };
+    },
   ) =>
     withPerson(
       input.instanceId,
@@ -517,7 +530,7 @@ const make = Effect.gen(function* () {
           });
         }
 
-        const { route: currentRoute } = yield* ensureInstanceSeeded({
+        const { accounts, route: currentRoute } = yield* ensureInstanceSeeded({
           environmentId,
           instanceId: resolved.instanceId,
           config: resolved.config,
@@ -584,7 +597,13 @@ const make = Effect.gen(function* () {
           profilePath: prepared.profilePath,
           secretRef,
           credentialRevision: 1,
-          accountIdentity: input.identityHint ?? null,
+          accountIdentity: input.identityHint
+            ? Object.fromEntries(
+                Object.entries(input.identityHint).filter(
+                  ([key]) => key !== "codexVerifiedIdentityHash",
+                ),
+              )
+            : null,
           status: initialStatus,
           cooldownUntilMs: null,
           isDefaultMigrated: false,
@@ -623,6 +642,124 @@ const make = Effect.gen(function* () {
             status: "active",
             accountIdentity: verified.value.identity ?? null,
           };
+
+          if (managedCodexOAuth(account)) {
+            const candidates = accounts.filter(managedCodexOAuth);
+            const reconnect = signedIn.reconnect;
+            const target = reconnect
+              ? candidates.find((a) => a.id === reconnect.accountId)
+              : undefined;
+            const invalid = (detail: string) =>
+              new ProviderAccountError({
+                code: "invalid-input",
+                instanceId: input.instanceId,
+                detail,
+              });
+            if (reconnect && (!target || target.credentialRevision !== reconnect.revision)) {
+              return yield* invalid(
+                "The selected account changed during sign-in. No account was updated.",
+              );
+            }
+            const readFile = (row: ProviderAccount) =>
+              provideAdapterServices(readManagedCodexFile(serverConfig.stateDir, row));
+            const freshFile = yield* readFile(account);
+            const token = managedCodexIdToken(freshFile);
+            const fingerprint = token
+              ? yield* verifyCodexIdentityToken(token, false, verified.value.identity?.subjectHash)
+              : undefined;
+            let matched: ProviderAccount | undefined;
+            let unresolved = false;
+            for (const old of target ? [target] : candidates) {
+              if (!fingerprint) {
+                unresolved = true;
+                break;
+              }
+              // Older rows had no trusted persisted identity. Only a signed token in a
+              // verified managed slot can establish continuity, never a user-supplied hint.
+              let prior = old.accountIdentity?.codexVerifiedIdentityHash;
+              if (!prior) {
+                const file = yield* readFile(old);
+                const historicalToken = managedCodexIdToken(file);
+                if (historicalToken) prior = yield* verifyCodexIdentityToken(historicalToken, true);
+              }
+              if (!prior) {
+                unresolved = true;
+                continue;
+              }
+              if (prior !== fingerprint) continue;
+              if (matched)
+                return yield* invalid(
+                  "More than one saved account matches. Sign in again from the specific account row.",
+                );
+              matched = old;
+            }
+            if (reconnect && !matched) {
+              return yield* invalid(
+                "Could not confirm the same Codex user and workspace. The saved account was not changed.",
+              );
+            }
+            if (!reconnect && !matched && unresolved) {
+              return yield* invalid(
+                "A saved Codex identity could not be verified. No duplicate was created. Check the connection and use Sign in again on the saved account.",
+              );
+            }
+            if (fingerprint)
+              account = {
+                ...account,
+                accountIdentity: {
+                  ...account.accountIdentity,
+                  codexVerifiedIdentityHash: fingerprint,
+                },
+              };
+            if (matched && freshFile !== undefined) {
+              const previousFile = yield* readFile(matched);
+              const restored: ProviderAccount = {
+                ...matched,
+                accountIdentity: { ...matched.accountIdentity, ...account.accountIdentity },
+                credentialRevision: matched.credentialRevision + 1,
+                status: currentRoute.pausedAccountIds.includes(matched.id) ? "paused" : "active",
+                cooldownUntilMs: null,
+                updatedAt: now,
+              };
+              const write = (content: string) =>
+                provideAdapterServices(
+                  writeManagedSlotFile({
+                    stateDir: serverConfig.stateDir,
+                    driverKind: matched!.driverKind,
+                    accountId: matched!.id,
+                    slotPath: matched!.profilePath!,
+                    relativePath: "auth.json",
+                    content,
+                  }),
+                );
+              yield* write(freshFile);
+              yield* store
+                .transaction(
+                  store
+                    .upsertAccount(restored)
+                    .pipe(
+                      Effect.andThen(
+                        store.pruneStaleQuotas(restored.id, restored.credentialRevision),
+                      ),
+                    ),
+                )
+                .pipe(
+                  Effect.onError(() =>
+                    previousFile !== undefined
+                      ? write(previousFile).pipe(Effect.asVoid, Effect.orDie)
+                      : fs.remove(path.join(restored.profilePath!, "auth.json")).pipe(Effect.orDie),
+                  ),
+                );
+              if (currentRoute.activeAccountId === restored.id)
+                yield* rebuildAndRefreshInstance(resolved.instanceId);
+              return { account: restored, route: currentRoute };
+            }
+          } else if (signedIn.reconnect) {
+            return yield* new ProviderAccountError({
+              code: "invalid-input",
+              detail: "This sign-in cannot restore a managed Codex OAuth account.",
+            });
+          }
         }
 
         const shouldActivate = input.activate === true || currentRoute.activeAccountId === null;
@@ -670,18 +807,32 @@ const make = Effect.gen(function* () {
       validateProviderAccount({
         account,
         instanceConfig: resolved.config,
+        ...(managedCodexOAuth(account) ? { verifyAccount: true } : {}),
       }),
     );
     const now = DateTime.formatIso(yield* DateTime.now);
     const updated: ProviderAccount = {
       ...account,
-      status: outcome.status,
+      status:
+        outcome.status === "unknown" || account.status === "paused"
+          ? account.status
+          : outcome.status,
       accountIdentity: outcome.identity
         ? { ...account.accountIdentity, ...outcome.identity }
         : account.accountIdentity,
       updatedAt: now,
     };
-    yield* store.upsertAccount(updated);
+    yield* store.transaction(
+      Effect.gen(function* () {
+        yield* store.upsertAccount(updated);
+        if (managedCodexOAuth(account) && outcome.valid && outcome.status === "active") {
+          const oldQuota = yield* store.getQuotaForRevision(account.id, account.credentialRevision);
+          if (Option.isSome(oldQuota) && oldQuota.value.state === "stale-token") {
+            yield* store.deleteAllQuotasForAccount(account.id);
+          }
+        }
+      }),
+    );
     return {
       account: updated,
       valid: outcome.valid,
@@ -810,6 +961,9 @@ const make = Effect.gen(function* () {
             ...(input.label !== undefined ? { label: input.label } : {}),
             secretRef: nextSecretRef,
             credentialRevision: nextRevision,
+            ...(rotatingCredentials && target.providerKind === "codex"
+              ? { accountIdentity: null }
+              : {}),
             status:
               input.paused === true
                 ? "paused"
@@ -1525,6 +1679,23 @@ const make = Effect.gen(function* () {
       });
     }
 
+    let reconnect: { accountId: ProviderAccountId; revision: number } | undefined;
+    if (input.reconnectAccountId !== undefined) {
+      const row = yield* store.getAccountById(input.reconnectAccountId);
+      if (
+        Option.isNone(row) ||
+        row.value.environmentId !== (yield* getEnvironmentId) ||
+        row.value.providerInstanceId !== input.instanceId ||
+        !managedCodexOAuth(row.value) ||
+        (method !== "oauth" && method !== "device-code")
+      ) {
+        return yield* new ProviderAccountError({
+          code: "invalid-input",
+          detail: "This is not a managed Codex OAuth account on this instance.",
+        });
+      }
+      reconnect = { accountId: row.value.id, revision: row.value.credentialRevision };
+    }
     const id = NodeCrypto.randomUUID();
     const apiKey = yield* Deferred.make<string>();
     const entry: PendingSignIn = {
@@ -1745,22 +1916,30 @@ const make = Effect.gen(function* () {
           ...(secret ? { apiKey: secret } : {}),
           ...(input.activate !== undefined ? { activate: input.activate } : {}),
         },
-        { driverKind, ...(!secret ? { profilePath: slot } : {}) },
+        {
+          driverKind,
+          ...(!secret ? { profilePath: slot } : {}),
+          ...(reconnect ? { reconnect } : {}),
+        },
       ).pipe(Effect.uninterruptible);
       entry.snapshot = {
         sessionId: id,
         status: "completed",
+        ...(result.account.id !== accountId ? { reconnected: true } : {}),
         account: result.account,
         route: result.route,
       };
       yield* PubSub.publish(changes, undefined);
-      yield* refreshQuota({ instanceId: input.instanceId, accountId }).pipe(Effect.ignore);
+      if (result.account.status !== "paused")
+        yield* refreshQuota({ instanceId: input.instanceId, accountId: result.account.id }).pipe(
+          Effect.ignore,
+        );
       yield* PubSub.publish(changes, undefined);
     }).pipe(
       Effect.timeout("10 minutes"),
       Effect.catch((error) =>
         Effect.sync(() => {
-          if (entry.snapshot.status !== "completed") {
+          if (entry.snapshot.status !== "completed" && entry.snapshot.status !== "cancelled") {
             entry.snapshot = {
               sessionId: id,
               status: "failed",

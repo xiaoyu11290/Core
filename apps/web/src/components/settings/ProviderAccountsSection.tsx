@@ -113,6 +113,7 @@ function ProviderAccountRow({
   readOnly,
   busyKey,
   onSwitch,
+  onReconnect,
   onValidate,
   onRefreshQuota,
   onClearCooldown,
@@ -132,6 +133,7 @@ function ProviderAccountRow({
   readonly busyKey: string | null;
   readonly onSwitch: (entry: ProviderAccountWithQuota) => void;
   readonly onValidate: (accountId: ProviderAccountId) => void;
+  readonly onReconnect: ((accountId: ProviderAccountId) => void) | null;
   readonly onClearCooldown: (accountId: ProviderAccountId) => void;
   readonly onRefreshQuota: (accountId: ProviderAccountId) => void;
   readonly onTogglePause: (entry: ProviderAccountWithQuota) => void;
@@ -230,9 +232,19 @@ function ProviderAccountRow({
             ) : null}
 
             {entry.isActive ? (
-              <Badge variant="success" size="sm">
-                <CheckIcon className="size-3" />
-                {zh ? "当前生效" : "Active"}
+              <Badge variant={health === "needs-reauth" ? "outline" : "success"} size="sm">
+                {health === "needs-reauth" ? (
+                  zh ? (
+                    "当前选用"
+                  ) : (
+                    "Selected"
+                  )
+                ) : (
+                  <>
+                    <CheckIcon className="size-3" />
+                    {zh ? "当前生效" : "Active"}
+                  </>
+                )}
               </Badge>
             ) : (
               <Badge variant="outline" size="sm">
@@ -281,6 +293,22 @@ function ProviderAccountRow({
         {/* Action controls */}
         {!readOnly && !isExternalOpaque && !editing ? (
           <div className="flex shrink-0 flex-wrap items-center gap-1">
+            {onReconnect &&
+            health === "needs-reauth" &&
+            !entry.account.isDefaultMigrated &&
+            !entry.account.secretRef &&
+            entry.account.profilePath &&
+            (entry.account.authMethod === "oauth" || entry.account.authMethod === "device-code") ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={busyKey !== null}
+                onClick={() => onReconnect(entry.account.id)}
+              >
+                {zh ? "重新登录" : "Sign in again"}
+              </Button>
+            ) : null}
             {!entry.isActive && summary.capabilities.canSwitchActive ? (
               <Button
                 type="button"
@@ -507,7 +535,11 @@ function ProviderAccountRow({
             </span>
           </div>
         ) : entry.quota?.errorMessage && windows.length === 0 && !balanceText ? (
-          <p className="text-xs text-muted-foreground">{entry.quota.errorMessage}</p>
+          <p className="text-xs text-muted-foreground">
+            {zh && entry.quota.errorMessage === "Codex account session expired or signed out."
+              ? "Codex 登录已过期或已退出；已保存的账号记录仍然保留。"
+              : entry.quota.errorMessage}
+          </p>
         ) : null}
       </div>
     </div>
@@ -639,7 +671,7 @@ export function ProviderAccountsSection({
           ? "账号校验通过"
           : "Account validated"
         : zh
-          ? "账号需要重新登录或检查凭据"
+          ? "尚未确认账号凭据"
           : "Account needs attention",
       description: result.value.reason ?? result.value.account.label,
     });
@@ -813,7 +845,13 @@ export function ProviderAccountsSection({
       setSignInCode("");
       toastManager.add({
         type: "success",
-        title: zh ? "已添加账号" : "Account added",
+        title: snapshot.reconnected
+          ? zh
+            ? "账号已恢复"
+            : "Account restored"
+          : zh
+            ? "已添加账号"
+            : "Account added",
         description: snapshot.account?.label,
       });
     } else if (snapshot.status === "failed" || snapshot.status === "cancelled") {
@@ -1118,6 +1156,11 @@ export function ProviderAccountsSection({
               readOnly={effectiveReadOnly}
               busyKey={busyKey}
               onSwitch={handleSwitchClick}
+              onReconnect={
+                summary.providerKind === "codex" && hasBrowserSignIn && !signInBusy
+                  ? (accountId) => void startSignIn({ instanceId, reconnectAccountId: accountId })
+                  : null
+              }
               onValidate={(accountId) => void handleValidate(accountId)}
               onRefreshQuota={(accountId) => void handleRefreshQuota(accountId)}
               onTogglePause={(item) => void handleTogglePause(item)}

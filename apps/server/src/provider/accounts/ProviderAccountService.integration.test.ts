@@ -325,6 +325,197 @@ describe("ProviderAccountService integration", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // Stub the CLI and provider at their normal boundaries: each sign-in writes synthetic
+  // credentials into its own managed CODEX_HOME. No host account or network is used.
+  it.live.each(
+    HostProcess.Platform.defaultValue() === "win32"
+      ? []
+      : ([
+          "targeted recovery",
+          "ordinary sign-in recovery",
+          "different identity on targeted recovery",
+          "unverified identity on targeted recovery",
+          "rejected credential on targeted recovery",
+          "different workspace on ordinary sign-in",
+        ] as const),
+  )("keeps managed Codex account identity stable: %s", (scenario) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "core-reauth-test-" });
+      const fixture = path.join(directory, "mock-codex");
+      const nextCredential = path.join(directory, "next-login.json");
+      yield* fs.writeFileString(
+        fixture,
+        `#!/bin/sh\nexec /bin/cp ${JSON.stringify(nextCredential)} "$CODEX_HOME/auth.json"\n`,
+      );
+      yield* fs.chmod(fixture, 0o700);
+      const valid = yield* Ref.make(true);
+      const tokens: Readonly<Record<string, string>> = {
+        "fixture-original": "person-1-in-workspace-1",
+        "fixture-renewed": "person-1-in-workspace-1",
+        "fixture-different-person": "person-2-in-workspace-1",
+        "fixture-different-workspace": "person-1-in-workspace-2",
+      };
+      const layer = makeIntegrationLayer({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [codex]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { binaryPath: fixture },
+            },
+          },
+        },
+        hooks: {
+          verifyCodexIdentityToken: (token) => Effect.succeed(tokens[token]),
+          probeCodex: () =>
+            Ref.get(valid).pipe(
+              Effect.map((ok) =>
+                ok
+                  ? { verified: true, email: "fixture@example.test", rateLimits: fakeLimits }
+                  : { unauthorized: true },
+              ),
+            ),
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const service = yield* ProviderAccountService.ProviderAccountService;
+        const owner = "fixture-client";
+        const signIn = (token: string, input: Parameters<typeof service.beginSignIn>[0]) =>
+          Effect.gen(function* () {
+            yield* fs.writeFileString(
+              nextCredential,
+              JSON.stringify({ tokens: { id_token: token } }),
+            );
+            const { sessionId } = yield* service.beginSignIn(input, owner);
+            return yield* service.getSignInSession({ sessionId }, owner).pipe(
+              Effect.repeat({
+                // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- The isolated fixture CLI runs in another process, just like the real sign-in RPC.
+                schedule: Schedule.spaced("25 millis"),
+                until: (s) => s.status === "completed" || s.status === "failed",
+              }),
+              Effect.timeout("5 seconds"),
+            );
+          });
+        const first = yield* signIn("fixture-original", {
+          instanceId: codex,
+          label: "My work account",
+        });
+        assert.strictEqual(first.status, "completed", first.error);
+        const old = first.account!;
+        const authPath = path.join(old.profilePath!, "auth.json");
+        const originalAuth = yield* fs.readFileString(authPath);
+        yield* Ref.set(valid, false);
+        yield* service.refreshQuota({ instanceId: codex, accountId: old.id });
+        const before = (yield* service.listAccounts({ instanceId: codex })).instances[0]!;
+        assert.strictEqual(
+          before.accounts.find((row) => row.account.id === old.id)?.quota?.state,
+          "stale-token",
+        );
+        yield* Ref.set(valid, scenario !== "rejected credential on targeted recovery");
+
+        const token =
+          scenario === "different identity on targeted recovery"
+            ? "fixture-different-person"
+            : scenario === "unverified identity on targeted recovery"
+              ? "fixture-unknown"
+              : scenario === "different workspace on ordinary sign-in"
+                ? "fixture-different-workspace"
+                : "fixture-renewed";
+        const untargeted =
+          scenario === "ordinary sign-in recovery" ||
+          scenario === "different workspace on ordinary sign-in";
+        const result = yield* signIn(token, {
+          instanceId: codex,
+          ...(!untargeted ? { reconnectAccountId: old.id } : {}),
+        });
+        const after = (yield* service.listAccounts({ instanceId: codex })).instances[0]!;
+        const row = after.accounts.find((entry) => entry.account.id === old.id)!;
+        assert.strictEqual(after.route.activeAccountId, before.route.activeAccountId);
+        assert.strictEqual(row.account.label, old.label);
+        assert.strictEqual(row.account.createdAt, old.createdAt);
+        if (scenario === "targeted recovery" || scenario === "ordinary sign-in recovery") {
+          assert.strictEqual(result.status, "completed", result.error);
+          assert.strictEqual(result.account?.id, old.id);
+          assert.deepEqual(after.route.orderAccountIds, before.route.orderAccountIds);
+          assert.lengthOf(after.accounts, before.accounts.length);
+          assert.strictEqual(row.account.credentialRevision, old.credentialRevision + 1);
+          assert.strictEqual(row.account.status, "active");
+          assert.notStrictEqual(row.quota?.state, "stale-token");
+          assert.strictEqual(
+            JSON.parse(yield* fs.readFileString(path.join(row.account.profilePath!, "auth.json")))
+              .tokens.id_token,
+            token,
+          );
+        } else {
+          if (scenario === "different workspace on ordinary sign-in") {
+            assert.strictEqual(result.status, "completed", result.error);
+            assert.notStrictEqual(result.account?.id, old.id);
+            assert.lengthOf(after.accounts, before.accounts.length + 1);
+          } else {
+            assert.strictEqual(result.status, "failed");
+            assert.deepEqual(after.route.orderAccountIds, before.route.orderAccountIds);
+            assert.lengthOf(after.accounts, before.accounts.length);
+          }
+          assert.strictEqual(row.account.credentialRevision, old.credentialRevision);
+          assert.strictEqual(row.account.status, "needs-reauth");
+          assert.strictEqual(yield* fs.readFileString(authPath), originalAuth);
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "keeps an expired managed Codex row on transient probe failure and clears stale quota after a successful validation",
+    () =>
+      Effect.gen(function* () {
+        const probe = yield* Ref.make<"expired" | "unavailable" | "verified">("expired");
+        const layer = makeIntegrationLayer({
+          hooks: {
+            probeCodex: () =>
+              Ref.get(probe).pipe(
+                Effect.map((state) =>
+                  state === "expired"
+                    ? { unauthorized: true }
+                    : state === "unavailable"
+                      ? { errorMessage: "Fixture temporarily offline" }
+                      : { verified: true, rateLimits: fakeLimits },
+                ),
+              ),
+          },
+        });
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          const service = yield* ProviderAccountService.ProviderAccountService;
+          const { account } = yield* service.addAccount({
+            instanceId: codex,
+            label: "My existing account",
+            authMethod: "oauth",
+          });
+          const target = { instanceId: codex, accountId: account.id };
+          const expired = yield* service.refreshQuota(target);
+          assert.strictEqual(expired.quotas[0]?.state, "stale-token");
+
+          yield* Ref.set(probe, "unavailable");
+          const unknown = yield* service.validateAccount(target);
+          assert.isFalse(unknown.valid);
+          assert.strictEqual(unknown.account.status, "needs-reauth");
+
+          yield* Ref.set(probe, "verified");
+          const recovered = yield* service.validateAccount(target);
+          assert.isTrue(recovered.valid);
+          assert.strictEqual(recovered.account.id, account.id);
+          const rows = (yield* service.listAccounts({ instanceId: codex })).instances[0]!.accounts;
+          const restored = rows.find((row) => row.account.id === account.id)!;
+          assert.strictEqual(restored.account.status, "active");
+          assert.notStrictEqual(restored.quota?.state, "stale-token");
+          assert.strictEqual(restored.account.credentialRevision, account.credentialRevision);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
   it.effect(
     "migrates SQLite 102, auto-seeds legacy settings instances, keeps secrets out of SQLite, and switches dual slots with runtime injection",
     () =>

@@ -353,6 +353,83 @@ describe("ProviderAccountsSection", () => {
     await expect.element(screen.getByText(authUrl)).not.toBeInTheDocument();
   });
 
+  it("reconnects the expired Codex row without adding another account", async () => {
+    resetAccountMocks();
+    const summary = makeCodexSummary();
+    const entry = summary.accounts[0]!;
+    const original = {
+      ...entry,
+      account: { ...entry.account, profilePath: "/fixture/managed/codex/work" },
+    };
+    const stale = {
+      ...original,
+      account: { ...original.account, status: "needs-reauth" as const, cooldownUntilMs: null },
+      quota: { ...original.quota!, state: "stale-token" as const, windows: [], retryAtMs: null },
+    };
+    const sessionId = "reconnect-codex-test";
+    mocks.beginSignIn.mockResolvedValue(AsyncResult.success({ sessionId, status: "starting" }));
+    mocks.getSignInSession.mockResolvedValue(
+      AsyncResult.success({
+        sessionId,
+        status: "awaiting_browser",
+        authUrl: "https://example.test/login",
+      }),
+    );
+    const view = (entry: ProviderAccountsInstanceSummary["accounts"][number]) =>
+      wrapI18n(
+        "zh-CN",
+        <ProviderAccountsSection
+          environmentId={ENV_ID}
+          instanceId={summary.instanceId}
+          driverKind={summary.driverKind}
+          providerKind="codex"
+          instanceDisplayName="Codex"
+          readOnly={false}
+          initialSummary={{ ...summary, accounts: [entry, ...summary.accounts.slice(1)] }}
+          nowOverride={NOW}
+        />,
+      );
+    await using screen = await render(view(stale));
+    const row = screen.getByTestId(`provider-account-row-${original.account.id}`);
+    await expect.element(row.getByText("Work Pro", { exact: true })).toBeVisible();
+    await expect.element(row.getByText("当前选用", { exact: true })).toBeVisible();
+    await expect.element(row.getByText("当前生效", { exact: true })).not.toBeInTheDocument();
+    await userEvent.click(row.getByRole("button", { name: /重新登录/ }));
+    expect(mocks.beginSignIn).toHaveBeenCalledTimes(1);
+    expect(mocks.beginSignIn).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: expect.objectContaining({
+        instanceId: summary.instanceId,
+        reconnectAccountId: original.account.id,
+      }),
+    });
+    expect(mocks.addAccount).not.toHaveBeenCalled();
+    const recovered = {
+      ...original,
+      account: {
+        ...original.account,
+        credentialRevision: original.account.credentialRevision + 1,
+        cooldownUntilMs: null,
+      },
+      quota: { ...original.quota!, state: "ok" as const, windows: [], retryAtMs: null },
+    };
+    mocks.getSignInSession.mockResolvedValue(
+      AsyncResult.success({
+        sessionId,
+        status: "completed",
+        account: recovered.account,
+        route: summary.route,
+      }),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "添加账号", exact: true }))
+      .toBeEnabled();
+    await screen.rerender(view(recovered));
+    await expect.element(row.getByText("当前生效", { exact: true })).toBeVisible();
+    await expect.element(row.getByText("Work Pro", { exact: true })).toBeVisible();
+    await expect.element(row.getByRole("button", { name: /重新登录/ })).not.toBeInTheDocument();
+  });
+
   it("supports renaming and removing an account with confirmation", async () => {
     resetAccountMocks();
     const summary = makeCodexSummary();

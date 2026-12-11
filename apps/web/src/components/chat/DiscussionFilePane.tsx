@@ -27,7 +27,7 @@ export function FileWorkspacePanelHost(props: DiscussionFilePaneProps & { nested
   );
 }
 
-export function DiscussionFilePane(props: DiscussionFilePaneProps) {
+function DiscussionFilePane(props: DiscussionFilePaneProps) {
   const { locale } = useI18n();
   const { width, minWidth, maxWidth, setWidth, handlers, observeRow } = usePreviewPanelInlineSize({
     widthStorageKey: props.storageKey,

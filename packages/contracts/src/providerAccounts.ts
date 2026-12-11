@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import {
   EnvironmentId,
   IsoDateTime,
@@ -74,6 +75,8 @@ export const ProviderAccountIdentity = Schema.Struct({
   orgId: Schema.optional(TrimmedNonEmptyString),
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   subjectHash: Schema.optional(TrimmedNonEmptyString),
+  /** Server-attested Codex OAuth person/workspace fingerprint. Never accepted as an add hint. */
+  codexVerifiedIdentityHash: Schema.optional(TrimmedNonEmptyString),
   providerUserIdHash: Schema.optional(TrimmedNonEmptyString),
   plan: Schema.optional(TrimmedNonEmptyString),
   clientId: Schema.optional(TrimmedNonEmptyString),
@@ -306,7 +309,9 @@ export const ProviderAccountsAddInput = Schema.Struct({
   /** Optional managed OAuth clientId (e.g., Codex managed ChatGPT profile). */
   managedClientId: Schema.optional(TrimmedNonEmptyString),
   /** Optional account identity metadata hint (non-sensitive). */
-  identityHint: Schema.optional(ProviderAccountIdentity),
+  identityHint: Schema.optional(
+    ProviderAccountIdentity.mapFields(Struct.omit(["codexVerifiedIdentityHash"])),
+  ),
   /** Immediately activate the newly added account. */
   activate: Schema.optional(Schema.Boolean),
 });
@@ -330,6 +335,8 @@ export type ProviderAccountsAddResult = typeof ProviderAccountsAddResult.Type;
 
 export const ProviderAccountsBeginSignInInput = Schema.Struct({
   instanceId: ProviderInstanceId,
+  /** Restore this managed account only if provider identity and workspace match. */
+  reconnectAccountId: Schema.optional(ProviderAccountId),
   label: Schema.optional(TrimmedNonEmptyString),
   authMethod: Schema.optional(ProviderAccountAuthMethod),
   apiKey: Schema.optional(TrimmedNonEmptyString),
@@ -349,6 +356,7 @@ export type ProviderAccountsSubmitSignInCodeInput =
 
 export const ProviderAccountsSignInSession = Schema.Struct({
   sessionId: Schema.String,
+  reconnected: Schema.optional(Schema.Boolean),
   status: Schema.Literals([
     "starting",
     "awaiting_browser",

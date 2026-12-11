@@ -36,7 +36,7 @@ export type VisualMark = {
   intent: ReviewIntent;
 };
 
-export const clampUnit = (x: number) => Math.max(0, Math.min(1, x));
+const clampUnit = (x: number) => Math.max(0, Math.min(1, x));
 export function pointAt(box: DOMRect, x: number, y: number): ReviewPoint {
   return { x: clampUnit((x - box.left) / box.width), y: clampUnit((y - box.top) / box.height) };
 }

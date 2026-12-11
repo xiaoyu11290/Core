@@ -36,26 +36,47 @@ const probeCodex = Effect.fn("ProviderAccountProbe.probeCodex")(function* (
       environment: { PATH: host.PATH, HOME: slot, ...env },
       extendEnv: false,
     });
-    const result = yield* client.request("account/read", { refreshToken: refreshToken ?? false });
-    if (result.account == null) {
-      return result.requiresOpenaiAuth ? { unauthorized: true } : probeUnavailable;
-    }
-    const identity =
-      result.account.type === "chatgpt"
-        ? {
-            ...(result.account.email ? { email: result.account.email } : {}),
-            planType: result.account.planType,
-          }
-        : {};
-    const limits = yield* Effect.result(client.request("account/rateLimits/read", null));
-    if (limits._tag === "Success") {
-      return { ...identity, verified: true, rateLimits: limits.success.rateLimits };
-    }
-    if (limits.failure._tag === "CodexAppServerRequestError") {
-      if (limits.failure.code === 401) return { unauthorized: true };
-      if (limits.failure.code === 429) return { ...identity, rateLimited: true, verified: true };
-    }
-    return { ...identity, verified: true, ...probeUnavailable };
+    const check = Effect.fn("ProviderAccountProbe.checkCodexSession")(function* (
+      refresh: boolean,
+    ): Effect.fn.Return<Effect.Success<ReturnType<CodexProbe>>> {
+      const read = yield* Effect.result(client.request("account/read", { refreshToken: refresh }));
+      if (read._tag === "Failure") {
+        return read.failure._tag === "CodexAppServerRequestError" && read.failure.code === 401
+          ? { unauthorized: true }
+          : probeUnavailable;
+      }
+      const result = read.success;
+      if (result.account == null) {
+        return result.requiresOpenaiAuth ? { unauthorized: true } : probeUnavailable;
+      }
+      const identity =
+        result.account.type === "chatgpt"
+          ? {
+              ...(result.account.email ? { email: result.account.email } : {}),
+              planType: result.account.planType,
+            }
+          : {};
+      const limits = yield* Effect.result(client.request("account/rateLimits/read", null));
+      if (limits._tag === "Success")
+        return {
+          ...identity,
+          verified: true,
+          rateLimits: limits.success.rateLimits,
+          ...(limits.success.accountId ? { accountId: limits.success.accountId } : {}),
+        };
+      if (limits.failure._tag === "CodexAppServerRequestError") {
+        if (limits.failure.code === 401) return { unauthorized: true };
+        if (limits.failure.code === 429) return { ...identity, rateLimited: true, verified: true };
+      }
+      // A cached account display is not evidence that its credential still works.
+      return { ...identity, ...probeUnavailable };
+    });
+    const first = yield* check(refreshToken === true);
+    return first.unauthorized &&
+      !refreshToken &&
+      (account.authMethod === "oauth" || account.authMethod === "device-code")
+      ? yield* check(true)
+      : first;
   }).pipe(
     Effect.scoped,
     Effect.timeout("12 seconds"),
