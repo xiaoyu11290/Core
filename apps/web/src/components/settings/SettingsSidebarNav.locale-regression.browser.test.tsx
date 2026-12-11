@@ -67,14 +67,23 @@ it("updates section and group labels with the locale while retaining navigation 
   await using screen = await render(nav("en"), { router: "/settings/general" });
   await expect.element(screen.getByRole("group", { name: "Agents", exact: true })).toBeVisible();
   await screen.rerender(nav("zh-CN"));
-  for (const name of ["偏好设置", "智能体", "开发", "设备与连接", "系统"]) {
+  for (const name of [
+    "工作界面",
+    "Agent 与模型",
+    "项目与协作",
+    "工具与权限",
+    "设备与访问",
+    "数据与系统",
+  ]) {
     await expect.element(screen.getByRole("group", { name, exact: true })).toBeVisible();
   }
   await userEvent.click(screen.getByRole("button", { name: "语音", exact: true }));
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/voice"));
   await screen.rerender(nav("en"));
   await expect.element(screen.getByRole("button", { name: "Voice", exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("group", { name: "System", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("group", { name: "Data & system", exact: true }))
+    .toBeVisible();
   screen.router!.history.back();
   await vi.waitFor(() =>
     expect(screen.router!.state.resolvedLocation?.pathname).toBe("/settings/general"),

@@ -1,3 +1,5 @@
+import { RegistryContext } from "@effect/atom-react";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import {
   EnvironmentId,
   type AgentDataTransferInput,
@@ -9,21 +11,17 @@ import { act, render } from "../../../test/render";
 import { AppSources } from "./DataImportSettings";
 
 type Success = { _tag: "Success"; value: AgentDataTransferResult };
-const { transfer, isGranted } = vi.hoisted(() => ({
+const { transfer } = vi.hoisted(() => ({
   transfer: vi.fn<(request: { input: AgentDataTransferInput }) => Promise<Success>>(),
-  isGranted: vi.fn<() => boolean>(),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => transfer }));
 vi.mock("../../state/projects", async (original) => {
   const actual = await original<typeof import("../../state/projects")>();
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  const denied = Atom.make(false);
   return {
     ...actual,
     projectEnvironment: {
       ...actual.projectEnvironment,
-      transferAgentData: { permissionAtom: () => (isGranted() ? allowed : denied) },
+      transferAgentData: { permissionAtom: () => permission },
     },
   };
 });
@@ -37,7 +35,7 @@ vi.mock("../onboarding/WelcomePage", () => ({
 }));
 
 const environmentId = EnvironmentId.make("test-import");
-const sources = () => <AppSources environmentId={environmentId} supported memoryOnly />;
+const permission = Atom.make(true);
 const a: NativeDataEntry = {
   id: "a".repeat(64),
   name: "A.md",
@@ -67,19 +65,25 @@ function queueRead() {
   };
 }
 function nativeSession() {
-  isGranted.mockReturnValue(true);
+  const registry = AtomRegistry.make();
   return {
+    ui: (
+      <RegistryContext.Provider value={registry}>
+        <AppSources environmentId={environmentId} supported memoryOnly />
+      </RegistryContext.Provider>
+    ),
+    setAccess: (granted: boolean) => act(() => registry.set(permission, granted)),
     [Symbol.dispose]() {
       transfer.mockReset();
-      isGranted.mockReset();
+      registry.dispose();
     },
   };
 }
 
 it("keeps the last selected preview when older reads finish late", async () => {
-  using _session = nativeSession();
+  using session = nativeSession();
   const finish = queueRead();
-  await using screen = await render(sources());
+  await using screen = await render(session.ui);
   await screen.getByRole("button", { name: "Codex" }).click();
   await screen.getByText("View imported records").click();
   await screen.getByRole("button", { name: a.name }).click();
@@ -90,9 +94,9 @@ it("keeps the last selected preview when older reads finish late", async () => {
 });
 
 it("does not reopen a collapsed source when its pending read returns", async () => {
-  using _session = nativeSession();
+  using session = nativeSession();
   const finish = queueRead();
-  await using screen = await render(sources());
+  await using screen = await render(session.ui);
   const source = screen.getByRole("button", { name: "Codex" });
   await source.click();
   await screen.getByText("View imported records").click();
@@ -103,26 +107,24 @@ it("does not reopen a collapsed source when its pending read returns", async () 
 });
 
 it("drops previously read material when access is withdrawn and granted again", async () => {
-  using _session = nativeSession();
+  using session = nativeSession();
   const finish = queueRead();
-  await using screen = await render(sources());
+  await using screen = await render(session.ui);
   await screen.getByRole("button", { name: "Codex" }).click();
   await screen.getByText("View imported records").click();
   await screen.getByRole("button", { name: a.name }).click();
   await finish(a);
   expect(screen.container.querySelector("pre")?.textContent).toBe("Contents of A.md");
-  isGranted.mockReturnValue(false);
-  await screen.rerender(sources());
+  await session.setAccess(false);
   await expect.element(screen.getByText("This connection lacks import access.")).toBeVisible();
   expect(screen.container.querySelector("pre")).toBeNull();
-  isGranted.mockReturnValue(true);
-  await screen.rerender(sources());
+  await session.setAccess(true);
   await expect.element(screen.getByRole("button", { name: "Codex" })).toBeVisible();
   expect(screen.container.querySelector("pre")).toBeNull();
 });
 
 it("keeps the import result when an earlier scan completes afterwards", async () => {
-  using _session = nativeSession();
+  using session = nativeSession();
   const old = success([a, b, pending]);
   let scanCount = 0;
   let finishScan!: (response: Success) => void;
@@ -137,7 +139,7 @@ it("keeps the import result when an earlier scan completes afterwards", async ()
       return success([a, b, { ...pending, imported: true }], { imported: 1 });
     throw Error("unexpected read");
   });
-  await using screen = await render(sources());
+  await using screen = await render(session.ui);
   await screen.getByRole("button", { name: "Codex" }).click();
   await screen.getByRole("button", { name: "Refresh" }).click();
   await screen.getByRole("button", { name: "Import", exact: true }).click();
@@ -150,12 +152,12 @@ it("keeps the import result when an earlier scan completes afterwards", async ()
 });
 
 it("reports a rejected preview without an uncaught promise or stale content", async () => {
-  using _session = nativeSession();
+  using session = nativeSession();
   transfer.mockImplementation(async ({ input }) => {
     if (input.action === "scan") return success([a]);
     throw Error("offline");
   });
-  await using screen = await render(sources());
+  await using screen = await render(session.ui);
   await screen.getByRole("button", { name: "Codex" }).click();
   await screen.getByText("View imported records").click();
   await screen.getByRole("button", { name: a.name }).click();
@@ -164,7 +166,7 @@ it("reports a rejected preview without an uncaught promise or stale content", as
 });
 
 it("does not publish a delayed import after access has been withdrawn", async () => {
-  using _session = nativeSession();
+  using session = nativeSession();
   let finishImport!: (response: Success) => void;
   transfer.mockImplementation(async ({ input }) => {
     if (input.action === "scan") return success([pending]);
@@ -174,11 +176,10 @@ it("does not publish a delayed import after access has been withdrawn", async ()
       });
     throw Error("unexpected read");
   });
-  await using screen = await render(sources());
+  await using screen = await render(session.ui);
   await screen.getByRole("button", { name: "Codex" }).click();
   await screen.getByRole("button", { name: "Import", exact: true }).click();
-  isGranted.mockReturnValue(false);
-  await screen.rerender(sources());
+  await session.setAccess(false);
   await expect.element(screen.getByText("This connection lacks import access.")).toBeVisible();
   await act(() => finishImport(success([{ ...pending, imported: true }], { imported: 1 })));
   expect(screen.container.textContent).not.toContain("Imported 1, skipped 0.");

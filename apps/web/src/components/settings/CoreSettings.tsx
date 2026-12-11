@@ -115,16 +115,15 @@ function RefreshModelList({
       aria-busy={pending}
       onClick={async () => {
         setPending(true);
-        try {
-          const result = await refreshProviders({
-            environmentId,
-            input: { refreshModels: true, ...(instanceId ? { instanceId } : {}) },
-          });
-          if (result._tag === "Success")
-            toastManager.add({ type: "success", title: t("models.refreshed") });
-        } finally {
-          setPending(false);
-        }
+        await refreshProviders({
+          environmentId,
+          input: { refreshModels: true, ...(instanceId ? { instanceId } : {}) },
+        })
+          .then((result) => {
+            if (result._tag === "Success")
+              toastManager.add({ type: "success", title: t("models.refreshed") });
+          })
+          .finally(() => setPending(false));
       }}
     >
       <RefreshCwIcon aria-hidden className={pending ? "motion-safe:animate-spin" : undefined} />

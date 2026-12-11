@@ -51,23 +51,22 @@ export function MarkdownCreateForm({
       return;
     }
     setBusy(true);
-    try {
-      const result = await write({
-        environmentId: target.environmentId,
-        input: { cwd: target.cwd, relativePath, contents, expectedContents: null },
-      });
-      if (result._tag === "Success") {
-        onDone(relativePath);
-        return;
-      }
-      setError(
-        zh
-          ? "未创建文件。请检查写入权限或换一个未使用的文件名。"
-          : "File not created. Check write access and choose an unused name.",
-      );
-    } finally {
-      setBusy(false);
-    }
+    await write({
+      environmentId: target.environmentId,
+      input: { cwd: target.cwd, relativePath, contents, expectedContents: null },
+    })
+      .then((result) => {
+        if (result._tag === "Success") {
+          onDone(relativePath);
+          return;
+        }
+        setError(
+          zh
+            ? "未创建文件。请检查写入权限或换一个未使用的文件名。"
+            : "File not created. Check write access and choose an unused name.",
+        );
+      })
+      .finally(() => setBusy(false));
   }
   return (
     <form

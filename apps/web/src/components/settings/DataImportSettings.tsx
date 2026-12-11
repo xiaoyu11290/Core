@@ -194,30 +194,32 @@ export function AppSources({
     setLoading(false);
     setBusy(true);
     setMessage("");
-    try {
-      const result = await transfer({ environmentId, input: { action: "import", source, kind } });
-      if (request !== generation.current) return;
-      if (result._tag === "Success") {
-        setError("");
-        setSnapshot(result.value);
-        setMessage(
-          zh
-            ? `已导入 ${result.value.imported} 项，跳过 ${result.value.skipped} 项。`
-            : `Imported ${result.value.imported}, skipped ${result.value.skipped}.`,
-        );
-      } else
-        setMessage(
-          zh ? "导入失败，请检查连接后重试。" : "Import failed. Check the connection and retry.",
-        );
-    } catch (error) {
-      if (request === generation.current)
-        setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      if (nativeImportRequest.current === request) {
-        nativeImportRequest.current = null;
-        setBusy(false);
-      }
-    }
+    await transfer({ environmentId, input: { action: "import", source, kind } })
+      .then((result) => {
+        if (request !== generation.current) return;
+        if (result._tag === "Success") {
+          setError("");
+          setSnapshot(result.value);
+          setMessage(
+            zh
+              ? `已导入 ${result.value.imported} 项，跳过 ${result.value.skipped} 项。`
+              : `Imported ${result.value.imported}, skipped ${result.value.skipped}.`,
+          );
+        } else
+          setMessage(
+            zh ? "导入失败，请检查连接后重试。" : "Import failed. Check the connection and retry.",
+          );
+      })
+      .catch((error: unknown) => {
+        if (request === generation.current)
+          setMessage(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        if (nativeImportRequest.current === request) {
+          nativeImportRequest.current = null;
+          setBusy(false);
+        }
+      });
   }
   function closeRecord() {
     previewRequest.current++;
