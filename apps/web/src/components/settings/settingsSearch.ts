@@ -22,8 +22,6 @@ import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
   | "/settings/profile"
-  | "/settings/attention"
-  | "/settings/companions"
   | "/settings/import"
   | "/settings/models"
   | "/settings/memory"
@@ -35,8 +33,6 @@ export type SettingsPath =
   | "/settings/diagnostics"
   | "/settings/voice"
   | "/settings/appearance"
-  | "/settings/chat"
-  | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
@@ -45,7 +41,6 @@ export type SettingsPath =
   | "/settings/devices"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
-  | "/settings/worktrees"
   | "/settings/connections"
   | "/settings/access"
   | "/settings/secrets"
@@ -108,20 +103,16 @@ export interface SettingsSearchAvailability {
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/profile": msg("Profile"),
-  "/settings/attention": msg("Needs you"),
-  "/settings/companions": msg("Companions"),
   "/settings/import": msg("Data import"),
   "/settings/models": msg("Models & assignments"),
   "/settings/memory": msg("Memory library"),
   "/settings/workspace-index": msg("Project discovery"),
   "/settings/code-safety": msg("Execution permissions"),
-  "/settings/core": msg("Main chat"),
+  "/settings/core": msg("Main chat & tasks"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
-  "/settings/general": msg("General"),
-  "/settings/appearance": msg("Appearance"),
-  "/settings/chat": msg("Chat"),
-  "/settings/diffs": msg("Diffs & pull requests"),
+  "/settings/general": msg("General & notifications"),
+  "/settings/appearance": msg("Appearance & chat"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Agent connections"),
@@ -129,12 +120,11 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
-  "/settings/source-control": msg("Source control"),
-  "/settings/worktrees": msg("Worktrees"),
+  "/settings/source-control": msg("Git & developer tools"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
-  "/settings/maintenance": msg("Maintenance"),
+  "/settings/maintenance": msg("Data & maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
@@ -144,9 +134,11 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 const CORE_SECTION_LABELS_ZH: Partial<Record<SettingsPath, string>> = {
   "/settings/providers": "Agent 连接",
   "/settings/models": "模型与分工",
-  "/settings/attention": "通知与提醒",
-  "/settings/core": "主对话",
-  "/settings/chat": "聊天显示",
+  "/settings/core": "主对话与任务",
+  "/settings/general": "通用与通知",
+  "/settings/appearance": "外观与聊天",
+  "/settings/source-control": "Git 与开发工具",
+  "/settings/maintenance": "数据与维护",
   "/settings/threads": "对话运行",
   "/settings/access": "设备共享与访问",
   "/settings/snap-shot": "窗口快照",
@@ -170,65 +162,56 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
 }> = [
   {
     heading: msg("Workspace"),
-    zh: "工作界面",
-    paths: [
-      "/settings/general",
-      "/settings/appearance",
-      "/settings/chat",
-      "/settings/attention",
-      "/settings/keybindings",
-      "/settings/voice",
-      "/settings/snap-shot",
-      "/settings/companions",
-    ],
-  },
-  {
-    heading: msg("Agents"),
-    zh: "Agent 与模型",
-    paths: ["/settings/providers", "/settings/models"],
+    zh: "使用偏好",
+    paths: ["/settings/general", "/settings/appearance"],
   },
   {
     heading: msg("Projects & collaboration"),
     zh: "项目与协作",
     paths: [
-      "/settings/projects",
       "/settings/core",
+      "/settings/providers",
+      "/settings/models",
+      "/settings/projects",
       "/settings/memory",
-      "/settings/workspace-index",
-      "/settings/scheduled-tasks",
-      "/settings/threads",
     ],
-  },
-  {
-    heading: msg("Tools & permissions"),
-    zh: "工具与权限",
-    paths: [
-      "/settings/source-control",
-      "/settings/diffs",
-      "/settings/worktrees",
-      "/settings/browser",
-      "/settings/code-safety",
-      ...(isSecretsFeatureEnabled ? ["/settings/secrets" as const] : []),
-    ],
-  },
-  {
-    heading: msg("Devices & connections"),
-    zh: "设备与访问",
-    paths: ["/settings/access", "/settings/profile"],
   },
   {
     heading: msg("Data & system"),
-    zh: "数据与系统",
-    paths: [
-      "/settings/import",
-      "/settings/archived",
-      "/settings/maintenance",
-      "/settings/diagnostics",
-      "/settings/labs",
-      "/settings/about",
-    ],
+    zh: "开发与系统",
+    paths: ["/settings/source-control", "/settings/access", "/settings/maintenance"],
   },
 ];
+
+const RELATED_SETTINGS: Partial<Record<SettingsPath, readonly SettingsPath[]>> = {
+  "/settings/general": ["/settings/keybindings", "/settings/voice", "/settings/snap-shot"],
+  "/settings/core": ["/settings/threads", "/settings/scheduled-tasks"],
+  "/settings/projects": ["/settings/workspace-index", "/settings/archived"],
+  "/settings/source-control": [
+    "/settings/browser",
+    "/settings/code-safety",
+    ...(isSecretsFeatureEnabled ? ["/settings/secrets" as const] : []),
+  ],
+  "/settings/access": ["/settings/profile"],
+  "/settings/maintenance": [
+    "/settings/import",
+    "/settings/diagnostics",
+    "/settings/labs",
+    "/settings/about",
+  ],
+};
+
+export function settingsNavigationParent(pathname: string): SettingsPath | undefined {
+  if (pathname === "/settings/open-source-licenses") return "/settings/maintenance";
+  return (Object.keys(RELATED_SETTINGS) as SettingsPath[]).find((primary) =>
+    RELATED_SETTINGS[primary]?.some((path) => path === pathname),
+  );
+}
+
+export function relatedSettingsPages(pathname: string): readonly SettingsPath[] {
+  const parent = settingsNavigationParent(pathname);
+  return parent ? [parent] : (RELATED_SETTINGS[pathname as SettingsPath] ?? []);
+}
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -295,8 +278,18 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
 
 export const SETTINGS_SEARCH_ITEMS = [
   { id: "section-profile", title: "Profile", to: "/settings/profile" },
-  { id: "section-attention", title: "Needs you", to: "/settings/attention" },
-  { id: "section-companions", title: "Companions", to: "/settings/companions" },
+  {
+    id: "section-attention",
+    targetId: "notifications",
+    title: "Needs you",
+    to: "/settings/general",
+  },
+  {
+    id: "section-companions",
+    targetId: "composer-companions",
+    title: "Companions",
+    to: "/settings/appearance",
+  },
   { id: "section-import", title: "Data import", to: "/settings/import" },
   { id: "section-models", title: "Models", to: "/settings/models" },
   { id: "section-memory", title: "Memory", to: "/settings/memory" },
@@ -372,7 +365,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
     title: "Keep worktrees with local changes",
-    to: "/settings/worktrees",
+    to: "/settings/source-control",
     scope: "project-defaults",
     searchTerms: [
       "any local files uncommitted changes edited tracked files ignored env build output cleanup",
@@ -388,7 +381,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktrees",
     title: "Worktree cleanup",
-    to: "/settings/worktrees",
+    to: "/settings/source-control",
     scope: "project-defaults",
     searchTerms: [
       "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
@@ -397,7 +390,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktrees-location",
     title: "Worktree location",
-    to: "/settings/worktrees",
+    to: "/settings/source-control",
     scope: "environment-defaults",
     searchTerms: ["worktree location folder directory path drive external disk"],
   },
@@ -484,7 +477,8 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "diff-color-scheme",
     title: "Diff colors",
-    to: "/settings/diffs",
+    to: "/settings/source-control",
+    scope: "client",
     searchTerms: ["red green blue orange additions deletions changes counts palette colorblind"],
   },
 
@@ -512,7 +506,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "composer-companions",
     title: "Show pixel companions",
-    to: "/settings/companions",
+    to: "/settings/appearance",
     searchTerms: ["pixel mascot companion avatar 伙伴 形象 像素"],
   },
   {
@@ -636,7 +630,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "tool-call-visibility",
     title: "Tool calls in chat",
-    to: "/settings/chat",
+    to: "/settings/appearance",
     searchTerms: [
       "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
     ],
@@ -644,7 +638,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "screen-reader-announcements",
     title: "Screen reader announcements",
-    to: "/settings/chat",
+    to: "/settings/appearance",
     searchTerms: [
       "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
     ],
@@ -652,7 +646,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "screen-reader-window-title",
     title: "Screen reader window title",
-    to: "/settings/chat",
+    to: "/settings/appearance",
     searchTerms: [
       "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
     ],
@@ -843,7 +837,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
-    to: "/settings/attention",
+    to: "/settings/general",
     searchTerms: ["notification toast popup completion input approval failure"],
   },
   {
@@ -870,49 +864,53 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "hide-whitespace-changes",
     title: "Hide whitespace changes",
-    to: "/settings/diffs",
+    to: "/settings/source-control",
+    scope: "client",
     searchTerms: ["diff ignore spaces edits default"],
   },
   {
     id: "default-diff-file-state",
     title: "Default diff file state",
-    to: "/settings/diffs",
+    to: "/settings/source-control",
+    scope: "client",
     searchTerms: ["collapsed expanded collapse expand files pull request pr code tab"],
   },
   {
     id: "diff-layout",
     title: "Diff layout",
-    to: "/settings/diffs",
+    to: "/settings/source-control",
+    scope: "client",
     searchTerms: ["stacked split side by side unified inline view"],
   },
   {
     id: "proactive-panels",
     title: "Open pull requests and changes panels proactively",
-    to: "/settings/diffs",
+    to: "/settings/source-control",
+    scope: "client",
     searchTerms: ["proactive automatically open diff pull request pr right panel agent completion"],
   },
   {
     id: "skills-in-slash-menu",
     title: "Show skills in slash menu",
-    to: "/settings/chat",
+    to: "/settings/appearance",
     searchTerms: ["command menu dollar $ slash /"],
   },
   {
     id: "composer-rich-text",
     title: "Rich text composer",
-    to: "/settings/chat",
+    to: "/settings/appearance",
     searchTerms: ["composer rich text tiptap bold italic markdown styled wysiwyg"],
   },
   {
     id: "send-shortcut",
     title: "Send shortcut",
-    to: "/settings/chat",
+    to: "/settings/appearance",
     searchTerms: ["enter return command ctrl multiline prompt new line composer"],
   },
   {
     id: "follow-up-behavior",
     title: "Follow-up behavior",
-    to: "/settings/chat",
+    to: "/settings/appearance",
     searchTerms: ["queue steer running turn send default behavior composer"],
   },
   {
@@ -959,14 +957,14 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "worktree-submodules",
     title: "Submodules",
-    to: "/settings/worktrees",
+    to: "/settings/source-control",
     scope: "project-defaults",
     searchTerms: ["git submodule init recursive top-level none worktree core.json"],
   },
   {
     id: "start-from-origin",
     title: "Start from remote",
-    to: "/settings/worktrees",
+    to: "/settings/source-control",
     scope: "project-defaults",
     searchTerms: ["new worktrees start remote origin latest fetched branch local"],
   },
@@ -1251,7 +1249,8 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "pull-request-links-open-in-app",
     title: "Open pull requests in Core",
-    to: "/settings/diffs",
+    to: "/settings/source-control",
+    scope: "client",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
     ],
@@ -1308,7 +1307,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "worktree-branch-naming",
     title: "Worktree branch naming",
-    to: "/settings/worktrees",
+    to: "/settings/source-control",
     searchTerms: ["static semantic prefix custom prompt instructions feat fix refactor chore"],
     environmentOnly: true,
     scope: "project-defaults",
@@ -1579,8 +1578,6 @@ export function translateSettingsSearchTitle(
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/profile": null,
-  "/settings/attention": null,
-  "/settings/companions": null,
   "/settings/import": "environment",
   "/settings/models": "environment",
   "/settings/memory": null,
@@ -1592,8 +1589,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,
-  "/settings/chat": null,
-  "/settings/diffs": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
@@ -1601,7 +1596,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/browser": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",
-  "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
   "/settings/access": "connections",
   "/settings/secrets": null,
@@ -1612,6 +1606,14 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/archived": "project-defaults",
 };
 
+const MERGED_SETTINGS_PAGES: Readonly<Record<string, readonly [SettingsPath, string] | undefined>> =
+  {
+    "/settings/attention": ["/settings/general", "notifications"],
+    "/settings/chat": ["/settings/appearance", "composer"],
+    "/settings/companions": ["/settings/appearance", "composer-companions"],
+    "/settings/worktrees": ["/settings/source-control", "worktree-creation"],
+    "/settings/diffs": ["/settings/source-control", "diffs"],
+  };
 const RETIRED_RESOURCE_PATHS = new Set([
   "/settings/mcp",
   "/settings/skills",
@@ -1646,6 +1648,18 @@ export function legacySettingsRedirect(
   rawSearch: Record<string, unknown>,
 ) {
   const scope = validateSettingsRouteSearch(rawSearch);
+  const merged = MERGED_SETTINGS_PAGES[pathname];
+  if (merged) {
+    return {
+      to: merged[0],
+      search: scope,
+      hash: !hash || hash === `section-${pathname.slice("/settings/".length)}` ? merged[1] : hash,
+      replace: true,
+    } as const;
+  }
+  if (pathname === "/settings/core" && hash === "core-assignment") {
+    return { to: "/settings/core", search: scope, hash: "core-main-chat", replace: true } as const;
+  }
   if (RETIRED_RESOURCE_PATHS.has(pathname)) {
     return { to: "/settings/providers", search: scope, hash: "", replace: true } as const;
   }

@@ -132,7 +132,7 @@ it("saves the worker confirmation time for the selected project", async () => {
     environmentId: "local",
     input: { patch: { projectCoordinators: { research: { dispatchDetail: "simple" } } } },
   });
-  await screen.getByRole("button", { name: "Project assignment settings" }).click();
+  await expect.element(screen.getByLabelText("Worker model selection")).toBeVisible();
   await screen.getByLabelText("Model confirmation time").click();
   await screen.getByRole("option", { name: "20 seconds", exact: true }).click();
   expect(update).toHaveBeenCalledWith({
@@ -268,7 +268,7 @@ it("finds an effective routing note without opening editors and restores inherit
     .element(screen.getByText("Review charts for accessibility", { exact: true }))
     .toBeVisible();
   await expect.element(screen.getByText("Project override", { exact: true })).toBeVisible();
-  expect(screen.container.querySelector("textarea")).toBeNull();
+  await expect.element(screen.getByRole("textbox", { name: /Sol/ })).not.toBeInTheDocument();
   await search.fill("receipts");
   await expect
     .element(screen.getByRole("region", { name: "Codex", exact: true }))

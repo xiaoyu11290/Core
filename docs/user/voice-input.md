@@ -12,6 +12,8 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 
 ## Choose where audio goes
 
+Open **General & notifications → Voice** in desktop or web settings. On mobile, open **Settings → Voice**.
+
 On web and desktop, you choose where transcription runs.
 Nothing is sent until you choose one: open **Settings → Voice** and set
 **Transcribe with** to the environment that should transcribe for you.

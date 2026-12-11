@@ -6,7 +6,7 @@ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { useSurfaceArrival } from "../panelAnimations";
-import { useSettingsRestore } from "../components/settings/SettingsPanels";
+import { DiffPreferences, useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { useBackFromSettings } from "../components/sidebar/mainAppLocation";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
@@ -107,19 +107,17 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname === "/settings/projects") {
     return children;
   }
-  if (scope.kind === "unavailable")
+  const offlineNotice =
+    scope.kind === "unavailable"
+      ? scope.message
+      : scope.kind === "environment" && connectedEnvironments.length === 0
+        ? `${translateWebSource(uiLocale, "Reconnect")} ${scope.label} ${translateWebSource(uiLocale, "to change its settings.")}`
+        : null;
+  if (offlineNotice) {
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">{scope.message}</p>
-      </SettingsPageContainer>
-    );
-  if (scope.kind === "environment" && connectedEnvironments.length === 0) {
-    return (
-      <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">
-          {translateWebSource(uiLocale, "Reconnect")} {scope.label}{" "}
-          {translateWebSource(uiLocale, "to change its settings.")}
-        </p>
+        <p className="text-sm text-muted-foreground">{offlineNotice}</p>
+        {pathname === "/settings/source-control" && <DiffPreferences />}
       </SettingsPageContainer>
     );
   }

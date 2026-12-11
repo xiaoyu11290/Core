@@ -1,3 +1,4 @@
+import { ChatPreferences } from "./SettingsPanels";
 import { PaletteIcon, PanelsTopLeftIcon } from "lucide-react";
 import { chatWidthLabel } from "./settingsFollowupPresentation";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -496,32 +497,8 @@ export function AppearanceSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
 
+      <ChatPreferences />
       <TypographySection />
-    </SettingsPageContainer>
-  );
-}
-
-export function CompanionSettings() {
-  const { locale } = useI18n();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  return (
-    <SettingsPageContainer>
-      <SettingsSection title={locale === "zh-CN" ? "对话桌宠" : "Chat companions"}>
-        {" "}
-        <SettingsRow
-          {...searchableSetting("composer-companions")}
-          control={
-            <Switch
-              checked={settings.composerCompanionsEnabled}
-              aria-label={translateWebSource(locale, "Show pixel companions")}
-              onCheckedChange={(checked) =>
-                updateSettings({ composerCompanionsEnabled: Boolean(checked) })
-              }
-            />
-          }
-        />
-      </SettingsSection>
     </SettingsPageContainer>
   );
 }

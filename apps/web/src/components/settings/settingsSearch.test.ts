@@ -12,7 +12,10 @@ import {
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
+  legacySettingsRedirect,
   movedSettingsPath,
+  relatedSettingsPages,
+  settingsNavigationParent,
   searchSettings,
   SETTINGS_NAV_GROUPS,
   SETTINGS_SEARCH_ITEMS,
@@ -73,17 +76,45 @@ describe("searchSettings", () => {
         "/settings/memory",
       ]),
     );
-    expect(sidebar).toEqual(
-      expect.arrayContaining([
-        "/settings/access",
-        "/settings/scheduled-tasks",
-        "/settings/diagnostics",
-      ]),
-    );
+    expect(sidebar).toHaveLength(10);
+    expect(relatedSettingsPages("/settings/core")).toContain("/settings/scheduled-tasks");
+    expect(relatedSettingsPages("/settings/maintenance")).toContain("/settings/diagnostics");
+    for (const parent of sidebar) {
+      for (const page of relatedSettingsPages(parent)) {
+        expect(sidebar).not.toContain(page);
+        expect(settingsNavigationParent(page)).toBe(parent);
+        expect(relatedSettingsPages(page)).toEqual([parent]);
+      }
+    }
     expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-worker-policy")?.to).toBe(
       "/settings/core",
     );
     expect(movedSettingsPath("/settings/core", "core-worker-policy")).toBeNull();
+  });
+
+  it("resolves merged settings bookmarks to a specific control and retains scope", () => {
+    const axes = { machine: "desktop", project: "paper", checkout: "main" };
+    for (const [oldPath, page, anchor] of [
+      ["/settings/attention", "/settings/general", "notifications"],
+      ["/settings/chat", "/settings/appearance", "composer"],
+      ["/settings/companions", "/settings/appearance", "composer-companions"],
+      ["/settings/worktrees", "/settings/source-control", "worktree-creation"],
+      ["/settings/diffs", "/settings/source-control", "diffs"],
+    ] as const) {
+      expect(legacySettingsRedirect(oldPath, "", axes)).toMatchObject({
+        to: page,
+        hash: anchor,
+        search: axes,
+        replace: true,
+      });
+      expect(legacySettingsRedirect(oldPath, "specific-control", axes)?.hash).toBe(
+        "specific-control",
+      );
+      expect(
+        legacySettingsRedirect(oldPath, `section-${oldPath.split("/").pop()}`, axes)?.hash,
+      ).toBe(anchor);
+      expect(movedSettingsPath(page, anchor)).toBeNull();
+    }
   });
 
   it("omits mobile installation from Core settings search", () => {
@@ -438,12 +469,14 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/connections", "authorized-clients")).toBe(
       "/settings/access",
     );
-    expect(movedSettingsPath("/settings/source-control", "worktree-branch-naming")).toBe(
-      "/settings/worktrees",
+    expect(movedSettingsPath("/settings/source-control", "worktree-branch-naming")).toBeNull();
+    expect(movedSettingsPath("/settings/appearance", "diff-color-scheme")).toBe(
+      "/settings/source-control",
     );
-    expect(movedSettingsPath("/settings/appearance", "diff-color-scheme")).toBe("/settings/diffs");
     expect(movedSettingsPath("/settings/connections", "network-access")).toBe("/settings/access");
-    expect(movedSettingsPath("/settings/storage", "storage-worktrees")).toBe("/settings/worktrees");
+    expect(movedSettingsPath("/settings/storage", "storage-worktrees")).toBe(
+      "/settings/source-control",
+    );
     expect(movedSettingsPath("/settings/threads", "ghq-clone-layout")).toBe("/settings/projects");
     expect(movedSettingsPath("/settings/threads", "new-projects")).toBe("/settings/projects");
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");

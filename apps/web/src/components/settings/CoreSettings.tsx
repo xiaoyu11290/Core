@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { BoxesIcon, NotebookPenIcon, PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { useI18n } from "../../i18n/WebI18nContext";
-import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useGT } from "gt-react";
 import {
   coreModelGuidance,
@@ -357,6 +356,109 @@ function CollaborationSettings({
               />
             }
           />
+          <SettingsRow
+            id="core-worker-policy"
+            title={gt("Worker model selection")}
+            description={gt(
+              "The main chat assigns work based on the task, model strengths and remaining quota.",
+            )}
+            control={
+              <Choice
+                label={gt("Worker model selection")}
+                disabled={disabled}
+                items={
+                  projectId === null
+                    ? policies
+                    : [
+                        {
+                          value: "default",
+                          label: gt("Default ({value})", { value: defaultPolicyLabel }),
+                        },
+                        ...policies,
+                      ]
+                }
+                value={projectId === null ? defaultPolicy : (project?.workerPolicy ?? "default")}
+                onChange={(value) => {
+                  const policy = policies.find((item) => item.value === value)?.value;
+                  if (projectId !== null) void forProject({ workerPolicy: policy ?? null });
+                  else if (policy) void save({ coreDefaultWorkerPolicy: policy });
+                }}
+              />
+            }
+          />
+          <SettingsRow
+            id="core-confirmation"
+            title={gt("Model confirmation time")}
+            description={gt(
+              "Before the timer ends, you can change the model, cancel or start immediately.",
+            )}
+            control={
+              <Choice
+                label={gt("Model confirmation time")}
+                disabled={disabled}
+                items={
+                  projectId === null
+                    ? durations
+                    : [
+                        {
+                          value: "default",
+                          label: gt("Default ({value})", {
+                            value: gt("{seconds} seconds", { seconds: defaultSeconds }),
+                          }),
+                        },
+                        ...durations,
+                      ]
+                }
+                value={
+                  projectId === null
+                    ? String(defaultSeconds)
+                    : String(project?.confirmationSeconds ?? "default")
+                }
+                onChange={(value) => {
+                  const seconds = CORE_CONFIRMATION_SECONDS.find((item) => String(item) === value);
+                  if (projectId !== null) void forProject({ confirmationSeconds: seconds ?? null });
+                  else if (seconds) void save({ coreConfirmationSeconds: seconds });
+                }}
+              />
+            }
+          />
+        </SettingsSection>
+      )}
+      {!modelsOnly && projectId !== null && (
+        <SettingsSection id="core-instructions" title={gt("Project instructions")}>
+          <div className="space-y-3 px-4 py-3">
+            <label
+              htmlFor="core-project-instructions"
+              className="block text-sm text-muted-foreground"
+            >
+              {gt(
+                "The main chat keeps these instructions and shares relevant details with workers.",
+              )}
+            </label>
+            <Textarea
+              id="core-project-instructions"
+              aria-label={gt("Project instructions")}
+              rows={3}
+              maxLength={4000}
+              placeholder={gt("For example, cite the file name and page number.")}
+              disabled={disabled}
+              value={draft ?? savedInstructions}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled || draft === null || draft.trim() === savedInstructions}
+                onClick={async () => {
+                  if (draft !== null && (await forProject({ instructions: draft.trim() })))
+                    setDraft(null);
+                }}
+              >
+                {gt("Save instructions")}
+              </Button>
+            </div>
+          </div>
         </SettingsSection>
       )}
       {(modelsOnly || editingProjectNotes) && (
@@ -837,121 +939,6 @@ function CollaborationSettings({
             })}
           </div>
         </SettingsSection>
-      )}
-      {!modelsOnly && (
-        <FoldedSettingsSection
-          id="core-assignment"
-          revealTargets={["core-worker-policy", "core-confirmation", "core-instructions"]}
-          title={
-            projectId === null
-              ? gt("Default assignment settings")
-              : gt("Project assignment settings")
-          }
-        >
-          <SettingsRow
-            id="core-worker-policy"
-            title={gt("Worker model selection")}
-            description={gt(
-              "The main chat assigns work based on the task, model strengths and remaining quota.",
-            )}
-            control={
-              <Choice
-                label={gt("Worker model selection")}
-                disabled={disabled}
-                items={
-                  projectId === null
-                    ? policies
-                    : [
-                        {
-                          value: "default",
-                          label: gt("Default ({value})", { value: defaultPolicyLabel }),
-                        },
-                        ...policies,
-                      ]
-                }
-                value={projectId === null ? defaultPolicy : (project?.workerPolicy ?? "default")}
-                onChange={(value) => {
-                  const policy = policies.find((item) => item.value === value)?.value;
-                  if (projectId !== null) void forProject({ workerPolicy: policy ?? null });
-                  else if (policy) void save({ coreDefaultWorkerPolicy: policy });
-                }}
-              />
-            }
-          />
-          <SettingsRow
-            id="core-confirmation"
-            title={gt("Model confirmation time")}
-            description={gt(
-              "Before the timer ends, you can change the model, cancel or start immediately.",
-            )}
-            control={
-              <Choice
-                label={gt("Model confirmation time")}
-                disabled={disabled}
-                items={
-                  projectId === null
-                    ? durations
-                    : [
-                        {
-                          value: "default",
-                          label: gt("Default ({value})", {
-                            value: gt("{seconds} seconds", { seconds: defaultSeconds }),
-                          }),
-                        },
-                        ...durations,
-                      ]
-                }
-                value={
-                  projectId === null
-                    ? String(defaultSeconds)
-                    : String(project?.confirmationSeconds ?? "default")
-                }
-                onChange={(value) => {
-                  const seconds = CORE_CONFIRMATION_SECONDS.find((item) => String(item) === value);
-                  if (projectId !== null) void forProject({ confirmationSeconds: seconds ?? null });
-                  else if (seconds) void save({ coreConfirmationSeconds: seconds });
-                }}
-              />
-            }
-          />
-          {projectId !== null && (
-            <SettingsSection id="core-instructions" title={gt("Project instructions")}>
-              <div className="space-y-3 px-4 py-3">
-                <label
-                  htmlFor="core-project-instructions"
-                  className="block text-sm text-muted-foreground"
-                >
-                  {gt(
-                    "The main chat keeps these instructions and shares relevant details with workers.",
-                  )}
-                </label>
-                <Textarea
-                  id="core-project-instructions"
-                  aria-label={gt("Project instructions")}
-                  rows={3}
-                  maxLength={4000}
-                  placeholder={gt("For example, cite the file name and page number.")}
-                  disabled={disabled}
-                  value={draft ?? savedInstructions}
-                  onChange={(event) => setDraft(event.target.value)}
-                />
-                <div className="flex justify-end">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={disabled || draft === null || draft.trim() === savedInstructions}
-                    onClick={async () => {
-                      if (draft !== null && (await forProject({ instructions: draft.trim() })))
-                        setDraft(null);
-                    }}
-                  >
-                    {gt("Save instructions")}
-                  </Button>
-                </div>
-              </div>
-            </SettingsSection>
-          )}
-        </FoldedSettingsSection>
       )}
       {!writable && (
         <p className="text-sm text-muted-foreground">

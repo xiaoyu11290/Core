@@ -876,36 +876,6 @@ function useTranslatedSearchableSetting() {
   };
 }
 
-export function AttentionSettings() {
-  const gt = useGT();
-  const setting = useTranslatedSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  return (
-    <SettingsPageContainer>
-      <SettingsSection id="notifications" title={gt("Notifications")}>
-        <NotificationSettings />
-        <SettingsRow
-          {...setting("in-app-notifications")}
-          description={
-            <T>
-              Show a toast when another thread finishes, fails, or needs input or approval while
-              this app has focus.
-            </T>
-          }
-          control={
-            <Switch
-              checked={settings.inAppNotificationsEnabled}
-              onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
-              aria-label={gt("In-app notifications")}
-            />
-          }
-        />
-      </SettingsSection>
-    </SettingsPageContainer>
-  );
-}
-
 export function GeneralSettingsPanel() {
   const { locale } = useI18n();
   const gt = useGT();
@@ -1247,11 +1217,30 @@ export function GeneralSettingsPanel() {
           />
         ) : null}
       </SettingsSection>
+      <SettingsSection id="notifications" title={gt("Notifications")}>
+        <NotificationSettings />
+        <SettingsRow
+          {...setting("in-app-notifications")}
+          description={
+            <T>
+              Show a toast when another thread finishes, fails, or needs input or approval while
+              this app has focus.
+            </T>
+          }
+          control={
+            <Switch
+              checked={settings.inAppNotificationsEnabled}
+              onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
+              aria-label={gt("In-app notifications")}
+            />
+          }
+        />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }
 
-export function ChatSettingsPanel() {
+export function ChatPreferences() {
   const { locale: translationLocale, t } = useI18n();
   const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
   const sendShortcutOptions = [
@@ -1269,7 +1258,7 @@ export function ChatSettingsPanel() {
   const updateSettings = useUpdateScopedSettings();
 
   return (
-    <SettingsPageContainer>
+    <>
       <SettingsSection id="composer" title="Composer">
         <SettingsRow
           {...searchableSetting("composer-rich-text")}
@@ -1380,6 +1369,16 @@ export function ChatSettingsPanel() {
             }
           />
         </AdvancedSettings>
+        <SettingsRow
+          {...searchableSetting("composer-companions")}
+          control={
+            <Switch
+              checked={settings.composerCompanionsEnabled}
+              aria-label={translateWebSource(translationLocale, "Show pixel companions")}
+              onCheckedChange={(checked) => updateSettings({ composerCompanionsEnabled: checked })}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="follow-ups" title="Follow-ups">
@@ -1449,7 +1448,7 @@ export function ChatSettingsPanel() {
         <ScreenReaderAnnouncementsRow />
         <ScreenReaderWindowTitleRow />
       </SettingsSection>
-    </SettingsPageContainer>
+    </>
   );
 }
 
@@ -1678,13 +1677,13 @@ function DiffColorsSettingsRow() {
   );
 }
 
-export function DiffsSettingsPanel() {
+export function DiffPreferences() {
   const { locale: translationLocale } = useI18n();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
   return (
-    <SettingsPageContainer>
+    <>
       <SettingsSection id="diffs" title="Diffs">
         <SettingsRow
           {...searchableSetting("diff-layout")}
@@ -1845,7 +1844,7 @@ export function DiffsSettingsPanel() {
         />
         <PullRequestLinksOpenInAppSetting />
       </SettingsSection>
-    </SettingsPageContainer>
+    </>
   );
 }
 

@@ -1,5 +1,12 @@
+import { useMessages } from "gt-react";
 import { Link, useSearch } from "@tanstack/react-router";
 import { useI18n } from "~/i18n/WebI18nContext";
+
+import {
+  localizeSettingsSection,
+  relatedSettingsPages,
+  SETTINGS_SECTION_LABELS,
+} from "./settingsSearch";
 
 const memoryTabs = [
   [undefined, "项目决定", "Project decisions"],
@@ -9,8 +16,29 @@ const memoryTabs = [
 
 export function SettingsSectionTabs({ pathname }: { pathname: string }) {
   const { locale } = useI18n();
+  const m = useMessages();
   const { view: selectedView, project, machine, checkout } = useSearch({ strict: false });
-  if (pathname !== "/settings/memory") return null;
+  if (pathname !== "/settings/memory") {
+    const related = relatedSettingsPages(pathname);
+    if (related.length === 0) return null;
+    return (
+      <nav
+        aria-label={locale === "zh-CN" ? "相关设置" : "Related settings"}
+        className="flex flex-wrap gap-x-4 gap-y-1 py-1"
+      >
+        {related.map((to) => (
+          <Link
+            key={to}
+            to={to}
+            search={{ project, machine, checkout }}
+            className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            {localizeSettingsSection(locale, to, m(SETTINGS_SECTION_LABELS[to]) ?? undefined)}
+          </Link>
+        ))}
+      </nav>
+    );
+  }
   return (
     <nav
       aria-label={locale === "zh-CN" ? "记忆库分类" : "Memory library sections"}

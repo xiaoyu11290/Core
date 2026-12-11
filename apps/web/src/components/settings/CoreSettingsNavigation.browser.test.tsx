@@ -27,7 +27,7 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("opens General directly and keeps the scope across memory sections", async () => {
+it("opens merged settings, follows old bookmarks and keeps the selected environment", async () => {
   using _environment = installFakeEnvironment([threadWithHistory("settings", 0)]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -46,8 +46,28 @@ it("opens General directly and keeps the scope across memory sections", async ()
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.poll(() => router.state.location.pathname).toBe("/settings/general");
-  await expect.element(screen.getByRole("heading", { name: "通用", exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "全部设置" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("heading", { name: "通用与通知", exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "更多设置" })).not.toBeInTheDocument();
+  expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector("#display")).not.toBeNull();
+    expect(screen.container.querySelector("#in-app-notifications")).not.toBeNull();
+  });
+  await screen.getByRole("link", { name: "语音", exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/voice");
+  await expect.element(screen.getByRole("link", { name: "通用与通知" })).toBeVisible();
+  await router.navigate({ to: "/settings/companions", search: { machine: ENVIRONMENT_ID } });
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/appearance");
+  await vi.waitFor(() => {
+    expect(document.activeElement?.id).toBe("composer-companions");
+    const content = screen.container.querySelector("[data-settings-page-scroll]");
+    expect(content?.querySelector("#theme")).toBeTruthy();
+    expect(content?.querySelector("#composer-rich-text")).toBeTruthy();
+    expect(content?.querySelector("#composer-companions")).toBeTruthy();
+    expect(screen.container.querySelectorAll("[data-settings-page-scroll]")).toHaveLength(1);
+  });
   expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
   await screen.getByRole("button", { name: "记忆库", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/memory");
@@ -66,8 +86,15 @@ it("opens General directly and keeps the scope across memory sections", async ()
 
   // At compact widths the sidebar shows icons but retains labeled direct routes.
   await page.viewport(720, 880);
-  await screen.getByRole("button", { name: "通用", exact: true }).click();
+  await screen.getByRole("button", { name: "通用与通知", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/general");
   await screen.getByRole("button", { name: "模型与分工" }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/models");
+
+  await router.navigate({ to: "/settings/diffs", search: { machine: "offline-fixture" } });
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/source-control");
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector("#hide-whitespace-changes")).not.toBeNull();
+    expect(screen.container.querySelector("#source-control-defaults")).toBeNull();
+  });
 });

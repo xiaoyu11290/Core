@@ -9,8 +9,6 @@ import {
 } from "react";
 import {
   UserRoundIcon,
-  BellIcon,
-  PawPrintIcon,
   ImportIcon,
   BoxesIcon,
   FolderSearchIcon,
@@ -21,12 +19,9 @@ import {
   BookOpenIcon,
   createLucideIcon,
   CalendarClockIcon,
-  FileDiffIcon,
-  FolderTreeIcon,
   GitBranchIcon,
   GlobeIcon,
   InfoIcon,
-  MessageSquareTextIcon,
   MessagesSquareIcon,
   PanelsTopLeftIcon,
   KeyboardIcon,
@@ -66,6 +61,7 @@ import {
   localizeSettingsSection,
   translateSettingsSearchTitle,
   revealSettingsSearchTarget,
+  settingsNavigationParent,
   SETTINGS_NAV_GROUPS,
   SETTINGS_SECTION_LABELS,
   type SettingsPath,
@@ -102,8 +98,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
   "/settings/profile": UserRoundIcon,
-  "/settings/attention": BellIcon,
-  "/settings/companions": PawPrintIcon,
   "/settings/import": ImportIcon,
   "/settings/models": BoxesIcon,
   "/settings/memory": BookOpenIcon,
@@ -114,8 +108,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/diagnostics": WrenchIcon,
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,
-  "/settings/chat": MessageSquareTextIcon,
-  "/settings/diffs": FileDiffIcon,
   "/settings/projects": PanelsTopLeftIcon,
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
@@ -125,7 +117,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/devices": SmartphoneIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,
   "/settings/source-control": GitBranchIcon,
-  "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
@@ -133,22 +124,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
-};
-
-const COMMON_SETTINGS: readonly SettingsPath[] = [
-  "/settings/general",
-  "/settings/appearance",
-  "/settings/core",
-  "/settings/models",
-  "/settings/providers",
-  "/settings/projects",
-  "/settings/memory",
-  "/settings/access",
-];
-
-// The license detail is reached from About rather than listed alongside settings pages.
-const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/open-source-licenses": "/settings/about",
 };
 
 // Attached only to the highlighted result, so it runs whenever the highlight lands on a row.
@@ -167,11 +142,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
   const upstreamMessages = useMessages();
   const m = (message: Parameters<typeof upstreamMessages>[0]) => {
     const text = upstreamMessages(message);
-    return text == null
-      ? text
-      : text === "Agents"
-        ? t("settings.group.agents")
-        : translateWebSource(locale, text);
+    return text == null ? text : translateWebSource(locale, text);
   };
   const navArea = workspaceAreaProps(
     "settings-nav",
@@ -180,33 +151,12 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
   );
   const navigate = useNavigate();
   const currentHash = useLocation({ select: (location) => location.hash });
-  const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  const activePath = settingsNavigationParent(pathname) ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchTriggerRef = useRef<HTMLButtonElement>(null);
   const returnToSearchTrigger = useRef(false);
   const isCompact = useMediaQuery("max-md");
   const [query, setQuery] = useState("");
-  const [allSections, setAllSections] = useState(false);
-  const extraActivePath = SETTINGS_NAV_GROUPS.flatMap((group) => group.paths).find(
-    (path) => path === activePath && !COMMON_SETTINGS.includes(path),
-  );
-  const visibleGroups = allSections
-    ? SETTINGS_NAV_GROUPS
-    : [
-        {
-          heading: "Frequently used",
-          zh: "常用",
-          paths: extraActivePath ? [...COMMON_SETTINGS, extraActivePath] : COMMON_SETTINGS,
-        },
-      ];
-  const toggleLabel =
-    locale === "zh-CN"
-      ? allSections
-        ? "收起更多设置"
-        : "更多设置"
-      : allSections
-        ? "Show fewer settings"
-        : "More settings";
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
@@ -513,89 +463,76 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
               ))}
             </SidebarMenu>
           ) : (
-            <div className="flex flex-col gap-4">
-              <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-3">
-                {visibleGroups.map((group, index) => (
-                  <div
-                    key={group.heading}
+            <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-3">
+              {SETTINGS_NAV_GROUPS.map((group, index) => (
+                <div
+                  key={group.heading}
+                  className={cn(
+                    "flex flex-col gap-1",
+                    !compactSearchOpen &&
+                      "max-md:border-t max-md:border-sidebar-border/70 max-md:pt-2 max-md:first:border-t-0 max-md:first:pt-0",
+                  )}
+                >
+                  <h3
+                    id={`settings-nav-group-${index}`}
                     className={cn(
-                      "flex flex-col gap-1",
-                      !compactSearchOpen &&
-                        "max-md:border-t max-md:border-sidebar-border/70 max-md:pt-2 max-md:first:border-t-0 max-md:first:pt-0",
+                      "px-2 py-0.5 text-2xs font-semibold text-sidebar-muted-foreground/85",
+                      !compactSearchOpen && "max-md:sr-only",
                     )}
                   >
-                    <h3
-                      id={`settings-nav-group-${index}`}
-                      className={cn(
-                        "px-2 py-0.5 text-2xs font-semibold text-sidebar-muted-foreground/85",
-                        !compactSearchOpen && "max-md:sr-only",
-                      )}
-                    >
-                      {locale === "zh-CN" ? group.zh : (m(group.heading) ?? group.heading)}
-                    </h3>
-                    {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
-                    <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
-                      <ul className="grid gap-0.5">
-                        {group.paths.map((to) => {
-                          const Icon = SETTINGS_SECTION_ICONS[to];
-                          const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                          const label = localizeSettingsSection(
-                            locale,
-                            to,
-                            m(SETTINGS_SECTION_LABELS[to]) ?? undefined,
-                          );
-                          const button = (
-                            <button
-                              type="button"
-                              data-settings-section={to}
-                              aria-current={pathname === to ? "page" : undefined}
-                              className={cn(
-                                "flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                                isActive &&
-                                  "bg-sidebar-foreground/10 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/10",
-                                !compactSearchOpen &&
-                                  "max-md:h-9 max-md:justify-center max-md:px-0",
-                              )}
-                              onClick={() => handleSectionClick(to)}
+                    {locale === "zh-CN" ? group.zh : (m(group.heading) ?? group.heading)}
+                  </h3>
+                  {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
+                  <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
+                    <ul className="grid gap-0.5">
+                      {group.paths.map((to) => {
+                        const Icon = SETTINGS_SECTION_ICONS[to];
+                        const isActive = activePath === to || activePath.startsWith(`${to}/`);
+                        const label = localizeSettingsSection(
+                          locale,
+                          to,
+                          m(SETTINGS_SECTION_LABELS[to]) ?? undefined,
+                        );
+                        const button = (
+                          <button
+                            type="button"
+                            data-settings-section={to}
+                            aria-current={
+                              pathname === to ? "page" : isActive ? "location" : undefined
+                            }
+                            className={cn(
+                              "flex h-7.5 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                              isActive &&
+                                "bg-sidebar-foreground/10 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/10",
+                              !compactSearchOpen && "max-md:h-9 max-md:justify-center max-md:px-0",
+                            )}
+                            onClick={() => handleSectionClick(to)}
+                          >
+                            <Icon aria-hidden className="size-3.5 shrink-0" />
+                            <span
+                              className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
                             >
-                              <Icon aria-hidden className="size-3.5 shrink-0" />
-                              <span
-                                className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
-                              >
-                                {label}
-                              </span>
-                            </button>
-                          );
-                          return (
-                            <li key={to}>
-                              {isCompact && !compactSearchOpen ? (
-                                <Tooltip>
-                                  <TooltipTrigger render={button} />
-                                  <TooltipPopup side="right">{label}</TooltipPopup>
-                                </Tooltip>
-                              ) : (
-                                button
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
+                              {label}
+                            </span>
+                          </button>
+                        );
+                        return (
+                          <li key={to}>
+                            {isCompact && !compactSearchOpen ? (
+                              <Tooltip>
+                                <TooltipTrigger render={button} />
+                                <TooltipPopup side="right">{label}</TooltipPopup>
+                              </Tooltip>
+                            ) : (
+                              button
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                aria-expanded={allSections}
-                aria-label={toggleLabel}
-                onClick={() => setAllSections((expanded) => !expanded)}
-                className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-start text-sm text-sidebar-muted-foreground hover:bg-sidebar-foreground/5 focus-visible:outline-ring"
-              >
-                <Settings2Icon className="size-4 shrink-0" />
-                <span className={!compactSearchOpen ? "max-md:sr-only" : undefined}>
-                  {toggleLabel}
-                </span>
-              </button>
+                </div>
+              ))}
             </div>
           )}
         </div>

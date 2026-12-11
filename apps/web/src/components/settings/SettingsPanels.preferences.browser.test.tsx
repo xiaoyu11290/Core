@@ -14,25 +14,26 @@ import {
 } from "../../hooks/useSettings";
 import { AppearanceSettingsPanel } from "./AppearanceSettingsPanel";
 import { LabsSettingsPanel } from "./LabsSettingsPanel";
-import { ChatSettingsPanel, DiffsSettingsPanel, AttentionSettings } from "./SettingsPanels";
+import { GeneralSettingsPanel } from "./SettingsPanels";
+import { SourceControlSettingsPanel } from "./SourceControlSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
 it.each([
   {
-    route: "attention",
-    panel: AttentionSettings,
+    route: "general",
+    panel: GeneralSettingsPanel,
     label: "In-app notifications",
     key: "inAppNotificationsEnabled",
   },
   {
-    route: "chat",
-    panel: ChatSettingsPanel,
+    route: "appearance",
+    panel: AppearanceSettingsPanel,
     label: "Rich text composer",
     key: "composerRichTextEnabled",
   },
   {
-    route: "diffs",
-    panel: DiffsSettingsPanel,
+    route: "source-control",
+    panel: SourceControlSettingsPanel,
     label: "Hide whitespace changes by default",
     key: "diffIgnoreWhitespace",
   },

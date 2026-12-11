@@ -1,3 +1,5 @@
+import { WorktreePreferences } from "./WorktreesSettings";
+import { DiffPreferences } from "./SettingsPanels";
 import {
   sourceControlUnknownAuthSummary,
   translateSourceControlInstallHint,
@@ -673,7 +675,9 @@ export function SourceControlSettingsPanel() {
       )}
 
       <ProjectDefaultsSettings category="source-control" />
+      <WorktreePreferences />
       <SourceControlWritingSettingsSection />
+      <DiffPreferences />
     </SettingsPageContainer>
   );
 }

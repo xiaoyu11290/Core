@@ -65,23 +65,21 @@ it("updates section and group labels with the locale while retaining navigation 
     </WebI18nContext>
   );
   await using screen = await render(nav("en"), { router: "/settings/general" });
-  await screen.getByRole("button", { name: "More settings" }).click();
-  await expect.element(screen.getByRole("group", { name: "Agents", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("group", { name: "Projects & collaboration", exact: true }))
+    .toBeVisible();
   await screen.rerender(nav("zh-CN"));
-  for (const name of [
-    "工作界面",
-    "Agent 与模型",
-    "项目与协作",
-    "工具与权限",
-    "设备与访问",
-    "数据与系统",
-  ]) {
+  for (const name of ["使用偏好", "项目与协作", "开发与系统"]) {
     await expect.element(screen.getByRole("group", { name, exact: true })).toBeVisible();
   }
-  await userEvent.click(screen.getByRole("button", { name: "语音", exact: true }));
-  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/voice"));
+  await userEvent.click(screen.getByRole("button", { name: "外观与聊天", exact: true }));
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
   await screen.rerender(nav("en"));
-  await expect.element(screen.getByRole("button", { name: "Voice", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Appearance & chat", exact: true }))
+    .toBeVisible();
   await expect
     .element(screen.getByRole("group", { name: "Data & system", exact: true }))
     .toBeVisible();
@@ -91,7 +89,7 @@ it("updates section and group labels with the locale while retaining navigation 
   );
   screen.router!.history.forward();
   await vi.waitFor(() =>
-    expect(screen.router!.state.resolvedLocation?.pathname).toBe("/settings/voice"),
+    expect(screen.router!.state.resolvedLocation?.pathname).toBe("/settings/appearance"),
   );
 });
 
