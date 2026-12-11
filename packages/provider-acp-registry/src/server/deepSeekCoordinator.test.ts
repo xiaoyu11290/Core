@@ -72,6 +72,7 @@ it.effect(
           "spawn_agent",
           "mcp__other__delegate_task",
           "mcp__t3-code__exec",
+          "mcp__t3-code__html_preview",
         ]) {
           assert.isString(guard({ name }), name);
         }

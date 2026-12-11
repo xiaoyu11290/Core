@@ -1,7 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off - plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  NodeId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -22,6 +28,7 @@ import * as NodeURL from "node:url";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { HtmlRenderBrowserError } from "./headlessChrome.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -56,6 +63,124 @@ const layerTest = layerHtmlRender();
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 describe("HtmlRender", () => {
+  it.effect("relays only the completed assignment's delivered page when an owner is reused", () =>
+    Effect.gen(function* () {
+      const pages = yield* HtmlRender.HtmlRender;
+      const files = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const director = ThreadId.make("director");
+      const worker = ThreadId.make("worker");
+      const task = NodeId.make("snow-globe");
+      const earlier = NodeId.make("earlier-assignment");
+      const publish = (title: string) =>
+        pages.publish({ threadId: worker, title, html: `<p>${title}</p>`, height: 230 });
+      const globe = yield* publish("Snow globe");
+      const old = yield* publish("Earlier page");
+      const other = yield* pages.publish({
+        threadId: director,
+        title: "Unrelated",
+        html: "<p>Unrelated</p>",
+        height: 100,
+      });
+      const runs = [
+        { id: "run-one", ordinal: 1, status: "completed", activeAttemptId: "first" },
+        {
+          id: "run-two",
+          ordinal: 2,
+          delegatedTaskId: task,
+          status: "completed",
+          activeAttemptId: "final",
+        },
+      ];
+      const toolItem = (turn: string, run: string, page: typeof globe) => ({
+        type: "dynamic_tool",
+        status: "completed",
+        toolName: "Run mcp_t3-code_html_render",
+        runId: run,
+        providerTurnId: turn,
+        output: JSON.stringify({ htmlRender: page }),
+      });
+      const turns = [
+        { id: "old", runAttemptId: "first", status: "completed" },
+        { id: "done", runAttemptId: "final", status: "completed" },
+        { id: "abandoned", runAttemptId: "abandoned", status: "failed" },
+      ];
+      const items = [
+        toolItem("old", "run-one", old),
+        toolItem("done", "run-two", globe),
+        toolItem("abandoned", "run-two", old),
+        toolItem("done", "run-two", other),
+      ];
+      const tasks = [task, earlier].map((id) => ({
+        id,
+        origin: "app_owned",
+        threadId: director,
+        status: "completed",
+        result: "Page ready",
+        childThreadId: worker,
+      }));
+      const receipts = runs.map((run) => ({
+        type: "subagent_result",
+        createdBy: "system",
+        sourceThreadId: worker,
+        targetThreadId: director,
+        sourcePoint: { threadId: worker, runId: run.id },
+      }));
+      const graph = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadRecords: (id, _fields, filter) =>
+          Effect.succeed(
+            (id === worker
+              ? {
+                  thread: {
+                    projectId: "project",
+                    forkedFrom: { type: "node", nodeId: earlier },
+                    lineage: { parentThreadId: director, relationshipToParent: "subagent" },
+                  },
+                  runs,
+                  contextTransfers: receipts,
+                  providerTurns: turns.filter((turn) =>
+                    filter?.providerTurnAttemptIds?.some(
+                      (attempt) => attempt === turn.runAttemptId,
+                    ),
+                  ),
+                  turnItems: items.filter((item) => item.runId === filter?.turnItemRunId),
+                }
+              : {
+                  thread: { projectId: "project" },
+                  subagents: tasks,
+                }) as unknown as OrchestrationV2ThreadProjection,
+          ),
+      });
+      const show = (caller: ThreadId, assignment: NodeId) =>
+        pages.showDelivery(caller, assignment).pipe(Effect.provide(graph));
+      const pathFor = (attachmentId: string) =>
+        resolveAttachmentPathById({ attachmentsDir: config.attachmentsDir, attachmentId })!;
+      const shown = yield* show(director, task);
+      expect(shown).toMatchObject({ title: globe.title, height: globe.height });
+      expect(shown.attachmentId).not.toBe(globe.attachmentId);
+      expect(yield* files.readFile(pathFor(shown.attachmentId))).toEqual(
+        yield* files.readFile(pathFor(globe.attachmentId)),
+      );
+      expect(yield* sessions.takeHtmlRender(director, { taskId: earlier })).toBeUndefined();
+      expect(
+        yield* sessions.takeHtmlRender(director, { taskId: task, html: "<p>New</p>" }),
+      ).toBeUndefined();
+      expect(yield* sessions.takeHtmlRender(director, { taskId: task })).toEqual(shown);
+      expect((yield* show(director, earlier)).title).toBe(old.title);
+      expect((yield* show(director, NodeId.make("unknown")).pipe(Effect.flip))._tag).toBe(
+        "HtmlRenderDeliveryError",
+      );
+      receipts.pop();
+      expect((yield* show(director, task).pipe(Effect.flip))._tag).toBe("HtmlRenderDeliveryError");
+      expect((yield* show(ThreadId.make("another-director"), earlier).pipe(Effect.flip))._tag).toBe(
+        "HtmlRenderDeliveryError",
+      );
+      yield* files.remove(pathFor(globe.attachmentId));
+      expect(yield* files.readFileString(pathFor(shown.attachmentId))).toContain("Snow globe");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("inlines local images by absolute path and leaves URLs and relative paths alone", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

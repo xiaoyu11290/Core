@@ -16,15 +16,18 @@ const MAX_KEPT_HTML_RENDERS = 64;
 const BOUNDED_TEXT_MARKER = "[Earlier output truncated]\n\n";
 const KEPT_HTML_END_LENGTH = 8_000;
 
-interface KeptHtmlRender {
+interface PublishedHtmlFingerprint {
   readonly path: string | undefined;
   readonly title: string;
   readonly height: number;
   readonly htmlLength: number;
   readonly htmlHash: string;
   readonly htmlEnd: string;
-  readonly reference: HtmlRenderReference;
 }
+
+type KeptHtmlRender = (PublishedHtmlFingerprint | { readonly taskId: string }) & {
+  readonly reference: HtmlRenderReference;
+};
 
 const hashHtml = (html: string) => NodeCrypto.createHash("sha256").update(html).digest("hex");
 
@@ -36,12 +39,14 @@ export class McpProviderSessions extends Context.Service<
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
     readonly recordHtmlRender: (
       threadId: ThreadId,
-      input: {
-        readonly html: string;
-        readonly path?: string | undefined;
-        readonly title: string;
-        readonly height: number;
-      },
+      input:
+        | {
+            readonly html: string;
+            readonly path?: string | undefined;
+            readonly title: string;
+            readonly height: number;
+          }
+        | { readonly taskId: string },
       reference: HtmlRenderReference,
     ) => Effect.Effect<void>;
     // A reported attachment consumes that exact page; otherwise the oldest page for a path, or a
@@ -55,6 +60,7 @@ export class McpProviderSessions extends Context.Service<
 >()("@t3tools/provider-core/server/McpProviderSessions") {}
 
 interface PageInput {
+  readonly taskId?: unknown;
   readonly html?: unknown;
   readonly path?: unknown;
   readonly title?: unknown;
@@ -62,11 +68,17 @@ interface PageInput {
 }
 
 const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput): number => {
+  if (input.taskId != null) {
+    if (input.html != null || input.path != null || input.title != null || input.height != null)
+      return -1;
+    return kept.findIndex((page) => "taskId" in page && page.taskId === input.taskId);
+  }
   const height =
     typeof input.height === "string" && input.height.trim() !== ""
       ? Number(input.height)
       : input.height;
-  const sameFrame = (page: KeptHtmlRender) => page.title === input.title && page.height === height;
+  const sameFrame = (page: PublishedHtmlFingerprint) =>
+    page.title === input.title && page.height === height;
   const path = input.path;
   // The handler refuses a call with both sources, so it published nothing to recover. Its decoder
   // reads null as an omitted source.
@@ -75,7 +87,7 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
   }
   if (typeof path === "string" && path.length > 0) {
     // An edited file is published again under the same path; completions arrive in publish order.
-    return kept.findIndex((page) => page.path === path && sameFrame(page));
+    return kept.findIndex((page) => "path" in page && page.path === path && sameFrame(page));
   }
   const html = input.html;
   if (typeof html !== "string" || html.length === 0) {
@@ -86,6 +98,7 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
     ? html.slice(BOUNDED_TEXT_MARKER.length)
     : undefined;
   const matches = kept.flatMap((page, index) =>
+    "htmlHash" in page &&
     page.path === undefined &&
     sameFrame(page) &&
     (page.htmlHash === htmlHash ||
@@ -97,7 +110,13 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
       : [],
   );
   // Identical pages are interchangeable, so repeats are taken in publish order.
-  if (matches.length > 1 && matches.every((index) => kept[index]!.htmlHash === htmlHash)) {
+  if (
+    matches.length > 1 &&
+    matches.every((index) => {
+      const page = kept[index]!;
+      return "htmlHash" in page && page.htmlHash === htmlHash;
+    })
+  ) {
     return matches[0]!;
   }
   return matches.length === 1 ? matches[0]! : -1;
@@ -143,18 +162,21 @@ const make = Effect.gen(function* () {
             threadId,
             [
               ...(current.get(threadId) ?? []),
-              {
-                path: input.path,
-                title: input.title,
-                height: input.height,
-                htmlLength: input.html.length,
-                htmlHash: hashHtml(input.html),
-                // Copy the tail so its backing storage cannot retain the entire HTML string.
-                htmlEnd: Buffer.from(input.html.slice(-KEPT_HTML_END_LENGTH), "utf16le").toString(
-                  "utf16le",
-                ),
-                reference,
-              },
+              "taskId" in input
+                ? { taskId: input.taskId, reference }
+                : {
+                    path: input.path,
+                    title: input.title,
+                    height: input.height,
+                    htmlLength: input.html.length,
+                    htmlHash: hashHtml(input.html),
+                    // Copy the tail so its backing storage cannot retain the entire HTML string.
+                    htmlEnd: Buffer.from(
+                      input.html.slice(-KEPT_HTML_END_LENGTH),
+                      "utf16le",
+                    ).toString("utf16le"),
+                    reference,
+                  },
             ].slice(-MAX_KEPT_HTML_RENDERS),
           ),
         );

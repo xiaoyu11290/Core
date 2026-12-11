@@ -425,6 +425,21 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     for (const name of ["html_preview", "html_render"]) {
       expect(yield* byPath(name, scope), name).toContain("only full-access threads");
       expect(yield* byPath(name, fullAccess), name).toContain("not a readable HTML document");
+      for (const role of [{ coreProjectMain: true }, { coreTaskRole: "manager" as const }]) {
+        const denial = name === "html_preview" ? "角色不能调用" : "delegate_task";
+        expect(yield* byPath(name, { ...fullAccess, ...role }), name).toContain(denial);
+        const raw = yield* server
+          .callTool({
+            name,
+            arguments: { html: "<p>Snow globe</p>", title: "Snow globe", height: 240 },
+          })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, { ...scope, ...role }),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(raw.isError, name).toBe(true);
+        expect(JSON.stringify(raw.content), name).toContain(denial);
+      }
     }
   }).pipe(
     Effect.provide(

@@ -2289,7 +2289,10 @@ effectIt.effect(
   "resends the Core index after a refused turn and skips it only after native acceptance",
   () =>
     Effect.gen(function* () {
-      const harness = makeLocalCommandHarness({ text: "继续梳理进度", projectIndex: true });
+      const harness = makeLocalCommandHarness({
+        text: "继续梳理进度，用图表展示",
+        projectIndex: true,
+      });
       const initial = harness.projection();
       const run = initial.runs.at(-1)!;
       yield* Effect.gen(function* () {
@@ -2310,6 +2313,8 @@ effectIt.effect(
         expect(prompts[2]).toContain("artifacts/");
         expect(prompts[2]).toContain("核对人 (existing-worker)");
         expect(prompts[2]).toContain("继续梳理进度");
+        for (const prompt of prompts)
+          expect(prompt).not.toContain("For visual explanations in chat");
       }).pipe(Effect.provide(harness.layer));
     }),
 );
@@ -2404,7 +2409,7 @@ effectIt.effect(
         followup,
       ];
       const h = makeLocalCommandHarness({
-        text: "核对账本，请只改第三列，其他不动。",
+        text: "核对账本，请只改第三列，其他不动。用图表展示。",
         projectOwnerMode: "full-access",
         contextFixture: { reports },
       });
@@ -2430,6 +2435,7 @@ effectIt.effect(
       const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
       expect(prompt).toContain("账本修订");
       expect(prompt).toContain("请只改第三列，其他不动。");
+      expect(prompt).toContain("For visual explanations in chat");
       expect(prompt).toContain("只讨论选项时不修改");
       expect(prompt).toContain("由本任务原执行者落实并核验");
       expect(prompt).toContain("本卡专有账本");

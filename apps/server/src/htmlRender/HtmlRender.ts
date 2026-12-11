@@ -1,7 +1,9 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { NodeId, ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
+import { isProjectReport } from "@t3tools/shared/coreProjectMemory";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   clampHtmlRenderHeight,
   HTML_RENDER_COLUMN_WIDTH,
@@ -31,7 +33,12 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
-import { createAttachmentId } from "../attachmentStore.ts";
+import {
+  createAttachmentId,
+  parseThreadSegmentFromAttachmentId,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
@@ -126,6 +133,11 @@ export class HtmlRenderStoreError extends Schema.TaggedError<HtmlRenderStoreErro
   }
 }
 
+export class HtmlRenderDeliveryError extends Schema.TaggedError<HtmlRenderDeliveryError>()(
+  "HtmlRenderDeliveryError",
+  { message: Schema.String },
+) {}
+
 export type HtmlRenderPrepareError =
   | HtmlRenderImagesNotFoundError
   | HtmlRenderImageTooLargeError
@@ -146,6 +158,14 @@ export interface HtmlPreview {
 export class HtmlRender extends Context.Service<
   HtmlRender,
   {
+    readonly showDelivery: (
+      threadId: ThreadId,
+      taskId: NodeId,
+    ) => Effect.Effect<
+      HtmlRenderReference,
+      HtmlRenderDeliveryError,
+      ThreadManagement.ThreadManagementService
+    >;
     readonly prepare: (html: string) => Effect.Effect<string, HtmlRenderPrepareError>;
     readonly publish: (
       input: HtmlRenderSource & {
@@ -559,6 +579,107 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const showDelivery = Effect.fn("HtmlRender.showDelivery")(function* (
+    threadId: ThreadId,
+    taskId: NodeId,
+  ) {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const unavailable = () =>
+      new HtmlRenderDeliveryError({
+        message:
+          "This assignment has no delivered page here. Use the taskId of your completed delegate_task. Ask its owner to publish the page with html_render if needed.",
+      });
+    const parent = yield* threads
+      .getThreadRecords(threadId, ["subagents"], { subagentIds: [taskId] })
+      .pipe(Effect.mapError(unavailable));
+    const task = parent.subagents.find((row) => row.id === taskId);
+    if (!task || !isProjectReport(task, threadId)) return yield* unavailable();
+    const child = yield* threads
+      .getThreadRecords(task.childThreadId, ["runs", "contextTransfers"], {
+        contextTransferStatuses: ["consumed"],
+      })
+      .pipe(Effect.mapError(unavailable));
+    if (
+      child.thread.deletedAt ||
+      child.thread.projectId !== parent.thread.projectId ||
+      child.thread.lineage.parentThreadId !== threadId ||
+      child.thread.lineage.relationshipToParent !== "subagent" ||
+      child.thread.lineage.sideChat
+    )
+      return yield* unavailable();
+    const original =
+      child.thread.forkedFrom?.type === "node" && child.thread.forkedFrom.nodeId === taskId;
+    const receipts = new Set(
+      child.contextTransfers
+        .filter(
+          (transfer) =>
+            transfer.type === "subagent_result" &&
+            transfer.createdBy === "system" &&
+            transfer.sourceThreadId === task.childThreadId &&
+            transfer.targetThreadId === threadId &&
+            transfer.sourcePoint.threadId === task.childThreadId,
+        )
+        .map(
+          (transfer) =>
+            transfer.sourcePoint.runId ??
+            (original && child.runs.length === 1 ? child.runs[0]?.id : undefined),
+        ),
+    );
+    const run = child.runs.findLast(
+      (row) =>
+        receipts.has(row.id) &&
+        (row.delegatedTaskId === taskId ||
+          (original && row.delegatedTaskId === undefined && row.ordinal === 1)),
+    );
+    if (run?.status !== "completed" || run.activeAttemptId === null) return yield* unavailable();
+    const records = yield* threads
+      .getThreadRecords(task.childThreadId, ["turnItems", "providerTurns"], {
+        turnItemRunId: run.id,
+        turnItemTypes: ["dynamic_tool"],
+        turnItemStatuses: ["completed"],
+        providerTurnAttemptIds: [run.activeAttemptId],
+      })
+      .pipe(Effect.mapError(unavailable));
+    const turns = new Set(
+      records.providerTurns.filter((turn) => turn.status === "completed").map((turn) => turn.id),
+    );
+    const segment = toSafeThreadAttachmentSegment(task.childThreadId);
+    if (segment === null) return yield* unavailable();
+    for (const item of records.turnItems.toReversed()) {
+      if (item.type !== "dynamic_tool" || !item.providerTurnId || !turns.has(item.providerTurnId))
+        continue;
+      const page = htmlRenderFromToolItem(item);
+      if (
+        !page ||
+        !page.attachmentId.endsWith("-html") ||
+        /[/\\]/.test(page.attachmentId) ||
+        parseThreadSegmentFromAttachmentId(page.attachmentId) !== segment
+      )
+        continue;
+      const attachmentId = createAttachmentId(threadId, "html");
+      if (!attachmentId) return yield* unavailable();
+      const source = path.join(config.attachmentsDir, `${page.attachmentId}.html`);
+      const destination = path.join(config.attachmentsDir, `${attachmentId}.html`);
+      const reference = { ...page, attachmentId };
+      // A thread owns its attachments; a second link survives deletion of the worker's copy.
+      return yield* fileSystem.link(source, destination).pipe(
+        Effect.catch(() => fileSystem.copyFile(source, destination)),
+        Effect.mapError(
+          () =>
+            new HtmlRenderDeliveryError({
+              message:
+                "The delivered HTML attachment could not be read or shown. Ask its owner to publish it again.",
+            }),
+        ),
+        Effect.andThen(mcpSessions.recordHtmlRender(threadId, { taskId }, reference)),
+        Effect.onError(() => fileSystem.remove(destination, { force: true }).pipe(Effect.ignore)),
+        Effect.uninterruptible,
+        Effect.as(reference),
+      );
+    }
+    return yield* unavailable();
+  });
+
   const preview = Effect.fn("HtmlRender.preview")(function* (
     input: HtmlRenderSource & {
       readonly width?: number | undefined;
@@ -596,7 +717,7 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, preview });
+  return HtmlRender.of({ prepare, publish, showDelivery, preview });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

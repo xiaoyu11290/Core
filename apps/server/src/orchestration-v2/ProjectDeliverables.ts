@@ -194,7 +194,8 @@ export const readProjectDeliverables = Effect.fn("ProjectDeliverables.read")(fun
       UNION ALL
       SELECT t.thread_id, t.title, t.root, i.updated_at, 'i:' || i.turn_item_id, 'render', i.payload_json
       FROM project_threads t JOIN orchestration_v2_projection_turn_items i ON i.thread_id = t.thread_id
-      WHERE instr(i.payload_json, '"htmlRender"') > 0
+      WHERE i.type='dynamic_tool' AND i.status='completed'
+        AND instr(i.payload_json, 'htmlRender') > 0
       UNION ALL
       SELECT t.thread_id,t.title,t.root,i.updated_at,'i:' || i.turn_item_id,'image',i.payload_json
       FROM project_threads t JOIN orchestration_v2_projection_turn_items i ON i.thread_id=t.thread_id

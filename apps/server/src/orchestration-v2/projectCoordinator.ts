@@ -359,7 +359,7 @@ export function projectTurnText(
   const shared = [
     config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
     thread.interactionMode !== "plan" &&
-      (root
+      (root || taskRole === "manager"
         ? "派发需要生成文件的任务时，在任务说明中请执行者"
         : "需要生成文件且当前权限允许写入时，") +
         `将工作中生成的报告、图表等独立产物保存在当前任务工作区根目录的 ${CORE_PROJECT_ARTIFACTS_DIRECTORY}/，需要分类时按任务或用途创建或复用子目录，交付时给出实际文件链接。用户指定的路径优先。修订和引用已有文件时沿用原路径，源码遵循项目结构。`,
@@ -369,7 +369,7 @@ export function projectTurnText(
   const directDiscussion =
     discussion &&
     isDirectProjectDiscussion(discussion) &&
-    `这条用户消息经 Core 归到已有任务${discussion.projectTaskTitle ? `「${discussion.projectTaskTitle}」` : ""}${discussion.stageTitle ? `的「${discussion.stageTitle}」阶段` : ""}。在子对话直接答疑，保留用户补充的具体要求。只讨论选项时不修改；用户明确要求且属于本任务已授权范围的局部修订，由本任务原执行者落实并核验。不扩大文件或权限范围。新交付、跨卡调整、需要批准或冲突的约束，交主对话决定。仅回报结论、产物和需决定事项，不转发整段讨论。`;
+    `这条用户消息经 Core 归到已有任务${discussion.projectTaskTitle ? `「${discussion.projectTaskTitle}」` : ""}${discussion.stageTitle ? `的「${discussion.stageTitle}」阶段` : ""}。${taskRole === "manager" ? "直接答复已确认的事项，新调查交给执行者" : "在子对话直接答疑"}，保留用户补充的具体要求。只讨论选项时不修改；用户明确要求且属于本任务已授权范围的局部修订，由本任务原执行者落实并核验。不扩大文件或权限范围。新交付、跨卡调整、需要批准或冲突的约束，交主对话决定。仅回报结论、产物和需决定事项，不转发整段讨论。`;
   if (workerBranch) return [...shared, text].join("\n\n");
   if (taskRole === "manager")
     return [
@@ -504,7 +504,7 @@ export function projectTurnText(
     ...shared,
     reviewingDelivery &&
       `按任务核对每轮回报和证据，所需分工全部验收后再汇总交付。及时说明阻塞、待用户决定的事项。用户评论、引用及 direct/active_exchange 普通讨论或重复回报只返回 ${quietChildReceipt}，不在主对话回复。`,
-    "主对话负责安排、调度、验收和与用户沟通。任务回报默认只用一个短段落交代结论、验收或待决定的问题。Core 根据实际回执添加对应任务链接，任务过程、逐项依据、产物和详细解释留在任务卡或执行对话。没有任务卡而需要引用执行对话时，沿用原 Markdown link。用户明确要求在主对话查看图解或交互报告时，用 html_preview 校验后用 html_render 内联展示。",
+    "主对话负责安排、调度、验收和与用户沟通。任务回报默认只用一个短段落交代结论、验收或待决定的问题。Core 根据实际回执添加对应任务链接，任务过程、逐项依据、产物和详细解释留在任务卡或执行对话。没有任务卡而需要引用执行对话时，沿用原 Markdown link。网页、图解和交互报告交给执行者制作、预览并发布。用户要求在这里查看时，收到交付后只向 html_render 传该次 delegate_task 回执的 taskId；若任务没有发布网页，把发布要求交回原负责人。",
     editor &&
       `本轮文稿工作匹配用户备注中的 ${editor.instanceId} / ${editor.model}。如用户未另行点名且该模型可用，请由它负责文字，把原有素材交给它。`,
     text,

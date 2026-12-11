@@ -14,6 +14,7 @@ const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderImageTooLargeError",
   "HtmlRenderPageTooLargeError",
   "HtmlRenderViewportHeightError",
+  "HtmlRenderDeliveryError",
 ]);
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
@@ -47,6 +48,16 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   return { path: input.path } satisfies HtmlRender.HtmlRenderSource;
 });
 
+const coordinatesWork = (scope: McpInvocationContext.McpInvocationScope) =>
+  scope.coreProjectMain === true || scope.coreTaskRole === "manager";
+
+const needsDelegation = () =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message:
+      "Use delegate_task for creating or previewing a page. After delivery, call html_render with only the completed assignment's taskId.",
+  });
+
 const handlers = {
   // Local-file access limits this host browser to T3-launched agents.
   html_preview: McpToolAccess.readsAsCaller((input) =>
@@ -72,10 +83,36 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
-      const source = yield* pageSource(input);
-      const reference = yield* htmlRender
-        .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
-        .pipe(Effect.mapError(toFailure));
+      let reference;
+      if (coordinatesWork(scope)) {
+        if (
+          input.taskId === undefined ||
+          input.path !== undefined ||
+          input.html !== undefined ||
+          input.title !== undefined ||
+          input.height !== undefined
+        )
+          return yield* needsDelegation();
+        reference = yield* htmlRender
+          .showDelivery(thread.threadId, input.taskId)
+          .pipe(Effect.mapError(toFailure));
+      } else {
+        if (input.taskId !== undefined || input.title === undefined || input.height === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass html or path, title, and height to publish your page.",
+          });
+        }
+        const source = yield* pageSource(input);
+        reference = yield* htmlRender
+          .publish({
+            ...source,
+            threadId: thread.threadId,
+            title: input.title,
+            height: input.height,
+          })
+          .pipe(Effect.mapError(toFailure));
+      }
       return {
         htmlRender: reference,
         message:

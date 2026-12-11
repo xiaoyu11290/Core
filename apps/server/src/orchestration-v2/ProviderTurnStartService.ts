@@ -1358,7 +1358,10 @@ export const layer: Layer.Layer<
             ])
           : undefined;
       const wantsVisual =
-        !isCoreSlashCommand(providerMessage.text) && requestsInlineVisual(providerMessage.text);
+        !coreProjectMain &&
+        projectTaskRole !== "manager" &&
+        !isCoreSlashCommand(providerMessage.text) &&
+        requestsInlineVisual(providerMessage.text);
       const reviewingDelivery =
         projectReport &&
         (providerMessage.delegatedCompletion !== undefined ||

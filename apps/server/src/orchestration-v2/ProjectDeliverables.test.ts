@@ -52,12 +52,27 @@ it.effect(
         (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
         VALUES (${id},${id},${role},${streaming ? 1 : 0},${time},${time},${JSON.stringify({ text, attachments: [] })})`;
       }
+      for (const [id, status, asText] of [
+        ["published", "completed", true],
+        ["unfinished", "running", false],
+        ["failed", "failed", false],
+      ] as const) {
+        const output = { htmlRender: { attachmentId: id, title: id, height: 300 } };
+        const payload = {
+          toolName: "t3-code.html_render",
+          output: asText ? JSON.stringify(output) : output,
+        };
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json)
+          VALUES (${id},'main',1,'dynamic_tool',${status},${time},${JSON.stringify(payload)})`;
+      }
       const result = yield* readProjectDeliverables(sql, { projectId: ProjectId.make("alpha") });
       assert.deepStrictEqual(result.items.map(({ target }) => target).sort(), [
         "check.txt",
         "https://example.org/a",
         "out/report.html",
         "out/results.png",
+        "published",
       ]);
       assert.deepStrictEqual(
         result.items.find((item) => item.target === "out/results.png")?.kind,

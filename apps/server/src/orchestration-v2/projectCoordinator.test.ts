@@ -173,6 +173,13 @@ describe("native project coordination", () => {
       "Polish speaker notes",
     );
     const worker = projectTurnText(config, childThread, "追问");
+    const manager = projectTurnText(
+      config,
+      { ...childThread, lineage: { ...childThread.lineage, coreTaskRole: "manager" } },
+      "更新网页",
+    );
+    expect(manager).toContain("派发需要生成文件的任务时");
+    expect(worker).toContain("需要生成文件且当前权限允许写入时");
     const existing = { ...rootThread, id: child };
     const adopted = projectTurnText(config, existing, "接着核对");
     const branch = projectTurnText(

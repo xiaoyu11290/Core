@@ -22,6 +22,7 @@ describe("resolveT3McpToolPresentation", () => {
         "t3_code/",
         "t3code:",
         "mcp_t3-code_",
+        "Run mcp_t3-code_",
         "T3 Code ",
         "t3-code · ",
       ]) {
@@ -30,6 +31,7 @@ describe("resolveT3McpToolPresentation", () => {
         );
       }
       expect(resolveT3McpToolPresentation(`mcp__another-server__${tool}`), tool).toBeNull();
+      expect(resolveT3McpToolPresentation(`Run mcp_another-server_${tool}`), tool).toBeNull();
     }
   });
 
