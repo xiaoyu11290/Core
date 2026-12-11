@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ServerProviderUsageWindow,
@@ -65,6 +66,7 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
+  const projectId = ProjectId.make("science");
   const limited = provider({
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
@@ -82,8 +84,39 @@ describe("new thread model fallback", () => {
     providers: [limited, available],
     now,
   };
+  const preferences = (excludedModels: string[], hiddenModels: string[] = []) => ({
+    projectId,
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: { [fallback.instanceId]: { driver: available.driver, enabled: true } },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [fallback.instanceId]: { excludedModels } } },
+      },
+      providerModelPreferences: { [fallback.instanceId]: { hiddenModels, modelOrder: [] } },
+    },
+  });
+  const custom = { slug: fallback.model, name: "Local", isCustom: true, capabilities: null };
   it.each([
     ["exhausted default", {}, fallback],
+    ["project excluded fallback", preferences([fallback.model]), selection],
+    ["another model excluded", preferences(["other"]), fallback],
+    ["hidden fallback", preferences([], [fallback.model]), selection],
+    [
+      "custom model unaffected by machine visibility",
+      {
+        ...preferences([], [fallback.model]),
+        providers: [limited, { ...available, models: [custom] }],
+      },
+      fallback,
+    ],
+    [
+      "project excludes custom model",
+      {
+        ...preferences([fallback.model]),
+        providers: [limited, { ...available, models: [custom] }],
+      },
+      selection,
+    ],
     ["explicit selection", { explicitSelection: selection }, selection],
     ["missing default", { defaultSelection: null }, null],
     ["no fallback", { fallbackSelection: null }, selection],
@@ -111,6 +144,10 @@ describe("new thread model fallback", () => {
     { auth: { status: "unauthenticated" as const } },
     { availability: "unavailable" as const },
     { usageLimits: limited.usageLimits },
+    { status: "error" as const },
+    { status: "disabled" as const },
+    { updateRequiredModels: [{ slug: fallback.model, name: "Next", minVersion: "2.0" }] },
+    { driver: ProviderDriverKind.make("antigravity"), models: [] },
   ])("rejects an unusable fallback: %j", (overrides) => {
     expect(
       resolveNewThreadModelSelection({

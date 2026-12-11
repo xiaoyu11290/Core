@@ -849,9 +849,9 @@ export function CoreWelcomePage({
                   {isImporting ? gt("Importing…") : continueLabel}
                 </Button>
               </div>
-            ) : step === 1 ? (
+            ) : (
               <div className="ms-auto flex flex-wrap justify-end gap-2">
-                {agentsChecked === false && (
+                {step === 1 && agentsChecked === false && (
                   <Button
                     variant="ghost-muted"
                     onClick={() => {
@@ -862,7 +862,7 @@ export function CoreWelcomePage({
                     {gt("Retry agent check")}
                   </Button>
                 )}
-                {choices.length > 0 && (
+                {step === 1 && choices.length > 0 && (
                   <Button
                     variant="ghost-muted"
                     disabled={saving || isImporting}
@@ -899,14 +899,6 @@ export function CoreWelcomePage({
                   </Button>
                 )}
               </div>
-            ) : (
-              <Button disabled={saving} onClick={() => void continueAfterSetup()}>
-                {saving
-                  ? gt("Saving…")
-                  : canOperate
-                    ? gt("Review projects")
-                    : gt("Open Core without importing")}
-              </Button>
             )}
           </div>
         </div>

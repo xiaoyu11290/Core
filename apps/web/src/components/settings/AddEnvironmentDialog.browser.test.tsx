@@ -405,7 +405,7 @@ it.each(["enable", "disable", "remove"] as const)(
         }}
       >
         <AppAtomRegistryProvider>
-          <ConnectionsSettings view="environments" />
+          <ConnectionsSettings />
         </AppAtomRegistryProvider>
       </WebI18nContext>
     );

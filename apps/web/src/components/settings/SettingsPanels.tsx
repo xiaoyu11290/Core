@@ -1957,15 +1957,14 @@ export function ThreadsSettingsPanel() {
     projectId: target?.projectId ?? null,
     selections: [settings.textGenerationModelSelection],
   });
-  const textGenerationProviders = textGenerationTargets.providers;
+  const textGenerationModelInstanceEntries = textGenerationTargets.entries;
   const textGenerationModelSelection = resolveAppModelSelectionState(
     settings,
-    textGenerationProviders,
+    textGenerationModelInstanceEntries,
   );
   const textGenInstanceId = textGenerationModelSelection.instanceId;
   const textGenModel = textGenerationModelSelection.model;
   const textGenModelOptions = textGenerationModelSelection.options;
-  const textGenerationModelInstanceEntries = textGenerationTargets.entries;
   const hasTextGenerationProvider = textGenerationModelInstanceEntries.some(
     (entry) => entry.enabled && entry.isAvailable,
   );
@@ -1976,7 +1975,7 @@ export function ThreadsSettingsPanel() {
     textGenInstanceEntry?.driverKind ?? DEFAULT_DRIVER_KIND;
   const textGenerationModelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
-    textGenerationProviders,
+    textGenerationModelInstanceEntries,
     textGenInstanceId,
     textGenModel,
   );
@@ -2221,7 +2220,7 @@ export function ThreadsSettingsPanel() {
                             model,
                           ),
                         },
-                        textGenerationProviders,
+                        textGenerationModelInstanceEntries,
                       ),
                     });
                   }}
@@ -2246,7 +2245,7 @@ export function ThreadsSettingsPanel() {
                               nextOptions,
                             ),
                           },
-                          textGenerationProviders,
+                          textGenerationModelInstanceEntries,
                         ),
                       });
                     }}

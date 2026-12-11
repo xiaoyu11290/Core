@@ -560,11 +560,11 @@ function CleanupModelRow() {
         textGenerationProviders,
       ),
     },
-    textGenerationProviders,
+    instanceEntries,
   );
   const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
-    textGenerationProviders,
+    instanceEntries,
     selection.instanceId,
     selection.model,
   );
@@ -1284,6 +1284,7 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const { locale } = useI18n();
+  const cleanup = searchableSetting("speech-post-processing", locale);
   const t = translateVoiceSettingsMessage.bind(null, locale);
   const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
@@ -1717,18 +1718,15 @@ export function VoiceSettingsPanel() {
         <ProjectDictionaryRow />
       </SettingsSection>
 
-      <SettingsSection
-        id={searchableSetting("speech-post-processing").id}
-        title={t("After transcription")}
-      >
+      <SettingsSection id={cleanup.id} title={t("After transcription")}>
         <SettingsRow
-          title={t("Polish dictated text")}
+          title={cleanup.title}
           description={t(
             "Use a model to fix punctuation and lists. The model receives the transcript and nearby draft text only.",
           )}
           control={
             <Switch
-              aria-label={t("Polish dictated text")}
+              aria-label={cleanup.title}
               checked={cleanupEnabled}
               onCheckedChange={chooseTranscriptCleanup}
             />

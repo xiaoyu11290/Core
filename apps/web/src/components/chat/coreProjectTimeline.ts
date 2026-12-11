@@ -676,6 +676,12 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           : [];
       case "user_message":
         return item.senderThreadId || item.linkedSender || item.idleCompaction ? [] : [row];
+      case "system_notice":
+        return item.level === "info" ? [] : [row];
+      case "compaction":
+        return item.status === "failed" || item.status === "interrupted" ? [row] : [];
+      case "handoff":
+      case "run_interrupt_result":
       case "secret_request":
       case "link_request":
       case "proposed_plan":

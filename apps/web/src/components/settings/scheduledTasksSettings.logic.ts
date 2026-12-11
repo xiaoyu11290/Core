@@ -3,6 +3,7 @@ import { translateWebMessage, translateWebSource } from "~/i18n/messages";
 import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
   EnvironmentId,
+  isProjectModelEnabled,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
   ScheduledTaskId,
@@ -141,11 +142,9 @@ export interface DraftState {
   readonly baseRef: string;
   readonly startFromOrigin: boolean;
   readonly existingWorktreePath: string;
-  readonly modelKey: string;
+  readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-  /** Retain the source selection's provider options when the picker leaves instanceId:model unchanged. */
-  readonly baseModelSelection: ModelSelection | null;
   readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
   readonly signatureEncoding: "hex" | "base64";
@@ -344,10 +343,9 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       task.workspaceStrategy.type === "existing_worktree"
         ? task.workspaceStrategy.worktreePath
         : "",
-    modelKey: `${task.modelSelection.instanceId}:${task.modelSelection.model}`,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
-    baseModelSelection: task.modelSelection,
+    modelSelection: task.modelSelection,
     ...(schedule.type === "webhook" && schedule.signature !== null
       ? {
           signatureEnabled: true,
@@ -396,9 +394,20 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   };
 }
 
-export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
+export function changeDraftProject(
+  draft: DraftState,
+  projectId: ProjectId,
+  settings: ServerSettings,
+): DraftState {
   if (projectId === draft.projectId) return draft;
-  return { ...unbindDraftFromThread(draft), projectId };
+  return {
+    ...unbindDraftFromThread(draft),
+    projectId,
+    modelSelection:
+      draft.modelSelection && isProjectModelEnabled(settings, projectId, draft.modelSelection)
+        ? draft.modelSelection
+        : null,
+  };
 }
 
 /** Threads a task can move to. The current one is left out; the picker always shows it. */
@@ -445,6 +454,7 @@ export function scheduledTaskDefaultModel(
       available.some(
         (entry) =>
           entry.instanceId === selection.instanceId &&
+          !entry.excludedModels?.includes(selection.model) &&
           entry.models.find((model) => model.slug === selection.model)?.isLegacy !== true,
       )
     )

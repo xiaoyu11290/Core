@@ -21,7 +21,7 @@ import {
 import { type ReactNode, useRef, useState } from "react";
 import type {
   EnvironmentId,
-  ModelSelection,
+  ProviderInstanceId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
   ScheduledTask,
@@ -39,12 +39,13 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { pickModelSelection } from "@t3tools/shared/model";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
-  ProviderInstanceId,
+  isProjectModelEnabled,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
 } from "@t3tools/contracts";
@@ -184,10 +185,9 @@ const EMPTY_DRAFT: DraftState = {
   baseRef: "main",
   startFromOrigin: true,
   existingWorktreePath: "",
-  modelKey: "",
   runtimeMode: "full-access",
   interactionMode: "default",
-  baseModelSelection: null,
+  modelSelection: null,
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
@@ -339,15 +339,6 @@ function Field({
       {children}
     </div>
   );
-}
-
-function splitModelKey(value: string): ModelSelection | null {
-  const index = value.indexOf(":");
-  if (index <= 0 || index === value.length - 1) return null;
-  return {
-    instanceId: ProviderInstanceId.make(value.slice(0, index)),
-    model: value.slice(index + 1),
-  };
 }
 
 /** formatRelativeTime handles only the past; upcoming runs need future labels. */
@@ -1575,12 +1566,18 @@ function ScheduledTaskEditorForm({
   );
 
   const firstInstance = instanceEntries[0];
-  const draftSelection = draft.modelKey ? splitModelKey(draft.modelKey) : null;
   const activeSelection =
-    draftSelection &&
-    instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
-      ? draftSelection
-      : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
+    draft.modelSelection ??
+    scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
+  const disabledSelection =
+    !draft.threadId &&
+    draft.modelSelection &&
+    selectedProject &&
+    !isProjectModelEnabled(settings, selectedProject.id, draft.modelSelection);
+  const disabledMessage =
+    sourceLocale === "zh-CN"
+      ? "此项目已停用原模型。请重新选择模型，或暂停这项任务。"
+      : "This project no longer allows the saved model. Choose another model or pause this task.";
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
@@ -1596,7 +1593,7 @@ function ScheduledTaskEditorForm({
   const shownModel = shownSelection?.model ?? "";
   const modelOptionsByInstance = getCustomModelOptionsByInstance(
     settings,
-    providers,
+    instanceEntries,
     shownInstanceId,
     shownModel,
   );
@@ -1621,6 +1618,10 @@ function ScheduledTaskEditorForm({
       tasksQuery.data === null
     )
       return;
+    if (draft.enabled && disabledSelection) {
+      reportFailure(sourceLocale === "zh-CN" ? "模型不可用" : "Model unavailable", disabledMessage);
+      return;
+    }
     const selection = activeSelection;
     if (
       !draft.title.trim() ||
@@ -1689,12 +1690,6 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
-    const modelSelection =
-      draft.baseModelSelection !== null &&
-      draft.baseModelSelection.instanceId === selection.instanceId &&
-      draft.baseModelSelection.model === selection.model
-        ? draft.baseModelSelection
-        : selection;
     const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
       draft.workspaceMode === "root"
         ? { type: "root" }
@@ -1718,7 +1713,7 @@ function ScheduledTaskEditorForm({
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       workspaceStrategy,
-      modelSelection,
+      modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
       runtimeMode:
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
@@ -1777,8 +1772,7 @@ function ScheduledTaskEditorForm({
                 setDraft((current) => ({
                   ...unbindDraftFromThread(current),
                   projectId: defaultScheduledTaskProjectId(projectsOn(next.environmentId), scope),
-                  modelKey: "",
-                  baseModelSelection: null,
+                  modelSelection: null,
                   baseRef: "main",
                   startFromOrigin: true,
                   existingWorktreePath: "",
@@ -1887,9 +1881,11 @@ function ScheduledTaskEditorForm({
             >
               <Select
                 value={selectedProjectId}
-                onValueChange={(projectId) =>
-                  setDraft((current) => changeDraftProject(current, projectId ?? ""))
-                }
+                onValueChange={(projectId) => {
+                  const project = projects.find((candidate) => candidate.id === projectId);
+                  if (project)
+                    setDraft((current) => changeDraftProject(current, project.id, settings));
+                }}
               >
                 <SelectTrigger size="sm" id="scheduled-task-project">
                   <SelectValue placeholder={translateWebSource(sourceLocale, "Select a project")}>
@@ -2023,10 +2019,15 @@ function ScheduledTaskEditorForm({
                 onInstanceModelChange={(instanceId, model) =>
                   setDraft((current) => ({
                     ...current,
-                    modelKey: `${instanceId}:${model}`,
+                    modelSelection: pickModelSelection(task?.modelSelection, instanceId, model),
                   }))
                 }
               />
+              {disabledSelection && (
+                <p role="status" className="mt-1 text-sm text-destructive">
+                  {disabledMessage}
+                </p>
+              )}
             </div>
           </Field>
 

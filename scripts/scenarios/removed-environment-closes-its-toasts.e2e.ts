@@ -26,7 +26,7 @@ test(
         messages: ["first"],
       });
 
-      await t3.open("/settings/general");
+      await t3.open("/settings/attention");
       await screen.getByRole("switch", "In-app notifications").check();
       await app.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
@@ -34,11 +34,15 @@ test(
       await dialog.getByPlaceholder("backend.example.com").fill(host);
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
-      const moreActions = screen.getByRole("button", "More actions for Scenario");
+      const moreActions = screen.getByRole("button", /^More actions for (?!this machine$)/);
       await expect(moreActions).toBeVisible({ timeout: 60_000 });
 
       // The client announces only a change it saw happen, so it must hold the thread first.
-      await expect(screen.getByText("Finished elsewhere").first()).toBeVisible({ timeout: 60_000 });
+      await screen.getByRole("button", "Back to app").tap();
+      await expect(screen.getByText("remote-demo").first()).toBeVisible({ timeout: 60_000 });
+      await screen.getByRole("link", "Settings").tap();
+      await screen.getByRole("button", "Sharing & access").tap();
+      await expect(moreActions).toBeVisible();
       await runPromise(
         primary.cli(["thread", "send", primaryThread.threadId, "second", "--wait", "--json"]),
       );

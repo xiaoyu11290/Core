@@ -16,8 +16,9 @@ import type {
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 
-import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import {
+  changeDraftProject,
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
@@ -450,7 +451,7 @@ describe("scheduled task model defaults", () => {
     scheduledTaskDefaultModel(
       value.settings,
       project,
-      deriveProviderInstanceEntries(value.providers),
+      providerInstanceEntriesFor(value.providers, value.settings, project?.id ?? null),
     );
   it("uses the advertised default instead of catalog order when no default is configured", () => {
     expect(
@@ -462,6 +463,43 @@ describe("scheduled task model defaults", () => {
         null,
       ),
     ).toEqual({ instanceId, model: "catalog-default" });
+  });
+  it("keeps a task's model options only when the new project allows that choice", () => {
+    const draft = taskToDraft({ ...legacyTask, modelSelection: environmentSelection });
+    const next = ProjectId.make("next");
+    const settings = {
+      ...config.settings,
+      projectSettingsOverrides: {
+        [next]: {
+          providerInstances: {
+            [instanceId]: { excludedModels: [environmentSelection.model] },
+          },
+        },
+      },
+    };
+    expect(changeDraftProject(draft, next, config.settings).modelSelection).toEqual(
+      environmentSelection,
+    );
+    expect(changeDraftProject(draft, next, settings).modelSelection).toBeNull();
+    expect(changeDraftProject(draft, projectId, settings)).toBe(draft);
+  });
+  it("does not restore an excluded default, even if no models remain", () => {
+    const withExclusions = (excludedModels: string[]) =>
+      resolve(
+        {
+          ...config,
+          settings: {
+            ...config.settings,
+            projectSettingsOverrides: {
+              [projectId]: { providerInstances: { [instanceId]: { excludedModels } } },
+            },
+          },
+        },
+        { id: projectId },
+      );
+    const excluded = [environmentSelection.model, "catalog-default"];
+    expect(withExclusions(excluded)).toEqual({ instanceId, model: "first-model" });
+    expect(withExclusions([...excluded, "first-model", projectSelection.model])).toBeNull();
   });
   it("falls back to the environment default when the project provider is unavailable", () => {
     expect(

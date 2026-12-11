@@ -1909,6 +1909,17 @@ export const resolveProjectProviderInstanceEnabled = (
     : isUnconfiguredDefaultInstanceEnabled(instanceId);
 };
 
+export function isProjectModelEnabled(
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+  selection: ModelSelection,
+): boolean {
+  return (
+    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
+    !projectExcludedModels(settings, projectId, selection.instanceId).includes(selection.model)
+  );
+}
+
 /** The text generator a selection names, if any; it takes precedence over a provider instance. */
 export const textGeneratorForSelection = (
   settings: Pick<ServerSettings, "textGenerators">,

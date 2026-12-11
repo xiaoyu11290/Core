@@ -1,7 +1,19 @@
-import { lazyRouteComponent } from "@tanstack/react-router";
+import { lazy } from "react";
 
-// The router's prefetch and the persistent draft/server view must share one import and identity.
-export const LazyThreadRouteView = lazyRouteComponent(
-  () => import("./ThreadRouteView"),
-  "ThreadRouteView",
-);
+const loadView = () =>
+  import("./ThreadRouteView").then(({ ThreadRouteView }) => ({ default: ThreadRouteView }));
+let pending: ReturnType<typeof loadView> | undefined;
+
+// Both draft and persisted views share the same Suspense resource, even on a cold direct link.
+function loadThreadView() {
+  return (pending ??= loadView());
+}
+
+export function preloadThreadRouteView() {
+  // Render reports import failures to the error boundary. Prefetch alone must not reject unhandled.
+  void loadThreadView().catch(() => {
+    pending = undefined;
+  });
+}
+
+export const LazyThreadRouteView = lazy(loadThreadView);

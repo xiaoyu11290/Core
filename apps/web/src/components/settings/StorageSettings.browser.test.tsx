@@ -461,10 +461,13 @@ it("renders decoded owned reasons across en → zh → en while leaving old and 
     },
   ]);
   await using screen = await render(panel());
-  await screen.getByRole("button", { name: /Last run/ }).click();
-  await expect
-    .element(screen.getByText(`Has ignored files (${file})`, { exact: true }))
-    .toBeVisible();
+  const lastRun = screen.getByRole("button", { name: /Last run/ });
+  const details = screen.getByText(`Has ignored files (${file})`, { exact: true });
+  await expect.element(details).toBeVisible();
+  await lastRun.click();
+  await expect.element(details).not.toBeInTheDocument();
+  await lastRun.click();
+  await expect.element(details).toBeVisible();
   await screen.rerender(panel("zh-CN"));
   await expect.element(screen.getByText("没有适用的规则", { exact: true })).toBeVisible();
   expect(screen.container.textContent?.match(/No rules apply/g)).toHaveLength(3);

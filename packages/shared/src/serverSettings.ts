@@ -8,7 +8,8 @@ import {
   type IdleCompactionMode,
   isProviderAvailable,
   isUnconfiguredDefaultInstanceEnabled,
-  resolveProjectProviderInstanceEnabled,
+  isProjectModelEnabled,
+  projectExcludedModels,
   resolveProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
@@ -141,6 +142,7 @@ export function resolveSourceControlWriterModelSelection(
   const selection = settings.sourceControlWriterModelSelection;
   return selection &&
     resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
+    !projectExcludedModels(settings, projectId, selection.instanceId).includes(selection.model) &&
     isTextGenerationTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : settings.textGenerationModelSelection;
@@ -155,7 +157,7 @@ export function resolveReviewGuideModelSelection(
   // Text generators cannot investigate a checkout, so they never write review guides.
   return selection &&
     textGeneratorForSelection(settings, selection.instanceId) === undefined &&
-    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
+    isProjectModelEnabled(settings, projectId, selection) &&
     isTextGenerationTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);

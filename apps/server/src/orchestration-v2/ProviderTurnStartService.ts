@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - SHA-256 keeps isolated runtime session IDs stable and bounded.
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
-import { projectWorkerCatalog } from "./projectWorkerCatalog.ts";
+import { projectWorkerCatalog, runModelDisabled } from "./projectWorkerCatalog.ts";
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { CHAT_CHART_HINT, requestsInlineVisual } from "@t3tools/shared/chatChart";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
@@ -744,13 +744,7 @@ export const layer: Layer.Layer<
         return;
       }
       // A queued or resumed run can outlive the project settings checked at dispatch.
-      const projectProvider =
-        configuration.success.projectSettingsOverrides[projection.thread.projectId]
-          ?.providerInstances?.[run.providerInstanceId];
-      if (
-        projectProvider?.enabled === false ||
-        projectProvider?.excludedModels?.includes(run.modelSelection.model)
-      ) {
+      if (runModelDisabled(configuration.success, projection.thread.projectId, run)) {
         const message = "该模型已在项目中停用。请切换到此项目允许的模型后重试。";
         yield* settleStartFailure({
           signal: "project-model-unavailable",

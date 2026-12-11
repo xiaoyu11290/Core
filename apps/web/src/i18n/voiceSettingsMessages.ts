@@ -3,7 +3,6 @@ import type { ResolvedAppLocale } from "@t3tools/shared/appLocale";
 const VOICE_SETTINGS_MESSAGES = {
   "Use a model to fix punctuation and lists. The model receives the transcript and nearby draft text only.":
     "让模型整理标点和列表。发送给模型的内容仅包括转写文字和相邻草稿。",
-  "Polish dictated text": "用模型整理听写草稿",
   "After transcription": "转写完成后",
   "Everyone dictating on this environment uses these spellings.":
     "此环境的所有成员使用语音输入时都会用到这些词。",
@@ -183,7 +182,6 @@ const VOICE_SETTINGS_MESSAGES = {
     "保存在此设备上的名称和术语，转写时会按你的写法使用。若某个词总是识别错误，可添加别名。当前听写所在项目的名称也会作为提示发送。",
   dictionary: "词典",
   Cleanup: "整理",
-  "Clean up transcripts": "整理转写文本",
   "Fixes punctuation, numbers, and spoken corrections with the cleanup model on the draft’s environment. Sends the transcript and nearby draft text, never audio.":
     "使用草稿所在环境的整理模型修正标点、数字和口头更正。会发送转写文本及其附近的草稿文本，不会发送音频。",
   "Cleanup instructions": "整理指令",

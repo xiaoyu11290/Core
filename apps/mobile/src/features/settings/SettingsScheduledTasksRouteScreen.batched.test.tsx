@@ -113,11 +113,6 @@ vi.mock("./settings-environment-filter", () => ({
     projectGroups: [],
   }),
 }));
-vi.mock("../../lib/modelOptions", () => ({
-  buildModelOptions: () => [],
-  resolveDefaultableModelSelection: () => null,
-  resolveNewTaskModelSelection: () => null,
-}));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "None" }),

@@ -983,9 +983,9 @@ describe("instance-scoped model selection", () => {
       },
     };
 
-    expect(resolveAppModelSelectionState(settings, providers).instanceId).toBe(
-      ProviderInstanceId.make("codex"),
-    );
+    expect(
+      resolveAppModelSelectionState(settings, deriveProviderInstanceEntries(providers)).instanceId,
+    ).toBe(ProviderInstanceId.make("codex"));
   });
   it("falls back to the text generation default, not the chat default, for a removed model", () => {
     const codex = provider({ instanceId: "codex", models: ["gpt-6-astra", "gpt-6-luna"] });
@@ -1000,9 +1000,9 @@ describe("instance-scoped model selection", () => {
       ),
     };
 
-    expect(resolveAppModelSelectionState(settings, providers).model).toBe(
-      DEFAULT_TEXT_GENERATION_MODEL,
-    );
+    expect(
+      resolveAppModelSelectionState(settings, deriveProviderInstanceEntries(providers)).model,
+    ).toBe(DEFAULT_TEXT_GENERATION_MODEL);
   });
 
   it("does not select a provider that cannot generate system text", () => {
@@ -1021,12 +1021,15 @@ describe("instance-scoped model selection", () => {
       textGenerationModelSelection: createModelSelection(instanceId, "gemini-3.1-pro"),
     };
 
-    expect(resolveAppModelSelectionState(settings, [unsupported, supported])).toEqual(
-      createModelSelection(supported.instanceId, "gpt-5.6-sol"),
-    );
-    expect(resolveAppModelSelectionState(settings, [unsupported])).toEqual(
-      NO_PROVIDER_MODEL_SELECTION,
-    );
+    expect(
+      resolveAppModelSelectionState(
+        settings,
+        deriveProviderInstanceEntries([unsupported, supported]),
+      ),
+    ).toEqual(createModelSelection(supported.instanceId, "gpt-5.6-sol"));
+    expect(
+      resolveAppModelSelectionState(settings, deriveProviderInstanceEntries([unsupported])),
+    ).toEqual(NO_PROVIDER_MODEL_SELECTION);
   });
 
   it("excludes customized extension models while preserving unknown custom and thread models", () => {
@@ -1060,12 +1063,50 @@ describe("instance-scoped model selection", () => {
     };
     const supported = providers.filter((provider) => provider.supportsTextGeneration !== false);
     expect(
-      getTextGenerationModelOptionsByInstance(settings, supported, pi.instanceId, "demo/demo-model")
+      getTextGenerationModelOptionsByInstance(
+        settings,
+        deriveProviderInstanceEntries(supported),
+        pi.instanceId,
+        "demo/demo-model",
+      )
         .get(pi.instanceId)
         ?.map((option) => option.slug),
     ).toEqual(["default", "unknown/model"]);
-    expect(resolveAppModelSelectionState(settings, supported)).toEqual(
-      createModelSelection(pi.instanceId, "default"),
+    expect(
+      resolveAppModelSelectionState(settings, deriveProviderInstanceEntries(supported)),
+    ).toEqual(createModelSelection(pi.instanceId, "default"));
+    expect(
+      resolveAppModelSelectionState(
+        {
+          ...settings,
+          textGenerationModelSelection: createModelSelection(pi.instanceId, "unknown/model"),
+        },
+        deriveProviderInstanceEntries(supported),
+      ).model,
+    ).toBe("unknown/model");
+    expect(
+      getCustomModelOptionsByInstance(settings, deriveProviderInstanceEntries(providers))
+        .get(pi.instanceId)
+        ?.map((option) => option.slug),
+    ).toEqual(["default", "demo/demo-model", "unknown/model"]);
+
+    const projectId = ProjectId.make("limited");
+    const entries = providerInstanceEntriesFor(
+      providers,
+      {
+        ...settings,
+        projectSettingsOverrides: {
+          [projectId]: {
+            providerInstances: {
+              [pi.instanceId]: {
+                enabled: true,
+                excludedModels: ["demo/demo-model", "unknown/model"],
+              },
+            },
+          },
+        },
+      },
+      projectId,
     );
     expect(
       resolveAppModelSelectionState(
@@ -1073,14 +1114,19 @@ describe("instance-scoped model selection", () => {
           ...settings,
           textGenerationModelSelection: createModelSelection(pi.instanceId, "unknown/model"),
         },
-        supported,
+        entries,
       ).model,
-    ).toBe("unknown/model");
-    expect(
-      getCustomModelOptionsByInstance(settings, providers)
-        .get(pi.instanceId)
-        ?.map((option) => option.slug),
-    ).toEqual(["default", "demo/demo-model", "unknown/model"]);
+    ).toBe("default");
+    for (const options of [
+      getCustomModelOptionsByInstance,
+      getTextGenerationModelOptionsByInstance,
+    ]) {
+      expect(
+        options(settings, entries, pi.instanceId, "unknown/model")
+          .get(pi.instanceId)
+          ?.map((option) => option.slug),
+      ).toEqual(["default"]);
+    }
   });
 });
 
@@ -1119,9 +1165,9 @@ describe("resolveAppModelSelectionState with the opencode plan agent", () => {
   };
 
   it("keeps a stored plan agent this device did not pick", () => {
-    expect(resolveAppModelSelectionState(settings, [opencode])).toEqual(
-      createModelSelection(instanceId, model, [{ id: "agent", value: "plan" }]),
-    );
+    expect(
+      resolveAppModelSelectionState(settings, deriveProviderInstanceEntries([opencode])),
+    ).toEqual(createModelSelection(instanceId, model, [{ id: "agent", value: "plan" }]));
   });
 });
 

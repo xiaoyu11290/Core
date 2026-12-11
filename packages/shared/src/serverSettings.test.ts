@@ -469,42 +469,49 @@ describe("serverSettings helpers", () => {
     );
   });
 
-  it("falls back from a writer provider a project turned off, keeping it for other projects", () => {
-    const instanceId = ProviderInstanceId.make("codex_writer");
-    const projectId = ProjectId.make("project-a");
-    const sourceControlWriterModelSelection = createModelSelection(instanceId, "gpt-5.4-mini");
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
-      },
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
-      },
-      sourceControlWriterModelSelection,
-    };
-    const provider = {
-      instanceId,
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-07-27T00:00:00.000Z",
-      availability: "available",
-      models: [],
-      slashCommands: [],
-      skills: [],
-    } satisfies ServerProvider;
+  it.each([{ enabled: false }, { excludedModels: ["gpt-5.4-mini"] }])(
+    "respects project restrictions on writing and review models %j",
+    (override) => {
+      const instanceId = ProviderInstanceId.make("codex_writer");
+      const projectId = ProjectId.make("project-a");
+      const sourceControlWriterModelSelection = createModelSelection(instanceId, "gpt-5.4-mini");
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
+        },
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [instanceId]: override } },
+        },
+        sourceControlWriterModelSelection,
+        reviewGuideModelSelection: sourceControlWriterModelSelection,
+      };
+      const provider = {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-07-27T00:00:00.000Z",
+        availability: "available",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      } satisfies ServerProvider;
 
-    expect(resolveSourceControlWriterModelSelection(settings, [provider], projectId)).toBe(
-      settings.textGenerationModelSelection,
-    );
-    expect(resolveSourceControlWriterModelSelection(settings, [provider], null)).toBe(
-      sourceControlWriterModelSelection,
-    );
-  });
+      expect(resolveSourceControlWriterModelSelection(settings, [provider], projectId)).toBe(
+        settings.textGenerationModelSelection,
+      );
+      expect(resolveReviewGuideModelSelection(settings, [provider], projectId)).toBe(
+        settings.textGenerationModelSelection,
+      );
+      expect(resolveSourceControlWriterModelSelection(settings, [provider], null)).toBe(
+        sourceControlWriterModelSelection,
+      );
+    },
+  );
 
   it("keeps a writer on an instance the project turned on while the machine has it off", () => {
     const instanceId = ProviderInstanceId.make("codex_writer");

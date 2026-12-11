@@ -105,6 +105,35 @@ describe("V2 session presentation", () => {
     const brief = (items: OrchestrationV2TurnItem[]) =>
       projectBriefItems(rows(items)).map(({ item }) => item);
     expect(brief([command, failed, task, notice, failedNotice])).toEqual([task, failedNotice]);
+    const stopped = {
+      ...f.base("stopped", f.runId, 12),
+      type: "run_interrupt_result" as const,
+      status: "interrupted" as const,
+      message: "Stopped",
+    };
+    const warning = {
+      ...f.base("warning", f.runId, 13),
+      type: "system_notice" as const,
+      level: "warning" as const,
+      message: "Reconnect to continue",
+    };
+    const failure = { ...warning, id: TurnItemId.make("failure"), level: "error" as const };
+    const compact = {
+      ...f.base("compact", f.runId, 14),
+      type: "compaction" as const,
+      status: "failed" as const,
+      driver: null,
+    };
+    expect(
+      brief([
+        { ...stopped, type: "run_interrupt_request", status: "running" },
+        stopped,
+        { ...warning, level: "info" },
+        warning,
+        failure,
+        compact,
+      ]),
+    ).toEqual([stopped, warning, failure, compact]);
     const reply = (
       id: string,
       phase?: "commentary" | "final_answer",

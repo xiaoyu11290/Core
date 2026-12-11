@@ -2,7 +2,7 @@ import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-
 import { Suspense, useEffect, useRef } from "react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-import { LazyThreadRouteView } from "../components/lazyThreadRouteView";
+import { LazyThreadRouteView, preloadThreadRouteView } from "../components/lazyThreadRouteView";
 import { isAppModalPage, isSettingsPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
@@ -76,7 +76,7 @@ export const Route = createFileRoute("/_chat")({
       throw redirect({ to: "/pair", replace: true });
     }
     // Direct thread links can fetch the editor alongside the shell; home and settings never need it.
-    if (!preload && resolveThreadRouteTarget(params)) void LazyThreadRouteView.preload?.();
+    if (!preload && resolveThreadRouteTarget(params)) preloadThreadRouteView();
     return {
       retainThreadFind: isAppModalPage(location.pathname) || isSettingsPage(location.pathname),
     };

@@ -6,7 +6,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
-  resolveProjectProviderInstanceEnabled,
+  isProjectModelEnabled,
 } from "@t3tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import type {
@@ -62,7 +62,11 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { usePreparedConnection } from "../../state/session";
-import { buildModelOptions } from "../../lib/modelOptions";
+import {
+  buildModelOptions,
+  describeUnavailableModelSelection,
+  isModelSelectionUnavailable,
+} from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -824,6 +828,19 @@ function TaskForm({
       Dialog.alert("Project unavailable", "Choose a project in this environment.");
       return;
     }
+    if (
+      draft.enabled &&
+      draft.threadId === null &&
+      isModelSelectionUnavailable(config, draft.modelSelection, draft.projectId)
+    ) {
+      const { title, detail } = describeUnavailableModelSelection(
+        config,
+        draft.modelSelection,
+        draft.projectId,
+      );
+      Dialog.alert(title, detail);
+      return;
+    }
     const input: ScheduledTaskUpsertInput = {
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),
@@ -943,11 +960,7 @@ function TaskForm({
                   current.modelSelectionIsExplicit &&
                   (current.modelSelection === null ||
                     !config?.settings ||
-                    resolveProjectProviderInstanceEnabled(
-                      config.settings,
-                      project.id,
-                      current.modelSelection.instanceId,
-                    ));
+                    isProjectModelEnabled(config.settings, project.id, current.modelSelection));
                 return {
                   ...changeDraftProject(current, project.id),
                   modelSelection: keepsExplicitModel

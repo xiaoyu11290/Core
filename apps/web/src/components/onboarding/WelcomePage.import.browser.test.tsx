@@ -1004,11 +1004,21 @@ it("opens a standalone chat from setup and lets a failed opening be retried", as
     settings: { providerInstances: {} },
     environment: { platform: { os: "linux" } },
   }).pipe(Atom.keepAlive);
+  state.providers = Atom.make([
+    {
+      ...readyClaude,
+      models: [{ slug: "solo", name: "Solo", isCustom: false, capabilities: null }],
+    },
+  ]).pipe(Atom.keepAlive);
   state.onDone.mockResolvedValueOnce(false);
   await using screen = await mountWelcome(CoreWelcomePage);
   await click("Continue without a project");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledWith("standalone"));
   await expect.element(screen.getByText(/Could not open the new chat/)).toBeVisible();
+  await click("Models and notes");
+  await expect
+    .element(screen.getByRole("button", { name: "Continue without a project" }))
+    .toBeVisible();
   await click("Continue without a project");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledTimes(2));
   expect(state.createNew).not.toHaveBeenCalled();

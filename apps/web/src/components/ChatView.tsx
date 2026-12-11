@@ -2237,6 +2237,7 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
+  const detailsPopoverOnly = isDraftHeroState || activeProjectIsScratch;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, activeThreadRef, "inline"),
   );
@@ -2251,7 +2252,7 @@ export default function ChatView(props: ChatViewProps) {
         threadRef: activeThreadRef,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
-        detailsPopoverOnly: isDraftHeroState,
+        detailsPopoverOnly,
       }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>
@@ -3873,7 +3874,7 @@ export default function ChatView(props: ChatViewProps) {
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
             composerOverlayElement={composerOverlayElement}
-            detailsPopoverOnly={isDraftHeroState}
+            detailsPopoverOnly={detailsPopoverOnly}
             data-chat-workspace-drop-target="true"
             data-project-main-chat={isMainConversation || undefined}
             onDragEnter={workspaceFileDropHandlers.onDragEnter}

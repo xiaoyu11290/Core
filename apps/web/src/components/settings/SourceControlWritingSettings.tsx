@@ -148,10 +148,7 @@ export function SourceControlWritingSettingsSection() {
   const projectEffectiveTextGenerationProviders = writerTargets.providers.filter((provider) =>
     projectEnabledInstanceIds.has(provider.instanceId),
   );
-  const defaultModelSelection = resolveAppModelSelectionState(
-    settings,
-    projectEffectiveTextGenerationProviders,
-  );
+  const defaultModelSelection = resolveAppModelSelectionState(settings, writerEntries);
   const usesDedicatedModel = settings.sourceControlWriterModelSelection !== null;
   const activeSelection = resolveAppModelSelectionState(
     {
@@ -162,7 +159,7 @@ export function SourceControlWritingSettingsSection() {
         target?.projectId ?? null,
       ),
     },
-    projectEffectiveTextGenerationProviders,
+    writerEntries,
   );
   const canEnableDedicatedModel = writerEntries.some(
     (entry) =>
@@ -170,7 +167,7 @@ export function SourceControlWritingSettingsSection() {
   );
   const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
-    projectEffectiveTextGenerationProviders,
+    writerEntries,
     activeSelection.instanceId,
     activeSelection.model,
   );
@@ -194,11 +191,11 @@ export function SourceControlWritingSettingsSection() {
         target?.projectId ?? null,
       ),
     },
-    projectAgentProviders,
+    instanceEntries,
   );
   const reviewGuideModelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
-    projectAgentProviders,
+    instanceEntries,
     reviewGuideSelection.instanceId,
     reviewGuideSelection.model,
   );

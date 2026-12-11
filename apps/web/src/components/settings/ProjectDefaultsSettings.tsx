@@ -160,7 +160,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const selection = presentation.selection;
   const modelOptions = getCustomModelOptionsByInstance(
     settings,
-    providers,
+    entries,
     selection?.instanceId,
     selection?.model,
   );
@@ -181,7 +181,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
   const fallbackModelOptions = getCustomModelOptionsByInstance(
     settings,
-    providers,
+    entries,
     fallbackSelection?.instanceId,
     fallbackSelection?.model,
   );

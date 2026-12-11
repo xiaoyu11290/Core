@@ -1,7 +1,17 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Link } from "@tanstack/react-router";
 import { useSettingsProjectGroups } from "./settings/useSettingsProjectGroups";
-import { FolderPlusIcon } from "lucide-react";
+import { FolderPlusIcon, SquarePenIcon } from "lucide-react";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useState } from "react";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { welcomeAgentState } from "../onboarding/welcomePage.logic";
+import {
+  useEnvironment,
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -12,8 +22,23 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { useI18n } from "../i18n/WebI18nContext";
 
 export function NoProjectsHero() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const archived = useSettingsProjectGroups().filter((group) => group.archived && !group.isScratch);
+  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
+  const host = scratchEnvironmentId(null);
+  const primary = usePrimaryEnvironmentId();
+  const environment = useEnvironment(host);
+  const providers = useEnvironmentProviders();
+  const canOperate = useEnvironmentScope(host, AuthOrchestrationOperateScope);
+  const [starting, setStarting] = useState(false);
+  const offerChat =
+    host &&
+    canOperate &&
+    providers
+      .get(host)
+      ?.some(
+        (provider) => welcomeAgentState(provider, environment?.serverConfig?.settings) === "ready",
+      );
   const contentArea = workspaceAreaProps("home", 1, t("common.home"));
   return (
     <SidebarInset
@@ -29,18 +54,42 @@ export function NoProjectsHero() {
             <EmptyHeader className="max-w-none">
               <img src="/apple-touch-icon.png" width={56} height={56} alt="Core" className="mb-3" />
               <EmptyTitle>
-                {archived.length ? t("home.openProjectTitle") : t("home.firstProjectTitle")}
+                {offerChat
+                  ? t("home.chooseMode")
+                  : archived.length
+                    ? t("home.openProjectTitle")
+                    : t("home.firstProjectTitle")}
               </EmptyTitle>
-              <EmptyDescription>{t("home.projectWorkspaceHint")}</EmptyDescription>
-              <div className="mt-6 flex justify-center gap-2">
-                <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
+              <EmptyDescription>
+                {offerChat ? t("home.chooseModeHint") : t("home.projectWorkspaceHint")}
+              </EmptyDescription>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {offerChat && host && (
+                  <Button
+                    disabled={starting}
+                    onClick={() => {
+                      setStarting(true);
+                      void startScratchThread(host).finally(() => setStarting(false));
+                    }}
+                  >
+                    <SquarePenIcon />
+                    {t("home.startChat")}
+                    {host !== primary && environment && (
+                      <span className="max-w-32 truncate">· {environment.label}</span>
+                    )}
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={() => openCommandPalette({ open: "add-project" })}
+                >
                   <FolderPlusIcon className="size-4" />
                   {t("home.addProject")}
                 </Button>
-                <Button size="sm" variant="ghost-muted" render={<Link to="/welcome" />}>
-                  {locale === "zh-CN" ? "新手引导" : "Getting started"}
-                </Button>
               </div>
+              <Button size="sm" variant="ghost-muted" render={<Link to="/welcome" />}>
+                {t("home.gettingStarted")}
+              </Button>
               {archived.length > 0 && (
                 <details className="mt-4 text-sm">
                   <summary className="cursor-pointer">

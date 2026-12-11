@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   inApp: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
+  updateToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
   navigate: vi.fn(),
   sound: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock(import("./ui/toast"), async (original) => {
       ...actual.toastManager,
       add: state.toast as never,
       close: state.closeToast as never,
+      update: state.updateToast as never,
     },
   };
 });
@@ -152,9 +154,11 @@ function toV2ThreadShell(input: typeof thread) {
     status:
       latestTurn.state === "completed"
         ? "completed"
-        : latestTurn.state === "error" || input.session?.status === "error"
-          ? "failed"
-          : "running",
+        : latestTurn.state === "interrupted"
+          ? "interrupted"
+          : latestTurn.state === "error" || input.session?.status === "error"
+            ? "failed"
+            : "running",
     pendingRuntimeRequest: input.hasPendingUserInput
       ? { id: input.pendingRequestId, kind: "user_input", createdAt: SHELL_NOW }
       : input.hasPendingApprovals
@@ -421,13 +425,42 @@ it.each([false, true])(
   },
 );
 
+it("replaces progress in place and clears stopped or resolved prompts without a completion", async () => {
+  await using app = setup();
+  state.inApp = true;
+  focused = true;
+  state.toast.mockReturnValueOnce("progress").mockReturnValueOnce("prompt");
+  app.start();
+  const next = { turnId: "work", state: "running", completedAt: null };
+  state.shells.set("one", shell({ latestTurn: next }));
+  expect(state.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Task started" }));
+  const done = { ...next, state: "completed", completedAt: "2026-09-13T07:02:00Z" };
+  state.shells.set("one", shell({ latestTurn: done }));
+  expect(state.updateToast).toHaveBeenCalledWith(
+    "progress",
+    expect.objectContaining({ title: "Thread completed" }),
+  );
+  const followUp = { ...next, turnId: "follow-up" };
+  state.shells.set("one", shell({ latestTurn: followUp }));
+  expect(state.updateToast).toHaveBeenLastCalledWith(
+    "progress",
+    expect.objectContaining({ title: "Task started" }),
+  );
+  const stopped = { ...followUp, state: "interrupted", completedAt: "2026-09-13T07:03:00Z" };
+  state.shells.set("one", shell({ latestTurn: stopped }));
+  expect(state.closeToast.mock.calls).toEqual([["progress"]]);
+  state.shells.set("one", shell({ latestTurn: followUp, hasPendingApprovals: true }));
+  state.shells.set("one", shell({ latestTurn: followUp }));
+  expect(state.closeToast.mock.calls).toEqual([["progress"], ["prompt"]]);
+  expect(state.toast).toHaveBeenCalledTimes(2);
+});
+
 it("opening a thread or removing its environment closes only its in-app toasts, and disabling notifications closes the rest", async () => {
   await using app = setup();
   state.inApp = true;
   focused = true;
   state.toast
     .mockReturnValueOnce("one-completed")
-    .mockReturnValueOnce("one-approval")
     .mockReturnValueOnce("one-other")
     .mockReturnValueOnce("two-completed");
   state.shells.set("one", shell({}, { id: "other" }));
@@ -442,18 +475,38 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
     shell({ ...completed, hasPendingApprovals: true }, { ...completed, id: "other" }),
   );
   state.shells.set("two", shell(completed));
-  expect(state.toast).toHaveBeenCalledTimes(4);
+  expect(state.toast).toHaveBeenCalledTimes(3);
 
+  expect(state.updateToast).toHaveBeenCalledWith(
+    "one-completed",
+    expect.objectContaining({ title: "Approval needed" }),
+  );
   app.openThread("one", "thread");
-  expect(state.closeToast.mock.calls).toEqual([["one-completed"], ["one-approval"]]);
+  expect(state.closeToast.mock.calls).toEqual([["one-completed"]]);
+
+  state.shells.set("one", shell({}, { ...completed, id: "other" }));
+  state.shells.set(
+    "one",
+    shell(
+      {
+        latestTurn: {
+          turnId: "follow-up",
+          state: "completed",
+          completedAt: "2026-09-13T07:02:00Z",
+        },
+      },
+      { ...completed, id: "other" },
+    ),
+  );
+  expect(state.toast).toHaveBeenCalledTimes(3);
 
   app.setEnvironmentIds(["one"]);
-  expect(state.closeToast.mock.calls.slice(2)).toEqual([["two-completed"]]);
+  expect(state.closeToast.mock.calls.slice(1)).toEqual([["two-completed"]]);
 
   state.mode = "off";
   state.inApp = false;
   app.changeSettings();
-  expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+  expect(state.closeToast.mock.calls.slice(2)).toEqual([["one-other"]]);
 });
 
 it.each([true, false])(

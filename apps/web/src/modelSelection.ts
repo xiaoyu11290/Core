@@ -346,12 +346,12 @@ export function defaultModelSelectionsAreMixed(
 
 export function getCustomModelOptionsByInstance(
   settings: UnifiedSettings,
-  providers: ReadonlyArray<ServerProvider>,
+  entries: readonly ProviderInstanceEntry[],
   selectedInstanceId?: ProviderInstanceId | null,
   selectedModel?: string | null,
 ): ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>> {
   const out = new Map<ProviderInstanceId, ReadonlyArray<ModelEsque>>();
-  for (const entry of deriveProviderInstanceEntries(providers)) {
+  for (const entry of entries) {
     out.set(
       entry.instanceId,
       getAppModelOptionsForInstance(
@@ -382,21 +382,21 @@ function getTextGenerationModelOptionsForInstance(
 
 export function getTextGenerationModelOptionsByInstance(
   settings: UnifiedSettings,
-  providers: ReadonlyArray<ServerProvider>,
+  entries: readonly ProviderInstanceEntry[],
   selectedInstanceId?: ProviderInstanceId | null,
   selectedModel?: string | null,
 ): ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>> {
   return new Map(
-    deriveProviderInstanceEntries(
-      providers.filter((provider) => provider.supportsTextGeneration !== false),
-    ).map((entry) => [
-      entry.instanceId,
-      getTextGenerationModelOptionsForInstance(
-        settings,
-        entry,
-        entry.instanceId === selectedInstanceId ? selectedModel : null,
-      ),
-    ]),
+    entries
+      .filter((entry) => entry.snapshot.supportsTextGeneration !== false)
+      .map((entry) => [
+        entry.instanceId,
+        getTextGenerationModelOptionsForInstance(
+          settings,
+          entry,
+          entry.instanceId === selectedInstanceId ? selectedModel : null,
+        ),
+      ]),
   );
 }
 
@@ -406,25 +406,25 @@ export function selectsPlanAgent(options: ModelSelection["options"]): boolean {
 
 export function resolveAppModelSelectionState(
   settings: UnifiedSettings,
-  providers: ReadonlyArray<ServerProvider>,
+  entries: readonly ProviderInstanceEntry[],
 ): ModelSelection {
   const selection = settings.textGenerationModelSelection ?? {
     instanceId: DEFAULT_TEXT_GENERATION_INSTANCE_ID,
     model: DEFAULT_TEXT_GENERATION_MODEL,
   };
-  const supportedProviders = providers.filter(
-    (provider) => provider.supportsTextGeneration !== false,
+  const available = entries.filter(
+    (entry) =>
+      entry.enabled && entry.isAvailable && entry.snapshot.supportsTextGeneration !== false,
   );
-  const entries = deriveProviderInstanceEntries(supportedProviders);
-  const selectedEntry = entries.find(
-    (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
-  );
-  const entry =
-    selectedEntry ?? entries.find((candidate) => candidate.enabled && candidate.isAvailable);
-  if (entry) {
-    const selectedModel = selectedEntry ? selection.model : null;
+  const selectedEntry = available.find((entry) => entry.instanceId === selection.instanceId);
+  const candidates = selectedEntry
+    ? [selectedEntry, ...available.filter((entry) => entry !== selectedEntry)]
+    : available;
+  for (const entry of candidates) {
+    const selectedModel = entry === selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
     const options = getTextGenerationModelOptionsForInstance(settings, entry);
+    if (!options.length && entry.excludedModels?.length) continue;
     const model =
       resolveSelectableModel(entry.driverKind, selectedModel, options) ??
       resolveSelectableModel(
@@ -444,8 +444,8 @@ export function resolveAppModelSelectionState(
       provider,
       model,
       models: entry.models,
-      modelOptions: selectedEntry ? selection.options : undefined,
-      includePlanAgent: selectsPlanAgent(selection.options),
+      modelOptions: entry === selectedEntry ? selection.options : undefined,
+      includePlanAgent: entry === selectedEntry && selectsPlanAgent(selection.options),
     });
 
     return createModelSelection(entry.instanceId, model, modelOptionsForDispatch);

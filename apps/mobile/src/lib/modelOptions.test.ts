@@ -630,6 +630,29 @@ describe("mobile model options", () => {
       expect(isModelSelectionUnavailable(configWith(settings), selection, null)).toBe(false);
     });
 
+    it("keeps excluded models out of new tasks, even after restoring a previous selection", () => {
+      const selection = { instanceId, model: "model-a" };
+      const config = configWith({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        },
+        projectSettingsOverrides: {
+          [projectId]: {
+            providerInstances: { [instanceId]: { excludedModels: [selection.model] } },
+          },
+        },
+      });
+      expect(buildModelOptions(config, selection, undefined, projectId, true)).toEqual([]);
+      expect(resolveDefaultableModelSelection(config, selection, projectId)).toBeNull();
+      expect(isModelSelectionUnavailable(config, selection, projectId)).toBe(true);
+      expect(describeUnavailableModelSelection(config, selection, projectId).title).toBe(
+        "Model turned off for this project",
+      );
+      expect(resolveSelectableModelSelection(config, selection, null)).toBe(selection);
+      expect(buildModelOptions(config, selection, undefined, null)).toHaveLength(1);
+    });
+
     it("hides an instance the project disables even though the machine enables it", () => {
       const settings: ServerSettings = {
         ...DEFAULT_SERVER_SETTINGS,
@@ -693,42 +716,45 @@ describe("mobile model options", () => {
       expect(options[0]).toMatchObject({ selection: fallback, isUnavailable: true });
     });
 
-    it("rejects a project-disabled antigravity instance's selection instead of keeping it", () => {
-      const antigravityInstanceId = ProviderInstanceId.make("antigravity_work");
-      const config = {
-        providers: [
-          {
-            instanceId: antigravityInstanceId,
-            driver: "antigravity",
-            displayName: "Antigravity Work",
-            enabled: true,
-            installed: true,
-            auth: { status: "authenticated" },
-            availability: "available",
-            models: [{ slug: "model-a", name: "Model A", isCustom: false, capabilities: null }],
-          },
-        ],
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          providerInstances: {
-            [antigravityInstanceId]: {
-              driver: ProviderDriverKind.make("antigravity"),
+    it.each([{ enabled: false }, { excludedModels: ["model-a"] }])(
+      "rejects an Antigravity selection prohibited by %j",
+      (override) => {
+        const antigravityInstanceId = ProviderInstanceId.make("antigravity_work");
+        const config = {
+          providers: [
+            {
+              instanceId: antigravityInstanceId,
+              driver: "antigravity",
+              displayName: "Antigravity Work",
               enabled: true,
+              installed: true,
+              auth: { status: "authenticated" },
+              availability: "available",
+              models: [{ slug: "model-a", name: "Model A", isCustom: false, capabilities: null }],
+            },
+          ],
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [antigravityInstanceId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+              },
+            },
+            projectSettingsOverrides: {
+              [projectId]: { providerInstances: { [antigravityInstanceId]: override } },
             },
           },
-          projectSettingsOverrides: {
-            [projectId]: { providerInstances: { [antigravityInstanceId]: { enabled: false } } },
-          },
-        },
-      } as unknown as ServerConfig;
-      const selection = { instanceId: antigravityInstanceId, model: "model-a" };
+        } as unknown as ServerConfig;
+        const selection = { instanceId: antigravityInstanceId, model: "model-a" };
 
-      expect(resolveSelectableModelSelection(config, selection, projectId)).toBeNull();
-      expect(resolveSelectableModelSelection(config, selection, null)).toBe(selection);
-      expect(
-        resolveSelectableModelSelection({ ...config, providers: [] }, selection, projectId),
-      ).toBeNull();
-    });
+        expect(resolveSelectableModelSelection(config, selection, projectId)).toBeNull();
+        expect(resolveSelectableModelSelection(config, selection, null)).toBe(selection);
+        expect(
+          resolveSelectableModelSelection({ ...config, providers: [] }, selection, projectId),
+        ).toBeNull();
+      },
+    );
   });
 });
 

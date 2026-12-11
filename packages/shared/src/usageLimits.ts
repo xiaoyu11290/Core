@@ -3,7 +3,7 @@ import {
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
-  resolveProjectProviderInstanceEnabled,
+  isProjectModelEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
@@ -240,27 +240,30 @@ export function resolveNewThreadModelSelection(input: {
   if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
+  if (!provider || !window) return unchanged;
+  const candidate = input.fallbackSelection;
+  const fallback = input.providers.find((entry) => entry.instanceId === candidate.instanceId);
+  const model = fallback?.models.find((entry) => entry.slug === candidate.model);
   if (
-    !provider ||
-    !window ||
     !fallback?.enabled ||
     !fallback.installed ||
     fallback.auth.status === "unauthenticated" ||
     !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
+    fallback.status === "error" ||
+    fallback.status === "disabled" ||
+    (fallback.driver === "antigravity" && !model) ||
+    fallback.updateRequiredModels?.some((entry) => entry.slug === candidate.model) ||
+    exhaustedUsageWindow(fallback, input.now, candidate.model) ||
     (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
+      !isProjectModelEnabled(input.settings, input.projectId ?? null, candidate)) ||
+    (!model?.isCustom &&
+      input.settings?.providerModelPreferences?.[candidate.instanceId]?.hiddenModels.includes(
+        candidate.model,
       ))
   )
     return unchanged;
   return {
-    selection: input.fallbackSelection,
+    selection: candidate,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
 }

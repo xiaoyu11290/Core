@@ -77,6 +77,7 @@ export interface SettingsSearchItem {
   readonly wslAvailableOnly?: boolean;
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
+  readonly multipleEnvironmentsOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
@@ -93,6 +94,7 @@ export interface SettingsSearchAvailability {
   readonly hasThreadAutoSettlement: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
+  readonly hasMultipleEnvironments?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -762,9 +764,11 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "speech-post-processing",
-    title: "Clean up transcripts",
+    title: "Polish dictated text",
     to: "/settings/voice",
-    searchTerms: ["speech transcription polish clean provider prompt post-processing"],
+    searchTerms: [
+      "speech transcription clean up transcripts provider prompt post-processing 整理转写文本 整理转录文本",
+    ],
   },
   {
     id: "speech-models",
@@ -1398,7 +1402,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "local-environment",
     title: "Local environment",
-    to: "/settings/connections",
+    to: "/settings/access",
     searchTerms: ["turn off on disable enable local server agents remote only restart"],
     desktopOnly: true,
   },
@@ -1479,30 +1483,35 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "linked-environments",
+    multipleEnvironmentsOnly: true,
     peerLinksOnly: true,
     title: "Linked environments",
-    to: "/settings/connections",
+    to: "/settings/access",
     targetId: "linked-environments",
     searchTerms: ["link peer another machine vps agents work there handoff pairing code"],
   },
   {
     id: "remote-environments",
     title: "Environments",
-    to: "/settings/connections",
-    searchTerms: ["add pair backend host code ssh config agent tunnel saved t3 connect"],
+    to: "/settings/access",
+    searchTerms: [
+      "添加环境 远程环境 配对 add pair backend host code ssh config agent tunnel saved t3 connect",
+    ],
   },
   {
     id: "load-balancing",
+    multipleEnvironmentsOnly: true,
     title: "Load balancing",
-    to: "/settings/connections",
+    to: "/settings/access",
     searchTerms: [
       "automatic machine environment resources cpu memory capacity preference weight shared projects",
     ],
   },
   {
     id: "pull-request-routing",
+    multipleEnvironmentsOnly: true,
     title: "Pull request sharing",
-    to: "/settings/connections",
+    to: "/settings/access",
     searchTerms: [
       `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
@@ -1538,6 +1547,7 @@ const SETTINGS_SEARCH_TITLE_MESSAGES: Readonly<Record<string, string>> = {
   "core-default-model-notes": "默认模型备注",
   "core-enabled-models": "可用模型",
   "core-model-notes": "项目模型备注",
+  "speech-post-processing": "用模型整理听写草稿",
   "storage-worktrees": "工作树清理",
   "project-defaults": "项目默认值与覆盖设置",
   "project-overview": "项目概览",
@@ -1845,7 +1855,6 @@ export function filterAvailableSettingsSearchItems(
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
-      item.to !== "/settings/connections" &&
       item.to !== "/settings/devices" &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
@@ -1857,6 +1866,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
+      (!item.multipleEnvironmentsOnly || availability.hasMultipleEnvironments === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true),

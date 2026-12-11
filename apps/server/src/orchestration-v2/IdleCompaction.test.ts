@@ -200,13 +200,15 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", override: "off", reads: 0 },
     { mode: "onReturn", override: "beforeCacheExpires", reads: 1 },
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
+    { mode: "beforeCacheExpires", excluded: [modelSelection.model], reads: 0 },
+    { mode: "beforeCacheExpires", excluded: ["other"], reads: 1 },
     { mode: "beforeCacheExpires", enabled: false, reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "custom-codex", reads: 0 },
     { mode: "beforeCacheExpires", driver: "claudeAgent", instance: "custom-claude", reads: 1 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured",
+    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$excluded/$instance/$unconfigured",
     (scenario) => {
       const test = {
         override: "default",
@@ -302,13 +304,16 @@ describe("IdleCompactionService", () => {
                         config: { idleCompaction: test.override },
                       },
                     },
-              projectSettingsOverrides: test.projectDisabled
-                ? {
-                    [data.thread.projectId]: {
-                      providerInstances: { [selectedInstance]: { enabled: false } },
+              projectSettingsOverrides: {
+                [data.thread.projectId]: {
+                  providerInstances: {
+                    [selectedInstance]: {
+                      ...(test.projectDisabled ? { enabled: false } : {}),
+                      ...("excluded" in test ? { excludedModels: test.excluded } : {}),
                     },
-                  }
-                : {},
+                  },
+                },
+              },
             }),
           }),
         );

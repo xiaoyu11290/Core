@@ -122,6 +122,36 @@ async function mountEditor(...props: Parameters<typeof composer>) {
   });
 }
 
+it("inserts a controlled chip before the next edit without reentering the React commit", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const onChange = vi.fn();
+  const draft = (value: string) => (
+    <ComposerPromptEditor
+      editorRef={editorRef}
+      value={value}
+      cursor={value.length}
+      richTextEnabled
+      contextRecords={new Map()}
+      skills={[babysit]}
+      disabled={false}
+      placeholder=""
+      onChange={onChange}
+      onPaste={() => {}}
+      onCommandKeyDown={() => false}
+    />
+  );
+  await using screen = await render(draft("Start "));
+  const editor = editorIn(screen.container);
+  await act(() => editor.view.focus());
+  using errors = vi.spyOn(console, "error");
+  await screen.rerender(draft("$babysit "));
+  await vi.waitFor(() => expect(editor.state.doc.nodeAt(1)?.type.name).toBe("composer-skill"));
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("$babysit ");
+  expect(editor.state.selection.empty).toBe(true);
+  expect(editor.state.selection.to).toBe(editor.state.doc.content.size - 1);
+  expect(errors.mock.calls.flat().join(" ")).not.toContain("flushSync was called");
+});
+
 it("deletes a character immediately without animating it", async () => {
   await using screen = await mountEditor("矩阵论");
   using animate = vi.spyOn(HTMLElement.prototype, "animate");

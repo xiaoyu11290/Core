@@ -1861,18 +1861,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (chart) return <MarkdownChart chart={chart} />;
     }
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
+    const plainCode = <pre {...props}>{children}</pre>;
     const highlightedCode = (
       <RenderErrorBoundary
         resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
-        fallback={<pre {...props}>{children}</pre>}
+        fallback={plainCode}
       >
-        <Suspense
-          fallback={
-            <pre {...props} className="invisible" aria-hidden>
-              {children}
-            </pre>
-          }
-        >
+        <Suspense fallback={plainCode}>
           <SuspenseShikiCodeBlock
             className={codeBlock.className}
             code={codeBlock.code}

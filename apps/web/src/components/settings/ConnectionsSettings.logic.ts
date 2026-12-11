@@ -1,3 +1,4 @@
+import type { EnvironmentPresentation } from "../../state/environments";
 import type { WebTranslate } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
 import * as DateTime from "effect/DateTime";
@@ -30,6 +31,13 @@ import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
+
+export function supportsEnvironmentRouting(environment: EnvironmentPresentation) {
+  return (
+    (environment.entry.target._tag === "PrimaryConnectionTarget" || environment.entry.enabled) &&
+    environment.connection.phase !== "unsupported"
+  );
+}
 
 /** Keep terminal:read with terminal:operate to avoid creating unseen shells on every script run. */
 export function togglePairingScopeSelection(

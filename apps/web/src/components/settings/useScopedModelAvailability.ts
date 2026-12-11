@@ -57,19 +57,15 @@ export function useScopedModelDisabledReason(
         candidate.settings,
         candidate.projectId,
       ).find((option) => option.instanceId === instanceId);
+      if (!entry?.enabled || !entry.isAvailable || entry.driverKind !== sourceEntry?.driverKind)
+        return unavailable;
       const optionsForInstance = textGeneration
         ? getTextGenerationModelOptionsByInstance
         : getCustomModelOptionsByInstance;
-      const options = optionsForInstance(
-        mergeEnvironmentSettings(candidate.settings, settings),
-        providers,
-      ).get(instanceId);
-      if (
-        !entry?.enabled ||
-        !entry.isAvailable ||
-        entry.driverKind !== sourceEntry?.driverKind ||
-        !options?.some((option) => option.slug === model && !option.isUnavailable)
-      ) {
+      const options = optionsForInstance(mergeEnvironmentSettings(candidate.settings, settings), [
+        entry,
+      ]).get(instanceId);
+      if (!options?.some((option) => option.slug === model && !option.isUnavailable)) {
         return unavailable;
       }
     }

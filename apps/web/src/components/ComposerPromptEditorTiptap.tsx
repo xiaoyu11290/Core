@@ -1600,7 +1600,9 @@ function ComposerPromptEditorTiptapInner(
   useLayoutEffect(() => {
     latestValueRef.current = value;
     if (!editor) return;
-    return whenEditorViewIsReady(editor, () => {
+    const syncView =
+      snapshotRef.current.value === value ? whenEditorViewIsReady : afterEditorCommit;
+    return syncView(editor, () => {
       const initialSelection = !hasAppliedControlledSelectionRef.current;
       hasAppliedControlledSelectionRef.current = true;
       const normalizedCursor = clampEditorCursor(value, cursor);
@@ -1692,12 +1694,14 @@ function ComposerPromptEditorTiptapInner(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces skill and model chip nodes in the Tiptap document when the provider skill or model list loads or changes
   useEffect(() => {
     if (!editor || literalText) return;
-    const replacements = skillChipReplacements(
-      editor.state.doc,
-      (name) => composerSkillMeta(skills, name),
-      (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
-    );
-    if (replacements.length > 0) replaceSkillChips(editor, replacements);
+    return afterEditorCommit(editor, () => {
+      const replacements = skillChipReplacements(
+        editor.state.doc,
+        (name) => composerSkillMeta(skills, name),
+        (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+      );
+      if (replacements.length > 0) replaceSkillChips(editor, replacements);
+    });
   }, [editor, literalText, modelKeys, skills]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores ProseMirror focus and caret scroll when the keyed editor remounts, capturing focus on teardown
@@ -1951,7 +1955,6 @@ function insertMarkdownParagraphs(
   insertContent(blocks as JSONContent[]);
 }
 
-/** Placing the caret can show Markdown markers, so place it again in the shown source. */
 // During a cold draft transition Tiptap can expose a stale or not-yet-mounted
 // editor. Its view proxy throws on DOM access; only the live view can apply the caret.
 function whenEditorViewIsReady(editor: TiptapEditor, apply: () => void) {
@@ -1965,6 +1968,21 @@ function whenEditorViewIsReady(editor: TiptapEditor, apply: () => void) {
   };
 }
 
+// Tiptap mounts React node views with flushSync. Finish the current React commit before replacing chips.
+function afterEditorCommit(editor: TiptapEditor, apply: () => void) {
+  let cancelled = false;
+  const unsubscribe = whenEditorViewIsReady(editor, () => {
+    queueMicrotask(() => {
+      if (!cancelled && !editor.isDestroyed) apply();
+    });
+  });
+  return () => {
+    cancelled = true;
+    unsubscribe?.();
+  };
+}
+
+/** Placing the caret can show Markdown markers, so place it again in the shown source. */
 function selectMarkdownOffset(editor: TiptapEditor, offset: number): void {
   for (let pass = 0; pass < 2; pass += 1) {
     const map = serializeEditorDoc(editor.state.doc);

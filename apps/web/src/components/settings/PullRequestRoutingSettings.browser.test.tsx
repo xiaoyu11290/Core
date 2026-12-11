@@ -129,7 +129,9 @@ it.each([
       });
     },
   };
-  await screen.getByRole("button", { name: /^Pull request sharing/ }).click();
+  await expect
+    .element(screen.getByRole("button", { name: /^Pull request sharing/ }))
+    .toHaveAttribute("aria-expanded", "true");
   const first = screen.getByRole("combobox", {
     name: "Literal $& {machine} pull request routing",
     exact: true,

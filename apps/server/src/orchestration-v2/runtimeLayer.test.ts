@@ -357,7 +357,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(ProviderRegistryMock.layer()),
   Layer.provide(layerGitWorkflowTest),
@@ -2679,6 +2679,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         requestId,
         answers: { color: "  Blue  ", sizes: ["Small", "Large"], note: "" },
       };
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const setExcluded = (excludedModels: string[]) =>
+        settings.updateSettings({
+          projectSettingsOverrides: {
+            [awake.thread.projectId]: {
+              providerInstances: { [modelSelection.instanceId]: { excludedModels } },
+            },
+          },
+        });
+      yield* setExcluded([modelSelection.model]);
+      const blocked = yield* Effect.result(
+        orchestrator.dispatch({ ...command, commandId: CommandId.make("excluded-answer") }),
+      );
+      assert.equal(blocked._tag, "Failure");
+      assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), beforeInvalid);
+      assert.equal(yield* eventSink.latestSequence(), beforeSequence);
+      yield* setExcluded([]);
       const accepted = yield* orchestrator.dispatch(command);
       const repeated = yield* orchestrator.dispatch(command);
       assert.equal(repeated.sequence, accepted.sequence);
@@ -12756,7 +12773,10 @@ const layerQueueResumeDisabledInstanceTest = Layer.mergeAll(
       },
       projectSettingsOverrides: {
         [queueResumeDisabledInstanceProjectId]: {
-          providerInstances: { [alternateInstanceId]: { enabled: false } },
+          providerInstances: {
+            [alternateInstanceId]: { enabled: false },
+            [modelSelection.instanceId]: { excludedModels: ["gpt-5.5"] },
+          },
         },
       },
     }),
@@ -12771,17 +12791,14 @@ const layerQueueResumeDisabledInstanceTest = Layer.mergeAll(
 it.layer(layerQueueResumeDisabledInstanceTest)(
   "queue.resume on a project-disabled instance",
   (it) => {
-    it.effect(
-      "holds a queued run instead of starting it on an instance the project turned off",
-      () =>
+    it.effect.each([alternateInstanceId, modelSelection.instanceId])(
+      "keeps the queue on hold when the project disables %s or its queued model",
+      (instanceId) =>
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const events = yield* EventSink.EventSinkV2;
-          const threadId = ThreadId.make("queue-resume-disabled-instance-thread");
-          const queuedModelSelection = {
-            instanceId: alternateInstanceId,
-            model: "gpt-5.5",
-          } satisfies ModelSelection;
+          const threadId = ThreadId.make(`queue-resume-disabled-${instanceId}-thread`);
+          const queuedModelSelection = { instanceId, model: "gpt-5.5" } satisfies ModelSelection;
 
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -12849,7 +12866,7 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
           assert.equal(
             resumedQueuedRun?.status,
             "queued",
-            "a disabled instance must not start the queued run",
+            "a disabled model must not start the queued run",
           );
           assert.isTrue(
             resumedQueuedRun?.queueHeld,

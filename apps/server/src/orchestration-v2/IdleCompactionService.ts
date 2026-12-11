@@ -3,7 +3,7 @@ import {
   IDLE_COMPACTION_TEXT,
   MessageId,
   resolveIdleCompaction,
-  resolveProjectProviderInstanceEnabled,
+  isProjectModelEnabled,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -43,11 +43,7 @@ export const make = Effect.gen(function* () {
         if (
           !claudeInstance ||
           resolveIdleCompaction(current, thread.providerInstanceId) !== "beforeCacheExpires" ||
-          !resolveProjectProviderInstanceEnabled(
-            current,
-            thread.projectId,
-            thread.providerInstanceId,
-          )
+          !isProjectModelEnabled(current, thread.projectId, thread.modelSelection)
         )
           return;
         const activeProviderThreadIds =
@@ -81,11 +77,7 @@ export const make = Effect.gen(function* () {
         if (
           resolveIdleCompaction(current, records.thread.providerInstanceId) !==
             "beforeCacheExpires" ||
-          !resolveProjectProviderInstanceEnabled(
-            current,
-            records.thread.projectId,
-            records.thread.providerInstanceId,
-          )
+          !isProjectModelEnabled(current, records.thread.projectId, records.thread.modelSelection)
         )
           return;
         const latestRun = records.runs

@@ -33,6 +33,7 @@ import * as webI18n from "../../i18n/readWebI18n";
 import * as speechRuntime from "../../speech/runEnvironmentSpeech";
 import { toastManager } from "../ui/toast";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
+import { searchableSetting } from "./settingsSearch";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
@@ -617,7 +618,9 @@ it.each([
       .element(screen.getByRole("combobox", { name: "Transcribe with" }))
       .toHaveTextContent("Off");
     await expect
-      .element(screen.getByRole("switch", { name: "Clean up transcripts" }))
+      .element(
+        screen.getByRole("switch", { name: searchableSetting("speech-post-processing").title }),
+      )
       .not.toBeChecked();
   },
 );

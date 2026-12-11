@@ -14,6 +14,7 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
+  projectExcludedModels,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import {
@@ -92,15 +93,16 @@ function isProviderEnabledForProject(
 
 function isProjectDisabledOverride(
   config: T3ServerConfig | null | undefined,
-  instanceId: ModelSelection["instanceId"],
+  selection: ModelSelection,
   projectId: ProjectId | null,
 ): boolean {
-  if (!projectId || !config?.settings) {
-    return false;
-  }
+  const override = projectId
+    ? config?.settings?.projectSettingsOverrides[projectId]?.providerInstances?.[
+        selection.instanceId
+      ]
+    : undefined;
   return (
-    config.settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]
-      ?.enabled === false
+    override?.enabled === false || override?.excludedModels?.includes(selection.model) === true
   );
 }
 
@@ -109,10 +111,10 @@ function isDisabledForProject(
   provider:
     | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
     | undefined,
-  instanceId: ModelSelection["instanceId"],
+  selection: ModelSelection,
   projectId: ProjectId | null,
 ): boolean {
-  if (isProjectDisabledOverride(config, instanceId, projectId)) {
+  if (isProjectDisabledOverride(config, selection, projectId)) {
     return true;
   }
   return provider !== undefined && !isProviderEnabledForProject(config, provider, projectId);
@@ -184,7 +186,7 @@ export function isModelSelectionUnavailable(
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
-  if (isDisabledForProject(config, provider, selection.instanceId, projectId)) {
+  if (isDisabledForProject(config, provider, selection, projectId)) {
     return true;
   }
   const driver =
@@ -224,7 +226,7 @@ export function describeUnavailableModelSelection(
       detail: `${disallowedProviderMessage(config?.managedPolicy?.organization, label)} ${localizeMobileString("Choose another model.")}`,
     };
   }
-  return isDisabledForProject(config, provider, selection.instanceId, projectId)
+  return isDisabledForProject(config, provider, selection, projectId)
     ? {
         title: localizeMobileString("Model turned off for this project"),
         detail: localizeMobileString(
@@ -252,9 +254,8 @@ export function resolveSelectableModelSelection(
   );
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
-  if (driver === "antigravity") {
-    return isProjectDisabledOverride(config, selection.instanceId, projectId) ? null : selection;
-  }
+  if (isProjectDisabledOverride(config, selection, projectId)) return null;
+  if (driver === "antigravity") return selection;
   return provider &&
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
@@ -389,8 +390,11 @@ export function buildModelOptions(
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
+    const excluded = projectExcludedModels(config?.settings, projectId, provider.instanceId);
     const models = provider.models.filter(
-      (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
+      (model) =>
+        !excluded.includes(model.slug) &&
+        (includeHidden || model.isCustom || !hiddenModels.has(model.slug)),
     );
     if (order.size > 0)
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -429,6 +433,9 @@ export function buildModelOptions(
 
   if (
     fallbackModelSelection &&
+    !projectExcludedModels(config?.settings, projectId, fallbackModelSelection.instanceId).includes(
+      fallbackModelSelection.model,
+    ) &&
     (providerInstanceId === undefined ||
       fallbackModelSelection.instanceId === providerInstanceId) &&
     (!config?.settings?.providerModelPreferences?.[

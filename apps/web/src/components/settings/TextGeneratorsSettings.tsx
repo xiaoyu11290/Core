@@ -597,7 +597,7 @@ function TextGenerationTaskPicker({
           instanceEntries={targets.entries}
           modelOptionsByInstance={getTextGenerationModelOptionsByInstance(
             settings,
-            targets.providers,
+            targets.entries,
             selection.instanceId,
             selection.model,
           )}

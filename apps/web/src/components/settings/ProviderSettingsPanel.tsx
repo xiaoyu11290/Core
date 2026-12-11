@@ -58,6 +58,7 @@ import { ensureLocalApi } from "../../localApi";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { cn } from "../../lib/utils";
 import { resolveAppModelSelectionState } from "../../modelSelection";
+import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
   useEnvironments,
   usePrimaryEnvironmentId,
@@ -910,7 +911,8 @@ export function EnvironmentProviderSettings({
       const isDisabling = next.enabled === false && resolveProviderInstanceEnabled(previous);
       const shouldClearTextGen =
         isDisabling &&
-        resolveAppModelSelectionState(settings, serverProviders).instanceId === instanceId &&
+        resolveAppModelSelectionState(settings, deriveProviderInstanceEntries(serverProviders))
+          .instanceId === instanceId &&
         readEnvironmentScope(environmentId, AuthSettingsWriteScope);
       return persistInstance(
         instanceId,
