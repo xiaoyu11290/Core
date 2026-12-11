@@ -2615,6 +2615,42 @@ describe("composerDraftStore inline context references", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.reviewComments).toEqual([]);
   });
 
+  it("removes just the crop owned by a discarded visual review, including saved attachments", async () => {
+    const store = useComposerDraftStore.getState();
+    const note = { ...reviewComment, id: "mark", sectionId: "visual:pitch.pptx" };
+    const crop = makeImage({ id: note.id, name: "crop.png", previewUrl: "blob:crop" });
+    const photo = makeImage({ id: reviewComment.id, name: "photo.png", previewUrl: "blob:photo" });
+    store.addImages(threadRef, [crop, photo]);
+    store.addReviewComment(threadRef, note);
+    store.addReviewComment(threadRef, reviewComment);
+    const synced = store.syncPersistedAttachments(
+      threadRef,
+      [crop, photo].map(({ id, name, mimeType, sizeBytes }) => ({
+        id,
+        name,
+        mimeType,
+        sizeBytes,
+        dataUrl: "data:image/png;base64,YQ==",
+      })),
+    );
+    store.removeReviewComment(threadRef, reviewComment.id);
+    expect(store.getComposerDraft(threadRef)?.images).toHaveLength(2);
+    store.removeReviewComment(threadRef, note.id);
+    expect(store.getComposerDraft(threadRef)?.images).toEqual([photo]);
+    expect(
+      store.getComposerDraft(threadRef)?.persistedAttachments.map((image) => image.id),
+    ).toEqual([photo.id]);
+    await synced;
+    expect(store.getComposerDraft(threadRef)?.nonPersistedImageIds).not.toContain(note.id);
+    expect(
+      store.getComposerDraft(threadRef)?.persistedAttachments.map((image) => image.id),
+    ).not.toContain(note.id);
+    store.addImage(threadRef, { ...crop, previewUrl: "blob:again" });
+    store.addReviewComment(threadRef, note);
+    store.setReviewComments(threadRef, []);
+    expect(store.getComposerDraft(threadRef)?.images).toEqual([photo]);
+  });
+
   it("hands new review comments to a registered caret handler instead of appending", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadRef, "look");

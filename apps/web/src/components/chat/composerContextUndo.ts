@@ -6,23 +6,27 @@ import type {
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import {
+  fileContextReference,
+  previewAnnotationContextId,
+  reviewCommentContextId,
+} from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 
-interface RetainedPreviewAnnotation {
-  annotation: PreviewAnnotationPayload;
+interface RetainedAnnotation<T> {
+  annotation: T;
   image: ComposerImageAttachment | undefined;
 }
 
 export interface RetainedAttachmentContextPayloads {
   files: Map<string, ComposerFileAttachment>;
-  previewAnnotations: Map<string, RetainedPreviewAnnotation>;
+  previewAnnotations: Map<string, RetainedAnnotation<PreviewAnnotationPayload>>;
+  reviewComments: Map<string, RetainedAnnotation<ReviewCommentContext>>;
 }
 
 export interface RetainedContextPayloads extends RetainedAttachmentContextPayloads {
   terminals: Map<string, TerminalContextDraft>;
-  reviewComments: Map<string, ReviewCommentContext>;
   threads: Map<string, ThreadContextRecord>;
   environments: Map<string, EnvironmentContextRecord>;
 }
@@ -63,12 +67,15 @@ export function reconcileAttachmentContextReferences(input: {
   files: ReadonlyArray<ComposerFileAttachment>;
   images: ReadonlyArray<ComposerImageAttachment>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
+  reviewComments: readonly ReviewCommentContext[];
   retained: RetainedAttachmentContextPayloads;
 }): {
   filesToRemove: string[];
   filesToRestore: ComposerFileAttachment[];
   annotationIdsToRemove: string[];
-  annotationsToRestore: RetainedPreviewAnnotation[];
+  annotationsToRestore: RetainedAnnotation<PreviewAnnotationPayload>[];
+  reviewIdsToRemove: string[];
+  reviewsToRestore: RetainedAnnotation<ReviewCommentContext>[];
 } {
   const liveFileContextIds = new Set<string>(
     input.files.map((file) => fileContextReference(file).contextId),
@@ -87,24 +94,51 @@ export function reconcileAttachmentContextReferences(input: {
   });
 
   const imagesById = new Map(input.images.map((image) => [image.id, image]));
-  const liveAnnotationContextIds = new Set<string>(
-    input.previewAnnotations.map((annotation) => previewAnnotationContextId(annotation.id)),
-  );
-  const annotationIdsToRemove: string[] = [];
-  for (const annotation of input.previewAnnotations) {
-    const contextId = previewAnnotationContextId(annotation.id);
-    if (input.referencedContextIds.has(contextId)) continue;
-    input.retained.previewAnnotations.set(contextId, {
-      annotation,
-      image: imagesById.get(annotation.id),
-    });
-    annotationIdsToRemove.push(annotation.id);
+  function reconcile<T extends { id: string }>(
+    entries: readonly T[],
+    retained: Map<string, RetainedAnnotation<T>>,
+    getId: (id: string) => string,
+    hasCrop: (item: T) => boolean,
+  ) {
+    const live = new Set<string>();
+    const remove: string[] = [];
+    for (const annotation of entries) {
+      const id = getId(annotation.id);
+      live.add(id);
+      if (input.referencedContextIds.has(id)) continue;
+      retained.set(id, {
+        annotation,
+        image: hasCrop(annotation) ? imagesById.get(annotation.id) : undefined,
+      });
+      remove.push(annotation.id);
+    }
+    const restore: RetainedAnnotation<T>[] = [];
+    for (const id of input.referencedContextIds) {
+      if (live.has(id)) continue;
+      const payload = retained.get(id);
+      if (payload) restore.push(payload);
+    }
+    return { remove, restore };
   }
-  const annotationsToRestore = [...input.referencedContextIds].flatMap((contextId) => {
-    if (liveAnnotationContextIds.has(contextId)) return [];
-    const retained = input.retained.previewAnnotations.get(contextId);
-    return retained ? [retained] : [];
-  });
 
-  return { filesToRemove, filesToRestore, annotationIdsToRemove, annotationsToRestore };
+  const previews = reconcile(
+    input.previewAnnotations,
+    input.retained.previewAnnotations,
+    previewAnnotationContextId,
+    () => true,
+  );
+  const reviews = reconcile(
+    input.reviewComments,
+    input.retained.reviewComments,
+    reviewCommentContextId,
+    (note) => note.sectionId.startsWith("visual:"),
+  );
+  return {
+    filesToRemove,
+    filesToRestore,
+    annotationIdsToRemove: previews.remove,
+    annotationsToRestore: previews.restore,
+    reviewIdsToRemove: reviews.remove,
+    reviewsToRestore: reviews.restore,
+  };
 }

@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { render } from "../../../../test/render";
+import { act, render } from "../../../../test/render";
 import { randomUUID } from "~/lib/utils";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { AttachmentFilePreview } from "../AttachmentFilePreview";
@@ -51,7 +51,21 @@ it("annotates a rendered image, sends its bounded crop to the owning draft and r
     expect(draft.reviewComments.at(-1)?.diff).toContain("do not change the file");
     expect(draft.images.at(-1)?.file.size).toBeGreaterThan(0);
   });
+  await screen.getByRole("button", { name: "Annotate", exact: true }).click();
+  let finish!: BlobCallback;
+  using _hold = vi
+    .spyOn(HTMLCanvasElement.prototype, "toBlob")
+    .mockImplementationOnce((callback) => {
+      finish = callback;
+    });
+  await surface.click({ position: { x: 135, y: 90 } });
+  await page
+    .getByRole("textbox", { name: "Annotation text" })
+    .fill("Do not add this after I leave");
+  await page.getByRole("button", { name: "Add to chat" }).click();
   await screen.rerender(ui("b"));
+  await act(async () => finish(null));
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments).toHaveLength(1);
   await expect
     .element(screen.getByRole("button", { name: /Open annotation:/ }))
     .not.toBeInTheDocument();
@@ -84,7 +98,9 @@ it("opens a real PPTX and stages the OOXML object identity, exact text and image
     threadId: ThreadId.make(randomUUID()),
   };
   await using screen = await render(
-    <div style={{ width: 680, height: 500, display: "flex", flexDirection: "column" }}>
+    <div
+      style={{ width: "min(680px, 100%)", height: 500, display: "flex", flexDirection: "column" }}
+    >
       <VisualReviewProvider
         source={{ kind: "pptx", path: file.name, revision: "v1" }}
         target={target}
@@ -125,6 +141,52 @@ it("opens a real PPTX and stages the OOXML object identity, exact text and image
     expect(note.rangeLabel).toBe("Slide 1 · Revise");
     expect(draft.images).toHaveLength(1);
   });
+  const draw = group.getByRole("button", { name: /Drag to select/ }).element();
+  using _capture = vi.spyOn(draw, "setPointerCapture").mockImplementation(() => {});
+  const pen = (type: string, x: number, y: number, pointerId = 1) =>
+    act(() => {
+      draw.dispatchEvent(
+        new PointerEvent(type, {
+          clientX: box.left + box.width * x,
+          clientY: box.top + box.height * y,
+          pointerId,
+          pointerType: "pen",
+          isPrimary: pointerId === 1,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  await pen("pointerdown", 0.35, 0.7);
+  await pen("pointerup", 0.6, 0.8, 2);
+  await pen("pointercancel", 0.35, 0.7);
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await pen("pointerdown", 0.35, 0.7);
+  for (let i = 1; i < 24; i++) {
+    const angle = (i * Math.PI) / 12;
+    await pen("pointermove", 0.25 + 0.1 * Math.cos(angle), 0.7 + 0.08 * Math.sin(angle));
+  }
+  await pen("pointerup", 0.35, 0.7);
+  await page.getByRole("textbox", { name: "Annotation text" }).fill("Change the circled area");
+  await page.getByRole("button", { name: "Add another" }).click();
+  await vi.waitFor(() => {
+    const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
+    expect(draft.reviewComments.at(-1)?.diff).toContain("0.15, 0.62, 0.2, 0.16");
+    expect(draft.images).toHaveLength(2);
+  });
+  const ink = useComposerDraftStore.getState().getComposerDraft(target)!.images[1]!;
+  const bitmap = await createImageBitmap(ink.file);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const g = canvas.getContext("2d")!;
+    g.drawImage(bitmap, 0, 0);
+    const data = g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    expect(data.some((value, i) => i % 4 === 2 && value - data[i - 2]! > 60)).toBe(true);
+  } finally {
+    bitmap.close();
+  }
 });
 
 it("preserves exact Word text selection when the document is rendered as paged canvases", async () => {

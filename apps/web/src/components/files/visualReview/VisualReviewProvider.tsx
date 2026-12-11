@@ -1,13 +1,14 @@
 import { Tooltip, TooltipTrigger, TooltipPopup } from "~/components/ui/tooltip";
-import type { EnvironmentId } from "@t3tools/contracts";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { CheckIcon, ScanLineIcon } from "lucide-react";
 import { useComposerDraftStore, type ComposerThreadTarget } from "~/composerDraftStore";
+import { randomUUID } from "~/lib/utils";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { useFocusFileReviewComposer } from "../../chat/fileWorkspaceLayout";
 import {
   reviewStoreKey,
   validBounds,
+  validOutline,
   type VisualFileSource,
   type VisualMark,
   type VisualSelection,
@@ -23,9 +24,17 @@ function validMark(m: unknown): m is VisualMark {
     typeof p.comment === "string" &&
     p.comment.length <= 2400 &&
     (p.intent === "ask" || p.intent === "modify") &&
+    (p.proposal === undefined ||
+      (p.intent === "modify" &&
+        !!p.proposal &&
+        typeof p.proposal.requestId === "string" &&
+        /^[a-f0-9-]{36}$/.test(p.proposal.requestId) &&
+        typeof p.proposal.sourceSha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(p.proposal.sourceSha256))) &&
     Number.isInteger(p.selection?.pageIndex) &&
     p.selection.pageIndex >= 0 &&
     validBounds(p.selection.bounds) &&
+    (p.selection.outline === undefined || validOutline(p.selection.outline)) &&
     (p.selection.quote === undefined || typeof p.selection.quote === "string") &&
     (p.selection.slidePart === undefined || typeof p.selection.slidePart === "string") &&
     (!p.selection.shape ||
@@ -66,19 +75,18 @@ function storeLocal(key: string | null, marks: VisualMark[]) {
   }
 }
 export type ReviewPick = {
+  id: string;
   selection: VisualSelection;
-  at: { x: number; y: number };
   crop: Promise<Blob | null>;
   mark?: VisualMark;
 };
 interface Context {
   source: VisualFileSource;
   target: ComposerThreadTarget;
-  writable: boolean;
   mode: boolean;
   toggle(): void;
   current: ReviewPick | null;
-  pick(value: ReviewPick): void;
+  pick(value: Omit<ReviewPick, "id">): void;
   dismiss(): void;
   marks: readonly VisualMark[];
   save(mark: VisualMark): void;
@@ -90,7 +98,6 @@ export type VisualReviewProps = {
   source: VisualFileSource;
   scopeKey?: string;
   target: ComposerThreadTarget;
-  workspace?: { environmentId: EnvironmentId; cwd: string; relativePath: string };
   children: ReactNode;
 };
 export function VisualReviewProvider(props: VisualReviewProps) {
@@ -112,7 +119,6 @@ export function VisualReviewProvider(props: VisualReviewProps) {
 }
 function BoundReview({
   source,
-  workspace,
   target,
   children,
   storage,
@@ -131,14 +137,13 @@ function BoundReview({
       value={{
         source,
         target,
-        writable: !!workspace,
         mode,
         toggle: () => {
           setMode(!mode);
           setCurrent(null);
         },
         current,
-        pick: setCurrent,
+        pick: (value) => setCurrent({ ...value, id: randomUUID() }),
         dismiss: () => setCurrent(null),
         marks,
         save: (mark) =>
@@ -160,7 +165,6 @@ function BoundReview({
               )
           ) {
             draft.removeReviewComment(target, id);
-            draft.removeImage(target, id);
           }
           update(marks.filter((x) => x.id !== id));
         },
@@ -207,8 +211,8 @@ export function VisualReviewToolbar({ onJump }: { onJump?: (pageIndex: number) =
         />
         <TooltipPopup>
           {zh
-            ? "点击对象或拖动圈选，逐条批注，最后在聊天里一起发送"
-            : "Select objects or drag over regions, then send the notes together from chat"}
+            ? "点击对象、拖出矩形或画圈，添加的批注可在聊天里一起发送"
+            : "Click an object, draw a box or circle an area. Send your notes together from chat."}
         </TooltipPopup>
       </Tooltip>
       {marks.length > 0 && onJump && (

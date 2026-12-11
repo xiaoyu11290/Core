@@ -1,22 +1,26 @@
 import { COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS } from "@t3tools/contracts";
 import { useComposerDraftStore, type ComposerThreadTarget } from "~/composerDraftStore";
 import { readComposerImageBytes } from "~/components/chat/composerAttachmentFiles";
-import type { ReviewRect, VisualFileSource, VisualMark } from "./geometry";
+import type { ReviewPoint, ReviewRect, VisualFileSource, VisualMark } from "./geometry";
 
 /** An optional bounded crop of the displayed source. It is evidence, not a writable source or target ID. */
 export function captureRegion(
   element: HTMLCanvasElement | HTMLImageElement | null,
   bounds: ReviewRect,
+  outline?: readonly ReviewPoint[],
 ): Promise<Blob | null> {
   if (!element) return Promise.resolve(null);
   try {
     const width = element instanceof HTMLImageElement ? element.naturalWidth : element.width;
     const height = element instanceof HTMLImageElement ? element.naturalHeight : element.height;
     if (!width || !height) return Promise.resolve(null);
-    const sx = Math.max(0, Math.floor(bounds.x * width)),
-      sy = Math.max(0, Math.floor(bounds.y * height));
-    const w = Math.min(width - sx, Math.max(1, Math.ceil(bounds.width * width))),
-      h = Math.min(height - sy, Math.max(1, Math.ceil(bounds.height * height)));
+    const pad = outline
+      ? Math.round(0.08 * Math.max(width * bounds.width, height * bounds.height))
+      : 0;
+    const sx = Math.max(0, Math.floor(bounds.x * width) - pad);
+    const sy = Math.max(0, Math.floor(bounds.y * height) - pad);
+    const w = Math.min(width, Math.ceil((bounds.x + bounds.width) * width) + pad) - sx;
+    const h = Math.min(height, Math.ceil((bounds.y + bounds.height) * height) + pad) - sy;
     if (w <= 0 || h <= 0) return Promise.resolve(null);
     const scale = Math.min(1, 768 / Math.max(w, h));
     const canvas = document.createElement("canvas");
@@ -25,6 +29,19 @@ export function captureRegion(
     const ctx = canvas.getContext("2d");
     if (!ctx) return Promise.resolve(null);
     ctx.drawImage(element, sx, sy, w, h, 0, 0, canvas.width, canvas.height);
+    if (outline) {
+      ctx.beginPath();
+      for (const p of outline)
+        ctx.lineTo(
+          ((p.x * width - sx) * canvas.width) / w,
+          ((p.y * height - sy) * canvas.height) / h,
+        );
+      ctx.closePath();
+      ctx.lineJoin = "round";
+      ctx.lineWidth = Math.max(1, Math.max(canvas.width, canvas.height) / 240);
+      ctx.strokeStyle = "#2463eb";
+      ctx.stroke();
+    }
     return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png")).catch(
       () => null,
     );
@@ -39,7 +56,9 @@ export async function attachVisualReview(
   mark: VisualMark,
   crop: Blob | null,
   proposal?: string,
+  signal?: AbortSignal,
 ): Promise<boolean> {
+  signal?.throwIfAborted();
   const store = useComposerDraftStore.getState();
   const s = mark.selection,
     page = s.pageIndex + 1;
@@ -76,6 +95,7 @@ export async function attachVisualReview(
     try {
       const image = new File([crop], `selection-${mark.id}.png`, { type: "image/png" });
       await readComposerImageBytes(image);
+      signal?.throwIfAborted();
       const url = URL.createObjectURL(image);
       attached = store.addImage(target, {
         type: "image",
@@ -88,6 +108,7 @@ export async function attachVisualReview(
       });
       if (!attached) URL.revokeObjectURL(url);
     } catch {
+      signal?.throwIfAborted();
       /* The semantic reference can still be added without image bytes. */
     }
   }

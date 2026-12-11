@@ -1,5 +1,4 @@
 import { createFilePreviewError } from "@t3tools/shared/filePreview";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { translateWebSource } from "~/i18n/messages";
 import { useI18n } from "~/i18n/WebI18nContext";
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
@@ -20,14 +19,10 @@ import { rasterize } from "./vector-pictures";
 type Opened = { slides: readonly SlideSummary[]; paint: PaintPage };
 export default function Presentation(props: {
   bytes: ArrayBuffer;
-  onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
   const { locale, t } = useI18n();
-  const translateCount = useStableCallback((count: string | number) =>
-    t("files.residual.slides", { count }),
-  );
-  const { onError, bytes: source, onDetails } = props;
+  const { onError, bytes: source } = props;
   const [opened, setOpened] = useState<Opened>();
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
@@ -92,19 +87,13 @@ export default function Presentation(props: {
         if (slides.length === 0 || slides.length > 500)
           throw createFilePreviewError("Preview limited to presentations with 1 to 500 slides.");
         setOpened({ slides, paint });
-        onDetails(translateCount(slides.length));
       })
       .catch(fail);
     return () => {
       controller.abort();
       engine.close();
     };
-  }, [source, onDetails, onError, translateCount]);
-  const details = opened ? t("files.residual.slides", { count: opened.slides.length }) : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the parent caption when its localized text changes without restarting the document worker.
-  useEffect(() => {
-    if (details !== null) onDetails(details);
-  }, [details, onDetails]);
+  }, [source, onError]);
   if (!opened) return <FileSurfaceLoading />;
   const select = (index: number) => {
     setPage(index);
@@ -114,26 +103,34 @@ export default function Presentation(props: {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
         <VisualReviewToolbar onJump={select} />
-        <FileSurfaceAction
-          label={translateWebSource(locale, "Previous slide")}
-          disabled={page === 0}
-          onPress={() => select(page - 1)}
-        >
-          <ChevronLeftIcon className="size-3.5" />
-        </FileSurfaceAction>
-        <span className="flex-1 text-center text-xs tabular-nums" aria-live="polite">
-          {t("files.residual.slidePosition", {
-            page: page + 1,
-            count: opened.slides.length,
-          })}
-        </span>
-        <FileSurfaceAction
-          label={translateWebSource(locale, "Next slide")}
-          disabled={page + 1 === opened.slides.length}
-          onPress={() => select(page + 1)}
-        >
-          <ChevronRightIcon className="size-3.5" />
-        </FileSurfaceAction>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {opened.slides.length > 1 && (
+            <FileSurfaceAction
+              label={translateWebSource(locale, "Previous slide")}
+              disabled={page === 0}
+              onPress={() => select(page - 1)}
+            >
+              <ChevronLeftIcon className="size-3.5" />
+            </FileSurfaceAction>
+          )}
+          <span className="px-1 text-xs tabular-nums text-muted-foreground" aria-live="polite">
+            <span className="sr-only">
+              {t("files.residual.slidePosition", { page: page + 1, count: opened.slides.length })}
+            </span>
+            <span aria-hidden>
+              {page + 1} / {opened.slides.length}
+            </span>
+          </span>
+          {opened.slides.length > 1 && (
+            <FileSurfaceAction
+              label={translateWebSource(locale, "Next slide")}
+              disabled={page + 1 === opened.slides.length}
+              onPress={() => select(page + 1)}
+            >
+              <ChevronRightIcon className="size-3.5" />
+            </FileSurfaceAction>
+          )}
+        </div>
       </div>
       <OfficePages
         pages={opened.slides}

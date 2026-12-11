@@ -1782,33 +1782,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
     }
 
-    for (const comment of composerReviewComments) {
-      const contextId = reviewCommentContextId(comment.id);
-      if (!referenced.has(contextId)) {
-        retained.reviewComments.set(contextId, comment);
-        removeComposerDraftReviewComment(composerDraftTarget, comment.id);
-      }
-    }
-    const liveReviewIds = new Set<string>(
-      composerReviewComments.map((comment) => reviewCommentContextId(comment.id)),
-    );
-    for (const contextId of referenced) {
-      if (liveReviewIds.has(contextId)) continue;
-      const comment = retained.reviewComments.get(contextId);
-      if (comment) {
-        addComposerDraftReviewComment(composerDraftTarget, comment, {
-          appendReference: false,
-        });
-      }
-    }
-
     const attachmentChanges = reconcileAttachmentContextReferences({
       referencedContextIds: referenced,
       files: composerFiles,
       images: composerImages,
       previewAnnotations: composerPreviewAnnotations,
+      reviewComments: composerReviewComments,
       retained: retainedContextPayloads,
     });
+    for (const id of attachmentChanges.reviewIdsToRemove) {
+      removeComposerDraftReviewComment(composerDraftTarget, id);
+    }
+    for (const { annotation, image } of attachmentChanges.reviewsToRestore) {
+      if (image) {
+        addComposerDraftImages(attachmentDraftTarget, [
+          image.previewUrl.startsWith("blob:")
+            ? { ...image, previewUrl: URL.createObjectURL(image.file) }
+            : image,
+        ]);
+      }
+      addComposerDraftReviewComment(composerDraftTarget, annotation, { appendReference: false });
+    }
     for (const annotationId of attachmentChanges.annotationIdsToRemove) {
       removeComposerDraftPreviewAnnotation(composerDraftTarget, annotationId);
     }

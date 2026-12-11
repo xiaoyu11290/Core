@@ -904,6 +904,7 @@ describe("composer context undo lifetime", () => {
             referencedContextIds: new Set(contextIds),
             files: draft.files,
             images: [],
+            reviewComments: [],
             previewAnnotations: [],
             retained: payloads,
           });

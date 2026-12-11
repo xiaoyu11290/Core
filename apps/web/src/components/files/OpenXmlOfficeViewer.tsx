@@ -131,10 +131,9 @@ export default function OfficeViewer(props: {
       </div>
     );
   if (!prepared) return <FileSurfaceLoading />;
-  const Viewer = props.kind === "docx" ? WordDocument : Presentation;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {details ? (
+      {details && props.kind !== "pptx" ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
           {props.kind === "docx" ? <VisualReviewToolbar /> : null}
           <span className="text-xs text-muted-foreground" aria-live="polite">
@@ -161,7 +160,11 @@ export default function OfficeViewer(props: {
           />
         ) : (
           <OfficeOriginalBytesContext.Provider value={prepared.truncated ? null : original}>
-            <Viewer bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
+            {props.kind === "docx" ? (
+              <WordDocument bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
+            ) : (
+              <Presentation bytes={prepared.bytes} onError={fail} />
+            )}
           </OfficeOriginalBytesContext.Provider>
         )}
       </Suspense>

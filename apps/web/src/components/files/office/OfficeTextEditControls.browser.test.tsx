@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import JSZip from "jszip";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../../test/render";
+import type { OfficeProposal } from "./officeProposal";
 import { OfficeTextEditControls } from "./OfficeTextEditControls";
 import { OfficeEditSourceContext, OfficeOriginalBytesContext } from "./officeEditSource";
 const rpc = vi.hoisted(() => ({ write: vi.fn(), read: vi.fn() }));
@@ -19,7 +20,9 @@ it("asks the active thread, reads the bound proposal, previews without writes, a
   }))
     z.file(key, value, { createFolders: false });
   const bytes = await z.generateAsync({ type: "arraybuffer" });
-  const request = vi.fn<(s: string) => void>(),
+  const request = vi
+      .fn<(s: string, proposal: OfficeProposal) => Promise<boolean>>()
+      .mockResolvedValue(true),
     onApplied = vi.fn();
   const source = {
     environmentId: EnvironmentId.make("env-test"),
@@ -29,10 +32,10 @@ it("asks the active thread, reads the bound proposal, previews without writes, a
     onApplied,
   };
   const target = { kind: "docx" as const, text: "Old title" };
-  const surface = (canWrite: boolean) => (
+  const surface = (canWrite: boolean, proposal?: OfficeProposal) => (
     <OfficeEditSourceContext.Provider value={canWrite ? source : null}>
       <OfficeOriginalBytesContext.Provider value={bytes}>
-        <OfficeTextEditControls target={target} onRequestChange={request} />
+        <OfficeTextEditControls target={target} proposal={proposal} onRequestChange={request} />
       </OfficeOriginalBytesContext.Provider>
     </OfficeEditSourceContext.Provider>
   );
@@ -45,8 +48,20 @@ it("asks the active thread, reads the bound proposal, previews without writes, a
   expect(prompt).toContain(source.threadId);
   expect(prompt).toContain("Make it clearer");
   expect(rpc.write).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(false);
+  await screen.getByRole("button", { name: "Draft request" }).click();
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("Could not add the request. Try again.");
   await screen.rerender(surface(false));
   await screen.rerender(surface(true));
+  const review = screen.getByRole("button", { name: "Review agent proposal" });
+  await expect.element(review).not.toBeInTheDocument();
+  await screen.rerender(surface(false));
+  await screen.rerender(surface(true, { ...payload, sourceSha256: "c".repeat(64) }));
+  await expect.element(review).not.toBeInTheDocument();
+  await screen.rerender(surface(false));
+  await screen.rerender(surface(true, request.mock.calls[0]![1]));
   rpc.read.mockResolvedValue({
     _tag: "Success",
     value: {

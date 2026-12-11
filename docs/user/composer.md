@@ -432,6 +432,18 @@ Follow an agent's file link to read a report or other file outside the workspace
 These files open read-only. An HTML file outside the workspace cannot load scripts,
 styles, or images from neighboring files.
 
+## Mark up a slide, document or image
+
+On web and desktop, open a PPTX, DOCX or image and choose **Annotate**. Click an object,
+drag a box or draw a loop around the area. You can also select text in a Word document.
+Choose whether to ask a question or request changes. Add more notes to the same draft
+before sending. Removing a note from the message also removes its attached crop.
+
+On a writable workspace file, select an editable text box or passage to request replacement
+text. Send the draft, then reopen that numbered note to review the suggestion. Compare
+the text before applying it. If the source changes, refresh it and make a new selection.
+For attachments and ambiguous selections, ask for a revised copy in chat.
+
 ## HTML and PDF files in the file viewer
 
 On web and desktop, HTML and PDF files open as rendered pages. Switch an HTML

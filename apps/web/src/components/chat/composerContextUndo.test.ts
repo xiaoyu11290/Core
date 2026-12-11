@@ -2,7 +2,11 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ComposerImageAttachment } from "../../composerDraftStore";
-import { buildMessageContext, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import {
+  buildMessageContext,
+  previewAnnotationContextId,
+  reviewCommentContextId,
+} from "../../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
   type RetainedAttachmentContextPayloads,
@@ -37,16 +41,57 @@ const annotation = {
 } satisfies PreviewAnnotationPayload;
 
 function retention(): RetainedAttachmentContextPayloads {
-  return { files: new Map(), previewAnnotations: new Map() };
+  return { files: new Map(), previewAnnotations: new Map(), reviewComments: new Map() };
 }
 
 describe("reconcileAttachmentContextReferences", () => {
+  it("undo restores the visual note with its crop but never pairs a code comment with a photo", () => {
+    const note = {
+      id: image.id,
+      sectionId: "visual:deck.pptx",
+      sectionTitle: "Slide",
+      filePath: "deck.pptx",
+      startIndex: 0,
+      endIndex: 0,
+      rangeLabel: "Slide 1",
+      text: "Shorten",
+      diff: "Title",
+    };
+    const code = { ...note, id: "other", sectionId: "file:b.ts" };
+    const retained = retention();
+    const removed = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set(),
+      files: [],
+      images: [image, { ...image, id: code.id }],
+      reviewComments: [note, code],
+      previewAnnotations: [],
+      retained,
+    });
+    expect(removed.reviewIdsToRemove).toEqual([note.id, code.id]);
+    const restored = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set([
+        reviewCommentContextId(note.id),
+        reviewCommentContextId(code.id),
+      ]),
+      files: [],
+      images: [],
+      previewAnnotations: [],
+      reviewComments: [],
+      retained,
+    });
+    expect(restored.reviewsToRestore).toEqual([
+      { annotation: note, image },
+      { annotation: code, image: undefined },
+    ]);
+  });
+
   it("restores an annotation and its screenshot attachment after undo", () => {
     const retained = retention();
     const removed = reconcileAttachmentContextReferences({
       referencedContextIds: new Set(),
       files: [],
       images: [image],
+      reviewComments: [],
       previewAnnotations: [annotation],
       retained,
     });
@@ -56,6 +101,7 @@ describe("reconcileAttachmentContextReferences", () => {
       referencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
       files: [],
       images: [],
+      reviewComments: [],
       previewAnnotations: [],
       retained,
     });

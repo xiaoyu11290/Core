@@ -1463,6 +1463,36 @@ function revokeObjectPreviewUrl(previewUrl: string): void {
   URL.revokeObjectURL(previewUrl);
 }
 
+function withoutDraftImage(
+  current: ComposerThreadDraftState,
+  imageId: string,
+): ComposerThreadDraftState {
+  const removed = current.images.find((image) => image.id === imageId);
+  if (removed) revokeObjectPreviewUrl(removed.previewUrl);
+  return {
+    ...current,
+    prompt: removeInlineContextReference(
+      current.prompt,
+      toKindScopedComposerContextId("image", imageId),
+    ).prompt,
+    images: current.images.filter((image) => image.id !== imageId),
+    nonPersistedImageIds: current.nonPersistedImageIds.filter((id) => id !== imageId),
+    persistedAttachments: current.persistedAttachments.filter(
+      (attachment) => attachment.id !== imageId,
+    ),
+  };
+}
+
+function withoutReviewReference(current: ComposerThreadDraftState, comment: ReviewCommentContext) {
+  const draft = comment.sectionId.startsWith("visual:")
+    ? withoutDraftImage(current, comment.id)
+    : current;
+  return {
+    ...draft,
+    prompt: removeInlineContextReference(draft.prompt, reviewCommentContextId(comment.id)).prompt,
+  };
+}
+
 function revokeDraftThreadPreviewUrls(draft: ComposerThreadDraftState | undefined): void {
   if (!draft) {
     return;
@@ -3660,31 +3690,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
-          const existing = get().draftsByThreadKey[threadKey];
-          if (!existing) {
-            return;
-          }
-          const removedImage = existing.images.find((image) => image.id === imageId);
-          if (removedImage) {
-            revokeObjectPreviewUrl(removedImage.previewUrl);
-          }
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
-            if (!current) {
-              return state;
-            }
-            const nextDraft: ComposerThreadDraftState = {
-              ...current,
-              prompt: removeInlineContextReference(
-                current.prompt,
-                toKindScopedComposerContextId("image", imageId),
-              ).prompt,
-              images: current.images.filter((image) => image.id !== imageId),
-              nonPersistedImageIds: current.nonPersistedImageIds.filter((id) => id !== imageId),
-              persistedAttachments: current.persistedAttachments.filter(
-                (attachment) => attachment.id !== imageId,
-              ),
-            };
+            if (!current) return state;
+            const nextDraft = withoutDraftImage(current, imageId);
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4184,19 +4193,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const retainedIds = new Set(reviewComments.map((comment) => comment.id));
-            let prompt = existing.prompt;
+            let draft = existing;
             for (const previous of existing.reviewComments) {
-              if (retainedIds.has(previous.id)) continue;
-              prompt = removeInlineContextReference(
-                prompt,
-                reviewCommentContextId(previous.id),
-              ).prompt;
+              if (!retainedIds.has(previous.id)) draft = withoutReviewReference(draft, previous);
             }
-            prompt = ensureInlineContextReferences(
-              prompt,
+            const prompt = ensureInlineContextReferences(
+              draft.prompt,
               reviewComments.map(reviewCommentContextReference),
             );
-            const nextDraft = { ...existing, prompt, reviewComments };
+            const nextDraft = { ...draft, prompt, reviewComments };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];
             else nextDraftsByThreadKey[threadKey] = nextDraft;
@@ -4343,15 +4348,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) return state;
-            const reviewComments = current.reviewComments.filter((entry) => entry.id !== commentId);
-            if (reviewComments.length === current.reviewComments.length) return state;
+            const removed = current.reviewComments.find((entry) => entry.id === commentId);
+            if (!removed) return state;
             const nextDraft = {
-              ...current,
-              prompt: removeInlineContextReference(
-                current.prompt,
-                reviewCommentContextId(commentId),
-              ).prompt,
-              reviewComments,
+              ...withoutReviewReference(current, removed),
+              reviewComments: current.reviewComments.filter((entry) => entry.id !== commentId),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];

@@ -222,7 +222,6 @@ function VisualFileReview(props: {
   target: ScopedThreadRef | DraftId;
   scopeKey: string;
   attachmentId?: string | undefined;
-  workspace?: { environmentId: EnvironmentId; cwd: string; relativePath: string } | undefined;
   children: React.ReactNode;
 }) {
   const kind = /\.pptx$/iu.test(props.path)
@@ -243,7 +242,6 @@ function VisualFileReview(props: {
         ...(props.attachmentId ? { attachmentId: props.attachmentId } : {}),
       }}
       scopeKey={props.scopeKey}
-      {...(props.workspace ? { workspace: props.workspace } : {})}
       target={props.target}
     >
       {props.children}
@@ -253,7 +251,6 @@ function VisualFileReview(props: {
 
 function WorkspaceImagePreview(props: {
   readonly composerTarget: ScopedThreadRef | DraftId;
-  readonly writable: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;
@@ -301,15 +298,6 @@ function WorkspaceImagePreview(props: {
     <MediaActions source={actionsSource}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <VisualFileReview
-          workspace={
-            props.writable
-              ? {
-                  environmentId: props.environmentId,
-                  cwd: props.workspaceRoot,
-                  relativePath: props.alt,
-                }
-              : undefined
-          }
           path={props.alt}
           revision={assetUrl.fileRevision ?? null}
           target={props.composerTarget}
@@ -503,7 +491,6 @@ function WorkspaceAudioPreview(props: {
 
 function WorkspaceDocumentPreview(props: {
   readonly composerTarget: ScopedThreadRef | DraftId;
-  readonly writable: boolean;
   readonly relativePath: string;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
@@ -563,15 +550,6 @@ function WorkspaceDocumentPreview(props: {
   }
   return (
     <VisualFileReview
-      workspace={
-        props.writable
-          ? {
-              environmentId: props.environmentId,
-              cwd: props.workspaceRoot,
-              relativePath: props.relativePath,
-            }
-          : undefined
-      }
       path={props.relativePath}
       revision={
         knownReviewRevision === undefined ? (retainedReviewRevision ?? null) : knownReviewRevision
@@ -1998,7 +1976,6 @@ export default function FilePreviewPanel({
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
               composerTarget={composerDraftTarget}
-              writable={canWriteFiles && !isHostFile}
               key={absolutePath}
               environmentId={environmentId}
               threadRef={threadRef}
@@ -2057,7 +2034,6 @@ export default function FilePreviewPanel({
             >
               <WorkspaceDocumentPreview
                 composerTarget={composerDraftTarget}
-                writable={canWriteFiles && !isHostFile}
                 relativePath={relativePath}
                 key={`${environmentId}:${absolutePath}`}
                 environmentId={environmentId}

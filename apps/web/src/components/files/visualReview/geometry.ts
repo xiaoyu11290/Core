@@ -1,3 +1,5 @@
+import type { OfficeProposal } from "../office/officeProposal";
+
 /** Normalized page/image coordinates. Never persist viewport pixels or signed asset URLs. */
 export interface ReviewRect {
   x: number;
@@ -27,6 +29,7 @@ export interface VisualSelection {
   quote?: string;
   shape?: SlideReviewShape;
   slidePart?: string;
+  outline?: readonly ReviewPoint[];
 }
 export type ReviewIntent = "ask" | "modify";
 export type VisualMark = {
@@ -34,6 +37,7 @@ export type VisualMark = {
   selection: VisualSelection;
   comment: string;
   intent: ReviewIntent;
+  proposal?: OfficeProposal;
 };
 
 const clampUnit = (x: number) => Math.max(0, Math.min(1, x));
@@ -96,4 +100,82 @@ export function reviewStoreKey(
   return scope && (file.attachmentId || file.revision)
     ? JSON.stringify([scope, target, file.kind, file.attachmentId ?? file.path, file.revision])
     : null;
+}
+
+type SelectionArea = Pick<VisualSelection, "bounds" | "shape" | "outline">;
+
+export function completeSelection(
+  path: readonly ReviewPoint[],
+  width: number,
+  height: number,
+  shapes: readonly SlideReviewShape[],
+): SelectionArea | undefined {
+  const start = path[0],
+    end = path.at(-1);
+  if (!start || !end || width <= 0 || height <= 0) return;
+  let left = start.x,
+    top = start.y,
+    right = left,
+    bottom = top,
+    area = 0;
+  let previous = end;
+  for (const point of path) {
+    left = Math.min(left, point.x);
+    right = Math.max(right, point.x);
+    top = Math.min(top, point.y);
+    bottom = Math.max(bottom, point.y);
+    area += previous.x * point.y - previous.y * point.x;
+    previous = point;
+  }
+  const w = (right - left) * width,
+    h = (bottom - top) * height;
+  if (Math.max(w, h) < 4) {
+    const hits = shapes.filter(
+      ({ bounds: b }) =>
+        end.x >= b.x && end.x <= b.x + b.width && end.y >= b.y && end.y <= b.y + b.height,
+    );
+    const shape = hits.length === 1 ? hits[0] : undefined;
+    return shape ? { bounds: shape.bounds, shape } : { bounds: regionForPoint(end) };
+  }
+  const dx = Math.abs(end.x - start.x) * width,
+    dy = Math.abs(end.y - start.y) * height;
+  const closed =
+    path.length >= 5 &&
+    Math.min(w, h) >= 6 &&
+    Math.hypot(dx, dy) < Math.hypot(w, h) * 0.38 &&
+    Math.abs(area) > 0.6 * (right - left) * (bottom - top);
+  if (!closed && Math.min(dx, dy) < 1) return;
+  const bounds = closed
+    ? { x: left, y: top, width: right - left, height: bottom - top }
+    : normalizedRect(start, end);
+  if (!validBounds(bounds)) return;
+  const shape = matchShape(bounds, shapes);
+  const result: SelectionArea = { bounds };
+  if (shape) result.shape = shape;
+  if (closed) {
+    const length = Math.min(96, path.length);
+    result.outline = Array.from(
+      { length },
+      (_, i) => path[Math.floor((i * path.length) / length)]!,
+    );
+  }
+  return result;
+}
+
+export function validOutline(points: unknown): points is ReviewPoint[] {
+  return (
+    Array.isArray(points) &&
+    points.length >= 4 &&
+    points.length <= 96 &&
+    points.every(
+      (point: ReviewPoint) =>
+        point &&
+        Number.isFinite(point.x) &&
+        point.x >= 0 &&
+        point.x <= 1 &&
+        Number.isFinite(point.y) &&
+        point.y >= 0 &&
+        point.y <= 1,
+    )
+  );
 }

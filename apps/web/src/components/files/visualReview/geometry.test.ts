@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import {
   matchShape,
+  completeSelection,
   normalizedRect,
   pointAt,
   regionForPoint,
@@ -33,4 +34,38 @@ it("only restores marks on the same source revision, thread and workspace", () =
   expect(
     reviewStoreKey("workspace", "one", { ...s, revision: null, attachmentId: "immutable" }),
   ).not.toBeNull();
+});
+
+it("keeps a closed pen stroke as an area, even when the pointer ends where it started", () => {
+  const path = Array.from({ length: 1200 }, (_, i) => ({
+    x: 0.5 + 0.25 * Math.cos((Math.PI * i) / 600),
+    y: 0.5 + 0.125 * Math.sin((Math.PI * i) / 600),
+  }));
+  const gesture = completeSelection([...path, path[0]!], 800, 400, []);
+  expect(gesture?.bounds).toEqual({ x: 0.25, y: 0.375, width: 0.5, height: 0.25 });
+  expect(gesture?.outline?.length).toBeGreaterThan(6);
+  expect(gesture?.outline?.length).toBeLessThanOrEqual(96);
+  expect(
+    completeSelection(
+      [
+        { x: 0.75, y: 0.5 },
+        { x: 0.25, y: 0.125 },
+      ],
+      800,
+      400,
+      [],
+    ),
+  ).toEqual({
+    bounds: { x: 0.25, y: 0.125, width: 0.5, height: 0.375 },
+  });
+  expect(completeSelection([path[0]!, path[600]!, path[0]!], 800, 400, [])).toBeUndefined();
+});
+it("clicks a small object without including a neighboring object in the pick radius", () => {
+  const left = { id: "1", name: "A", bounds: { x: 0.1, y: 0.1, width: 0.025, height: 0.03 } };
+  const right = { ...left, id: "2", bounds: { ...left.bounds, x: 0.13 } };
+  const start = { x: 0.12, y: 0.12 };
+  expect(completeSelection([start, start], 800, 400, [left, right])?.shape).toBe(left);
+  expect(
+    completeSelection([start, start], 800, 400, [left, { ...left, id: "3" }])?.shape,
+  ).toBeUndefined();
 });
