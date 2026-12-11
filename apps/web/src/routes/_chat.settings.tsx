@@ -162,13 +162,13 @@ function SettingsContentLayout() {
       </div>
       <main
         {...contentArea}
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:my-1 md:me-1 md:rounded-2xl md:border md:border-border/75"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:border-s md:border-border/55"
       >
-        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-6">
+        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-12 lg:pt-16">
           <div className="flex min-h-[var(--workspace-topbar-height)] flex-wrap items-center gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
             <SettingsPageHeading pathname={location.pathname} />
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {location.pathname === "/settings/general" ? (
+              {location.pathname === "/settings/maintenance" ? (
                 <RestoreDeviceDefaultsButton
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />

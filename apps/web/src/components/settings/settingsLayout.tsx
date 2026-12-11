@@ -252,7 +252,7 @@ export function SettingsSection({
       ) : (
         <div
           data-settings-scroll-target
-          className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4"
+          className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1"
         >
           <div className="flex min-w-0 items-center gap-1">
             <h2 className="flex min-h-7 items-center gap-2 text-sm font-semibold text-foreground [&>svg]:size-4 [&>svg]:text-muted-foreground">
@@ -546,8 +546,8 @@ export function SettingsRow({
       tabIndex={rowProps.id ? -1 : rowProps.tabIndex}
       data-slot="settings-row"
       className={cn(
-        "group/settings-row @container/settings-row min-w-0 rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
-        children ? "pt-3.5 pb-1.5" : "py-3.5",
+        "group/settings-row @container/settings-row min-w-0 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
+        children ? "pt-4 pb-2" : "py-4",
         className,
       )}
     >
@@ -577,7 +577,7 @@ export function SettingsRow({
             )}
           </div>
           {renderedDescription ? (
-            <p className="max-w-prose text-pretty text-xs leading-relaxed text-muted-foreground">
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
               {renderedDescription}
             </p>
           ) : null}
@@ -676,7 +676,7 @@ export function SettingsPageContainer({
         <div className="settings-page-frame" data-settings-content-width={width}>
           <div
             className={cn(
-              "workspace-content-enter flex w-full flex-col gap-6 pt-5 pb-16 sm:gap-7",
+              "workspace-content-enter flex w-full flex-col gap-7 pt-5 pb-16 sm:gap-9 sm:pt-7",
               width === "readable" && "max-w-[52rem]",
               width === "wide" && "max-w-5xl",
               className,

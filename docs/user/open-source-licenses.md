@@ -3,7 +3,7 @@
 T3 Code includes third-party software and adapted assets. To read their license and attribution
 notices:
 
-- On web and desktop, open **Settings → Data & maintenance → About**, find **Open source licenses** under **Legal**,
+- On web and desktop, open settings, search for **About**, then find **Open source licenses** under **Legal**,
   and select **View licenses**.
 - On mobile, open **Settings → About T3 Code → Open source licenses**.
 

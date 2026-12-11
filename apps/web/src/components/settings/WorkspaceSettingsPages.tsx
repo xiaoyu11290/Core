@@ -1,20 +1,20 @@
-import { UsersRoundIcon } from "lucide-react";
-import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { useState } from "react";
+import { classifyMultiAccountProviderKind } from "~/state/providerAccounts";
+import { ProviderAccountsSection } from "./ProviderAccountsSection";
+import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { AppSources } from "./DataImportSettings";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import {
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
-  resolveEnvironmentMachineKind,
+  AuthProvidersManageScope,
+  type ProviderInstanceId,
   type EnvironmentId,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { useEnvironmentProviders } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
-import { isSecretsFeatureEnabled } from "~/env";
-import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { ProjectMemoryLibrary } from "../sidebar/ProjectMemoryLibrary";
 import { ProjectDirectoryScan } from "./ProjectDirectoryScan";
@@ -28,82 +28,107 @@ export function ProfileSettings() {
   const zh = locale === "zh-CN";
   const { environment } = useSettingsScope();
   const providers = useEnvironmentProviders();
-  const accounts = environment
-    ? (providers.get(environment.environmentId) ?? []).filter(
-        (p) => p.enabled && p.auth.status === "authenticated",
-      )
+  const [selectedId, setSelectedId] = useState<ProviderInstanceId | null>(null);
+  const enabled = environment
+    ? (providers.get(environment.environmentId) ?? []).filter((p) => p.enabled)
     : [];
+  const selected = enabled.find((p) => p.instanceId === selectedId) ?? enabled[0];
+  const config =
+    selected &&
+    environment?.serverConfig?.settings.providerInstances?.[selected.instanceId]?.config;
+  const managed = selected?.driver === "codex" && readCodexSetupMode(config) === "managed";
+  const providerKind =
+    selected && !managed ? classifyMultiAccountProviderKind(selected.driver, config) : null;
+  const canManage = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthProvidersManageScope,
+  );
+  const choices = enabled.map((p) => ({
+    value: p.instanceId,
+    label: p.displayName || p.instanceId,
+  }));
   return (
     <SettingsPageContainer>
-      <section
-        aria-label={zh ? "当前环境" : "Current environment"}
-        className="relative flex min-h-28 items-center gap-4 overflow-hidden rounded-xl border border-border/65 bg-card px-5 py-4"
-      >
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 end-0 w-1/2 settings-device-pattern mask-l-from-transparent mask-l-to-75%"
-        />
-        <span className="relative grid size-13 shrink-0 place-items-center rounded-2xl border border-border/60 bg-muted text-foreground">
-          <EnvironmentMachineIcon
-            aria-hidden
-            kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
-            className="size-6"
-          />
-        </span>
-        <div className="relative min-w-0">
-          <span className="text-xs text-muted-foreground">
-            {zh ? "当前环境" : "Current environment"}
-          </span>
-          <h2 className="mt-1 truncate text-lg font-semibold">
-            {environment?.label ?? (zh ? "未知设备" : "Unknown device")}
-          </h2>
-        </div>
-      </section>
-      <SettingsSection title={zh ? "已登录的账号" : "Signed-in accounts"} icon={<UsersRoundIcon />}>
-        {accounts.map((p) => (
-          <SettingsRow
-            key={p.instanceId}
-            title={
-              <span className="inline-flex items-center gap-2.5">
-                <ProviderInstanceIcon
-                  driverKind={p.driver}
-                  instanceId={p.instanceId}
-                  displayName={p.displayName || p.instanceId}
-                  acpRegistryIconUrl={p.iconUrl}
-                  iconClassName="size-4"
-                />
-                {p.displayName || p.instanceId}
-              </span>
-            }
-            control={
-              <span className="text-sm text-muted-foreground">
-                {p.auth.email ?? p.auth.label ?? (zh ? "已登录" : "Signed in")}
-              </span>
-            }
-          />
-        ))}
-        {!accounts.length && (
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            {zh
-              ? "此环境尚未报告已登录的 Agent 账号。"
-              : "No signed-in agent accounts were reported."}
+      <SettingsSection id="provider-accounts" title={zh ? "发送身份" : "Sending identity"}>
+        {environment && selected ? (
+          <>
+            <SettingsRow
+              title={zh ? "选择 Agent" : "Choose an agent"}
+              description={
+                zh
+                  ? "查看这个 Agent 在当前环境中发送消息时使用的账号。"
+                  : "View the account this agent uses to send messages in this environment."
+              }
+              control={
+                <Select
+                  items={choices}
+                  value={selected.instanceId}
+                  onValueChange={(value) => setSelectedId(value)}
+                >
+                  <SelectTrigger aria-label={zh ? "选择 Agent" : "Choose an agent"}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup align="end">
+                    {choices.map((choice) => (
+                      <SelectItem key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+            {!providerKind && (
+              <SettingsRow
+                title={zh ? "登录状态" : "Sign-in status"}
+                control={
+                  selected.auth.email ??
+                  selected.auth.label ??
+                  (selected.auth.status === "authenticated"
+                    ? zh
+                      ? "已登录"
+                      : "Signed in"
+                    : selected.auth.status === "unauthenticated"
+                      ? zh
+                        ? "未登录"
+                        : "Signed out"
+                      : zh
+                        ? "未知"
+                        : "Unknown")
+                }
+                description={
+                  managed
+                    ? zh
+                      ? "由此实例自己的 ChatGPT 登录提供。"
+                      : "This instance uses its own ChatGPT login."
+                    : undefined
+                }
+              />
+            )}
+          </>
+        ) : (
+          <p className="py-4 text-sm text-muted-foreground">
+            {!environment
+              ? zh
+                ? "连接环境后可查看发送账号。"
+                : "Connect an environment to see its accounts."
+              : zh
+                ? "此环境尚未启用 Agent。"
+                : "No agents are enabled in this environment."}
           </p>
         )}
-        <div className="px-4 py-2">
-          <Button
-            variant="ghost-muted"
-            size="sm"
-            render={
-              <Link
-                to="/settings/providers"
-                search={environment ? { machine: environment.environmentId } : {}}
-              />
-            }
-          >
-            {zh ? "管理 Agent 接入" : "Manage agent connections"}
-          </Button>
-        </div>
       </SettingsSection>
+      {environment && selected && providerKind && (
+        <ProviderAccountsSection
+          key={JSON.stringify([environment.environmentId, selected.instanceId])}
+          environmentId={environment.environmentId}
+          instanceId={selected.instanceId}
+          driverKind={selected.driver}
+          providerKind={providerKind}
+          instanceDisplayName={selected.displayName || selected.instanceId}
+          readOnly={!canManage}
+        />
+      )}
     </SettingsPageContainer>
   );
 }
@@ -242,24 +267,6 @@ export function CodeSafetySettings() {
             available={targets.length > 0}
           />
         ) : null}
-        <SettingsRow
-          title={zh ? "连接权限" : "Connection permissions"}
-          control={
-            <Button size="sm" variant="outline" render={<Link to="/settings/access" />}>
-              {zh ? "管理访问" : "Manage access"}
-            </Button>
-          }
-        />
-        {isSecretsFeatureEnabled && (
-          <SettingsRow
-            title={zh ? "密钥" : "Secrets"}
-            control={
-              <Button size="sm" variant="outline" render={<Link to="/settings/secrets" />}>
-                {zh ? "管理密钥" : "Manage secrets"}
-              </Button>
-            }
-          />
-        )}
       </SettingsSection>
     </SettingsPageContainer>
   );

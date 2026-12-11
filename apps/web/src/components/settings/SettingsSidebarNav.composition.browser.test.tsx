@@ -145,7 +145,7 @@ it("keeps compact settings open when leaving search and navigates by touch", asy
   await page.getByRole("button", { name: "Close settings search" }).click();
   await expect.element(trigger).toHaveFocus();
   await trigger.click();
-  await page.getByRole("button", { name: "Appearance & chat", exact: true }).click();
+  await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );

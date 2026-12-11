@@ -14,20 +14,20 @@ import {
 } from "../../hooks/useSettings";
 import { AppearanceSettingsPanel } from "./AppearanceSettingsPanel";
 import { LabsSettingsPanel } from "./LabsSettingsPanel";
-import { GeneralSettingsPanel } from "./SettingsPanels";
+import { GeneralSettingsPanel, NotificationsSettingsPanel } from "./SettingsPanels";
 import { SourceControlSettingsPanel } from "./SourceControlSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
 it.each([
   {
-    route: "general",
-    panel: GeneralSettingsPanel,
+    route: "attention",
+    panel: NotificationsSettingsPanel,
     label: "In-app notifications",
     key: "inAppNotificationsEnabled",
   },
   {
-    route: "appearance",
-    panel: AppearanceSettingsPanel,
+    route: "general",
+    panel: GeneralSettingsPanel,
     label: "Rich text composer",
     key: "composerRichTextEnabled",
   },

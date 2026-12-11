@@ -8,8 +8,6 @@ import {
   type SettingsPath,
 } from "./settingsSearch";
 
-import { SettingsSectionIcon } from "./SettingsSidebarNav";
-
 const SETTINGS_LABEL = msg("Settings");
 
 const SETTINGS_PAGE_LABELS: Readonly<Record<string, string>> = {
@@ -35,14 +33,8 @@ export function SettingsPageHeading({ pathname }: { pathname: string }) {
   return (
     <h1
       tabIndex={-1}
-      className="flex min-h-9 items-center gap-2.5 text-xl font-semibold tracking-tight text-foreground outline-none"
+      className="flex min-h-9 items-center text-2xl font-medium tracking-tight text-foreground outline-none"
     >
-      <span
-        aria-hidden
-        className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/65 bg-card"
-      >
-        <SettingsSectionIcon to={pathname} />
-      </span>
       {Object.hasOwn(SETTINGS_SECTION_LABELS, pathname)
         ? localizeSettingsSection(
             locale,

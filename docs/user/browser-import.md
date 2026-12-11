@@ -3,7 +3,7 @@
 The desktop app can import cookies from another browser so you can reuse its signed-in sessions
 in the preview browser.
 
-Open **Settings → Git & developer tools → Browser → Browser profiles → Add profile**, then choose a browser under
+In settings, search for **Browser profiles**, choose **Add profile**, then select a browser under
 **Import from**. Close the source browser before importing, and allow an operating-system keyring
 unlock prompt if one appears.
 

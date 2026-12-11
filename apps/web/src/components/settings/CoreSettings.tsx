@@ -331,29 +331,50 @@ function CollaborationSettings({
                     : "Split by deliverable. Usually one to three owners, at most four per round."
             }
             control={
-              <Choice
-                label={zh ? "任务拆分" : "Task breakdown"}
+              <fieldset
+                aria-label={zh ? "任务拆分" : "Task breakdown"}
                 disabled={disabled}
-                items={
-                  projectId === null
-                    ? detailOptions
-                    : [
-                        {
-                          value: "default",
-                          label:
-                            (zh ? "跟随环境 · " : "Environment · ") +
-                            detailOptions.find((o) => o.value === defaultDetail)!.label,
-                        },
-                        ...detailOptions,
-                      ]
-                }
-                value={projectId === null ? defaultDetail : (project?.dispatchDetail ?? "default")}
-                onChange={(value) => {
-                  const chosen = detailOptions.find((o) => o.value === value)?.value;
-                  if (projectId !== null) void forProject({ dispatchDetail: chosen ?? null });
-                  else if (chosen) void save({ coreDispatchDetail: chosen });
-                }}
-              />
+                className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1 disabled:opacity-60"
+              >
+                {(projectId === null
+                  ? detailOptions
+                  : [
+                      {
+                        value: "default" as const,
+                        label:
+                          (zh ? "跟随环境 · " : "Environment · ") +
+                          detailOptions.find((o) => o.value === defaultDetail)!.label,
+                      },
+                      ...detailOptions,
+                    ]
+                ).map((option) => (
+                  <label
+                    key={option.value}
+                    className="relative cursor-pointer rounded-md px-3 py-1 text-sm text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:outline-2 has-focus-visible:outline-ring has-disabled:cursor-default"
+                  >
+                    <input
+                      type="radio"
+                      className="absolute inset-0 size-full cursor-[inherit] opacity-0"
+                      name={`dispatch-detail-${environmentId}-${projectId ?? "environment"}`}
+                      checked={
+                        option.value ===
+                        (projectId === null
+                          ? defaultDetail
+                          : (project?.dispatchDetail ?? "default"))
+                      }
+                      onChange={() => {
+                        if (projectId !== null)
+                          void forProject({
+                            dispatchDetail: option.value === "default" ? null : option.value,
+                          });
+                        else if (option.value !== "default")
+                          void save({ coreDispatchDetail: option.value });
+                      }}
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </fieldset>
             }
           />
           <SettingsRow
@@ -974,13 +995,6 @@ export function CoreSettings({
   const selected = scope.kind === "checkout" || scope.kind === "project" ? scope.group : null;
   return (
     <SettingsPageContainer>
-      {!modelsOnly && !selected && (
-        <SettingsScopeNotice inline target="project">
-          {locale === "zh-CN"
-            ? "选择项目，设置它可用的 Agent 和模型。"
-            : "Choose a project to set its agents and models."}
-        </SettingsScopeNotice>
-      )}
       {!modelsOnly && scope.kind === "project" && scope.members.length > 1 ? (
         <SettingsScopeNotice inline target="checkout">
           {gt("Choose a project directory.")}

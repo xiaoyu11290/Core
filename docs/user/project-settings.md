@@ -82,7 +82,7 @@ A project on several machines must have every machine connected to pin or archiv
 
 ## Worktree branch names
 
-In **Settings → Git & developer tools → Worktree branch naming**, choose a static prefix,
+In **Settings → Git & worktrees → Worktree branch naming**, choose a static prefix,
 a model-selected semantic prefix such as `feat/` or `fix/`, or custom instructions
 for the complete name. The static prefix defaults to `t3/`; a trailing slash is
 optional, and an empty prefix adds nothing. Invalid characters in a static prefix
@@ -96,7 +96,7 @@ branch name remains.
 
 ## Scheduled tasks on mobile
 
-Open **Settings → Main chat & tasks → Scheduled tasks** to create scheduled tasks or manage existing
+Open **Settings → Scheduled tasks** to create scheduled tasks or manage existing
 ones across your connected environments. Use the settings filter to narrow the
 list by environment or project. Each task runs on the environment you choose,
 using its project, model, and workspace settings. Fixed-time schedules use that
@@ -122,7 +122,7 @@ Leaving an edited form asks before discarding unsaved changes.
 
 ## Webhook automations
 
-In **Settings → Main chat & tasks → Scheduled tasks**, choose **On webhook**
+In **Settings → Scheduled tasks**, choose **On webhook**
 as a task's schedule to run it whenever another service calls its URL, such as
 GitHub on a new pull request or a CI job that failed. A public URL needs a
 [T3 Connect](remote-access.md) managed tunnel; after you save the task, copy
@@ -207,7 +207,7 @@ built-in default. Leave a setting on **Inherit** to let the next tier decide.
 Browser access changes apply when an agent session next starts.
 
 New worktrees initialize git submodules recursively. If that step is slow because the repository
-declares many nested submodules, set **Submodules** in **Settings → Git & developer tools** under Advanced (with the project
+declares many nested submodules, set **Submodules** in **Settings → Git & worktrees** under Advanced (with the project
 selected to override it there) to **Top level only** to stop at the ones the repository declares
 itself, or **Skip** to leave them for a setup script. It resolves in the same order as the
 workspace default: a `"worktreeSubmodules"` value in the `t3.json` of the branch being checked out
@@ -216,7 +216,7 @@ applies when the project and environment are both on **Inherit**.
 ## Worktree location
 
 New worktrees go in the `worktrees` folder of the T3 home directory. To put them somewhere else,
-such as another drive, set **Settings → Git & developer tools → Worktree location** to an absolute path like
+such as another drive, set **Settings → Git & worktrees → Worktree location** to an absolute path like
 `D:\worktrees` or `~/worktrees`. The setting is per machine. Existing worktrees stay where they
 are, and cleanup covers both the default folder and the custom one.
 
@@ -235,7 +235,7 @@ repositories whose checkout settings changed.
 
 ## Storage cleanup
 
-Open **Settings → Git & developer tools → Cleanup** to enable automatic cleanup on one machine or all connected
+Open **Settings → Git & worktrees → Cleanup** to enable automatic cleanup on one machine or all connected
 environments. Policies are off by default and run on the server at startup, when changed, and
 hourly. Offline machines keep their existing policies.
 

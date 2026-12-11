@@ -2,7 +2,7 @@
 
 T3 Code writes some text for you: thread titles, commit messages, pull request titles and
 descriptions, branch names, and voice transcript cleanup. Pick the model for this in
-**Settings → Main chat & tasks → Threads → Text generation model**. **Settings → Git & developer tools** and
+the **Text generation model** setting. **Settings → Git & worktrees** and
 **Settings → Voice** can each pick a different one.
 
 By default, a coding agent such as Codex or Claude writes this text, starting a session for each
@@ -37,6 +37,6 @@ model.
 
 Review guides read the checkout over many steps, so they always use a coding agent. If your source
 control writer model is a text generator, review guides use Codex or Claude instead, and fail if
-neither is set up. To choose which, pick one in **Settings → Git & developer tools → Review guide model**.
+neither is set up. To choose which, pick one in **Settings → Git & worktrees → Review guide model**.
 
 A [managed policy](./managed-policy.md) that limits providers also turns off text generators.

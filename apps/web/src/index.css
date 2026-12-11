@@ -508,12 +508,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-.settings-device-pattern {
-  background-image: radial-gradient(var(--border) 0.75px, transparent 0.75px);
-  background-size: 0.5rem 0.5rem;
-}
 @utility settings-page-frame {
-  @apply mx-auto w-full max-w-[52rem] px-4 sm:px-8;
+  @apply mx-auto w-full max-w-[54rem] px-5 sm:px-10;
 }
 [data-settings-page] main:has([data-settings-content-width="expanded"]) .settings-page-frame {
   max-width: 72rem;

@@ -126,8 +126,8 @@ it("saves the worker confirmation time for the selected project", async () => {
   update.mockReset().mockResolvedValue({ _tag: "Success" });
   projectScope.mockReturnValue(true);
   await using screen = await render(<CoreSettings />);
-  await screen.getByLabelText("Task breakdown").click();
-  await screen.getByRole("option", { name: "Simple", exact: true }).click();
+  await expect.element(screen.getByRole("radio", { name: /Environment · Normal/ })).toBeChecked();
+  await screen.getByRole("radio", { name: "Simple", exact: true }).click();
   expect(update).toHaveBeenCalledWith({
     environmentId: "local",
     input: { patch: { projectCoordinators: { research: { dispatchDetail: "simple" } } } },

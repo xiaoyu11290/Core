@@ -112,6 +112,7 @@ import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
   SettingsPageContainer,
+  SettingsSearchTarget,
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
@@ -883,15 +884,13 @@ export function GeneralSettingsPanel() {
   const setting = useTranslatedSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
-    readLastEnabledProjectGroupingMode(),
-  );
   const languageValue = SUPPORTED_LOCALES.includes(resolveClientLanguage(settings))
     ? resolveClientLanguage(settings)
     : SYSTEM_LANGUAGE;
 
   return (
     <SettingsPageContainer>
+      <ConversationPreferences />
       <SettingsSection id="display" title={translateWebExtraSource(locale, "Language & time")}>
         <SettingsRow
           {...setting("language")}
@@ -983,192 +982,52 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
-
-      <SettingsSection id="sidebar" title={gt("Sidebar")}>
-        <SettingsRow
-          {...setting("project-grouping")}
-          description={<T>Combine matching repositories across environments.</T>}
-          resetAction={
-            settings.sidebarProjectGroupingMode !==
-            DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode ? (
-              <SettingResetButton
-                label="project grouping"
-                onClick={() =>
-                  updateSettings({
-                    sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={isProjectGroupingEnabled(settings.sidebarProjectGroupingMode)}
-              onCheckedChange={(checked) => {
-                if (!checked && settings.sidebarProjectGroupingMode !== "separate") {
-                  lastEnabledProjectGroupingMode.current = settings.sidebarProjectGroupingMode;
-                  rememberEnabledProjectGroupingMode(settings.sidebarProjectGroupingMode);
-                }
-                updateSettings({
-                  sidebarProjectGroupingMode: projectGroupingModeFromToggle(
-                    checked,
-                    lastEnabledProjectGroupingMode.current,
-                  ),
-                });
-              }}
-              aria-label={gt("Project grouping")}
-            />
-          }
-        />
-        <SettingsRow
-          {...setting("project-order")}
-          description={<T>Order of projects in the sidebar project picker and command palette.</T>}
-          resetAction={
-            settings.sidebarProjectSortOrder !==
-            DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder ? (
-              <SettingResetButton
-                label="project order"
-                onClick={() =>
-                  updateSettings({
-                    sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={settings.sidebarProjectSortOrder}
-              onValueChange={(value) => {
-                if (isSidebarProjectSortOrder(value)) {
-                  updateSettings({ sidebarProjectSortOrder: value });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt("Project order")}>
-                <SelectValue>
-                  {m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[settings.sidebarProjectSortOrder])}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {SidebarProjectSortOrder.literals.map((sortOrder) => (
-                  <SelectItem hideIndicator key={sortOrder} value={sortOrder}>
-                    {m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[sortOrder])}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <SettingsRow
-          {...setting("working-shelf")}
-          description={
-            <T>
-              Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
-            </T>
-          }
-          resetAction={
-            settings.sidebarWorkingShelfEnabled !==
-            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
-              <SettingResetButton
-                label={translateWebSource(locale, "Working section")}
-                onClick={() =>
-                  updateSettings({
-                    sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.sidebarWorkingShelfEnabled}
-              onCheckedChange={(checked) =>
-                updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
-              }
-              aria-label={gt("Working section")}
-            />
-          }
-        />
-      </SettingsSection>
-
       <SettingsSection id="confirmations" title={gt("Confirmations")}>
         <SettingsRow
-          {...setting("unpin-confirmation")}
-          description={<T>Ask before unpinning a thread from the pinned section.</T>}
-          resetAction={
-            settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin ? (
-              <SettingResetButton
-                label="unpin confirmation"
-                onClick={() =>
-                  updateSettings({
-                    confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.confirmThreadUnpin}
-              onCheckedChange={(checked) =>
-                updateSettings({ confirmThreadUnpin: Boolean(checked) })
-              }
-              aria-label={gt("Confirm thread unpinning")}
-            />
-          }
-        />
-        <SettingsRow
-          {...setting("archive-confirmation")}
+          title={locale === "zh-CN" ? "执行前确认" : "Ask before taking action"}
           description={
-            <T>Require a second click on the inline archive action before a thread is archived.</T>
-          }
-          resetAction={
-            settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive ? (
-              <SettingResetButton
-                label="archive confirmation"
-                onClick={() =>
-                  updateSettings({
-                    confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
-                  })
-                }
-              />
-            ) : null
+            locale === "zh-CN"
+              ? "选择哪些对话操作需要再次确认。"
+              : "Choose which conversation actions need confirmation."
           }
           control={
-            <Switch
-              checked={settings.confirmThreadArchive}
-              onCheckedChange={(checked) =>
-                updateSettings({ confirmThreadArchive: Boolean(checked) })
-              }
-              aria-label={gt("Confirm thread archiving")}
-            />
-          }
-        />
-        <SettingsRow
-          {...setting("delete-confirmation")}
-          description={<T>Ask before deleting a thread and its chat history.</T>}
-          resetAction={
-            settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (
-              <SettingResetButton
-                label="delete confirmation"
-                onClick={() =>
-                  updateSettings({
-                    confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.confirmThreadDelete}
-              onCheckedChange={(checked) =>
-                updateSettings({ confirmThreadDelete: Boolean(checked) })
-              }
-              aria-label={gt("Confirm thread deletion")}
-            />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {(
+                [
+                  [
+                    "delete-confirmation",
+                    "confirmThreadDelete",
+                    locale === "zh-CN" ? "删除" : "Delete",
+                    gt("Confirm thread deletion"),
+                  ],
+                  [
+                    "archive-confirmation",
+                    "confirmThreadArchive",
+                    locale === "zh-CN" ? "归档" : "Archive",
+                    gt("Confirm thread archiving"),
+                  ],
+                  [
+                    "unpin-confirmation",
+                    "confirmThreadUnpin",
+                    locale === "zh-CN" ? "取消置顶" : "Unpin",
+                    gt("Confirm thread unpinning"),
+                  ],
+                ] as const
+              ).map(([id, key, label, accessibleName]) => (
+                <SettingsSearchTarget key={id} id={id}>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-3.5 accent-primary"
+                      aria-label={accessibleName}
+                      checked={settings[key]}
+                      onChange={(event) => updateSettings({ [key]: event.currentTarget.checked })}
+                    />
+                    {label}
+                  </label>
+                </SettingsSearchTarget>
+              ))}
+            </div>
           }
         />
         {isElectron ? (
@@ -1217,6 +1076,205 @@ export function GeneralSettingsPanel() {
           />
         ) : null}
       </SettingsSection>
+    </SettingsPageContainer>
+  );
+}
+
+function ConversationPreferences() {
+  const { locale: translationLocale, t } = useI18n();
+  const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+  const sendShortcutOptions = [
+    { value: "enter", label: "Enter" },
+    {
+      value: "mod-enter-multiline",
+      label: t("settings.sendShortcut.multiline", { modifier: modifierLabel }),
+    },
+    {
+      value: "mod-enter",
+      label: t("settings.sendShortcut.always", { modifier: modifierLabel }),
+    },
+  ] as const;
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsSection
+      id="composer"
+      title={translationLocale === "zh-CN" ? "发送消息" : "Sending messages"}
+    >
+      <SettingsRow
+        {...searchableSetting("send-shortcut")}
+        title={translateWebExtraSource(translationLocale, "Send shortcut")}
+        description={translateWebExtraSource(
+          translationLocale,
+          "Choose when Enter sends a prompt or inserts a new line",
+        )}
+        resetAction={
+          settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? (
+            <SettingResetButton
+              label="send shortcut"
+              onClick={() =>
+                updateSettings({
+                  sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={settings.sendShortcut}
+            onValueChange={(value) => {
+              const option = sendShortcutOptions.find((option) => option.value === value);
+              if (option) updateSettings({ sendShortcut: option.value });
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-auto min-w-0 max-w-full"
+              aria-label={translateWebExtraSource(translationLocale, "Send shortcut")}
+            >
+              <SelectValue>
+                {
+                  sendShortcutOptions.find((option) => option.value === settings.sendShortcut)
+                    ?.label
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {sendShortcutOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  <span className="flex items-center justify-between gap-4">
+                    {option.label}
+                    {settings.sendShortcut === option.value && <CheckIcon aria-hidden="true" />}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("follow-up-behavior")}
+        description={
+          settings.sendShortcut === "mod-enter-multiline"
+            ? t("settings.followUps.multilineDescription", {
+                singleShortcut: `${modifierLabel} + Enter`,
+                multilineShortcut: `${modifierLabel} + Shift + Enter`,
+              })
+            : t("settings.followUps.description", {
+                shortcut: `${modifierLabel}${settings.sendShortcut === "mod-enter" ? " + Shift" : ""} + Enter`,
+              })
+        }
+        resetAction={
+          settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior ? (
+            <SettingResetButton
+              label="follow-up behavior"
+              onClick={() =>
+                updateSettings({
+                  followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={settings.followUpBehavior}
+            onValueChange={(value) => {
+              if (value === "queue" || value === "steer") {
+                updateSettings({ followUpBehavior: value });
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-auto min-w-0"
+              aria-label={translateWebSource(translationLocale, "Follow-up behavior")}
+            >
+              <SelectValue>
+                {translateWebSource(
+                  translationLocale,
+                  settings.followUpBehavior === "queue" ? "Queue" : "Steer",
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="queue">
+                {translateWebSource(translationLocale, "Queue")}
+              </SelectItem>
+              <SelectItem value="steer">
+                {translateWebSource(translationLocale, "Steer")}
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("composer-rich-text")}
+        title={translateWebExtraSource(translationLocale, "Rich text composer")}
+        description={translateWebExtraSource(
+          translationLocale,
+          "Show formatted Markdown as you type.",
+        )}
+        resetAction={
+          settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled ? (
+            <SettingResetButton
+              label="rich text composer"
+              onClick={() =>
+                updateSettings({
+                  composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Switch
+            checked={settings.composerRichTextEnabled}
+            onCheckedChange={(checked) =>
+              updateSettings({ composerRichTextEnabled: Boolean(checked) })
+            }
+            aria-label={translateWebExtraSource(translationLocale, "Rich text composer")}
+          />
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("skills-in-slash-menu")}
+        description="Also include skills in the / command menu. Skills always appear when you type $."
+        resetAction={
+          settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu ? (
+            <SettingResetButton
+              label="skills in slash menu"
+              onClick={() =>
+                updateSettings({
+                  showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Switch
+            checked={settings.showSkillsInSlashMenu}
+            onCheckedChange={(checked) =>
+              updateSettings({ showSkillsInSlashMenu: Boolean(checked) })
+            }
+            aria-label={translateWebSource(translationLocale, "Show skills in slash menu")}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+export function NotificationsSettingsPanel() {
+  const gt = useGT();
+  const setting = useTranslatedSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsPageContainer>
       <SettingsSection id="notifications" title={gt("Notifications")}>
         <NotificationSettings />
         <SettingsRow
@@ -1240,41 +1298,115 @@ export function GeneralSettingsPanel() {
   );
 }
 
-export function ChatPreferences() {
-  const { locale: translationLocale, t } = useI18n();
-  const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
-  const sendShortcutOptions = [
-    { value: "enter", label: "Enter" },
-    {
-      value: "mod-enter-multiline",
-      label: t("settings.sendShortcut.multiline", { modifier: modifierLabel }),
-    },
-    {
-      value: "mod-enter",
-      label: t("settings.sendShortcut.always", { modifier: modifierLabel }),
-    },
-  ] as const;
+export function SidebarPreferences() {
+  const { locale } = useI18n();
+  const gt = useGT();
+  const m = useMessages();
+  const setting = useTranslatedSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-
+  const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
+    readLastEnabledProjectGroupingMode(),
+  );
+  const workingShelfLabel =
+    locale === "zh-CN"
+      ? "进行中的对话单独显示"
+      : locale === "en"
+        ? "Group active conversations"
+        : gt("Working section");
   return (
-    <>
-      <SettingsSection id="composer" title="Composer">
+    <SettingsSection id="sidebar" title={gt("Sidebar")}>
+      <SettingsRow
+        {...setting("project-grouping")}
+        description={<T>Combine matching repositories across environments.</T>}
+        resetAction={
+          settings.sidebarProjectGroupingMode !==
+          DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode ? (
+            <SettingResetButton
+              label="project grouping"
+              onClick={() =>
+                updateSettings({
+                  sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Switch
+            checked={isProjectGroupingEnabled(settings.sidebarProjectGroupingMode)}
+            onCheckedChange={(checked) => {
+              if (!checked && settings.sidebarProjectGroupingMode !== "separate") {
+                lastEnabledProjectGroupingMode.current = settings.sidebarProjectGroupingMode;
+                rememberEnabledProjectGroupingMode(settings.sidebarProjectGroupingMode);
+              }
+              updateSettings({
+                sidebarProjectGroupingMode: projectGroupingModeFromToggle(
+                  checked,
+                  lastEnabledProjectGroupingMode.current,
+                ),
+              });
+            }}
+            aria-label={gt("Project grouping")}
+          />
+        }
+      />
+      <SettingsRow
+        {...setting("project-order")}
+        description={<T>Order of projects in the sidebar project picker and command palette.</T>}
+        resetAction={
+          settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder ? (
+            <SettingResetButton
+              label="project order"
+              onClick={() =>
+                updateSettings({
+                  sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={settings.sidebarProjectSortOrder}
+            onValueChange={(value) => {
+              if (isSidebarProjectSortOrder(value)) {
+                updateSettings({ sidebarProjectSortOrder: value });
+              }
+            }}
+          >
+            <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt("Project order")}>
+              <SelectValue>
+                {m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[settings.sidebarProjectSortOrder])}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {SidebarProjectSortOrder.literals.map((sortOrder) => (
+                <SelectItem hideIndicator key={sortOrder} value={sortOrder}>
+                  {m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[sortOrder])}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      {!settings.boringSidebarEnabled && (
         <SettingsRow
-          {...searchableSetting("composer-rich-text")}
-          title={translateWebExtraSource(translationLocale, "Rich text composer")}
-          description={translateWebExtraSource(
-            translationLocale,
-            "Show formatted Markdown as you type.",
-          )}
+          {...setting("working-shelf")}
+          title={workingShelfLabel}
+          description={
+            locale === "zh-CN"
+              ? "在侧栏集中显示运行或监控中的对话。"
+              : "Show running and monitored conversations together in the sidebar."
+          }
           resetAction={
-            settings.composerRichTextEnabled !==
-            DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled ? (
+            settings.sidebarWorkingShelfEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
               <SettingResetButton
-                label="rich text composer"
+                label={translateWebSource(locale, "Working section")}
                 onClick={() =>
                   updateSettings({
-                    composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+                    sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
                   })
                 }
               />
@@ -1282,93 +1414,30 @@ export function ChatPreferences() {
           }
           control={
             <Switch
-              checked={settings.composerRichTextEnabled}
+              checked={settings.sidebarWorkingShelfEnabled}
               onCheckedChange={(checked) =>
-                updateSettings({ composerRichTextEnabled: Boolean(checked) })
+                updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
-              aria-label={translateWebExtraSource(translationLocale, "Rich text composer")}
+              aria-label={workingShelfLabel}
             />
           }
         />
-        <SettingsRow
-          {...searchableSetting("send-shortcut")}
-          title={translateWebExtraSource(translationLocale, "Send shortcut")}
-          description={translateWebExtraSource(
-            translationLocale,
-            "Choose when Enter sends a prompt or inserts a new line",
-          )}
-          resetAction={
-            settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? (
-              <SettingResetButton
-                label="send shortcut"
-                onClick={() =>
-                  updateSettings({
-                    sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={settings.sendShortcut}
-              onValueChange={(value) => {
-                const option = sendShortcutOptions.find((option) => option.value === value);
-                if (option) updateSettings({ sendShortcut: option.value });
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0 max-w-full"
-                aria-label={translateWebExtraSource(translationLocale, "Send shortcut")}
-              >
-                <SelectValue>
-                  {
-                    sendShortcutOptions.find((option) => option.value === settings.sendShortcut)
-                      ?.label
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {sendShortcutOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    <span className="flex items-center justify-between gap-4">
-                      {option.label}
-                      {settings.sendShortcut === option.value && <CheckIcon aria-hidden="true" />}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <AdvancedSettings targetIds={[searchableSetting("skills-in-slash-menu").id]}>
-          <SettingsRow
-            {...searchableSetting("skills-in-slash-menu")}
-            description="Also include skills in the / command menu. Skills always appear when you type $."
-            resetAction={
-              settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu ? (
-                <SettingResetButton
-                  label="skills in slash menu"
-                  onClick={() =>
-                    updateSettings({
-                      showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
-                    })
-                  }
-                />
-              ) : null
-            }
-            control={
-              <Switch
-                checked={settings.showSkillsInSlashMenu}
-                onCheckedChange={(checked) =>
-                  updateSettings({ showSkillsInSlashMenu: Boolean(checked) })
-                }
-                aria-label={translateWebSource(translationLocale, "Show skills in slash menu")}
-              />
-            }
-          />
-        </AdvancedSettings>
+      )}
+    </SettingsSection>
+  );
+}
+
+export function ChatDisplayPreferences() {
+  const { locale: translationLocale } = useI18n();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <>
+      <SettingsSection
+        id="activity"
+        title={translationLocale === "zh-CN" ? "对话显示" : "Chat display"}
+      >
+        <ToolCallVisibilityRow />
         <SettingsRow
           {...searchableSetting("composer-companions")}
           control={
@@ -1380,70 +1449,6 @@ export function ChatPreferences() {
           }
         />
       </SettingsSection>
-
-      <SettingsSection id="follow-ups" title="Follow-ups">
-        <SettingsRow
-          {...searchableSetting("follow-up-behavior")}
-          description={
-            settings.sendShortcut === "mod-enter-multiline"
-              ? t("settings.followUps.multilineDescription", {
-                  singleShortcut: `${modifierLabel} + Enter`,
-                  multilineShortcut: `${modifierLabel} + Shift + Enter`,
-                })
-              : t("settings.followUps.description", {
-                  shortcut: `${modifierLabel}${settings.sendShortcut === "mod-enter" ? " + Shift" : ""} + Enter`,
-                })
-          }
-          resetAction={
-            settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior ? (
-              <SettingResetButton
-                label="follow-up behavior"
-                onClick={() =>
-                  updateSettings({
-                    followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={settings.followUpBehavior}
-              onValueChange={(value) => {
-                if (value === "queue" || value === "steer") {
-                  updateSettings({ followUpBehavior: value });
-                }
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0"
-                aria-label={translateWebSource(translationLocale, "Follow-up behavior")}
-              >
-                <SelectValue>
-                  {translateWebSource(
-                    translationLocale,
-                    settings.followUpBehavior === "queue" ? "Queue" : "Steer",
-                  )}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="queue">
-                  {translateWebSource(translationLocale, "Queue")}
-                </SelectItem>
-                <SelectItem value="steer">
-                  {translateWebSource(translationLocale, "Steer")}
-                </SelectItem>
-              </SelectPopup>
-            </Select>
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection id="activity" title="Activity">
-        <ToolCallVisibilityRow />
-      </SettingsSection>
-
       <SettingsSection id="screen-reader" title="Screen reader">
         <ScreenReaderAnnouncementsRow />
         <ScreenReaderWindowTitleRow />

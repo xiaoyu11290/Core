@@ -29,6 +29,7 @@ export type SettingsPath =
   | "/settings/code-safety"
   | "/settings/core"
   | "/settings/projects"
+  | "/settings/attention"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -102,17 +103,18 @@ export interface SettingsSearchAvailability {
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
-  "/settings/profile": msg("Profile"),
+  "/settings/profile": msg("Sending accounts"),
+  "/settings/attention": msg("Notifications"),
   "/settings/import": msg("Data import"),
-  "/settings/models": msg("Models & assignments"),
+  "/settings/models": msg("Available models"),
   "/settings/memory": msg("Memory library"),
   "/settings/workspace-index": msg("Project discovery"),
   "/settings/code-safety": msg("Execution permissions"),
   "/settings/core": msg("Main chat & tasks"),
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
-  "/settings/general": msg("General & notifications"),
-  "/settings/appearance": msg("Appearance & chat"),
+  "/settings/general": msg("General"),
+  "/settings/appearance": msg("Appearance"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Agent connections"),
@@ -120,7 +122,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
-  "/settings/source-control": msg("Git & developer tools"),
+  "/settings/source-control": msg("Git & worktrees"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
@@ -132,14 +134,19 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 };
 
 const CORE_SECTION_LABELS_ZH: Partial<Record<SettingsPath, string>> = {
-  "/settings/providers": "Agent 连接",
-  "/settings/models": "模型与分工",
+  "/settings/providers": "Agent 接入",
+  "/settings/models": "可用模型",
   "/settings/core": "主对话与任务",
-  "/settings/general": "通用与通知",
-  "/settings/appearance": "外观与聊天",
-  "/settings/source-control": "Git 与开发工具",
+  "/settings/general": "常规",
+  "/settings/attention": "通知",
+  "/settings/profile": "发送账号",
+  "/settings/voice": "语音输入",
+  "/settings/keybindings": "键盘快捷键",
+  "/settings/appearance": "外观",
+  "/settings/source-control": "Git 与工作树",
   "/settings/maintenance": "数据与维护",
   "/settings/threads": "对话运行",
+  "/settings/scheduled-tasks": "定时任务",
   "/settings/access": "设备共享与访问",
   "/settings/snap-shot": "窗口快照",
 };
@@ -161,57 +168,45 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
   readonly paths: ReadonlyArray<SettingsPath>;
 }> = [
   {
-    heading: msg("Workspace"),
-    zh: "使用偏好",
-    paths: ["/settings/general", "/settings/appearance"],
-  },
-  {
-    heading: msg("Projects & collaboration"),
-    zh: "项目与协作",
+    heading: msg("Application"),
+    zh: "应用",
     paths: [
-      "/settings/core",
-      "/settings/providers",
-      "/settings/models",
-      "/settings/projects",
-      "/settings/memory",
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/attention",
+      "/settings/voice",
+      "/settings/keybindings",
+      ...(isElectron ? ["/settings/snap-shot" as const] : []),
     ],
   },
   {
-    heading: msg("Data & system"),
-    zh: "开发与系统",
-    paths: ["/settings/source-control", "/settings/access", "/settings/maintenance"],
+    heading: msg("Agents & collaboration"),
+    zh: "Agent 与协作",
+    paths: [
+      "/settings/core",
+      "/settings/scheduled-tasks",
+      "/settings/profile",
+      "/settings/providers",
+      "/settings/models",
+      "/settings/code-safety",
+    ],
+  },
+  {
+    heading: msg("Workspace"),
+    zh: "工作区",
+    paths: [
+      "/settings/projects",
+      "/settings/memory",
+      "/settings/source-control",
+      "/settings/access",
+    ],
+  },
+  {
+    heading: msg("Data"),
+    zh: "数据",
+    paths: ["/settings/import", "/settings/archived", "/settings/maintenance"],
   },
 ];
-
-const RELATED_SETTINGS: Partial<Record<SettingsPath, readonly SettingsPath[]>> = {
-  "/settings/general": ["/settings/keybindings", "/settings/voice", "/settings/snap-shot"],
-  "/settings/core": ["/settings/threads", "/settings/scheduled-tasks"],
-  "/settings/projects": ["/settings/workspace-index", "/settings/archived"],
-  "/settings/source-control": [
-    "/settings/browser",
-    "/settings/code-safety",
-    ...(isSecretsFeatureEnabled ? ["/settings/secrets" as const] : []),
-  ],
-  "/settings/access": ["/settings/profile"],
-  "/settings/maintenance": [
-    "/settings/import",
-    "/settings/diagnostics",
-    "/settings/labs",
-    "/settings/about",
-  ],
-};
-
-export function settingsNavigationParent(pathname: string): SettingsPath | undefined {
-  if (pathname === "/settings/open-source-licenses") return "/settings/maintenance";
-  return (Object.keys(RELATED_SETTINGS) as SettingsPath[]).find((primary) =>
-    RELATED_SETTINGS[primary]?.some((path) => path === pathname),
-  );
-}
-
-export function relatedSettingsPages(pathname: string): readonly SettingsPath[] {
-  const parent = settingsNavigationParent(pathname);
-  return parent ? [parent] : (RELATED_SETTINGS[pathname as SettingsPath] ?? []);
-}
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -277,12 +272,40 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
-  { id: "section-profile", title: "Profile", to: "/settings/profile" },
+  {
+    id: "section-threads",
+    targetId: "text-generation",
+    title: "Threads",
+    to: "/settings/threads",
+    searchTerms: ["对话运行 线程 运行时"],
+  },
+  {
+    id: "section-about",
+    targetId: "about",
+    title: "About",
+    to: "/settings/about",
+    searchTerms: ["关于 版本"],
+  },
+  {
+    id: "section-labs",
+    targetId: "beta",
+    title: "Labs",
+    to: "/settings/labs",
+    searchTerms: ["实验功能 测试功能"],
+  },
+  {
+    id: "section-profile",
+    targetId: "provider-accounts",
+    title: "Sending accounts",
+    to: "/settings/profile",
+    searchTerms: ["accounts login switch quota 账号 登录 切换 额度 发送账号"],
+  },
   {
     id: "section-attention",
     targetId: "notifications",
-    title: "Needs you",
-    to: "/settings/general",
+    title: "Notifications",
+    to: "/settings/attention",
+    searchTerms: ["通知 提醒 需要处理"],
   },
   {
     id: "section-companions",
@@ -354,6 +377,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "app-language",
+    targetId: "language",
     title: "App language",
     to: "/settings/general",
     scope: "client",
@@ -578,13 +602,13 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "project-grouping",
     title: msg("Project grouping"),
-    to: "/settings/general",
+    to: "/settings/appearance",
     searchTerms: ["combine matching repositories environments sidebar"],
   },
   {
     id: "project-order",
     title: msg("Project order"),
-    to: "/settings/general",
+    to: "/settings/appearance",
     searchTerms: ["sort projects sidebar manual created recent"],
   },
   {
@@ -610,8 +634,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "working-shelf",
     title: msg("Working section"),
-    to: "/settings/general",
-    searchTerms: ["hide fold running monitoring threads inbox sidebar shelf"],
+    to: "/settings/appearance",
+    searchTerms: [
+      "group active conversations hide fold running monitoring threads inbox sidebar shelf 进行中的对话单独显示",
+    ],
   },
   {
     id: "boring-sidebar",
@@ -831,13 +857,13 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "thread-notifications",
     title: "Thread notifications",
-    to: "/settings/general",
+    to: "/settings/attention",
     searchTerms: ["notification sound alert completion input approval desktop"],
   },
   {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
-    to: "/settings/general",
+    to: "/settings/attention",
     searchTerms: ["notification toast popup completion input approval failure"],
   },
   {
@@ -892,25 +918,25 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "skills-in-slash-menu",
     title: "Show skills in slash menu",
-    to: "/settings/appearance",
+    to: "/settings/general",
     searchTerms: ["command menu dollar $ slash /"],
   },
   {
     id: "composer-rich-text",
     title: "Rich text composer",
-    to: "/settings/appearance",
+    to: "/settings/general",
     searchTerms: ["composer rich text tiptap bold italic markdown styled wysiwyg"],
   },
   {
     id: "send-shortcut",
     title: "Send shortcut",
-    to: "/settings/appearance",
+    to: "/settings/general",
     searchTerms: ["enter return command ctrl multiline prompt new line composer"],
   },
   {
     id: "follow-up-behavior",
     title: "Follow-up behavior",
-    to: "/settings/appearance",
+    to: "/settings/general",
     searchTerms: ["queue steer running turn send default behavior composer"],
   },
   {
@@ -1087,11 +1113,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "SnapShots",
     searchTerms: ["window capture screenshot"],
     to: "/settings/snap-shot",
+    desktopOnly: true,
   },
   {
     id: "snap-shot-accessibility",
     title: "Include app text",
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
     searchTerms: [
       "capture accessibility data text UI structure elements privacy omit agent context",
@@ -1101,24 +1129,28 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "snap-shot-shortcut",
     title: "Capture shortcut",
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {
     id: "snap-shot-sound",
     title: "Capture sound",
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {
     id: "snap-shot-flash",
     title: "Capture flash",
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {
     id: "snap-shot-animations",
     title: "Capture animations",
     to: "/settings/snap-shot",
+    desktopOnly: true,
     targetId: "snap-shot-enabled",
   },
   {
@@ -1578,6 +1610,7 @@ export function translateSettingsSearchTitle(
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/profile": null,
+  "/settings/attention": null,
   "/settings/import": "environment",
   "/settings/models": "environment",
   "/settings/memory": null,
@@ -1608,8 +1641,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
 
 const MERGED_SETTINGS_PAGES: Readonly<Record<string, readonly [SettingsPath, string] | undefined>> =
   {
-    "/settings/attention": ["/settings/general", "notifications"],
-    "/settings/chat": ["/settings/appearance", "composer"],
+    "/settings/chat": ["/settings/general", "composer"],
     "/settings/companions": ["/settings/appearance", "composer-companions"],
     "/settings/worktrees": ["/settings/source-control", "worktree-creation"],
     "/settings/diffs": ["/settings/source-control", "diffs"],
@@ -1635,6 +1667,11 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
 ]);
 // Section anchors that moved but are not search results themselves.
 const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
+  notifications: "/settings/attention",
+  "section-attention": "/settings/attention",
+  composer: "/settings/general",
+  "follow-ups": "/settings/general",
+  sidebar: "/settings/appearance",
   "new-projects": "/settings/projects",
   "authorized-clients": "/settings/access",
   "text-generation": "/settings/threads",
@@ -1648,6 +1685,27 @@ export function legacySettingsRedirect(
   rawSearch: Record<string, unknown>,
 ) {
   const scope = validateSettingsRouteSearch(rawSearch);
+  if (pathname === "/settings/attention" && hash === "section-attention") {
+    return {
+      to: "/settings/attention",
+      search: scope,
+      hash: "notifications",
+      replace: true,
+    } as const;
+  }
+  if (
+    hash === "follow-ups" &&
+    (pathname === "/settings/general" ||
+      pathname === "/settings/appearance" ||
+      pathname === "/settings/chat")
+  ) {
+    return {
+      to: "/settings/general",
+      search: scope,
+      hash: "follow-up-behavior",
+      replace: true,
+    } as const;
+  }
   const merged = MERGED_SETTINGS_PAGES[pathname];
   if (merged) {
     return {

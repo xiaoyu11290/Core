@@ -51,6 +51,7 @@ import {
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
+  "/settings/attention",
   "/settings/appearance",
   "/settings/snap-shot",
   "/settings/connections",

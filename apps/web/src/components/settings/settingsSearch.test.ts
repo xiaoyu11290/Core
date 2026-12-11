@@ -14,8 +14,6 @@ import {
   isSettingsSearchScopeAvailable,
   legacySettingsRedirect,
   movedSettingsPath,
-  relatedSettingsPages,
-  settingsNavigationParent,
   searchSettings,
   SETTINGS_NAV_GROUPS,
   SETTINGS_SEARCH_ITEMS,
@@ -76,16 +74,20 @@ describe("searchSettings", () => {
         "/settings/memory",
       ]),
     );
-    expect(sidebar).toHaveLength(10);
-    expect(relatedSettingsPages("/settings/core")).toContain("/settings/scheduled-tasks");
-    expect(relatedSettingsPages("/settings/maintenance")).toContain("/settings/diagnostics");
-    for (const parent of sidebar) {
-      for (const page of relatedSettingsPages(parent)) {
-        expect(sidebar).not.toContain(page);
-        expect(settingsNavigationParent(page)).toBe(parent);
-        expect(relatedSettingsPages(page)).toEqual([parent]);
-      }
-    }
+    expect(sidebar).toEqual(
+      expect.arrayContaining([
+        "/settings/profile",
+        "/settings/attention",
+        "/settings/keybindings",
+        "/settings/voice",
+        "/settings/code-safety",
+        "/settings/archived",
+      ]),
+    );
+    expect(movedSettingsPath("/settings/general", "in-app-notifications")).toBe(
+      "/settings/attention",
+    );
+    expect(movedSettingsPath("/settings/appearance", "send-shortcut")).toBe("/settings/general");
     expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-worker-policy")?.to).toBe(
       "/settings/core",
     );
@@ -95,8 +97,7 @@ describe("searchSettings", () => {
   it("resolves merged settings bookmarks to a specific control and retains scope", () => {
     const axes = { machine: "desktop", project: "paper", checkout: "main" };
     for (const [oldPath, page, anchor] of [
-      ["/settings/attention", "/settings/general", "notifications"],
-      ["/settings/chat", "/settings/appearance", "composer"],
+      ["/settings/chat", "/settings/general", "composer"],
       ["/settings/companions", "/settings/appearance", "composer-companions"],
       ["/settings/worktrees", "/settings/source-control", "worktree-creation"],
       ["/settings/diffs", "/settings/source-control", "diffs"],

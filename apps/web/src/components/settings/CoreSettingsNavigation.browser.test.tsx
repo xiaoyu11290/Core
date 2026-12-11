@@ -11,6 +11,7 @@ import { setTheme } from "~/hooks/useTheme";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { getRouter } from "~/router";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -27,8 +28,19 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("opens merged settings, follows old bookmarks and keeps the selected environment", async () => {
-  using _environment = installFakeEnvironment([threadWithHistory("settings", 0)]);
+it("edits conversations and notifications directly and retains the environment across settings", async () => {
+  using _environment = installFakeEnvironment([threadWithHistory("settings", 0)], {
+    providers: [
+      CODEX_PROVIDER,
+      {
+        ...CODEX_PROVIDER,
+        instanceId: "cursor",
+        driver: "cursor",
+        displayName: "Cursor",
+        auth: { status: "authenticated", label: "Local test account" },
+      },
+    ],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     language: "zh",
@@ -46,25 +58,50 @@ it("opens merged settings, follows old bookmarks and keeps the selected environm
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   await expect.poll(() => router.state.location.pathname).toBe("/settings/general");
-  await expect
-    .element(screen.getByRole("heading", { name: "通用与通知", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "常规", exact: true })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "更多设置" })).not.toBeInTheDocument();
   expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
   await vi.waitFor(() => {
-    expect(screen.container.querySelector("#display")).not.toBeNull();
-    expect(screen.container.querySelector("#in-app-notifications")).not.toBeNull();
+    expect(screen.container.querySelector("#send-shortcut")).not.toBeNull();
+    expect(screen.container.querySelector("#follow-up-behavior")).not.toBeNull();
+    expect(screen.container.querySelector("#in-app-notifications")).toBeNull();
+    expect(screen.container.querySelector("main header a")).toBeNull();
   });
-  await screen.getByRole("link", { name: "语音", exact: true }).click();
+  await screen.getByRole("button", { name: "主对话与任务", exact: true }).click();
+  const normal = screen.getByRole("radio", { name: "正常", exact: true });
+  await expect.element(normal).toBeChecked();
+  await expect.element(screen.getByRole("radio", { name: "仔细", exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "发送账号", exact: true }).click();
+  const agent = screen.getByRole("combobox", { name: "选择 Agent" });
+  await expect.element(agent).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "多账号管理" })).toBeVisible();
+  await agent.click();
+  await page.getByRole("option", { name: "Cursor", exact: true }).click();
+  await expect.element(screen.getByText("Local test account", { exact: true })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/settings/profile");
+  await screen.getByRole("button", { name: "通知", exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/attention");
+  const alertSwitch = screen.getByRole("switch", { name: "应用内通知" });
+  await expect.element(alertSwitch).toBeVisible();
+  const oldValue = alertSwitch.element().getAttribute("aria-checked");
+  await alertSwitch.click();
+  await expect
+    .element(alertSwitch)
+    .toHaveAttribute("aria-checked", oldValue === "true" ? "false" : "true");
+  await screen.getByRole("button", { name: "语音输入", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/voice");
-  await expect.element(screen.getByRole("link", { name: "通用与通知" })).toBeVisible();
+  await router.navigate({ to: "/settings/general", hash: "in-app-notifications" });
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/attention");
+  await expect
+    .element(alertSwitch)
+    .toHaveAttribute("aria-checked", oldValue === "true" ? "false" : "true");
   await router.navigate({ to: "/settings/companions", search: { machine: ENVIRONMENT_ID } });
   await expect.poll(() => router.state.location.pathname).toBe("/settings/appearance");
   await vi.waitFor(() => {
     expect(document.activeElement?.id).toBe("composer-companions");
     const content = screen.container.querySelector("[data-settings-page-scroll]");
     expect(content?.querySelector("#theme")).toBeTruthy();
-    expect(content?.querySelector("#composer-rich-text")).toBeTruthy();
+    expect(content?.querySelector("#send-shortcut")).toBeNull();
     expect(content?.querySelector("#composer-companions")).toBeTruthy();
     expect(screen.container.querySelectorAll("[data-settings-page-scroll]")).toHaveLength(1);
   });
@@ -86,9 +123,9 @@ it("opens merged settings, follows old bookmarks and keeps the selected environm
 
   // At compact widths the sidebar shows icons but retains labeled direct routes.
   await page.viewport(720, 880);
-  await screen.getByRole("button", { name: "通用与通知", exact: true }).click();
+  await screen.getByRole("button", { name: "常规", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/general");
-  await screen.getByRole("button", { name: "模型与分工" }).click();
+  await screen.getByRole("button", { name: "可用模型" }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/models");
 
   await router.navigate({ to: "/settings/diffs", search: { machine: "offline-fixture" } });

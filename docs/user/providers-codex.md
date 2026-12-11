@@ -69,7 +69,7 @@ Connecting accounts through T3 Code leaves your CLI login unchanged.
 
 ### Account pools on a manually configured Codex instance
 
-The account pool belongs to one provider instance and environment. A managed
+Open **Settings → Sending accounts** and select the Codex CLI instance to see its active account, switch accounts, or change its failover preference. These settings apply to the selected instance and environment. A managed
 ChatGPT connection uses its own sign-in instead; add a manually configured Codex
 instance if you want a CLI account pool. Pausing the active account stops new
 turns on that route until you select an available account. An unavailable

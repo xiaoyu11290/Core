@@ -1,4 +1,4 @@
-import { ChatPreferences } from "./SettingsPanels";
+import { ChatDisplayPreferences, SidebarPreferences } from "./SettingsPanels";
 import { PaletteIcon, PanelsTopLeftIcon } from "lucide-react";
 import { chatWidthLabel } from "./settingsFollowupPresentation";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -497,7 +497,8 @@ export function AppearanceSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
 
-      <ChatPreferences />
+      <ChatDisplayPreferences />
+      <SidebarPreferences />
       <TypographySection />
     </SettingsPageContainer>
   );

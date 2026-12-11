@@ -66,23 +66,21 @@ it("updates section and group labels with the locale while retaining navigation 
   );
   await using screen = await render(nav("en"), { router: "/settings/general" });
   await expect
-    .element(screen.getByRole("group", { name: "Projects & collaboration", exact: true }))
+    .element(screen.getByRole("group", { name: "Agents & collaboration", exact: true }))
     .toBeVisible();
   await screen.rerender(nav("zh-CN"));
-  for (const name of ["使用偏好", "项目与协作", "开发与系统"]) {
+  for (const name of ["应用", "Agent 与协作", "工作区", "数据"]) {
     await expect.element(screen.getByRole("group", { name, exact: true })).toBeVisible();
   }
-  await userEvent.click(screen.getByRole("button", { name: "外观与聊天", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "外观", exact: true }));
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
   await screen.rerender(nav("en"));
   await expect
-    .element(screen.getByRole("button", { name: "Appearance & chat", exact: true }))
+    .element(screen.getByRole("button", { name: "Appearance", exact: true }))
     .toBeVisible();
-  await expect
-    .element(screen.getByRole("group", { name: "Data & system", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("group", { name: "Data", exact: true })).toBeVisible();
   screen.router!.history.back();
   await vi.waitFor(() =>
     expect(screen.router!.state.resolvedLocation?.pathname).toBe("/settings/general"),
