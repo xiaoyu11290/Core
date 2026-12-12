@@ -102,6 +102,7 @@ type TaskGroup = {
   allRootSubagents: CoreTaskMember[];
   allWorkerSubagents: CoreTaskMember[];
   bossRunIds: Set<string>;
+  unsuccessfulWakes: string[];
   sourceRequest: CoreTaskSourceRequest | null;
 };
 
@@ -166,11 +167,11 @@ function taskState(
       workers.some((worker) => isOrchestrationV2WorkActive(worker.status))
     : task.running || workers.some((member) => isOrchestrationV2WorkActive(member.status));
 
-  const directManagerFailure =
-    task.isThreeTier &&
-    task.managerLastRunStatus === "failed" &&
-    (task.managerCompletedAt === null ||
-      (task.managerLastRunAt !== null && task.managerLastRunAt > task.managerCompletedAt));
+  const managerFollowUp =
+    task.managerCompletedAt === null ||
+    (task.managerLastRunAt !== null && task.managerLastRunAt > task.managerCompletedAt)
+      ? task.managerLastRunStatus
+      : null;
 
   let state: CoreProjectTask["state"];
   if (typeof override === "object" && override.snoozedUntil > now) state = "snoozed";
@@ -180,7 +181,7 @@ function taskState(
     task.isThreeTier
       ? task.manager?.status === "failed" ||
         task.lastRun === "failed" ||
-        directManagerFailure ||
+        managerFollowUp === "failed" ||
         (task.manager?.status !== "completed" &&
           workers.some((worker) => worker.status === "failed"))
       : task.lastRun === "failed" || members.some((member) => member.status === "failed")
@@ -192,6 +193,8 @@ function taskState(
     task.isThreeTier
       ? task.manager?.status === "interrupted" ||
         task.manager?.status === "cancelled" ||
+        managerFollowUp === "interrupted" ||
+        managerFollowUp === "cancelled" ||
         task.lastRun === "interrupted" ||
         task.lastRun === "cancelled"
       : task.lastRun === "interrupted" ||
@@ -611,6 +614,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         allRootSubagents: [],
         allWorkerSubagents: [],
         bossRunIds: new Set(),
+        unsuccessfulWakes: [],
         sourceRequest,
       };
       groups.set(taskId, group);
@@ -660,7 +664,6 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         }
       }
     }
-    collectWakeRuns(row.id, group, group.bossRunIds);
   }
 
   // Enrich 3-tier tasks with Layer 3 Workers, Manager runs, and Boss wake run states.
@@ -705,6 +708,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         group.managerLastRunStatus = normalizedRunStatus(mRun.status, mRun.yielded);
         group.managerLastRunAt = mRun.at;
         if (mRun.at > group.updatedAt) group.updatedAt = mRun.at;
+        if (mRun.at > group.summaryAfter) group.summaryAfter = mRun.at;
       }
     }
 
@@ -717,9 +721,16 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       .map((id) => runById.get(id))
       .filter((r): r is BossRunRow => r !== undefined)
       .sort((a, b) => a.ordinal - b.ordinal);
+    const dispatchId = assignmentById.get(group.revision)?.runId;
+    const dispatchOrdinal = dispatchId ? (runById.get(dispatchId)?.ordinal ?? 0) : 0;
     for (const wakeRun of orderedWakeRuns) {
       if (activeRuns.has(wakeRun.status)) group.running = true;
-      group.lastRun = normalizedRunStatus(wakeRun.status, wakeRun.yielded);
+      group.bossRunIds.add(wakeRun.id);
+      const status = normalizedRunStatus(wakeRun.status, wakeRun.yielded);
+      if (status === "failed" || status === "cancelled" || status === "interrupted")
+        group.unsuccessfulWakes.push(wakeRun.id);
+      // Keep older receipts in the journal, but a new dispatch supersedes their outcome.
+      if (wakeRun.ordinal >= dispatchOrdinal) group.lastRun = status;
       if (wakeRun.inputAt && wakeRun.inputAt > group.summaryAfter)
         group.summaryAfter = wakeRun.inputAt;
       if (wakeRun.at > group.updatedAt) group.updatedAt = wakeRun.at;
@@ -906,6 +917,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         manager: selected.manager,
         workers: [...selected.workers.values()],
         runIds: [...selected.bossRunIds].filter((id) => !rolledBack.has(id)),
+        unsuccessfulWakes: selected.unsuccessfulWakes,
         sharedDispatchRuns: [...selected.bossRunIds].filter(
           (id) => sharedBossRuns.has(id) && (!selected.isThreeTier || !runById.get(id)?.receipt),
         ),

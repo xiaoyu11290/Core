@@ -1066,10 +1066,24 @@ it.each(["en", "zh-CN"] as const)(
       title: task.title,
       number: 1,
       members,
-      total: 2,
+      total: 25,
+      destinations: { delivery: 0, failed: 24, stopped: null },
       entries: [
         { id: "old-delivery", kind: "delivery", at, memberId: delivered.id, text: oldDelivery },
-        { id: "later-refusal", kind: "failed", at: later, memberId: failed.id, text: "" },
+        ...Array.from({ length: 23 }, (_, i) => ({
+          id: "progress-" + i,
+          kind: "workerUpdate" as const,
+          at,
+          memberId: delivered.id,
+          text: "Check " + i,
+        })),
+        {
+          id: "later-refusal",
+          kind: "failed",
+          at: later,
+          memberId: failed.id,
+          text: zh ? "连接已中断，请稍后重试。" : "Connection interrupted.",
+        },
       ],
     };
     using _environment = installFakeEnvironment([main, child, peer], {
@@ -1084,7 +1098,16 @@ it.each(["en", "zh-CN"] as const)(
         closed: [],
         closedTotal: 0,
         nextWakeAt: null,
-        activity: input.activityTaskId === task.id ? activity : null,
+        activity:
+          input.activityTaskId === task.id
+            ? {
+                ...activity,
+                entries: activity.entries.slice(
+                  input.activityOffset ?? 0,
+                  (input.activityOffset ?? 0) + 24,
+                ),
+              }
+            : null,
       }),
     );
     __setClientSettingsForTests({
@@ -1107,8 +1130,10 @@ it.each(["en", "zh-CN"] as const)(
       expect(document.activeElement).toBe(target);
     };
     const board = screen.getByRole("region", { name: boardName });
+    const tasksToggle = screen.getByRole("button", { name: boardName, exact: true }).first();
+    await expect.element(tasksToggle).toBeVisible();
     if (!board.query()) {
-      await tabTo(screen.getByRole("button", { name: boardName, exact: true }).first().element());
+      await tabTo(tasksToggle.element());
       await userEvent.keyboard("{Enter}");
     }
     const row = board.getByRole("button", { name: new RegExp(task.title) });
@@ -1120,8 +1145,17 @@ it.each(["en", "zh-CN"] as const)(
     await expect
       .element(journal.getByRole("button", { name: removeLabel, exact: true }))
       .toHaveAttribute("title", removeLabel);
+    const failureJump = journal.getByRole("button", {
+      name: zh ? "定位失败记录" : "Show latest failure",
+    });
+    await tabTo(failureJump.element());
+    await userEvent.keyboard("{Enter}");
+    const incident = journal.getByRole("article", { name: zh ? "执行失败" : "Failed" });
+    await expect.element(incident).toHaveFocus();
+    await expect.element(incident).toBeVisible();
+    expect(incident.element().closest("details")?.querySelectorAll("a")).toHaveLength(1);
     const jump = journal.getByRole("button", {
-      name: zh ? "跳到本页最近交付" : "Latest delivery on this page",
+      name: zh ? "最近交付" : "Latest delivery",
     });
     await expect.element(jump).toBeVisible();
     await tabTo(jump.element());

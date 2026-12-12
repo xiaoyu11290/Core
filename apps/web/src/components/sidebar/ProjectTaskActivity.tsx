@@ -2,6 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   AuthOrchestrationOperateScope,
+  CORE_TASK_ACTIVITY_PAGE_SIZE,
   coreTaskKeyFromCard,
   isOrchestrationV2WorkActive,
   type CoreTaskActivity,
@@ -16,6 +17,8 @@ import {
   ArrowDownToLineIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  CircleAlertIcon,
+  CircleStopIcon,
   CornerDownRightIcon,
   SendIcon,
   FileCheck2Icon,
@@ -26,7 +29,7 @@ import {
   Trash2Icon,
   UserRoundIcon,
 } from "lucide-react";
-import { Fragment, useRef, useState, type ComponentProps, type Ref } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ComponentProps, type Ref } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useEnvironment } from "../../state/environments";
 import { useProject, useQuietThreadShell } from "../../state/entities";
@@ -121,7 +124,7 @@ function activitySections(activity: CoreTaskActivity) {
       }
       continue;
     }
-    if (isUserReply(entry)) {
+    if (isUserReply(entry) || entry.id.startsWith("followup/")) {
       sections.push({ entry });
       continue;
     }
@@ -165,9 +168,9 @@ function activitySections(activity: CoreTaskActivity) {
     (a, b) =>
       start(a).localeCompare(start(b)) || Number(Boolean(a.dispatch)) - Number(Boolean(b.dispatch)),
   );
-  const latestDeliveryId = entriesOnPage.findLast(
-    (e) => e.kind === "delivery" && subagentCardDetail(e.text),
-  )?.id;
+  const latestDeliveryId = !activity.destinations
+    ? entriesOnPage.findLast((e) => e.kind === "delivery" && subagentCardDetail(e.text))?.id
+    : undefined;
   type StageSection = RoundSection & { rounds: RoundSection[]; owners: Map<string, Member> };
   const stageKey = (member: Member | undefined, id: string) =>
     member?.stageTitle
@@ -540,7 +543,7 @@ function ActivityCard({
   formatTime,
   mainRequest,
   legacyReceipt,
-  deliveryTarget,
+  outcomeTarget,
 }: {
   entry: CoreTaskActivityEntry;
   members: ReadonlyMap<Member["id"], Member>;
@@ -549,7 +552,7 @@ function ActivityCard({
   formatTime: (at: string | null) => string;
   mainRequest: boolean;
   legacyReceipt?: CoreTaskActivityEntry;
-  deliveryTarget?: Ref<HTMLElement>;
+  outcomeTarget?: Ref<HTMLElement>;
 }) {
   const { t } = useI18n();
   const { kind } = entry;
@@ -634,10 +637,10 @@ function ActivityCard({
   return (
     <ActivityTimelineRow kind={kind} data-task-event={kind} data-task-event-id={entry.id}>
       <article
-        ref={deliveryTarget}
-        tabIndex={delivery && text ? -1 : undefined}
+        ref={outcomeTarget}
+        tabIndex={outcomeTarget ? -1 : undefined}
         aria-label={action}
-        data-task-journal-entry={text || dispatch ? "" : undefined}
+        data-task-journal-entry={text || dispatch || outcomeTarget ? "" : undefined}
         data-task-handoff={dispatch ? (instruction ? "instruction" : "assignment") : undefined}
         className={text || dispatch ? "min-w-0" : "min-w-0 px-1 py-1.5"}
       >
@@ -760,6 +763,14 @@ function ExecutionChatLink({ member, host }: { member: Member; host: ScopedThrea
   );
 }
 
+function revealActivityEntry(target: HTMLElement | null) {
+  if (!target) return;
+  const stage = target.closest<HTMLDetailsElement>("details[data-round]");
+  if (stage) stage.open = true;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "nearest" });
+}
+
 export function ProjectTaskActivityView({
   state,
   activity,
@@ -784,6 +795,8 @@ export function ProjectTaskActivityView({
   const { t, locale } = useI18n();
   const [deleting, setDeleting] = useState(false);
   const deliveryTarget = useRef<HTMLElement>(null);
+  const issueTarget = useRef<HTMLElement>(null);
+  const pendingJump = useRef<{ offset: number; target: typeof deliveryTarget } | null>(null);
   const project = useProject(scopeProjectRef(host.environmentId, projectId));
   const day = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" });
   const clock = new Intl.DateTimeFormat(locale, {
@@ -796,13 +809,35 @@ export function ProjectTaskActivityView({
   const { sections, latestDeliveryId } = activity
     ? activitySections(activity)
     : { sections: [], latestDeliveryId: undefined };
-  const revealDelivery = () => {
-    const target = deliveryTarget.current;
-    if (!target) return;
-    const stage = target.closest<HTMLDetailsElement>("details[data-round]");
-    if (stage) stage.open = true;
-    target.focus();
+  const destinations = activity?.destinations;
+  const delivery = destinations?.delivery;
+  const issue =
+    state === "attention"
+      ? destinations?.failed
+      : state === "stopped"
+        ? destinations?.stopped
+        : null;
+  const deliveryId = delivery != null ? activity?.entries[delivery - offset]?.id : latestDeliveryId;
+  const issueId = issue != null ? activity?.entries[issue - offset]?.id : undefined;
+  const changePage = (next: number, target?: typeof deliveryTarget) => {
+    pendingJump.current = target ? { offset: next, target } : null;
+    onPage(next);
   };
+  const jump = (index: number | null | undefined, target: typeof deliveryTarget) => {
+    if (index != null && (index < offset || index >= offset + CORE_TASK_ACTIVITY_PAGE_SIZE)) {
+      const page = index - (index % CORE_TASK_ACTIVITY_PAGE_SIZE);
+      changePage(page, target);
+      return;
+    }
+    revealActivityEntry(target.current);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the requested record after its page has mounted.
+  useLayoutEffect(() => {
+    const request = pendingJump.current;
+    if (!request || request.offset !== offset || !activity) return;
+    pendingJump.current = null;
+    revealActivityEntry(request.target.current);
+  }, [offset, activity]);
   const rounds = sections.flatMap((section) => (section.dispatch ? [section.dispatch] : []));
   const sourceNames = (dispatch: Dispatch | undefined) => [
     ...new Set(
@@ -829,7 +864,11 @@ export function ProjectTaskActivityView({
         entry.sourceThreadId != null &&
         entry.sourceThreadId === activity?.rootThreadId
       }
-      {...(entry.id === latestDeliveryId ? { deliveryTarget } : {})}
+      {...(entry.id === deliveryId
+        ? { outcomeTarget: deliveryTarget }
+        : entry.id === issueId
+          ? { outcomeTarget: issueTarget }
+          : {})}
       {...(legacyReceipt ? { legacyReceipt } : {})}
     />
   );
@@ -839,15 +878,13 @@ export function ProjectTaskActivityView({
     const receipt = delivery?.sourceId
       ? entries.find((entry) => entry.kind === "received")
       : undefined;
-    // A dispatch already has a navigable recipient. Keep the standalone link only
-    // for older/paged rounds with no dispatch addressing this execution chat.
-    const linkedByDispatch =
+    const hasChatLink =
       assignee &&
-      entries.some(
-        (entry) =>
-          entry.kind === "dispatch" && activityParticipants(entry).recipientId === assignee.id,
-      );
-    const link = assignee && !linkedByDispatch && (
+      entries.some((entry) => {
+        const { actorId, recipientId } = activityParticipants(entry);
+        return actorId === assignee.id || recipientId === assignee.id;
+      });
+    const link = assignee && !hasChatLink && (
       <ExecutionChatLink key="execution-chat" member={assignee} host={host} />
     );
     const anchor = dispatch ?? entries[0];
@@ -867,6 +904,7 @@ export function ProjectTaskActivityView({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div
+        key={offset}
         data-task-journal-scroll
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2"
       >
@@ -918,9 +956,31 @@ export function ProjectTaskActivityView({
                 {activity.title || t("projectTasks.untitled")}
               </h3>
               {state && (
-                <p className="mt-1 text-xs font-medium">
-                  {t("projectTasks.taskStatus", { state: t(`projectTasks.${state}`) })}
-                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium">
+                  <span className="inline-flex items-center gap-1">
+                    {state === "attention" && (
+                      <CircleAlertIcon aria-hidden className="size-3.5 text-destructive" />
+                    )}
+                    {state === "stopped" && (
+                      <CircleStopIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    )}
+                    {t("projectTasks.taskStatus", { state: t(`projectTasks.${state}`) })}
+                  </span>
+                  {issue != null && (
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => jump(issue, issueTarget)}
+                    >
+                      {t(
+                        state === "attention"
+                          ? "projectActivity.jumpToFailure"
+                          : "projectActivity.jumpToStop",
+                      )}
+                      <ArrowRightIcon />
+                    </Button>
+                  )}
+                </div>
               )}
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 {workers.size > 0 ? (
@@ -944,10 +1004,18 @@ export function ProjectTaskActivityView({
               <h4 className="text-xs font-semibold text-foreground">
                 {t("projectActivity.title")}
               </h4>
-              {latestDeliveryId && (
-                <Button size="xs" variant="ghost-muted" onClick={revealDelivery}>
+              {(delivery != null || latestDeliveryId) && (
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => jump(delivery, deliveryTarget)}
+                >
                   <ArrowDownToLineIcon />
-                  {t("projectActivity.jumpToDelivery")}
+                  {t(
+                    destinations
+                      ? "projectActivity.latestDelivery"
+                      : "projectActivity.jumpToDelivery",
+                  )}
                 </Button>
               )}
             </div>
@@ -1077,17 +1145,22 @@ export function ProjectTaskActivityView({
             {(offset > 0 || offset + activity.entries.length < activity.total) && (
               <div className="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
                 {activity.entries.length > 0 &&
-                  t("projectActivity.range", {
-                    first: offset + 1,
-                    last: offset + activity.entries.length,
-                    total: activity.total,
-                  })}
+                  t(
+                    activity.entries.length === 1
+                      ? "projectActivity.singlePosition"
+                      : "projectActivity.range",
+                    {
+                      first: offset + 1,
+                      last: offset + activity.entries.length,
+                      total: activity.total,
+                    },
+                  )}
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
                   aria-label={t("projectActivity.earlier")}
                   disabled={!offset}
-                  onClick={() => onPage(Math.max(0, offset - 24))}
+                  onClick={() => changePage(Math.max(0, offset - CORE_TASK_ACTIVITY_PAGE_SIZE))}
                 >
                   <ChevronLeftIcon />
                 </Button>
@@ -1096,7 +1169,7 @@ export function ProjectTaskActivityView({
                   variant="ghost-muted"
                   aria-label={t("projectActivity.later")}
                   disabled={offset + activity.entries.length >= activity.total}
-                  onClick={() => onPage(offset + 24)}
+                  onClick={() => changePage(offset + CORE_TASK_ACTIVITY_PAGE_SIZE)}
                 >
                   <ChevronRightIcon />
                 </Button>

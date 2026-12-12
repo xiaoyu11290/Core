@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import type {
   CoreTaskActivity,
   CoreTaskActivityEntry,
@@ -41,6 +42,13 @@ export function taskWorkerThreads(
     const key = member.threadId
       ? scopedThreadKey(scopeThreadRef(member.environmentId ?? environmentId, member.threadId))
       : member.id;
+    const previous = threads.get(key);
+    if (
+      previous?.activeRunId &&
+      isOrchestrationV2WorkActive(previous.status) &&
+      !member.activeRunId
+    )
+      continue;
     threads.set(key, member);
   }
   return threads;

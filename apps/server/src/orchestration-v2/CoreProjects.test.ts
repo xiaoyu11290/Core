@@ -1497,6 +1497,14 @@ it.effect(
       const firstPage = (yield* core.taskBoard(input)).activity!;
       const nextPage = (yield* core.taskBoard({ ...input, activityOffset: 24 })).activity!;
       assert.lengthOf(firstPage.entries, 24);
+      const events = [...firstPage.entries, ...nextPage.entries];
+      const delivery = events.findLastIndex((e) => e.kind === "delivery" && !!e.text.trim());
+      assert.isAtLeast(delivery, 24);
+      for (const page of [firstPage, nextPage]) {
+        assert.equal(page.destinations?.delivery, delivery);
+        assert.isNull(page.destinations?.failed);
+        assert.isNull(page.destinations?.stopped);
+      }
       assert.isFalse(nextPage.entries.some((entry) => entry.id === "dispatch/B"));
       assert.includeDeepMembers(nextPage.dispatches!, [
         { memberId: NodeId.make("B"), at: time(2), text: "Check the keyboard" },
@@ -2382,6 +2390,54 @@ it.effect(
         "agent",
       );
 
+      for (const status of ["failed", "interrupted", "cancelled"]) {
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status=${status} WHERE run_id='boss:wakeA'`;
+        const wake = yield* core.taskBoard({
+          projectId,
+          rootThreadId: threadId,
+          closedOffset: 0,
+          activityTaskId: taskA.id,
+          activityProgressOnly: true,
+        });
+        const current = [...wake.open, ...wake.closed].find((t) => t.id === taskA.id);
+        assert.equal(current?.state, status === "failed" ? "attention" : "stopped");
+        assert.deepEqual(
+          wake.activity?.entries
+            .filter((e) => e.actorRole === "boss" && e.kind === status)
+            .map((e) => e.sourceId),
+          ["boss:wakeA"],
+        );
+      }
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed' WHERE run_id='boss:wakeA'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('boss:error',${threadId},'boss:wakeA','node',2,'error','failed',${time(13)},'{"failure":{"message":"Report failed"}}')`;
+      const withReason = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+        activityTaskId: taskA.id,
+      });
+      assert.deepEqual(
+        withReason.activity?.entries
+          .filter((e) => e.actorRole === "boss" && e.kind === "failed")
+          .map((e) => e.text),
+        ["Report failed"],
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id='boss:error'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='boss:wakeA'`;
+
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('mA:after-summary',${managerA},3,'codex','failed',${time(14)},${time(15)},'{}')`;
+      const afterFollowUp = yield* core.taskBoard({
+        projectId,
+        rootThreadId: threadId,
+        closedOffset: 0,
+      });
+      assert.isFalse(afterFollowUp.open.find((task) => task.id === taskA.id)?.reply?.isSummary);
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id='mA:after-summary'`;
+
       // Boss follows up on Manager A via t3_thread_send: stays on the SAME task (#1) with a new revision.
       yield* (yield* ServerSettingsService).updateSettings({
         projectCoordinators: { [projectId]: { taskDispositions: { "sub:mA-1": "closed" } } },
@@ -2440,6 +2496,11 @@ it.effect(
         VALUES ('mA:run2',${managerA},3,'codex','rolled_back',${time(21)},${time(23)},'{"delegatedTaskId":"sub:mA-2"}')`;
       yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed', completed_at=${time(24)}, updated_at=${time(24)} WHERE subagent_id='sub:mA-2'`;
 
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed' WHERE run_id='boss:wakeA'`;
+      const retried = yield* core.taskBoard({ projectId, rootThreadId: threadId, closedOffset: 0 });
+      assert.equal(retried.closed.find((task) => task.id === taskA.id)?.state, "completed");
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='boss:wakeA'`;
+
       const afterRollback = yield* core.taskBoard({
         projectId,
         rootThreadId: threadId,
@@ -2466,11 +2527,49 @@ it.effect(
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
         VALUES ('mA:directFail',${managerA},4,'codex','failed',${time(25)},${time(26)},'{}')`;
-      const afterDirectFail = yield* core.taskBoard({
+      const followUp = {
         projectId,
         rootThreadId: threadId,
         closedOffset: 0,
-      });
+        activityTaskId: taskA.id,
+        activityProgressOnly: true,
+      };
+      for (const status of ["interrupted", "cancelled"]) {
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status=${status} WHERE run_id='mA:directFail'`;
+        const stopped = yield* core.taskBoard(followUp);
+        assert.equal(stopped.closed.find((t) => t.id === taskA.id)?.state, "stopped", status);
+        assert.equal(stopped.closed.find((t) => t.id === taskB.id)?.state, "completed");
+        assert.equal(
+          stopped.activity?.destinations?.stopped,
+          stopped.activity?.entries.findLastIndex((e) => e.kind === status),
+        );
+        assert.deepEqual(
+          stopped.activity?.entries
+            .filter((entry) => entry.kind === status)
+            .map((entry) => [entry.actorRole, entry.memberId]),
+          [["manager", NodeId.make("sub:mA-2")]],
+        );
+      }
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='interrupted',payload_json='{"delegationYieldAttemptId":"handoff"}' WHERE run_id='mA:directFail'`;
+      const handedOff = yield* core.taskBoard(followUp);
+      assert.equal(handedOff.closed.find((t) => t.id === taskA.id)?.state, "completed");
+      assert.isFalse(handedOff.activity!.entries.some((entry) => entry.kind === "interrupted"));
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed',payload_json='{}' WHERE run_id='mA:directFail'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
+        VALUES ('mA:error',${managerA},'mA:directFail','node',1,'error','failed',${time(26)},
+          '{"failure":{"message":"Connection lost"}}')`;
+      const afterDirectFail = yield* core.taskBoard(followUp);
+      assert.equal(
+        afterDirectFail.activity?.destinations?.failed,
+        afterDirectFail.activity?.entries.findLastIndex((e) => e.kind === "failed"),
+      );
+      assert.deepEqual(
+        afterDirectFail.activity?.entries
+          .filter((entry) => entry.actorRole === "manager" && entry.kind === "failed")
+          .map((entry) => [entry.memberId, entry.text]),
+        [["sub:mA-2", "Connection lost"]],
+      );
       const failedTaskA = afterDirectFail.open.find((t) => t.id === `manager:${managerA}`);
       assert.equal(failedTaskA?.state, "attention");
 

@@ -8,6 +8,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { CORE_TASK_ACTIVITY_PAGE_SIZE } from "@t3tools/contracts";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
@@ -78,6 +79,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   workers: readonly CoreTaskMember[];
   runIds: readonly string[];
   sharedDispatchRuns: readonly string[];
+  unsuccessfulWakes: readonly string[];
   members: readonly CoreTaskMember[];
   workerSubagents: readonly CoreTaskMember[];
   summaryId: TurnItemId | null;
@@ -88,10 +90,11 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   const rootMemberIds = encodeIds(input.members.map((m) => m.id));
   const workerMemberIds = encodeIds(input.workerSubagents.map((m) => m.id));
   const allMemberList = [...input.members, ...input.workerSubagents];
+  const allMemberIds = encodeIds(allMemberList.map((member) => member.id));
   const discussionIds = input.progressOnly
     ? new Set(
         (yield* sql<{ id: NodeId }>`
-    SELECT s.subagent_id AS id FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}) wanted
+    SELECT s.subagent_id AS id FROM json_each(${allMemberIds}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
     WHERE json_extract(s.payload_json,'$.createdBy')='user' OR json_type(s.payload_json,'$.quote')='object'`).map(
           (row) => row.id,
@@ -111,7 +114,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   // expanding that check inside related/dispatches exceeds SQLite's subquery-depth limit.
   const reuse = yield* sql<{ child: string; since: string }>`
     SELECT first.child_thread_id AS child,MIN(COALESCE(other.started_at,'')) AS since
-    FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}) wanted
+    FROM json_each(${allMemberIds}) wanted
     JOIN orchestration_v2_projection_subagents first ON first.subagent_id=wanted.value
     JOIN orchestration_v2_projection_threads t ON t.thread_id=first.child_thread_id
       AND t.project_id=${input.projectId} AND t.deleted_at IS NULL
@@ -159,6 +162,9 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       dispatchText: string | null;
       dispatchRun: string | null;
       total: number;
+      latestDelivery: number | null;
+      latestFailure: number | null;
+      latestStop: number | null;
     }
   >`
     WITH RECURSIVE root_work AS (
@@ -295,14 +301,14 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
             AND original.thread_id=s.thread_id AND original.child_thread_id=s.child_thread_id
           WHERE m.thread_id=s.child_thread_id AND m.created_at=s.started_at
             AND json_extract(context.value,'$.kind')='response'
-            AND (${scopedDispatches}=0 OR original.subagent_id IN (SELECT subagent_id FROM assignments))
+            AND (${scopedDispatches}=0 OR original.subagent_id IN (SELECT value FROM json_each(${allMemberIds})))
             AND original.started_at<s.started_at LIMIT 1
         ), (
           SELECT json_extract(original.payload_json,'$.prompt')
           FROM orchestration_v2_projection_subagents original
           WHERE original.thread_id=s.thread_id AND original.child_thread_id=s.child_thread_id
             AND original.started_at<s.started_at
-            AND (${scopedDispatches}=0 OR original.subagent_id IN (SELECT subagent_id FROM assignments))
+            AND (${scopedDispatches}=0 OR original.subagent_id IN (SELECT value FROM json_each(${allMemberIds})))
             AND COALESCE(json_extract(original.payload_json,'$.createdBy'),'agent')='agent'
           ORDER BY original.started_at DESC,original.rowid DESC LIMIT 1
         ), json_extract(s.payload_json,'$.title')) END, json_extract(s.payload_json,'$.prompt'),'') AS brief FROM assignments s
@@ -432,6 +438,33 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         WHERE x.actor_role='boss' AND x.run_id NOT IN (SELECT value FROM json_each(${sharedRuns}))
           AND i.type='error' AND length(trim(json_extract(i.payload_json,'$.failure.message')))>0
       UNION ALL
+      SELECT 'wake/'||r.run_id, COALESCE(r.completed_at,r.requested_at), 7, r.status, 'boss', NULL,NULL,
+        '', r.thread_id,r.run_id
+        FROM json_each(${encodeIds(input.unsuccessfulWakes)}) wanted
+        JOIN orchestration_v2_projection_runs r ON r.run_id=wanted.value AND r.thread_id=${input.root}
+        WHERE r.status IN ('failed','cancelled','interrupted')
+          AND r.run_id NOT IN (SELECT value FROM json_each(${sharedRuns}))
+          AND (r.status!='failed' OR NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items i
+            WHERE i.thread_id=r.thread_id AND i.run_id=r.run_id AND i.type='error'
+              AND length(trim(json_extract(i.payload_json,'$.failure.message')))>0))
+      UNION ALL
+      -- A direct follow-up can end after the manager has delivered. Its original assignment stays closed.
+      SELECT 'followup/'||r.run_id, COALESCE(r.completed_at,r.requested_at), 7, r.status, 'manager', x.member, NULL,
+        CASE WHEN r.status='failed' THEN COALESCE((
+          SELECT json_extract(i.payload_json,'$.failure.message')
+          FROM orchestration_v2_projection_turn_items i
+          WHERE i.thread_id=x.thread_id AND i.run_id=x.run_id AND i.type='error'
+            AND length(trim(json_extract(i.payload_json,'$.failure.message')))>0
+          ORDER BY i.ordinal DESC LIMIT 1
+        ),'') ELSE '' END, r.thread_id, r.run_id
+        FROM related x JOIN root_work s ON s.subagent_id=x.member
+        JOIN orchestration_v2_projection_runs r ON r.thread_id=x.thread_id AND r.run_id=x.run_id
+        WHERE x.actor_role='manager' AND r.status IN ('failed','interrupted','cancelled')
+          AND COALESCE(r.completed_at,r.requested_at)>s.completed_at
+          AND json_extract(r.payload_json,'$.delegatedTaskId') IS NULL
+          AND (r.status!='interrupted' OR json_extract(r.payload_json,'$.delegationYieldAttemptId') IS NULL)
+      UNION ALL
       SELECT 'sent/'||json_extract(value,'$.id'), json_extract(value,'$.at'), 7, 'managerUpdate',
         'boss', NULL, NULL, json_extract(value,'$.text'), ${input.root}, json_extract(value,'$.id')
         FROM json_each(${encodeSentMessages(sentMessages)})
@@ -487,10 +520,11 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       SELECT 'ask/'||turn_item_id||'/'||qid, asked, 2, 'question', actor_role, member, parent_member, question,thread_id,turn_item_id FROM questions
       UNION ALL
       SELECT id, answered, 4, 'answer', answer_author, member, parent_member, body,COALESCE(response_thread,thread_id),COALESCE(response_request,turn_item_id) FROM answers
-    )
+    ), ordered AS (
     SELECT e.*,a.answer_author AS answerRole,a.answer_thread AS answerThreadId,receipt.receivedAt,
       (e.id GLOB 'sent/*' OR json_extract(source.payload_json,'$.phase')='partial_answer') AS userFacing,
-      d.run_id AS dispatchRun,d.started_at AS dispatchAt,d.brief AS dispatchText,COUNT(*) OVER() AS total FROM events e
+      d.run_id AS dispatchRun,d.started_at AS dispatchAt,d.brief AS dispatchText,
+      ROW_NUMBER() OVER (ORDER BY e.at IS NULL,e.at,e.rank,e.id)-1 AS position FROM events e
       LEFT JOIN orchestration_v2_projection_turn_items source ON e.kind='managerUpdate'
         AND e.actorRole='boss' AND e.id GLOB 'assistant/*'
         AND source.thread_id=e.sourceThreadId AND source.turn_item_id=e.sourceId
@@ -505,7 +539,14 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
           (e.memberId IS NULL OR e.memberId NOT IN (SELECT value FROM json_each(${discussionKeys})))
           AND NOT (e.kind='request' AND e.memberId IS NOT NULL)
         ))
-      ORDER BY at IS NULL,at,rank,e.id LIMIT 24 OFFSET ${input.offset}`;
+    )
+    SELECT *,COUNT(*) OVER () AS total,
+      MAX(position) FILTER (WHERE kind='delivery' AND length(trim(text,char(9,10,11,12,13,32,96,160)))>0
+        AND text NOT LIKE 'Child task ended with status%' AND trim(text)!=${quietChildReceipt}
+        AND text NOT LIKE 'Child task completed without an assistant result%') OVER () AS latestDelivery,
+      MAX(position) FILTER (WHERE kind='failed') OVER () AS latestFailure,
+      MAX(position) FILTER (WHERE kind IN ('cancelled','interrupted')) OVER () AS latestStop
+    FROM ordered ORDER BY position LIMIT ${CORE_TASK_ACTIVITY_PAGE_SIZE} OFFSET ${input.offset}`;
 
   const memberLabels = allMemberList.length
     ? yield* sql<{
@@ -517,7 +558,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     SELECT s.subagent_id AS memberId, COALESCE(t.title,json_extract(s.payload_json,'$.remoteChild.title')) AS title,
       json_extract(s.payload_json,'$.stageTitle') AS stageTitle,
       json_extract(s.payload_json,'$.followupToAssignmentId') AS previousId
-    FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}) wanted
+    FROM json_each(${allMemberIds}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=s.child_thread_id
       AND t.project_id=${input.projectId} AND t.deleted_at IS NULL`
@@ -556,7 +597,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       (SELECT source.subagent_id FROM orchestration_v2_projection_subagents source
        WHERE source.subagent_id=json_extract(s.payload_json,'$.followupToAssignmentId')
          AND source.thread_id=s.thread_id AND source.child_thread_id=s.child_thread_id
-         AND source.subagent_id IN (SELECT value FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}))),
+         AND source.subagent_id IN (SELECT value FROM json_each(${allMemberIds}))),
       s.subagent_id) AS quotedMemberId,
       COALESCE(json_extract(s.payload_json,'$.quote.snippet'), (
         SELECT group_concat(COALESCE(json_extract(context.value,'$.citation.text'),json_extract(context.value,'$.label')),char(10))
@@ -567,7 +608,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       CASE WHEN json_type(s.payload_json,'$.quote')='object' OR json_type(s.payload_json,'$.followupToAssignmentId')='text'
         THEN json_extract(s.payload_json,'$.result') END AS result, s.status, s.started_at AS at,
       json_extract(s.payload_json,'$.completionDelivery.state') IN ('delivered','acknowledged') AS notified
-    FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}) wanted
+    FROM json_each(${allMemberIds}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
     WHERE s.subagent_id IN (SELECT value FROM json_each(${encodeIds(rows.filter((row) => row.id.startsWith("comment/") && row.memberId !== null).map((row) => row.memberId!))}))
       OR (json_type(s.payload_json,'$.quote') IS NULL AND json_type(s.payload_json,'$.followupToAssignmentId') IS NULL
@@ -612,7 +653,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       JOIN orchestration_v2_projection_subagents source ON source.subagent_id=json_extract(s.payload_json,'$.followupToAssignmentId')
         AND source.thread_id=s.thread_id AND source.child_thread_id=s.child_thread_id
       WHERE json_extract(s.payload_json,'$.createdBy')='agent'
-        AND source.subagent_id IN (SELECT value FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}))`).map(
+        AND source.subagent_id IN (SELECT value FROM json_each(${allMemberIds}))`).map(
       ({ memberId, sourceId }) => [memberId, sourceId],
     ),
   );
@@ -621,7 +662,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     SELECT s.subagent_id AS memberId,s.started_at AS at,COALESCE(json_extract(s.payload_json,'$.prompt'),'') AS text
     FROM json_each(${encodeIds(comments.filter((comment) => comment.memberId !== comment.quotedMemberId).map((comment) => comment.quotedMemberId))}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
-    WHERE s.subagent_id IN (SELECT value FROM json_each(${encodeIds(allMemberList.map((member) => member.id))}))`
+    WHERE s.subagent_id IN (SELECT value FROM json_each(${allMemberIds}))`
     : [];
   for (const { memberId, dispatchAt, dispatchText, dispatchRun } of rows) {
     if (!memberId || dispatchText === null || dispatches.has(memberId)) continue;
@@ -767,6 +808,11 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         };
       },
     ),
+    destinations: {
+      delivery: rows[0]?.latestDelivery ?? null,
+      failed: rows[0]?.latestFailure ?? null,
+      stopped: rows[0]?.latestStop ?? null,
+    },
     total: rows[0]?.total ?? 0,
   } satisfies CoreTaskActivity;
 });

@@ -263,10 +263,15 @@ export default function ProjectTaskBoard({
   };
   const [retainedBoard, setRetainedBoard] = useState<{
     scope: string;
+    activityOffset: number;
     data: NonNullable<typeof query.data>;
   } | null>(null);
   if (query.data && (retainedBoard?.scope !== boardScopeKey || retainedBoard.data !== query.data)) {
-    setRetainedBoard({ scope: boardScopeKey, data: query.data });
+    setRetainedBoard({
+      scope: boardScopeKey,
+      activityOffset: selected?.offset ?? 0,
+      data: query.data,
+    });
   }
   const board =
     query.data ?? (retainedBoard?.scope === boardScopeKey ? retainedBoard.data : undefined);
@@ -321,12 +326,12 @@ export default function ProjectTaskBoard({
         : [...board.open, ...board.closed].find((task) => task.id === selected.id);
     return (
       <ProjectTaskActivityView
-        key={selected.id + "-" + selected.offset}
+        key={`${boardScopeKey}:${selected.id}`}
         state={selectedTask && displayTaskState(selectedTask)}
         activity={board.activity?.taskId === selected.id ? board.activity : null}
         host={host}
         projectId={projectId}
-        offset={selected.offset}
+        offset={query.data ? selected.offset : (retainedBoard?.activityOffset ?? 0)}
         onContinue={
           onReply && selectedTask?.reply
             ? () => continueTask(selectedTask, host, onReply)

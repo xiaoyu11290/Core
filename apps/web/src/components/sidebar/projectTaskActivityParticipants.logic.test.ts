@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ThreadId,
   ProviderDriverKind,
+  RunId,
   ProviderInstanceId,
   NodeId,
   type CoreTaskActivityEntry,
@@ -123,4 +124,6 @@ it("uses the latest dispatch per scoped thread, including terminal retries and l
   const other = { ...row, environmentId: remote, status: "cancelled" as const };
   const rows = [row, other, retry, { ...row, role: "manager" as const, id: manager }];
   expect([...taskWorkerThreads(rows, local).values()]).toEqual([retry, other]);
+  const live = { ...row, activeRunId: RunId.make("running-assignment") };
+  expect([...taskWorkerThreads([live, other, retry], local).values()]).toEqual([live, other]);
 });

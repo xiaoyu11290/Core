@@ -173,6 +173,7 @@ export const CoreDecision = Schema.Struct({
   selection: Schema.optionalKey(ModelSelection),
 });
 export type CoreDecision = typeof CoreDecision.Type;
+export const CORE_TASK_ACTIVITY_PAGE_SIZE = 24;
 export const CoreTaskBoardInput = Schema.Struct({
   projectId: ProjectId,
   rootThreadId: ThreadId,
@@ -280,6 +281,13 @@ const CoreTaskActivity = Schema.Struct({
         text: Schema.String,
       }),
     ),
+  ),
+  destinations: Schema.optionalKey(
+    Schema.Struct({
+      delivery: Schema.NullOr(NonNegativeInt),
+      failed: Schema.NullOr(NonNegativeInt),
+      stopped: Schema.NullOr(NonNegativeInt),
+    }),
   ),
   entries: Schema.Array(CoreTaskActivityEntry),
   total: NonNegativeInt,
