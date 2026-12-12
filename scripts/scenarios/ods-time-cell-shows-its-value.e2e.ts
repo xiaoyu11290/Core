@@ -9,16 +9,22 @@ const TIME_ONLY_ODS =
 test(
   "An ODS time cell without a display paragraph shows its value",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ t3, app, screen, browser }) => {
     const project = await t3.project("demo", {
       "shifts.ods": Buffer.from(TIME_ONLY_ODS, "base64"),
     });
     const thread = await t3.thread({ project, title: "Shifts", messages: ["Start"] });
     await t3.open(thread);
 
-    await screen.getByRole("button", "Toggle right panel").tap();
-    await screen.getByRole("button", "Files F").tap();
-    await screen.getByRole("treeitem", "shifts.ods").tap();
+    const panel = screen.getByRole("button", "Toggle right panel");
+    if ((await panel.getAttribute("aria-pressed")) !== "true") await panel.tap();
+    await screen.getByRole("button", /^Files(?: F)?$/).tap();
+    const fileRole = (await browser.evaluate(
+      () => !!document.querySelector("[data-workspace-view-navigation]"),
+    ))
+      ? "button"
+      : "treeitem";
+    await screen.getByRole(fileRole, "shifts.ods", { exact: true }).tap();
     // A cold Vite cache reloads the page the first time the office preview loads.
     await expect(screen.getByText("Sheet 1 of 1", { exact: false })).toBeVisible({
       timeout: 60_000,

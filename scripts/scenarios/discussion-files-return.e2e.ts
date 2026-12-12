@@ -11,8 +11,13 @@ test(
     const button = (name: string) => screen.getByRole("button", name, { exact: true });
     const panel = button("Toggle right panel");
     if ((await panel.getAttribute("aria-pressed")) !== "true") await panel.tap();
-    await button("Files F").tap();
-    await screen.getByRole("treeitem", "notes.txt").waitFor();
+    await screen.getByRole("button", /^Files(?: F)?$/).tap();
+    const fileRole = (await browser.evaluate(
+      () => !!document.querySelector("[data-workspace-view-navigation]"),
+    ))
+      ? "button"
+      : "treeitem";
+    await screen.getByRole(fileRole, "notes.txt", { exact: true }).waitFor();
     await button("Split workspace").tap();
     await screen.getByRole("menuitem", "Split side by side").tap();
     await button("Maximize panel").tap();
@@ -20,7 +25,7 @@ test(
     const pane = browser.locator('[data-right-workspace-pane="second"]');
     await pane.tap();
     await button("Add panel surface").tap();
-    await screen.getByRole("menuitem", "Side chat S").tap();
+    await screen.getByRole("menuitem", /^Side chat\b/).tap();
     const editor = pane.getByTestId("composer-editor");
     await expect(editor).toBeVisible();
     await editor.tap();
@@ -29,7 +34,7 @@ test(
     await screen.getByRole("menuitem", /^Files/).tap();
     await button("Back to discussion").waitFor();
     const first = browser.locator('[data-right-workspace-pane="first"]');
-    await first.getByRole("treeitem", "notes.txt").tap();
+    await first.getByRole(fileRole, "notes.txt", { exact: true }).tap();
     await app.screenshot("file-return");
     const back = pane.getByRole("button", "Back to discussion");
     await expect(back).toBeVisible();
