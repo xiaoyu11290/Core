@@ -963,6 +963,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if (remaining.length > 1 && focused !== pane) {
               const next = { ...split, focused };
               delete next[pane];
+              if (next.axis === "three-columns") next.axis = "columns";
               return { ...current, activeSurfaceId, workspaceSplit: next };
             }
             const { workspaceSplit: _split, ...rest } = current;

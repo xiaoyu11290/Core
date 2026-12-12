@@ -94,6 +94,61 @@ function Column() {
   );
 }
 
+it("sends the advertised persistent effort and can reset it without changing speed", async () => {
+  const change = vi.fn();
+  const input = {
+    ...traitsInput([{ id: "serviceTier", value: "priority" }], change),
+    provider: ProviderDriverKind.make("codex"),
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "example",
+    models: [
+      {
+        slug: "example",
+        name: "Example",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              currentValue: "medium",
+              options: [
+                { id: "medium", label: "Medium", isDefault: true },
+                { id: "persistent", label: "Persistent" },
+              ],
+            },
+            {
+              id: "serviceTier",
+              label: "Speed",
+              type: "select",
+              options: [
+                { id: "default", label: "Standard" },
+                { id: "priority", label: "Fast" },
+              ],
+            },
+          ],
+        }),
+      },
+    ],
+  } satisfies TraitsSelectionInput;
+  await using screen = await render(<ComposerEffortLevels traits={input} />);
+  const slider = page.getByRole("slider", { name: "Reasoning" });
+  slider.element().focus();
+  await userEvent.keyboard("{End}");
+  const saved = change.mock.calls[0]![0] as ReadonlyArray<ProviderOptionSelection>;
+  expect(saved).toContainEqual({ id: "reasoningEffort", value: "persistent" });
+  expect(saved).toContainEqual({ id: "serviceTier", value: "priority" });
+  await screen.rerender(<ComposerEffortLevels traits={{ ...input, modelOptions: saved }} />);
+  await expect.element(slider).toHaveAccessibleDescription(/more quota/);
+  await page.getByRole("button", { name: "Reset reasoning effort" }).click();
+  expect(change.mock.calls.at(-1)![0]).not.toContainEqual({
+    id: "reasoningEffort",
+    value: "persistent",
+  });
+  expect(change.mock.calls.at(-1)![0]).toContainEqual({ id: "serviceTier", value: "priority" });
+});
+
 it("edits reasoning and other provider options in one model picker", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved
   const slider = page.getByRole("slider", { name: "Thinking" });

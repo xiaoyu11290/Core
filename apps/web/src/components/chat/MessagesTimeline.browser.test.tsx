@@ -315,6 +315,36 @@ it("shows parallel project reports as individually linked tasks in the main conv
   expect(screen.router?.state.location.pathname).not.toMatch(/\/child-1$/);
 });
 
+it("pairs answers by question id in the main chat and preserves multiline text", async () => {
+  setup();
+  const requestId = RuntimeRequestId.make("two-questions");
+  const id = "async-answer:" + requestId;
+  const answer = {
+    requestId,
+    questionTextById: { first: "Which format?", second: "Who reviews?" },
+    answers: { second: "Design team", first: "Slides\n\nInclude the appendix." },
+    attachmentsByQuestionId: {},
+  };
+  const reply = message(
+    "Which format?\nSlides\n\nInclude the appendix.\n\nWho reviews?\nDesign team",
+    {},
+    id,
+  );
+  await using screen = await renderElement(
+    <CoreProjectTimeline value="brief">
+      <ProjectTaskHistoryContext
+        value={{ reports: new Map(), assignments: new Map(), answers: new Map([[id, answer]]) }}
+      >
+        <MessagesTimeline {...baseProps()} timelineEntries={[reply]} />
+      </ProjectTaskHistoryContext>
+    </CoreProjectTimeline>,
+  );
+  await expect.element(screen.getByText("Design team")).toBeVisible();
+  const answers = screen.container.querySelectorAll("dd");
+  expect(answers[0]?.textContent).toContain("Include the appendix.");
+  expect(answers[1]?.textContent).toBe("Design team");
+});
+
 it("shows the end of a long main-chat reply without a disclosure", async () => {
   setup();
   const report = message(
@@ -448,7 +478,7 @@ it("opens an explicitly referenced task separately from the execution chat", asy
   const taskId = "task:course-audit";
   const href = projectTaskHref(host, taskId);
   const reply = message(
-    `Verified the [course audit](${href}).\n\n## Detailed evidence\n\n- The working transcript.\n\nDetails in ${formatThreadLink(worker, "Execution chat")}`,
+    `Verified the [course audit](${href}). ${"Evidence. ".repeat(32)}[Slides](./out/demo.pptx) and [Preview](./out/index.html).\n\n## Detailed evidence\n\n- The working transcript.\n\nDetails in ${formatThreadLink(worker, "Execution chat")}`,
     { role: "assistant", runId },
   );
   await using screen = await renderElement(
@@ -471,6 +501,7 @@ it("opens an explicitly referenced task separately from the execution chat", asy
         <MessagesTimeline
           {...baseProps()}
           routeThreadKey={scopedThreadKey(host)}
+          markdownCwd="/workspace"
           timelineEntries={[reply]}
         />
       </ProjectTaskHistoryContext>
@@ -481,7 +512,9 @@ it("opens an explicitly referenced task separately from the execution chat", asy
   await expect
     .element(screen.getByRole("link", { name: /Execution chat/ }))
     .toHaveAttribute("href", `/${ENVIRONMENT_ID}/execution`);
-  expect(screen.getByText("Detailed evidence").all()).toHaveLength(0);
+  await expect.element(screen.getByText("Detailed evidence")).toBeVisible();
+  await expect.element(screen.getByText("demo.pptx", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("index.html", { exact: true })).toBeVisible();
   await task.click();
   expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.taskActivity).toEqual({
     id: taskId,

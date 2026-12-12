@@ -384,6 +384,26 @@ it("uses vacant panes for documents and retains discussions across grid changes"
   panel.openFile(mainRef, "grid.txt");
   await vi.waitFor(() => expect(slot("third").textContent).toContain("grid.txt"));
   expect(slot("first").clientHeight).toBeGreaterThan(slot("third").clientHeight);
+  await selectAxis("Three columns");
+  await vi.waitFor(() => {
+    expect(slot("first").clientHeight).toBe(slot("third").clientHeight);
+    expect(slot("third").getBoundingClientRect().x).toBeGreaterThan(
+      slot("second").getBoundingClientRect().x,
+    );
+  });
+  const left = screen.getByRole("separator", { name: "Resize left column" });
+  const right = screen.getByRole("separator", { name: "Resize right column" });
+  const widths = () => ["first", "second", "third"].map((name) => slot(name).clientWidth);
+  const initial = widths();
+  (left.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await vi.waitFor(() => expect(widths()[0]).toBeGreaterThan(initial[0]!));
+  (right.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await vi.waitFor(() => expect(widths()[2]).toBeGreaterThan(initial[2]!));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(widths()).toEqual(initial));
+  expect(siblingEditor()).toBe(keptEditor);
   await selectAxis("Four panes");
   panel.open(mainRef, "files");
   await vi.waitFor(() =>

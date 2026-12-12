@@ -93,47 +93,26 @@ describe("native project coordination", () => {
       "请用gpt-6.2完成",
     );
     expect(dotted.split("\n")[0]).toContain('"gpt-6.2"');
-    const custom = workerNoteDirectory({ pool: { 专业版: "前端开发" } }, {}, "请开发前端", true, {
-      pool: { 备选: "前端开发" },
-    });
-    expect(custom.split("\n")[0]).toContain('"专业版"');
-    const assorted = workerNoteDirectory({}, {}, "Build the frontend and slides", true, {
-      local: {
-        ...Object.fromEntries(
-          Array.from({ length: 16 }, (_, i) => [`openai/gpt-${i}`, "前端实现"]),
-        ),
-        "anthropic/claude-opus-5-5": "前端设计",
-        "google/gemini-4-neon": "界面设计、幻灯片",
-      },
-    });
-    expect(assorted.split("\n")[0]).toContain("gemini-4-neon");
-    expect(assorted.split("\n")[2]).toContain("claude-opus-5-5");
-    const handwritten = workerNoteDirectory(
-      { pool: { custom: "只做界面" } },
+    expect(workerNoteDirectory({}, {}, "Build the frontend and slides", true)).toBe("");
+    const experiment = workerNoteDirectory(
+      { pool: { layout: "海报设计", scientist: "论文与科研" } },
       {},
-      "实现 React 前端",
+      "实验设计",
       true,
-      {
-        pool: { builtin: "前端" },
-      },
     );
-    expect(handwritten.split("\n")[0]).toContain("custom");
-    const experiment = workerNoteDirectory({ pool: { layout: "海报设计" } }, {}, "实验设计", true, {
-      pool: { scientist: "论文与科研" },
-    });
     expect(experiment.split("\n")[0]).toContain("scientist");
-    const interfaceTask = workerNoteDirectory({ pool: { demo: "build a graph" } }, {}, "UI", true, {
-      pool: { interface: "网页界面" },
-    });
+    const interfaceTask = workerNoteDirectory(
+      { pool: { demo: "build a graph", interface: "网页界面" } },
+      {},
+      "UI",
+      true,
+    );
     expect(interfaceTask.split("\n")[0]).toContain("interface");
     const excluded = workerNoteDirectory(
-      { pool: { verify: "只核对图表，不做版式设计" } },
+      { pool: { verify: "只核对图表，不做版式设计", design: "版式设计" } },
       {},
       "版式设计",
       true,
-      {
-        pool: { design: "版式设计" },
-      },
     );
     expect(excluded.split("\n")[0]).toContain('"design"');
     expect(excluded).toContain("不做版式设计");
@@ -310,7 +289,9 @@ describe("native project coordination", () => {
     const brief = projectTurnText(config, rootThread, request);
     expect(brief).toContain("讲解已有交付物");
     expect(brief).toContain("interactionMode=default");
-    expect(brief).toContain("指定一位执行者");
+    expect(brief).toContain("不同模型");
+    expect(brief).toContain("independent_review");
+    expect(brief).toContain("只读范围");
     expect(brief).not.toContain("只调研或出方案用 plan");
     expect(projectTurnText(config, childThread, request)).not.toContain("主会话直接工作的范围");
     expect(brief).not.toContain("已有可靠结论直接回答");

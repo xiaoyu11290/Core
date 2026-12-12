@@ -9,7 +9,8 @@ import {
   remarkEnableOrderedListNumbers,
 } from "@t3tools/shared/markdownPipeline";
 import { findRevealRef } from "./markdownFindContext";
-import { CoreProjectTimeline } from "./coreProjectTimeline";
+import { getQuestionAnswerText } from "@t3tools/client-runtime/work-log/user-input";
+import { CoreProjectTimeline, ProjectTaskHistoryContext } from "./coreProjectTimeline";
 import {
   type EnvironmentId,
   type MessageId,
@@ -1099,6 +1100,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
                 <CollapsibleUserMessageBody
+                  messageId={row.message.id}
                   text={visibleMessageText}
                   renderContextReference={renderContextReference}
                   skills={ctx.skills}
@@ -1208,6 +1210,7 @@ const COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM = 1.75;
 const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(100% - ${COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM}rem), transparent)`;
 
 const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
+  messageId: string;
   text: string;
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ServerProviderSkill>;
@@ -1215,6 +1218,15 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   collapsible?: boolean;
 }) {
   const { locale: incrementalLocale } = useI18n();
+  const response = props.messageId.startsWith("async-answer:")
+    ? use(ProjectTaskHistoryContext).answers?.get(props.messageId)
+    : undefined;
+  const pairs =
+    response &&
+    Object.entries(response.questionTextById ?? {}).flatMap(([id, question]) => {
+      const answer = getQuestionAnswerText(response.answers[id]).trim();
+      return answer && question ? [{ id, question, answer }] : [];
+    });
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
@@ -1247,12 +1259,34 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
           }
         >
           <div ref={contentRef}>
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
+            {pairs?.length &&
+            pairs.map(({ question, answer }) => question + "\n" + answer).join("\n\n") ===
+              props.text ? (
+              <dl className="divide-y divide-current/10">
+                {pairs.map(({ id, question, answer }) => (
+                  <div key={id} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
+                    <dt className="border-s-2 border-current/25 ps-2.5 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap opacity-75">
+                      {question}
+                    </dt>
+                    <dd className="text-sm leading-relaxed">
+                      <UserMessageBody
+                        text={answer}
+                        renderContextReference={props.renderContextReference}
+                        skills={props.skills}
+                        markdownCwd={props.markdownCwd}
+                      />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <UserMessageBody
+                text={props.text}
+                renderContextReference={props.renderContextReference}
+                skills={props.skills}
+                markdownCwd={props.markdownCwd}
+              />
+            )}
           </div>
         </div>
       ) : null}

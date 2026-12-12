@@ -2449,8 +2449,8 @@ effectIt.effect(
         expect(prompts).toHaveLength(5);
         expect(prompts[0]).toBe(prompts[1]);
         expect(prompts[1]).toContain(notes.codex["专家31"]);
-        expect(prompts[1]).toContain("gpt-6.2-sol");
-        expect(prompts[1]).toContain("内置建议");
+        expect(prompts[1]).not.toContain("gpt-6.2-sol");
+        expect(prompts[1]).not.toContain("内置建议");
         expect(prompts[1]).not.toContain("gpt-6-luna");
         expect(prompts[4]).not.toContain("gpt-6.2-sol");
         expect(prompts[1]).not.toContain(notes.codex["专家28"]);

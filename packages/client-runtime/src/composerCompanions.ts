@@ -362,6 +362,7 @@ function effortLevel(value: string | boolean | undefined): CompanionEffort | und
       return "expert";
     case "max":
     case "maximum":
+    case "persistent":
     case "ultra":
     case "ultrathink":
     case "ultracode":

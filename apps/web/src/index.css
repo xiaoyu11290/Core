@@ -849,7 +849,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       100% 100%;
     background-repeat: no-repeat;
     background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
+    animation: live-tool-shine 2.2s steps(30) 2;
     animation-play-state: var(--visible-animation-state, paused);
   }
 }
@@ -900,6 +900,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     color-mix(in srgb, currentColor 23%, transparent) 80%
   );
   mask-image: radial-gradient(closest-side, transparent 63%, black 72%);
+}
+
+/* A static arc still communicates the running state after the initial turns. */
+[data-worker-status="running"] > svg,
+[data-project-chat-directory] .core-sidebar-working-ring {
+  animation-iteration-count: 2;
+  will-change: auto;
 }
 
 @utility visible-animate-spin {
@@ -956,7 +963,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 2.2s steps(30) infinite;
+  animation: live-activity-focus 2.2s steps(30) 2;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -969,7 +976,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 2.2s steps(30) infinite;
+  animation: live-activity-focus-counter 2.2s steps(30) 2;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 

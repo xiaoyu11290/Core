@@ -28,8 +28,11 @@ test(
             ),
           ].map((node) => {
             const rect = node.getBoundingClientRect();
+            const grip = node
+              .querySelector('[data-slot="project-monogram"]')
+              ?.getBoundingClientRect();
             return {
-              x: rect.x + rect.width / 2,
+              x: grip ? grip.left + grip.width / 2 : rect.x + rect.width / 2,
               y: rect.top + rect.height / 2,
               height: rect.height,
               name: (isThread ? node : node.closest("nav")!).getAttribute("aria-label")!,

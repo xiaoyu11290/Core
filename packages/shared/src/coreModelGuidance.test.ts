@@ -3,7 +3,6 @@ import {
   coreAssignmentTopics,
   coreGuidanceMatches,
   coreModelAssignment,
-  coreModelGuidance,
   coreWorkerReasoning,
 } from "./coreModelGuidance.ts";
 
@@ -36,24 +35,6 @@ describe("model assignment guidance", () => {
     expect(coreWorkerReasoning(model, "off", "max")?.value).toBe("off");
   });
 
-  it.each([
-    ["codex", "gpt-6.3-astra", "3d"],
-    ["codex", "gpt-6.3-astra", "ablation"],
-    ["codex", "gpt-6.2-sol", "backend"],
-    ["codex", "gpt-6.2-astra", "ablation"],
-    ["codex", "gpt-6-luna", "extract"],
-    ["codex", "gpt-6.1-terra", "chart"],
-    ["claudeAgent", "claude-opus-5-5", "frontend"],
-    ["antigravity", "gemini-4-neon", "slides"],
-    ["opencode", "deepseek/deepseek-v4-pro", "math"],
-  ])("finds %s / %s by the same specialty in either language", (driver, slug, term) => {
-    const zh = coreModelGuidance(driver, { slug }, false);
-    const en = coreModelGuidance(driver, { slug }, false, (english) => english);
-    expect(coreGuidanceMatches(zh ?? "", term)).toBe(true);
-    expect(coreGuidanceMatches(en ?? "", term)).toBe(true);
-    expect(coreModelGuidance(driver, { slug: "private/" + slug }, false)).toBeUndefined();
-  });
-
   it("selects supported reasoning for the model without overriding user choices", () => {
     const capabilities = {
       optionDescriptors: [
@@ -79,29 +60,6 @@ describe("model assignment guidance", () => {
     expect(pick("MiniMax/MiniMax-M3.1-Flash")).toBe("medium");
   });
 
-  it("keeps the same model strengths across advertised provider routes", () => {
-    const flash = coreModelGuidance("acpRegistry", { slug: "deepseek-v4.1-flash" }, false);
-    expect(flash).toBeTruthy();
-    expect(
-      coreModelGuidance(
-        "acpRegistry",
-        { slug: JSON.stringify(["deepseek-account", "deepseek-flash"]) },
-        true,
-      ),
-    ).toBe(flash);
-    for (const [driver, nativeId, relayId] of [
-      ["claudeAgent", "claude-fable-5-2", "anthropic/claude-fable-5.2"],
-      ["codex", "gpt-6.2-sol", "openai/gpt-6.2-sol"],
-      ["antigravity", "gemini-4-neon", "google/gemini-4-neon"],
-    ] as const) {
-      const original = coreModelGuidance(driver, { slug: nativeId }, false);
-      expect(original).toBeTruthy();
-      for (const relay of ["acpRegistry", "opencode"]) {
-        expect(coreModelGuidance(relay, { slug: relayId }, false)).toBe(original);
-      }
-    }
-  });
-
   it.each([
     ["acpRegistry", "glm-5.3"],
     ["opencode", "zai/glm-5.4"],
@@ -123,10 +81,9 @@ describe("model assignment guidance", () => {
     ["opencode", "opencode-go/qwen3.8-flash"],
     ["opencode", "qwen/qwen3-coder-next"],
     ["acpRegistry", "moonshotai/kimi-k3"],
-  ])("offers a concrete assignment on %s for %s", (driver, slug) => {
-    expect(coreModelGuidance(driver, { slug }, false)).toBeTruthy();
+  ])("recognizes assignment limits on %s for %s", (_driver, slug) => {
     expect(coreModelAssignment(slug)).toBeDefined();
-    expect(coreModelGuidance(driver, { slug: "private/" + slug }, false)).toBeUndefined();
+    expect(coreModelAssignment("private/" + slug)).toBeUndefined();
   });
 
   it("recognizes HY chat aliases without downgrading specialist or unknown tools", () => {
@@ -138,14 +95,10 @@ describe("model assignment guidance", () => {
       "opencode/hy4-flash-free",
     ]) {
       expect(coreModelAssignment(slug)).toBe("bounded");
-      expect(coreModelGuidance("acpRegistry", { slug }, false)).toContain("素材清单");
     }
     expect(coreModelAssignment("hunyuan3d-2")).toBeUndefined();
     expect(coreModelAssignment("custom/gpt-6-luna")).toBeUndefined();
     expect(coreModelAssignment("google/gpt-6-luna")).toBeUndefined();
-    expect(
-      coreModelGuidance("opencode", { slug: "openai/claude-opus-5.5" }, false),
-    ).toBeUndefined();
     expect(coreModelAssignment("opencode/gpt-6.2-sol")).toBe("delivery");
   });
 
@@ -175,12 +128,9 @@ describe("model assignment guidance", () => {
     expect(coreAssignmentTopics("请写React组件并接API")).toHaveLength(2);
   });
 
-  it("requires the native DeepSeek harness and a known route", () => {
-    const note = (slug: string, native: boolean) =>
-      coreModelGuidance("acpRegistry", { slug }, native);
-    expect(note(accountPro, true)).toBe(note(apiPro, true));
-    expect(note(accountPro, false)).toBeUndefined();
-    expect(note(JSON.stringify(["unknown", "deepseek-v4-pro"]), true)).toBeUndefined();
-    expect(coreModelGuidance("codex", { slug: "claude-opus-5-5" }, false)).toBeUndefined();
+  it("keeps provider routes scoped to known aliases", () => {
+    expect(coreModelAssignment(accountPro)).toBe(coreModelAssignment(apiPro));
+    expect(coreModelAssignment(JSON.stringify(["unknown", "deepseek-v4-pro"]))).toBeUndefined();
+    expect(coreModelAssignment("openai/claude-opus-5.5")).toBeUndefined();
   });
 });

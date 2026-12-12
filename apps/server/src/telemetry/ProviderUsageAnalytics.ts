@@ -92,6 +92,8 @@ const REPORTED_EFFORTS: ReadonlySet<string> = new Set([
   "high",
   "xhigh",
   "max",
+  "ultra",
+  "persistent",
   "ultrathink",
   "ultracode",
   "brutal",

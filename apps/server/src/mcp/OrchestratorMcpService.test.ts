@@ -2337,7 +2337,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             const web = yield* capabilitiesWith(query, true, subset);
             assert.deepEqual(
               web.providers.flatMap((p) => p.models.map((m) => m.id)),
-              ["minimax/MiniMax-M3", "moonshotai/kimi-k3", "google/gemini-4-neon"],
+              [],
             );
           }
           const worker = yield* capabilitiesWith("补测试", false, providers);
@@ -2371,7 +2371,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(director.models, [...ids.slice(0, 8), "oc/m11"]);
           assert.equal(director.omitted, 1);
           const searched = yield* capabilitiesWith("gpt-6-luna", true, relay);
-          assert.isString(searched.providers[0]?.models[0]?.usageNote);
+          assert.equal(searched.providers[0]?.models[0]?.id, "openai/gpt-6-luna");
+          assert.isUndefined(searched.providers[0]?.models[0]?.usageNote);
           assert.deepEqual(listing(yield* capabilitiesWith()), [
             // gpt-4 is a favorite and gpt-3 is the caller's model; legacy gpt-5 is left out.
             { id: codexInstanceId, models: ["gpt-6", "gpt-4", "gpt-3", "my-alpha"], omitted: 1 },
@@ -5673,7 +5674,7 @@ describe("OrchestratorMcpService thread stop", () => {
                   ...(!projectTaskThreadId && {
                     newProjectTaskTitle: more ? "Release evidence" : "Release outline",
                   }),
-                  continueDispatch: more,
+                  ...(scenario === "parallel" && more ? {} : { continueDispatch: more }),
                   independentWork: {
                     deliverable: id,
                     reason:
@@ -5694,6 +5695,9 @@ describe("OrchestratorMcpService thread stop", () => {
             const first = yield* assign(firstOutput, true);
             yield* accept();
             const firstAck = yield* Fiber.join(first);
+            if (scenario === "parallel") {
+              assert.include(firstAck.next ?? "", "projectTaskThreadId");
+            }
             yield* worker.drain();
             assert.equal((yield* engine.getThreadProjection(threadId)).runs[0]?.status, "running");
             assert.equal(

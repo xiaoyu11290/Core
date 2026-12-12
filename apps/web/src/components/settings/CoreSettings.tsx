@@ -1,12 +1,11 @@
 import { DefaultRuntimeModeSetting } from "./ProjectDefaultsSettings";
 import { Link } from "@tanstack/react-router";
-import { PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
+import { ChevronUpIcon, PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
 import { useGT } from "gt-react";
 import {
   coreGuidanceMatches,
-  coreModelGuidance,
   coreModelVisible,
   coreReasoningDescriptor,
   coreReasoningSelection,
@@ -28,7 +27,7 @@ import {
 import { configuredProviderIcon } from "../../providerInstances";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { duplicateAccountMarkers } from "../chat/ProviderModelPicker.logic";
-import { projectModelName, isHarnessConfig } from "../../deepSeekHarness";
+import { projectModelName } from "../../deepSeekHarness";
 import { useState } from "react";
 import { ModelNoteDrafts, ModelNoteInput } from "./ModelNoteInput";
 import { useAtomValue } from "@effect/atom-react";
@@ -215,15 +214,15 @@ function TaskAssignment({ target, disabled, save, forProject }: CoordinationEdit
       value: "simple",
       label: zh ? "简单" : "Simple",
       hint: zh
-        ? "尽量交给一个子对话。只有工作相互独立时才开第二个。"
-        : "Keep work in one discussion. Add a second only for independent work.",
+        ? "每轮最多两人，优先分开制作与核验。"
+        : "Prefer a maker and a reviewer, with at most two workers per round.",
     },
     {
       value: "normal",
       label: zh ? "正常" : "Normal",
       hint: zh
-        ? "按交付物分工。通常用一至三个子对话，每轮最多四个。"
-        : "Split by deliverable. Use one to three discussions, at most four per round.",
+        ? "优先并行处理独立工作，每轮最多四人。"
+        : "Run independent work in parallel, with up to four workers per round.",
     },
     {
       value: "detailed",
@@ -320,10 +319,8 @@ function TaskAssignment({ target, disabled, save, forProject }: CoordinationEdit
               ? "优先沿用主对话的模型。"
               : "Prefer the model used by the main chat."
             : zh
-              ? "主对话会结合任务、模型备注和剩余额度选择负责人。"
-              : gt(
-                  "The main chat assigns work based on the task, model strengths and remaining quota.",
-                )
+              ? "优先让不同模型分工协作，选人时参考你的备注和剩余额度。"
+              : "Prefer different models for complementary work, using your notes and remaining quota."
         }
         control={
           <Choice
@@ -443,9 +440,6 @@ function ModelDirectory({
     .flatMap(({ provider, displayName }) => {
       const marker = accountMarkers.get(provider.instanceId);
       const name = marker ? `${displayName} ${marker}` : displayName;
-      const nativeHarness = isHarnessConfig(
-        settings.providerInstances[provider.instanceId]?.config,
-      );
       const displayModel = (model: (typeof provider.models)[number]) =>
         projectModelName(model.slug, model.name);
       const hidden = settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? [];
@@ -480,18 +474,7 @@ function ModelDirectory({
           return true;
         if (!showNotes) return false;
         const note = routingNote(provider.instanceId, model.slug);
-        if (coreGuidanceMatches(note.effective, needle)) return true;
-        if (note.effective) return false;
-        const guidance = coreModelGuidance(provider.driver, model, nativeHarness);
-        return (
-          !!guidance &&
-          (coreGuidanceMatches(guidance, needle) ||
-            (!zh &&
-              coreGuidanceMatches(
-                coreModelGuidance(provider.driver, model, nativeHarness, gt) ?? "",
-                needle,
-              )))
-        );
+        return coreGuidanceMatches(note.effective, needle);
       });
       return models.length || (filter === "all" && name.toLowerCase().includes(needle))
         ? [
@@ -500,7 +483,6 @@ function ModelDirectory({
               name,
               displayName,
               marker,
-              nativeHarness,
               displayModel,
               models,
               checked,
@@ -606,8 +588,8 @@ function ModelDirectory({
         ) : (
           <p className="text-sm leading-relaxed text-muted-foreground">
             {zh
-              ? "分工时优先使用项目备注，其次是默认备注，最后参考内置建议。隐藏备注不影响分工。"
-              : "Assignments use project notes first, then default notes, then built-in suggestions. Hiding notes only changes this view."}
+              ? "可为模型写下擅长的工作。项目备注优先，留空不预设分工。"
+              : "Add an optional note about the work you prefer for each model. Project notes take priority."}
           </p>
         )}
         <Input
@@ -718,7 +700,6 @@ function ModelDirectory({
             name,
             displayName,
             marker,
-            nativeHarness,
             displayModel,
             models,
             checked: isChecked,
@@ -734,12 +715,6 @@ function ModelDirectory({
           const renderNote = (model: (typeof models)[number]) => {
             const key = JSON.stringify([projectId, provider.instanceId, model.slug]);
             const hintId = `note-hint-${encodeURIComponent(key)}`;
-            const guidance = coreModelGuidance(
-              provider.driver,
-              model,
-              nativeHarness,
-              zh ? undefined : gt,
-            );
             const descriptor = coreReasoningDescriptor(model);
             const sharedEffort = coreReasoningSelection(
               model,
@@ -773,16 +748,15 @@ function ModelDirectory({
             return (
               <div key={key} className="grid gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <label htmlFor={key} className="min-w-0 text-sm">
-                    {displayModel(model)}{" "}
-                    {editingProjectNotes && (
-                      <small className="text-muted-foreground">
-                        {own ? gt("Project override") : gt("Use shared setting")}
-                      </small>
-                    )}{" "}
-                    <small className="text-muted-foreground">
-                      {!nativeHarness && model.name !== model.slug && model.slug}
-                    </small>
+                  <label htmlFor={key} className="text-sm font-medium">
+                    <span className="sr-only">{displayModel(model)} </span>
+                    {editingProjectNotes
+                      ? zh
+                        ? "项目备注"
+                        : "Project note"
+                      : zh
+                        ? "我的备注"
+                        : "My note"}
                   </label>
                   {levels.length > 0 && (
                     <div className="flex items-center gap-2">
@@ -817,40 +791,15 @@ function ModelDirectory({
                 </div>
                 <div className="grid gap-2">
                   {editingProjectNotes && !own && shared && (
-                    <p className="text-xs text-muted-foreground">
-                      {zh ? "默认备注 · " : "Default note · "}
-                      {shared}
+                    <p className="text-xs text-muted-foreground wrap-anywhere">
+                      {zh ? "通用备注 · " : "Shared note · "}
+                      <span>{shared}</span>
                     </p>
                   )}
-                  {editingProjectNotes && own ? (
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {zh
-                        ? "此项目只使用这条备注。清空后沿用环境备注，未设置时使用内置分工。"
-                        : "This project uses your note. Clear it to use the shared note or, if empty, the built-in role."}
-                    </p>
-                  ) : (
-                    !(editingProjectNotes && shared) &&
-                    guidance && (
-                      <p className="text-xs leading-relaxed text-muted-foreground">
-                        {zh ? "内置分工 · " : "Built-in guidance · "}
-                        {guidance}
-                      </p>
-                    )
-                  )}
-                  <p
-                    id={hintId}
-                    className="space-y-1 text-xs leading-relaxed text-muted-foreground"
-                  >
-                    <span className="block">
-                      {zh
-                        ? "主对话和任务经理用它选人，执行者不会自动收到。请勿填写密码或密钥。"
-                        : "Authorized project leads and task managers can use this note to assign work. It isn’t automatically sent to workers. Don’t include passwords or API keys."}
-                    </span>
-                    <span className="block">
-                      {zh
-                        ? "写明希望它负责的工作。具体要求留在任务里。"
-                        : "Example: audit chart values and list discrepancies; leave layout to another agent. Put this run’s inputs in the task."}
-                    </span>
+                  <p id={hintId} className="sr-only">
+                    {zh
+                      ? "仅供分工参考，请勿填写密码或密钥。"
+                      : "For assignments only. Don’t include passwords or API keys."}
                   </p>
                   <ModelNoteInput
                     id={key}
@@ -861,22 +810,18 @@ function ModelDirectory({
                     placeholder={
                       editingProjectNotes && shared
                         ? zh
-                          ? "留空时沿用默认备注"
-                          : "Leave empty to inherit the default note"
+                          ? "留空沿用通用备注"
+                          : "Leave empty to use your shared note"
                         : zh
-                          ? "例如，核对图表中的数值并列出差异"
-                          : "For example, audit chart values and list discrepancies."
+                          ? "希望这个模型负责什么？（选填）"
+                          : "What should this model work on? (optional)"
                     }
                     resetLabel={
-                      editingProjectNotes
+                      editingProjectNotes && shared
                         ? gt("Restore shared setting")
-                        : guidance
-                          ? zh
-                            ? "恢复内置分工"
-                            : "Restore built-in role"
-                          : zh
-                            ? "清除备注"
-                            : "Clear note"
+                        : zh
+                          ? "清除备注"
+                          : "Clear note"
                     }
                   />
                 </div>
@@ -958,15 +903,6 @@ function ModelDirectory({
                   const key = JSON.stringify([projectId, id, model.slug]);
                   const label = displayModel(model);
                   const note = showNotes ? routingNote(id, model.slug) : undefined;
-                  const preset =
-                    showNotes && !note?.effective
-                      ? coreModelGuidance(
-                          provider.driver,
-                          model,
-                          nativeHarness,
-                          zh ? undefined : gt,
-                        )
-                      : undefined;
                   const descriptor = showNotes && coreReasoningDescriptor(model);
                   const choice =
                     descriptor &&
@@ -1020,19 +956,14 @@ function ModelDirectory({
                               </span>
                             )}
                           </div>
-                          {preset && editing !== key && (
-                            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                              {preset}
-                            </p>
-                          )}
-                          {note?.effective && (
+                          {note?.effective && editing !== key && (
                             <p className="mt-0.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                               <span>
                                 {editingProjectNotes
                                   ? note.own
                                     ? gt("Project override")
                                     : zh
-                                      ? "继承默认备注"
+                                      ? "通用备注"
                                       : "Inherited default"
                                   : zh
                                     ? "我的备注"
@@ -1045,21 +976,35 @@ function ModelDirectory({
                         </div>
                         {showNotes && (
                           <Button
-                            size="icon-xs"
-                            variant="ghost-muted"
+                            size="xs"
+                            variant={editing === key ? "secondary" : "ghost-muted"}
                             aria-label={
-                              editingProjectNotes
+                              editing === key
                                 ? zh
-                                  ? `${label} 的项目备注`
-                                  : `Project note for ${label}`
-                                : zh
-                                  ? `${label} 的默认备注`
-                                  : `Default note for ${label}`
+                                  ? `收起 ${label} 的备注`
+                                  : `Collapse note for ${label}`
+                                : editingProjectNotes
+                                  ? zh
+                                    ? `${label} 的项目备注`
+                                    : `Project note for ${label}`
+                                  : zh
+                                    ? `${label} 的备注`
+                                    : `Default note for ${label}`
                             }
                             aria-expanded={editing === key}
                             onClick={() => setEditing(editing === key ? null : key)}
                           >
-                            <PencilIcon aria-hidden />
+                            {editing === key ? (
+                              <>
+                                <ChevronUpIcon aria-hidden />
+                                {zh ? "收起" : "Collapse"}
+                              </>
+                            ) : (
+                              <>
+                                <PencilIcon aria-hidden />
+                                {zh ? "备注" : "Note"}
+                              </>
+                            )}
                           </Button>
                         )}
                         {editingProjectNotes && (
@@ -1094,7 +1039,22 @@ function ModelDirectory({
                         )}
                       </div>
                       {showNotes && editing === key && (
-                        <div className="border-t border-border/50 bg-muted/15 px-4 py-3">
+                        <div
+                          className="mx-3 mb-3 rounded-lg bg-muted/40 px-3 py-2.5"
+                          onKeyDown={(e) => {
+                            if (
+                              e.key !== "Escape" ||
+                              e.defaultPrevented ||
+                              e.nativeEvent.isComposing
+                            )
+                              return;
+                            e.stopPropagation();
+                            e.currentTarget.parentElement
+                              ?.querySelector<HTMLElement>("button[aria-expanded=true]")
+                              ?.focus();
+                            setEditing(null);
+                          }}
+                        >
                           {renderNote(model)}
                         </div>
                       )}

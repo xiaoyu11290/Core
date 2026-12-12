@@ -26,7 +26,7 @@ it("merges Forest and Core in Appearance settings and preserves old selections a
     refreshTheme();
     // This settings component has no route dependency.
     await using view = await render(<ThemeLibrary />, { router: false });
-    const core = view.getByRole("button", { name: "Use Core", exact: true });
+    const core = view.getByRole("button", { name: "Use Sky Blue", exact: true });
     const picker = view.getByRole("combobox", { name: "Appearance mode" });
     const root = document.documentElement;
     const accent = () => root.style.getPropertyValue("--app-theme-accent");

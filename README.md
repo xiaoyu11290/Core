@@ -39,7 +39,7 @@ Project memory keeps decisions you’ve confirmed, completed task reports, and t
 >
 > For example, give your preferred design model the note “Build page layouts, typography, and motion.” For a model you trust with testing, try “Check mobile layouts and keyboard navigation. Include steps to reproduce any issues.”
 
-On first launch, choose **Models and notes**. Each recognized model has a suggested role. Override it in **My note**, or leave the field blank to keep the suggestion.
+On first launch, choose **Models and notes**. Use **My note** to describe the work you prefer for each model. Notes start blank. Project notes take priority over shared notes.
 
 <p align="center"><img src="assets/core/model-notes-en.png" width="520" alt="Core’s Models setup page with a note assigning keyboard navigation and mobile layout checks to Claude Sonnet 4.6."></p>
 

@@ -9,6 +9,7 @@ import {
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import {
+  InfinityIcon,
   RotateCcwIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -345,6 +346,7 @@ function EffortRows(props: {
         incrementalLocale,
         current?.label ?? traits.currentLabel(descriptor) ?? "Default",
       );
+  const persistent = descriptor.id === "reasoningEffort" && current?.id === "persistent";
   const atHighestLevel = Math.round(position) === choices.length - 1;
   const commit = (rawPosition: number) => {
     const next = choices[Math.round(rawPosition)];
@@ -382,6 +384,11 @@ function EffortRows(props: {
         </button>
       </div>
       {props.modelButton}
+      {persistent && (
+        <p id={stopsId + "-usage"} className="mb-1 text-center text-xs text-muted-foreground">
+          {translateWebSource(incrementalLocale, "Keeps working on longer tasks. Uses more quota.")}
+        </p>
+      )}
       <div className="core-effort-track" data-dragging={drag ? "" : undefined}>
         <div className="core-effort-rail" aria-hidden>
           <div className="core-effort-fill" />
@@ -403,7 +410,9 @@ function EffortRows(props: {
             ))}
           </datalist>
         </div>
-        <span className="core-effort-thumb" aria-hidden />
+        <span className="core-effort-thumb grid place-items-center" aria-hidden>
+          {persistent && <InfinityIcon className="size-4 text-primary" />}
+        </span>
         <input
           type="range"
           list={stopsId}
@@ -413,6 +422,7 @@ function EffortRows(props: {
           value={position}
           aria-label={label}
           aria-valuetext={currentLabel}
+          aria-describedby={persistent ? stopsId + "-usage" : undefined}
           disabled={disabled}
           data-effort-level
           data-effort-row

@@ -167,7 +167,13 @@ it("saves advertised reasoning levels at the selected scope", async () => {
   await expect.element(screen.getByRole("checkbox", { name: "Enable model Sol" })).toBeVisible();
   await screen.getByRole("button", { name: "Default note for Sol", exact: true }).click();
   await expect.element(screen.getByRole("textbox", { name: /Sol/ })).toHaveValue("");
-  await expect.element(screen.getByText(/Built-in guidance · .*backend APIs/)).toBeVisible();
+  await expect.element(screen.getByText(/Built-in guidance/)).not.toBeInTheDocument();
+  const draft = screen.getByRole("textbox", { name: /Sol/ });
+  await draft.fill("Check the figures");
+  await screen.getByRole("button", { name: "Collapse note for Sol" }).click();
+  await expect.element(draft).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Default note for Sol", exact: true }).click();
+  await expect.element(draft).toHaveValue("Check the figures");
   const effort = screen.getByRole("combobox", { name: /Sol suggested effort/i });
   await expect
     .element(screen.getByRole("combobox", { name: /Simple suggested effort/ }))
@@ -311,9 +317,7 @@ it("finds an effective routing note without opening editors and restores inherit
   await expect.element(screen.getByText(/Reconcile receipts for finance/)).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("textbox", { name: /Sol/ }))
-    .toHaveAccessibleDescription(
-      /Authorized project leads and task managers.*isn’t automatically sent to workers.*passwords or API keys.*audit chart values and list discrepancies; leave layout to another agent/,
-    );
+    .toHaveAccessibleDescription(/passwords or API keys/);
   await screen.getByRole("button", { name: "Restore shared setting", exact: true }).click();
   expect(update).toHaveBeenCalledExactlyOnceWith({
     environmentId: "local",
@@ -343,12 +347,12 @@ it("searches only environment notes in default notes and never exposes notes in 
     .getByRole("region", { name: "Codex", exact: true })
     .getByRole("button", { name: "Default note for Sol", exact: true });
   await edit.click();
-  await screen.getByRole("button", { name: "Restore built-in role" }).click();
+  await screen.getByRole("button", { name: "Clear note" }).click();
   expect(update).toHaveBeenCalledExactlyOnceWith({
     environmentId: "local",
     input: { patch: { coreModelUsageNotes: { codex: { "gpt-6.2-sol": null } } } },
   });
-  await edit.click();
+  await screen.getByRole("button", { name: "Collapse note for Sol" }).click();
   await search.fill("receipts");
   await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();
   await expect
@@ -426,7 +430,7 @@ it("keeps same-name account tags stable through filtering and reordering and edi
     },
   });
   await screen.rerender(<CoreSettings modelsOnly />);
-  await second.getByRole("button", { name: "Project note for Sol", exact: true }).click();
+  await second.getByRole("button", { name: "Collapse note for Sol", exact: true }).click();
   await expect
     .element(second.getByText("Review footnotes for print", { exact: true }))
     .toBeVisible();

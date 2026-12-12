@@ -3,7 +3,6 @@ import {
   ProjectTaskHistoryContext,
   ProjectReportTargets,
   ProjectWorkerTargets,
-  projectReportBrief,
   projectReportFooter,
   type ProjectReportTarget,
 } from "./coreProjectTimeline";
@@ -136,11 +135,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       ? projectReportFooter(messageText, environmentId)
       : null;
   const taskCards = report?.taskCards ?? [];
-  const reportBody = footer?.body ?? messageText;
-  const body = taskCards.length
-    ? projectReportBrief(reportBody) ||
-      (locale === "zh-CN" ? "已收到执行结果。" : "The execution result is available.")
-    : reportBody;
+  const body = footer?.body ?? messageText;
   const missingTaskLinks = threadRef
     ? taskCards.filter((task) => !body.includes(projectTaskHref(threadRef, task.id)))
     : [];

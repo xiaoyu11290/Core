@@ -39,20 +39,14 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
   dark: getStandardPaintedThemeColors("dark"),
 };
 
-const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [
-  {
-    id: "default",
-    label: "Core",
-    previews: (["light", "dark"] as const).map((mode) => ({
-      mode,
-      colors: STANDARD_THEME_PREVIEW_COLORS[mode],
-    })),
-  },
-];
+const standardPreviews = (["light", "dark"] as const).map((mode) => ({
+  mode,
+  colors: STANDARD_THEME_PREVIEW_COLORS[mode],
+}));
 
 export function selectableThemeCards(locale: string) {
   return [
-    { ...STANDARD_THEME_CARDS[0]!, id: null },
+    { id: null, label: locale === "zh-CN" ? "晴空蓝" : "Sky Blue", previews: standardPreviews },
     ...SELECTABLE_THEME_PALETTES.filter((theme) => theme.id !== CORE_ADAPTIVE_THEME.id).map(
       (theme) => getThemeCardDefinition(theme, locale),
     ),
@@ -62,7 +56,14 @@ export function selectableThemeCards(locale: string) {
 function getThemeCardDefinition(theme: ThemeDefinition, locale?: string): ThemeCardDefinition {
   return {
     id: theme.id,
-    label: locale === "zh-CN" && theme.id === "core-parchment" ? "羊皮纸" : theme.label,
+    label:
+      theme.id === "t3-chat"
+        ? locale === "zh-CN"
+          ? "蔷薇粉"
+          : "Rose"
+        : locale === "zh-CN" && theme.id === "core-parchment"
+          ? "羊皮纸"
+          : theme.label,
     previews: getThemeModes(theme).map((mode) => {
       const colors = getThemeColorsForMode(theme, mode) ?? theme.colors;
       return {

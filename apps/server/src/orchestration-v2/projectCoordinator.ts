@@ -189,7 +189,7 @@ export function requestsProjectPlanExecution(
   const developer =
     /^(?:模型)?(?:主力)?(?:用|让|由|交给|交由)\s*[a-z0-9][a-z0-9./_ -]*\s*(?:来|负责)?(?:开发|实现|编码)$/iu;
   const effort =
-    /^(?:思考|推理)?强度(?:用|选|设为|为)?\s*(?:低|中等?|高|极高|最高|low|medium|high|xhigh|max|ultra)$/iu;
+    /^(?:思考|推理)?强度(?:用|选|设为|为)?\s*(?:低|中等?|高|极高|最高|持续|low|medium|high|xhigh|max|ultra|persistent)$/iu;
   const delegate =
     /^(?:美术(?:素材)?|素材|其他|其它|其余|剩下)(?:其他|其余)?的?(?:你)?(?:看着|自行|自己)?(?:派活|分配|安排|派单)$/u;
   return (
@@ -220,7 +220,6 @@ export function workerNoteDirectory(
   project: WorkerNotes,
   request: string,
   canSearch = false,
-  suggestions?: WorkerNotes,
 ) {
   const needle = request.toLowerCase().slice(0, 4096);
   const terms = new Set<string>();
@@ -233,7 +232,7 @@ export function workerNoteDirectory(
     } else if (word.length > 1) terms.add(word);
   }
   const topics = coreAssignmentTopics(needle);
-  const candidates: { score: number; row: string; family: string; order: number }[] = [];
+  const candidates: { score: number; row: string }[] = [];
   let total = 0;
   const mentions = (id: string) => {
     const key = id.toLowerCase();
@@ -255,11 +254,7 @@ export function workerNoteDirectory(
     const word = new RegExp("(?<![a-z0-9])" + RegExp.escape(term) + "(?![a-z0-9])");
     return (text: string) => word.test(text);
   });
-  function* entries() {
-    for (const entry of workerNotes(shared, project)) yield { ...entry, preset: false };
-    for (const entry of workerNotes(suggestions, undefined)) yield { ...entry, preset: true };
-  }
-  for (const { instanceId, model, note, preset } of entries()) {
+  for (const { instanceId, model, note } of workerNotes(shared, project)) {
     total++;
     // Bound the hot top-k list even for projects with thousands of saved notes.
     // Oversized IDs are never split or emitted partially.
@@ -274,25 +269,12 @@ export function workerNoteDirectory(
       (mentions(instanceId) ? 200 : 0) +
       4 * matched +
       2 * exact +
-      (preset ? 0 : matched || exact ? 3 : 1);
-    const row = JSON.stringify([instanceId, model, preset ? "内置建议 · " + note : note]);
+      (matched || exact ? 3 : 1);
+    const row = JSON.stringify([instanceId, model, note]);
     if (Buffer.byteLength(row, "utf8") > WORKER_DIRECTORY_BYTES - 128) continue;
     if (candidates.length === 12 && score < candidates[11]!.score) continue;
-    // Interleave equally relevant presets so one gateway's long list of versions cannot fill every slot.
-    const family = preset
-      ? (model
-          .split("/")
-          .at(-1)
-          ?.match(/^[a-z]+/i)?.[0]
-          ?.toLowerCase() ?? instanceId)
-      : "";
-    const order = preset
-      ? candidates.filter((old) => old.score === score && old.family === family).length
-      : 0;
-    const i = candidates.findIndex(
-      (old) => old.score < score || (old.score === score && old.order > order),
-    );
-    candidates.splice(i < 0 ? candidates.length : i, 0, { score, row, family, order });
+    const i = candidates.findIndex((old) => old.score < score);
+    candidates.splice(i < 0 ? candidates.length : i, 0, { score, row });
     if (candidates.length > 12) candidates.pop();
   }
   const more = canSearch
@@ -395,7 +377,7 @@ export function projectTurnText(
     : [
         routingNotes?.replaced &&
           "上一次自动附加的分工备注已被本次设置或筛选取代，以当前设置为准。",
-        noteDirectory && "分工备注（接入、型号、备注）。用户备注优先于内置建议：\n" + noteDirectory,
+        noteDirectory && "用户设置的分工备注（接入、型号、备注）\n" + noteDirectory,
       ]
         .filter(Boolean)
         .join("\n");
@@ -408,6 +390,9 @@ export function projectTurnText(
       ? (preparedIndex ??
         prepareProjectIndex(config, previous, text, undefined, reusableChildThreads))
       : undefined;
+  const teamwork =
+    (config.workerPolicy ?? defaultPolicy) === "mixed" &&
+    "新任务优先由至少两个不同模型协作。把能独立制作的部分分开并行，约定接口，同一文件只由一人写。若只有一个产物，安排另一模型独立核对需求、证据或成品。依赖成品的复核等产物就绪后再派。尊重用户指定和只读要求。没有合适的第二模型、额度不足或确无独立工作时可单人完成，禁止为凑人数重复派单。";
   const shared = [
     config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
     !root &&
@@ -430,9 +415,10 @@ export function projectTurnText(
   if (taskRole === "manager")
     return [
       CORE_TASK_MANAGER,
+      teamwork,
       directDiscussion,
       routingText,
-      "用户指定的模型适用于整个任务链，逐级传递。未指定且项目设置为继承时，执行者默认沿用经理的模型。用 orchestrator_capabilities 核对可用模型。为每项分工指定目标、输入、权限、产物和验收条件。说明只读要求，安排互不重叠的文件写入。并行派发多项执行分工时，前几项设 continueDispatch:true，最后一项省略以结束本轮等待执行回报。复用自己已有的执行者可用 t3_thread_send。收到执行回报后核对验收条件，必要时安排补做。回报正文汇总结果、文件链接、核验和未完成事项。",
+      "用户指定的模型适用于整个任务链，逐级传递。未指定且项目设置为继承时，执行者默认沿用经理的模型。用 orchestrator_capabilities 核对可用模型。为每项分工指定目标、输入、权限、产物和验收条件。说明只读要求，安排互不重叠的文件写入。并行派发多项执行分工时，前几项设 continueDispatch:true，最后一项设为 false 后等待执行回报。复用自己已有的执行者可用 t3_thread_send。收到执行回报后核对验收条件，必要时安排补做。回报正文汇总结果、文件链接、核验和未完成事项。",
       ...shared,
       text,
     ]
@@ -459,16 +445,17 @@ export function projectTurnText(
     "用户在主对话直接输入也能继续旧任务。用本轮上下文、任务名、阶段名、相关文件及回报确定任务。已完成的交付若要修订，沿用原 projectTaskThreadId，复用负责的子对话，同一验收目标的补充或返工沿用阶段名，回到较早阶段时用它已有的 stageTitle。只有验收目标或产物进入新步骤时才命名新阶段。只问已知结果时直接答复。两个任务都合理且动作取决于选哪一个时，用 t3_pending_request 请用户选任务；不要按最近任务猜测。子对话中的讨论不等于执行；已授权的同任务局部修订由原执行者落实，核对回执后不要重复派单。跨任务或新增范围由你处理。",
     !reviewingDelivery &&
       [
+        teamwork,
         config.dispatchDetail === "simple"
-          ? "简单分派：一位负责人做完整交付，确有独立工作时才用第二位。同轮最多两位，剩余工作交回已有负责人。"
+          ? "简单分派每轮最多两位，优先安排制作与独立检查。"
           : config.dispatchDetail === "detailed"
-            ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。职责互不重叠时才增加执行者，小任务仍由一人完成。"
-            : "正常分派：按独立交付分工，通常一至三位负责人，同轮最多四位。能由同一人连贯完成的步骤合并。",
-        "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。同卡加人用 delegate_task；原负责人修订用 t3_thread_send，并明确传原任务键。复用子对话做新交付时，用 t3_thread_send 加 newProjectTaskTitle。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
-        "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，每项用独立稳定的 clientRequestId。前几项 continueDispatch:true，最后一项结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用派单说明：或 Dispatch:，含一个 [[worker]]；详情另起一行。生图任务原样传描述和参考图。",
-        "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，指定一位执行者，在任务里写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
+            ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。各执行者职责互不重叠。"
+            : "正常分派每轮最多四位。按独立产物或验证职责分工。",
+        "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。同卡加人用 delegate_task，independentWork.reason 选 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。原负责人修订用 t3_thread_send，并明确传原任务键。复用子对话做新交付时，用 t3_thread_send 加 newProjectTaskTitle。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
+        "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，每项用独立稳定的 clientRequestId。前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用派单说明：或 Dispatch:，含一个 [[worker]]；详情另起一行。生图任务原样传描述和参考图。",
+        "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，逐项写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
         (config.workerPolicy ?? defaultPolicy) !== "inherit"
-          ? "用户指定的模型优先。否则按验收要求和 usageNote 选专业匹配的执行者，用 orchestrator_capabilities 核对接入和型号。比较能达标者的消耗、额度与重置时间；共享额度只计一次，缺读数为未知。不同分工可用同一模型。通常省略 target.options 的思考强度以继承设置。"
+          ? "用户指定的模型优先。否则按验收要求和 usageNote 选专业匹配的执行者，用 orchestrator_capabilities 核对接入和型号。比较能达标者的消耗、额度与重置时间；共享额度只计一次，缺读数为未知。通常省略 target.options 的思考强度以继承设置。"
           : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
       ].join("\n"),
     "子对话提问用 t3_pending_request read；有项目依据就 respond，需要用户选择就携原 threadId 和 requestId 用 ask。主对话自己的决定用 action=ask、questions 列出互斥选项、影响和有依据的推荐。提交问题后等待。",

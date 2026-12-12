@@ -45,9 +45,9 @@ Choose **Next** to open **Models and notes**. Choose the main chat model and its
 
 ## Model notes
 
-Core suggests a role for each recognized model. Leave **My note** blank to follow the suggestion or describe when you want to use the model. For example, “Check charts against the spreadsheet and list any differences.” Put the files and acceptance criteria in the task itself.
+Model notes start blank. In **My note**, describe when to use a model. For example, “Check charts against the spreadsheet and list any differences.” Put the files and acceptance criteria in the task itself.
 
-In **Settings → Available models**, edit a shared note or restore the built-in role. A note in project settings takes priority over the shared note. Clearing a project note restores the shared note if present, then the built-in role. The main chat and task managers can search eligible models by specialty. A note cannot enable an excluded model or grant tools.
+In **Settings → Available models**, edit or clear a shared note. A note in project settings takes priority over the shared note. Clearing a project note restores the shared note if you wrote one. The main chat and task managers can search eligible models by specialty. A note cannot enable an excluded model or grant tools.
 
 ## Projects
 

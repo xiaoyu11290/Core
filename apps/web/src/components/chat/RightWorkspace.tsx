@@ -2,6 +2,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
 import {
   Columns2,
+  Columns3,
   Rows2,
   PanelsTopLeft,
   PanelsRightBottom,
@@ -102,6 +103,7 @@ export function RightWorkspaceSplitControl({
     [2, "columns", Columns2, "左右拆分", "Split side by side"],
     [2, "rows", Rows2, "上下拆分", "Split top and bottom"],
     [3, "columns", PanelsRightBottom, "三窗分屏", "Three panes"],
+    [3, "three-columns", Columns3, "三列并排", "Three columns"],
     [4, "columns", Grid2X2, "四宫格", "Four panes"],
   ] as const;
   return (
@@ -129,9 +131,7 @@ export function RightWorkspaceSplitControl({
           >
             <Icon />
             {zh ? cn : en}
-            {size === count && (size > 2 || axis === split?.axis) && (
-              <Check className="ml-auto" aria-hidden />
-            )}
+            {size === count && axis === split?.axis && <Check className="ml-auto" aria-hidden />}
           </MenuItem>
         ))}
         {onOpenDiscussionAsMain && (
@@ -191,7 +191,9 @@ function ViewName({
   );
 }
 
-const bounded = (val: number) => Math.min(78, Math.max(22, val));
+const equalColumns = [100 / 3, 200 / 3] as const;
+const threeTracks = (first: number, second: number) =>
+  [first, second - first, 100 - second].map((width) => `minmax(0,${width}fr)`).join(" 5px ");
 
 const splitTracks = (ratio: number) => `minmax(0,${ratio}fr) 5px minmax(0,${100 - ratio}fr)`;
 
@@ -233,8 +235,10 @@ export function RightWorkspace(props: {
   const [rowRatio, setRowRatio] = useState(50);
   const axis = split?.axis;
   const leaves = split ? workspaceLeaves(split) : [props.single];
-  const tiled = leaves.length > 2;
-  const columns = tiled || axis === "columns";
+  const [divisions, setDivisions] = useState<readonly [number, number]>(equalColumns);
+  const threeColumns = axis === "three-columns" && leaves.length === 3;
+  const tiled = leaves.length > 2 && !threeColumns;
+  const columns = tiled || threeColumns || axis === "columns";
   const rows = tiled || axis === "rows";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the panel and viewport dimensions while the split is visible.
   useLayoutEffect(() => {
@@ -243,7 +247,7 @@ export function RightWorkspace(props: {
     const update = () =>
       setCompact(
         window.innerWidth < 640 ||
-          (columns && el.clientWidth < (tiled ? 580 : 400)) ||
+          (columns && el.clientWidth < (threeColumns ? 600 : tiled ? 580 : 400)) ||
           (rows && el.clientHeight < (tiled ? 430 : 310)),
       );
     update();
@@ -253,7 +257,7 @@ export function RightWorkspace(props: {
       unobserve();
       window.removeEventListener("resize", update);
     };
-  }, [axis, columns, rows, tiled]);
+  }, [axis, columns, rows, tiled, threeColumns]);
   const select = (pane: WorkspaceLeaf) => {
     if (split?.focused !== pane) useRightPanelStore.getState().focusWorkspacePane(host, pane);
   };
@@ -362,7 +366,11 @@ export function RightWorkspace(props: {
         style={
           split && !compact
             ? {
-                gridTemplateColumns: columns ? splitTracks(columnRatio) : "minmax(0,1fr)",
+                gridTemplateColumns: threeColumns
+                  ? threeTracks(...divisions)
+                  : columns
+                    ? splitTracks(columnRatio)
+                    : "minmax(0,1fr)",
                 gridTemplateRows: rows ? splitTracks(rowRatio) : "minmax(0,1fr)",
               }
             : undefined
@@ -402,12 +410,13 @@ export function RightWorkspace(props: {
               style={
                 split && !compact
                   ? {
-                      gridColumn:
-                        columns && (index % 2 === 1 || (index === 2 && leaves.length === 3))
+                      gridColumn: threeColumns
+                        ? index * 2 + 1
+                        : columns && (index % 2 === 1 || (index === 2 && leaves.length === 3))
                           ? 3
                           : 1,
                       gridRow:
-                        leaves.length === 3 && index === 0
+                        !threeColumns && leaves.length === 3 && index === 0
                           ? "1/-1"
                           : rows && index >= (columns ? 2 : 1)
                             ? 3
@@ -451,7 +460,36 @@ export function RightWorkspace(props: {
             </section>
           );
         })}
-        {split && !compact && columns && (
+        {split &&
+          !compact &&
+          threeColumns &&
+          ([0, 1] as const).map((i) => (
+            <WorkspaceDivider
+              key={i}
+              axis="columns"
+              label={
+                i === 0
+                  ? zh
+                    ? "调整左列宽度"
+                    : "Resize left column"
+                  : zh
+                    ? "调整右列宽度"
+                    : "Resize right column"
+              }
+              ratio={divisions[i]}
+              min={i === 0 ? 18 : divisions[0] + 18}
+              max={i === 0 ? divisions[1] - 18 : 82}
+              column={i === 0 ? 2 : 4}
+              tracks={(value) =>
+                i === 0 ? threeTracks(value, divisions[1]) : threeTracks(divisions[0], value)
+              }
+              setRatio={(value) =>
+                setDivisions(i === 0 ? [value, divisions[1]] : [divisions[0], value])
+              }
+              reset={() => setDivisions(equalColumns)}
+            />
+          ))}
+        {split && !compact && columns && !threeColumns && (
           <WorkspaceDivider
             axis="columns"
             ratio={columnRatio}
@@ -495,13 +533,24 @@ function WorkspaceDivider({
   setRatio,
   label,
   three,
+  min = 22,
+  max = 78,
+  column,
+  tracks = splitTracks,
+  reset = () => setRatio(50),
 }: {
   axis: "columns" | "rows";
   label: string;
   ratio: number;
   setRatio: (next: number) => void;
   three?: boolean;
+  min?: number;
+  max?: number;
+  column?: 2 | 4;
+  tracks?: (ratio: number) => string;
+  reset?: () => void;
 }) {
+  const bounded = (value: number) => Math.min(max, Math.max(min, value));
   const {
     ref: dividerRef,
     onPointerDown,
@@ -515,13 +564,13 @@ function WorkspaceDivider({
     if (!axis || !grid) return null;
     const vertical = axis === "columns";
     const span = vertical
-      ? grid.clientWidth - handle.offsetWidth
+      ? grid.clientWidth - handle.offsetWidth * (column ? 2 : 1)
       : grid.clientHeight - handle.offsetHeight;
     if (span <= 0) return null;
     const direction = vertical ? "x" : "y";
     const property = vertical ? "gridTemplateColumns" : "gridTemplateRows";
     const applyRatio = (value: number) => {
-      grid.style[property] = splitTracks(value);
+      grid.style[property] = tracks(value);
       handle.setAttribute("aria-valuenow", String(Math.round(value)));
     };
     const start = (ratio / 100) * span;
@@ -529,7 +578,7 @@ function WorkspaceDivider({
       width: start,
       axis: direction,
       edge: "right",
-      bounds: { min: span * 0.22, max: span * 0.78 },
+      bounds: { min: (span * min) / 100, max: (span * max) / 100 },
       resize(next) {
         applyRatio(bounded((next / span) * 100));
         return next;
@@ -552,12 +601,12 @@ function WorkspaceDivider({
       role="separator"
       aria-label={label}
       aria-orientation={axis === "columns" ? "vertical" : "horizontal"}
-      aria-valuemin={22}
-      aria-valuemax={78}
+      aria-valuemin={Math.round(min)}
+      aria-valuemax={Math.round(max)}
       aria-valuenow={Math.round(ratio)}
       aria-valuetext={Math.round(ratio) + "%"}
       aria-description={resetHint}
-      onDoubleClick={() => setRatio(50)}
+      onDoubleClick={reset}
       tabIndex={0}
       data-workspace-divider={axis}
       className={
@@ -566,7 +615,7 @@ function WorkspaceDivider({
       }
       style={
         axis === "columns"
-          ? { gridColumn: 2, gridRow: "1/-1" }
+          ? { gridColumn: column ?? 2, gridRow: "1/-1" }
           : { gridRow: 2, gridColumn: three ? "3" : "1/-1" }
       }
       onKeyDown={(e) => {
@@ -578,16 +627,17 @@ function WorkspaceDivider({
             : e.key === high
               ? ratio + 5
               : e.key === "Home"
-                ? 22
+                ? min
                 : e.key === "End"
-                  ? 78
+                  ? max
                   : e.key === "Enter"
                     ? 50
                     : null;
         if (next !== null) {
           e.preventDefault();
           e.stopPropagation();
-          setRatio(bounded(next));
+          if (e.key === "Enter") reset();
+          else setRatio(bounded(next));
         }
       }}
       ref={dividerRef}

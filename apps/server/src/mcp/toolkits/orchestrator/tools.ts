@@ -164,7 +164,7 @@ const ProjectMemoryTool = Tool.make("t3_project_memory", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Starts one child per call; only `task` is required. Core managers dispatch each ready, independently producible part in this turn, including components of one final artifact. Use a distinct clientRequestId per assignment and set continueDispatch on all but the last. With existing work, specify independentWork for a separate output. Send amendments and live steering to the existing owner with t3_thread_send. For a completed Core project stage, set afterTaskId to pass its brief report and file paths. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Starts one child per call; only `task` is required. Core managers dispatch each ready, independently producible part in this turn, including components of one final artifact. Prefer distinct eligible models for complementary roles in mixed mode. Use a distinct clientRequestId per assignment, continueDispatch:true for more and false on the last. With existing work, specify independentWork for a separate output. Send amendments and live steering to the existing owner with t3_thread_send. For a completed Core project stage, set afterTaskId to pass its brief report and file paths. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,

@@ -9,12 +9,10 @@ import {
   coreGuidanceMatches,
   coreRoutingText,
   coreModelAssignment,
-  coreModelGuidance,
   coreModelVisible,
   coreReasoningDescriptor,
   coreWorkerReasoning,
 } from "@t3tools/shared/coreModelGuidance";
-import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import {
   isProjectReport,
   projectMemoryEntries,
@@ -383,7 +381,6 @@ function listCapabilityModels(input: {
   readonly preferences:
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
-  readonly usageNote: (model: ServerProviderModel) => string | null | undefined;
   readonly savedNote: (slug: string) => string | null | undefined;
   readonly isPinned: (model: ServerProviderModel) => boolean;
   readonly searchTerms: ReadonlyArray<string>;
@@ -406,7 +403,7 @@ function listCapabilityModels(input: {
   ]);
   const matchesTerm = (model: ServerProviderModel, term: string) =>
     `${model.slug} ${model.name} ${model.subProvider ?? ""}`.toLowerCase().includes(term) ||
-    coreGuidanceMatches(input.usageNote(model) ?? "", term);
+    coreGuidanceMatches(input.savedNote(model.slug) ?? "", term);
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
@@ -3079,9 +3076,6 @@ const make = Effect.gen(function* () {
             enabledForCaller ? provider : { ...provider, enabled: false },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
-          const nativeHarness = isHarnessConfig(
-            settings.providerInstances[provider.instanceId]?.config,
-          );
           const projectNotes =
             parent &&
             settings.projectCoordinators[parent.thread.projectId]?.modelUsageNotes?.[
@@ -3092,14 +3086,7 @@ const make = Effect.gen(function* () {
             parent && coordinatesTasks
               ? projectNotes?.[slug]?.trim() || environmentNotes?.[slug]?.trim()
               : undefined;
-          const usageNote = (model: ServerProviderModel) => {
-            if (!parent || !coordinatesTasks) return undefined;
-            return (
-              savedNote(model.slug) || coreModelGuidance(provider.driver, model, nativeHarness)
-            );
-          };
           const { listed, omitted } = listCapabilityModels({
-            usageNote,
             savedNote,
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
@@ -3137,7 +3124,7 @@ const make = Effect.gen(function* () {
                 ? coreRoutingQuota(provider, model.slug, now)
                 : undefined;
               const assignmentFit = coordinatesTasks ? coreModelAssignment(model.slug) : undefined;
-              const note = usageNote(model);
+              const note = savedNote(model.slug);
               return {
                 id: model.slug,
                 ...(assignmentFit ? { assignmentFit } : {}),
@@ -3392,6 +3379,41 @@ const make = Effect.gen(function* () {
       // ThreadManagementService.dispatch is the chokepoint for this command
       // type's own enablement check, using the same command id and its
       // receipt-replay exemption, so no separate assert runs here.
+      const compatible = visibleProviders.filter(
+        (p) => !p.supportedRuntimeModes?.length || p.supportedRuntimeModes.includes(runtimeMode),
+      );
+      // On a new mixed-model card, let the lead split out another role before yielding.
+      let offerPartner = false;
+      if (
+        isProjectManager &&
+        !isRetryOfAcceptedDelegation &&
+        input.newProjectTaskTitle &&
+        !input.projectTaskThreadId &&
+        !input.afterTaskId &&
+        input.mode !== "wait" &&
+        input.continueDispatch === undefined &&
+        input.lightweightUse !== "user_requested" &&
+        (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed"
+      ) {
+        const now = yield* Clock.currentTimeMillis;
+        const alternative = compatible.some((provider) =>
+          provider.models.some(
+            (model) =>
+              !model.isLegacy &&
+              model.slug !== target.modelSelection.model &&
+              coreRoutingQuota(provider, model.slug, now)?.remainingPercent !== 0,
+          ),
+        );
+        if (alternative) {
+          const current = yield* loadThreadRecords(parent.thread.id, ["subagents"], {
+            subagentRunIds: [parentRun.id],
+          });
+          offerPartner = !current.subagents.some(
+            (task) => task.origin === "app_owned" && task.status !== "cancelled",
+          );
+        }
+      }
+      const continueDispatch = coordinatesTasks && (input.continueDispatch ?? offerPartner);
       const dispatch = {
         type: "delegated_task.request",
         createdBy: "agent",
@@ -3403,7 +3425,7 @@ const make = Effect.gen(function* () {
         ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
         ...(input.newProjectTaskTitle ? { projectTaskTitle: input.newProjectTaskTitle } : {}),
         ...(isProjectManager && input.stageTitle ? { stageTitle: input.stageTitle } : {}),
-        ...(coordinatesTasks && input.continueDispatch ? { continueDispatch: true } : {}),
+        ...(continueDispatch ? { continueDispatch: true } : {}),
         ...(isProjectManager
           ? {
               expectedProjectGoal:
@@ -3427,13 +3449,7 @@ const make = Effect.gen(function* () {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))
           return yield* failure("orchestration_error", "Core 派单服务尚未就绪。");
-        const choices = dispatchChoices(
-          visibleProviders.filter(
-            (p) =>
-              !p.supportedRuntimeModes?.length || p.supportedRuntimeModes.includes(runtimeMode),
-          ),
-          target.modelSelection,
-        );
+        const choices = dispatchChoices(compatible, target.modelSelection);
         const taskId = yield* gate.value
           .request(
             parent.thread.projectId,
@@ -3451,12 +3467,14 @@ const make = Effect.gen(function* () {
           )
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         // Returning a terminal result as observed here would swallow the wake if the child finished during handoff.
-        if (!input.continueDispatch) yield* waitForManagerYield(parent.thread, parentRun.id);
+        if (!continueDispatch) yield* waitForManagerYield(parent.thread, parentRun.id);
         return {
           ...(yield* readTask(scope, taskId, false, false)),
-          next: input.continueDispatch
-            ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT
-            : CORE_MANAGER_HANDOFF_NEXT,
+          next: offerPartner
+            ? "本单已受理，不要重派。优先用另一个合适的模型承担独立产物或只读复核。用返回的 projectTaskThreadId 同卡派单，明确 independentWork，最后一单设 continueDispatch:false。若用户限定单人、没有合适的第二模型或必须等待产物，结束本轮，完成后会自动唤醒。"
+            : continueDispatch
+              ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT
+              : CORE_MANAGER_HANDOFF_NEXT,
         };
       }
       const result = yield* threadManagement

@@ -13,8 +13,6 @@ export function ThemeLibrary() {
   const { theme, themeHalves, appearanceMode, resolvedTheme, setTheme, setAppearanceMode } =
     useTheme();
   const activeId = selectedThemeCardId(theme, themeHalves, resolvedTheme);
-  const coreModes = `${t("appearance.mode.light")} · ${locale === "zh-CN" ? "森林" : "Forest"} / ${t("appearance.mode.dark")} · Core`;
-
   return (
     <div className="@container/theme-palettes space-y-4 px-3 py-4 sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
@@ -58,7 +56,6 @@ export function ThemeLibrary() {
               className="hover-feedback grid min-w-0 cursor-pointer content-start gap-1.5 rounded-lg p-1 text-center text-xs outline-none hover:bg-muted/65 focus-visible:bg-muted/65 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-label={t("appearance.theme.use", { theme: card.label })}
               aria-pressed={active}
-              aria-description={card.id === null ? coreModes : undefined}
               onClick={() => {
                 if (!setTheme(card.id ?? appearanceMode)) notifyThemeSaveFailure();
               }}
@@ -84,11 +81,6 @@ export function ThemeLibrary() {
                 )}
               >
                 {card.label}
-                {card.id === null && (
-                  <span className="block text-2xs font-normal text-muted-foreground">
-                    {coreModes}
-                  </span>
-                )}
               </span>
             </button>
           );

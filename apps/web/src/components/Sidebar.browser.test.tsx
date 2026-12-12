@@ -574,6 +574,42 @@ it("reorders conversations within a project without opening the dropped conversa
     .getByRole("navigation", { name: targetFolder.title })
     .element()
     .querySelector<HTMLElement>("[data-project-heading]")!;
+  const grip = target.querySelector<HTMLElement>('[data-slot="project-monogram"]')!;
+  const point = (type: string, clientY: number, buttons: number) =>
+    act(() => {
+      grip.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: 7,
+          pointerType: "mouse",
+          button: 0,
+          buttons,
+          clientY,
+          clientX: grip.getBoundingClientRect().left + 4,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  const startY = target.getBoundingClientRect().top + 10;
+  const endY = heading.getBoundingClientRect().top + 5;
+  await point("pointerdown", startY, 1);
+  await point("pointermove", endY, 1);
+  await point("pointercancel", endY, 0);
+  expect(heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await point("pointerdown", startY, 1);
+  await point("pointermove", endY, 1);
+  await point("pointerup", endY, 0);
+  await vi.waitFor(() =>
+    expect(target.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(),
+  );
+  expect(screen.router!.state.location.pathname).toBe(path);
+  await point("pointerdown", target.getBoundingClientRect().top + 10, 1);
+  const bottom = heading.getBoundingClientRect().bottom - 1;
+  await point("pointermove", bottom, 1);
+  await point("pointerup", bottom, 0);
+  await vi.waitFor(() =>
+    expect(heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(),
+  );
   const projectTransfer = new DataTransfer();
   using projectImage = vi.spyOn(projectTransfer, "setDragImage");
   const drag = (el: Element, type: string, clientY: number) =>

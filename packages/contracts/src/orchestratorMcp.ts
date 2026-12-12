@@ -171,7 +171,7 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 const continueDispatch = Schema.optional(
   Schema.Boolean.annotate({
     description:
-      "Core project manager only. Set true if you will assign another independent task in this turn. Omit on the final assignment to yield and receive results.",
+      "Core managers only. Set true for more assignments, false on the final one. For a new mixed-model card, omitting this on the first assignment can keep the turn open to assign another model an independent deliverable or review.",
   }),
 );
 

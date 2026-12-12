@@ -5,6 +5,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { coreTaskCardId } from "@t3tools/contracts";
 import type {
   CoreTimelineMode,
+  UserInputAttachmentAnswerPayload,
   EnvironmentId,
   NodeId,
   OrchestrationV2ProjectedTurnItem,
@@ -52,6 +53,7 @@ type ProjectReport = {
   userCommentOnly?: boolean;
 };
 type ProjectTaskHistory = {
+  answers?: ReadonlyMap<string, UserInputAttachmentAnswerPayload>;
   reports: ReadonlyMap<RunId, ProjectReport>;
   assignments: ReadonlyMap<NodeId, { taskId: string; title: string; continuing: boolean }>;
 };
@@ -109,6 +111,7 @@ export function projectTaskHistory(
   environmentId: EnvironmentId,
 ) {
   const sources = new Map<RunId, ReportSource>();
+  const answers = new Map<string, UserInputAttachmentAnswerPayload>();
   for (const message of messages ?? []) {
     if (!message.runId || message.role !== "user") continue;
     if (message.delegatedCompletion)
@@ -124,6 +127,9 @@ export function projectTaskHistory(
     else if (message.createdBy === "user") sources.delete(message.runId);
   }
   for (const { item } of rows) {
+    if (item.type === "user_input_request" && item.questionAnswer) {
+      answers.set(`async-answer:${item.requestId}`, item.questionAnswer);
+    }
     if (
       item.runId &&
       item.type === "notification" &&
@@ -176,21 +182,7 @@ export function projectTaskHistory(
       ...(userCommentOnly ? { userCommentOnly: true } : {}),
     });
   }
-  return { reports, assignments: index.assignments };
-}
-
-export function projectReportBrief(text: string): string {
-  const blocks = fromMarkdown(text).children;
-  if (
-    text.length <= 320 &&
-    blocks.length <= 2 &&
-    blocks.every((block) => block.type === "paragraph")
-  )
-    return text;
-  const first = blocks[0];
-  const end = first?.position?.end.offset;
-  if (first?.type !== "paragraph" || end === undefined || end > 240) return "";
-  return text.slice(0, end).replace(/，[^，。！？\n]+：$/u, "。");
+  return { reports, assignments: index.assignments, answers };
 }
 
 export function projectReportFooter(text: string, environmentId: EnvironmentId) {

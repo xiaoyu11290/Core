@@ -185,6 +185,7 @@ const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra High",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
 
 const DEFAULT_SERVICE_TIER_ID = "default";
@@ -264,19 +265,16 @@ export function codexDefaultReasoningEffortOverride(model: string): "medium" | u
 export function mapCodexModelCapabilities(
   model: CodexSchema.V2ModelListResponse__Model,
 ): ModelCapabilities {
-  const reasoningOptions = model.supportedReasoningEfforts.map(({ reasoningEffort }) =>
-    reasoningEffort ===
-    (codexDefaultReasoningEffortOverride(model.model) ?? model.defaultReasoningEffort)
-      ? {
-          id: reasoningEffort,
-          label: reasoningEffortLabel(reasoningEffort),
-          isDefault: true,
-        }
-      : {
-          id: reasoningEffort,
-          label: reasoningEffortLabel(reasoningEffort),
-        },
-  );
+  const preferred =
+    codexDefaultReasoningEffortOverride(model.model) ?? model.defaultReasoningEffort;
+  const reasoningOptions = model.supportedReasoningEfforts.map(({ reasoningEffort }) => ({
+    id: reasoningEffort,
+    label: reasoningEffortLabel(reasoningEffort),
+    ...(reasoningEffort === preferred ? { isDefault: true } : {}),
+    ...(reasoningEffort === "persistent"
+      ? { description: "Keeps working on longer tasks. Uses more quota." }
+      : {}),
+  }));
   const defaultReasoning = reasoningOptions.find((option) => option.isDefault)?.id;
   const serviceTiers =
     model.serviceTiers && model.serviceTiers.length > 0

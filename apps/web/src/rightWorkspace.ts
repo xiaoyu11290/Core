@@ -1,7 +1,7 @@
 // A missing key means no pane, null is an empty pane. Keys stay stable when a neighbor closes.
 const paneKeys = ["first", "second", "third", "fourth"] as const;
 export type WorkspaceLeaf = (typeof paneKeys)[number];
-export type WorkspaceAxis = "columns" | "rows";
+export type WorkspaceAxis = "columns" | "rows" | "three-columns";
 export type RightWorkspaceSplit = {
   axis: WorkspaceAxis;
   focused: WorkspaceLeaf;
@@ -20,7 +20,7 @@ export function validateWorkspaceSplit(
   if (candidate === null || typeof candidate !== "object") return undefined;
   const raw = candidate as Partial<RightWorkspaceSplit>;
   if (
-    (raw.axis !== "columns" && raw.axis !== "rows") ||
+    (raw.axis !== "columns" && raw.axis !== "rows" && raw.axis !== "three-columns") ||
     !isWorkspaceLeaf(raw.focused) ||
     !Object.hasOwn(raw, raw.focused)
   )
@@ -35,7 +35,9 @@ export function validateWorkspaceSplit(
       seen.add(id);
     } else result[pane] = null;
   }
-  return seen.size && workspaceLeaves(result).length >= 2 ? result : undefined;
+  const count = workspaceLeaves(result).length;
+  if (result.axis === "three-columns" && count !== 3) result.axis = "columns";
+  return seen.size && count >= 2 ? result : undefined;
 }
 
 export function arrangeWorkspace(

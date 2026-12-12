@@ -1,4 +1,9 @@
-import { useRef, type DragEvent, type KeyboardEvent } from "react";
+import {
+  useRef,
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 type Edge = "before" | "after";
 type Row = { node: HTMLElement; key: string; y: number; height: number; split: number };
@@ -134,8 +139,8 @@ function begin(
     }
     container.style.setProperty("--reorder-space", folded + "px");
   }
-  const move = (event: DragEvent<HTMLElement>) => {
-    const y = event.clientY - container.getBoundingClientRect().top;
+  const move = (clientY: number, dropping: boolean, event?: DragEvent<HTMLElement>) => {
+    const y = clientY - container.getBoundingClientRect().top;
     // Folding a folder leaves a gap below the last row. Keep both ends reachable
     // without treating the next group or the scratch directory as a drop target.
     const last = rows.at(-1)!;
@@ -153,8 +158,10 @@ function begin(
       preview();
       return;
     }
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
+    if (event) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    }
     // At the centre of a neighbouring heading, push it out of the way in either direction.
     const edge = y < row.split + (to < index ? 2 : -2) ? "before" : "after";
     const slot = to + Number(edge === "after");
@@ -162,7 +169,7 @@ function begin(
       preview();
       return;
     }
-    if (event.type === "drop") {
+    if (dropping) {
       const current = [...container.querySelectorAll<HTMLElement>(":scope > " + selector)].filter(
         (node) => node.dataset.orderGroup === group,
       );
@@ -200,7 +207,72 @@ export function useDirectoryReorder(
     drag.current?.finish();
     drag.current = undefined;
   };
+  function startGrip(event: ReactPointerEvent<HTMLElement>) {
+    if (kind !== "project" || event.button !== 0 || !(event.target instanceof Element)) return;
+    const grip = event.target.closest('[data-slot="project-monogram"]');
+    const container = event.currentTarget;
+    if (!grip || !grip.closest("[data-reorder-project]")) return;
+    const { pointerId, clientY } = event;
+    // The grip stays inside the directory. Titles still support native drag into a composer.
+    event.preventDefault();
+    end();
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    let session: ReturnType<typeof begin> | undefined;
+    const cancel = () => {
+      listeners.abort();
+      session?.finish();
+    };
+    window.addEventListener("blur", cancel, { signal });
+    window.addEventListener(
+      "pointercancel",
+      (e) => {
+        if (e.pointerId === pointerId) cancel();
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Escape") cancel();
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        if (!container.isConnected || !(e.buttons & 1)) return cancel();
+        if (!session) {
+          if (Math.abs(e.clientY - clientY) < 4) return;
+          cancelSettle(container, true);
+          const list = rowsFor(container, grip, true);
+          if (!list) return cancel();
+          session = begin(container, list);
+        }
+        const rect = container.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right) session.leave();
+        else session.move(e.clientY, false);
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "pointerup",
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        const rect = container.getBoundingClientRect();
+        const placement =
+          container.isConnected && e.clientX >= rect.left && e.clientX <= rect.right
+            ? session?.move(e.clientY, true)
+            : undefined;
+        cancel();
+        if (placement) commit(placement.source, placement.target, placement.edge);
+      },
+      { signal },
+    );
+  }
   return {
+    onPointerDownCapture: startGrip,
     onDragStart(event: DragEvent<HTMLElement>) {
       end();
       cancelSettle(event.currentTarget, true);
@@ -222,14 +294,14 @@ export function useDirectoryReorder(
       );
     },
     onDragOver(event: DragEvent<HTMLElement>) {
-      drag.current?.move(event);
+      drag.current?.move(event.clientY, false, event);
     },
     onDragLeave(event: DragEvent<HTMLElement>) {
       const target = event.relatedTarget ?? document.elementFromPoint(event.clientX, event.clientY);
       if (!(target instanceof Node) || !event.currentTarget.contains(target)) drag.current?.leave();
     },
     onDrop(event: DragEvent<HTMLElement>) {
-      const placement = drag.current?.move(event);
+      const placement = drag.current?.move(event.clientY, true, event);
       end();
       if (placement) commit(placement.source, placement.target, placement.edge);
     },

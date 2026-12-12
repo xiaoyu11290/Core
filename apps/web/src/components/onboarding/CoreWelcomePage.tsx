@@ -11,14 +11,13 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import {
-  coreModelGuidance,
   coreModelVisible,
   coreReasoningDescriptor,
   coreWorkerReasoning,
 } from "@t3tools/shared/coreModelGuidance";
 import { useId, useRef, useState } from "react";
 import { useGT } from "gt-react";
-import { isHarnessConfig, projectModelName } from "../../deepSeekHarness";
+import { projectModelName } from "../../deepSeekHarness";
 import { getNewProjectPathPreview } from "@t3tools/client-runtime/operations/projects";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -201,7 +200,6 @@ export function CoreWelcomePage({
         coreModelVisible(m, settings?.providerModelPreferences?.[p.instanceId]?.hiddenModels ?? []),
       );
       const configured = settings?.coreModelUsageNotes?.[p.instanceId];
-      const harness = isHarnessConfig(settings?.providerInstances?.[p.instanceId]?.config);
       const specific = visible.filter((model) => model.slug !== "default");
       return {
         provider: p,
@@ -216,7 +214,6 @@ export function CoreWelcomePage({
               ? `${agentName(p)} · ${gt("Default model")}`
               : projectModelName(model.slug, model.name),
           saved: configured?.[model.slug]?.trim() ?? "",
-          guidance: coreModelGuidance(p.driver, model, harness, zh ? undefined : gt),
         })),
       };
     })
@@ -743,30 +740,16 @@ export function CoreWelcomePage({
                   <label htmlFor="core-setup-note" className="text-sm font-medium">
                     {gt("My note")}
                   </label>
-                  {current.guidance && (
-                    <p
-                      id="core-setup-guidance"
-                      className="text-xs leading-relaxed text-muted-foreground"
-                    >
-                      {zh ? "内置分工 · " : "Built-in guidance · "}
-                      {current.guidance}
-                    </p>
-                  )}
                   <Textarea
-                    aria-describedby={current.guidance ? "core-setup-guidance" : undefined}
                     id="core-setup-note"
                     rows={3}
                     maxLength={240}
                     disabled={!writable || saving}
                     value={edits[current.key]?.text ?? current.saved}
                     placeholder={
-                      current.guidance
-                        ? zh
-                          ? "留空时使用内置分工"
-                          : "Leave blank to use the built-in role"
-                        : zh
-                          ? "写下希望这个模型负责的工作"
-                          : "Describe the work to give this model"
+                      zh
+                        ? "写下希望这个模型负责的工作（选填）"
+                        : "Describe the work to give this model (optional)"
                     }
                     onChange={(e) => {
                       const text = e.target.value;
