@@ -763,6 +763,12 @@ export function createEnvironmentThreadShellAtoms(input: {
   let quiet: ReadonlyArray<EnvironmentThreadShell> = EMPTY_THREAD_SHELLS;
   const quietThreadShellsAtom = Atom.make((get) => {
     const visible = get(visibleThreadShellsAtom);
+    if (visible === lastVisible) return quiet;
+    if (quiet.length === 0 || visible.length === 0) {
+      lastVisible = visible;
+      quiet = visible;
+      return quiet;
+    }
     let changed: EnvironmentThreadShell[] | undefined;
     let byKey: Map<string, EnvironmentThreadShell> | undefined;
     const keyOf = (thread: EnvironmentThreadShell) =>
@@ -771,10 +777,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       const current = visible[index]!;
       if (lastVisible[index] === current) continue;
       let before = quiet[index];
-      if (
-        quiet.length &&
-        (!before || before.id !== current.id || before.environmentId !== current.environmentId)
-      ) {
+      if (!before || before.id !== current.id || before.environmentId !== current.environmentId) {
         byKey ??= new Map(quiet.map((thread) => [keyOf(thread), thread]));
         before = byKey.get(keyOf(current));
       }

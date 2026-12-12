@@ -438,19 +438,14 @@ function legacyReportBody(text: string) {
 
 function completionReply(
   text: string,
-  targets: ReadonlyArray<{ ref: ScopedThreadRef; title?: string | undefined }>,
+  targets: ReadonlyMap<string, ProjectReportTarget>,
   environmentId: EnvironmentId,
   locale: string,
   useLegacyFormat: boolean,
 ) {
-  if (!targets.length) return text;
   const linked = new Set(threadLinkRefs(text, environmentId).map(scopedThreadKey));
   let body = text;
-  if (
-    useLegacyFormat &&
-    targets.length === 1 &&
-    [...linked].every((key) => key === scopedThreadKey(targets[0]!.ref))
-  ) {
+  if (useLegacyFormat && targets.size === 1 && [...linked].every((key) => targets.has(key))) {
     const stripped = replaceThreadLinks(text, () => "")
       .replace(/(?:详情见|Details in)\s*[。.!]?\s*$/iu, "")
       .trim();
@@ -460,10 +455,12 @@ function completionReply(
       linked.clear();
     }
   }
-  const missing = targets.filter(({ ref }) => !linked.has(scopedThreadKey(ref)));
-  if (!missing.length) return body;
+  const links: string[] = [];
+  for (const [key, { ref, title }] of targets) {
+    if (!linked.has(key)) links.push(formatThreadLink(ref, title));
+  }
+  if (!links.length) return body;
   const zh = locale === "zh-CN";
-  const links = missing.map(({ ref, title }) => formatThreadLink(ref, title));
   return [body.trim(), (zh ? "详情见 " : "Details in ") + links.join(zh ? "、" : ", ")]
     .filter(Boolean)
     .join("\n\n");
@@ -632,13 +629,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           : body;
         const text = report?.taskCards?.length
           ? summary
-          : completionReply(
-              summary,
-              [...targets.values()],
-              environmentId,
-              locale,
-              report === undefined,
-            );
+          : completionReply(summary, targets, environmentId, locale, report === undefined);
         return text === item.text && !attachedPreview
           ? [row]
           : [

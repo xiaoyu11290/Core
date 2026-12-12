@@ -1549,11 +1549,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className="scrollbar-gutter-both flex h-full flex-col items-center overflow-y-auto overscroll-contain ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <div
-            className={
-              projectMode === "brief" ? "w-full shrink-0" : "my-auto w-full shrink-0 text-center"
-            }
-          >
+          <div className="my-auto w-full shrink-0 text-center">
             {emptyPlaceholder ?? (
               <p className="text-sm text-muted-foreground">{residualT("chatResidual.copy21")}</p>
             )}

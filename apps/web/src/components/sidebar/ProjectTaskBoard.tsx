@@ -21,6 +21,7 @@ import {
   CircleMinusIcon,
   CircleAlertIcon,
   ClockIcon,
+  ListChecksIcon,
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -377,10 +378,19 @@ export default function ProjectTaskBoard({
       ref={restoreBoardFocus}
       tabIndex={-1}
       aria-label={t("projectTasks.title")}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
       {!board.open.length && !board.closedTotal ? (
-        <p className="p-2 text-sm text-muted-foreground">{t("projectTasks.noTasks")}</p>
+        <div className="mx-auto flex min-h-[80%] max-w-72 flex-col items-center justify-center gap-3 px-4 py-7 text-center">
+          <ListChecksIcon
+            aria-hidden
+            strokeWidth={1.5}
+            className="size-7 text-muted-foreground/75"
+          />
+          <p className="text-sm leading-relaxed text-balance text-muted-foreground">
+            {t("projectTasks.noTasks")}
+          </p>
+        </div>
       ) : (
         sections.map(({ group, rows }) => {
           const count = group === "closed" ? board.closedTotal : rows.length;

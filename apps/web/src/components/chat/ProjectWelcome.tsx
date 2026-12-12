@@ -7,7 +7,14 @@ import {
   formatTokens,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { ArrowLeftIcon, ArrowUpRightIcon, MoonStarIcon, SunIcon, SunriseIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  MoonStarIcon,
+  SunIcon,
+  SunriseIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useNowMinute } from "~/hooks/useNowMinute";
@@ -28,29 +35,34 @@ function ProjectGreeting({ title }: { title: string }) {
   const { locale, t } = useI18n();
   const now = new Date(useNowMinute() + "Z");
   const hour = now.getHours();
-  const [greeting, Icon] =
-    hour < 5 || hour >= 18
-      ? [t("coreWelcome.evening"), MoonStarIcon]
-      : hour < 12
-        ? [t("coreWelcome.morning"), SunriseIcon]
-        : [t("coreWelcome.afternoon"), SunIcon];
+  const evening = hour < 5 || hour >= 18;
+  const [greeting, Icon] = evening
+    ? [t("coreWelcome.evening"), MoonStarIcon]
+    : hour < 12
+      ? [t("coreWelcome.morning"), SunriseIcon]
+      : [t("coreWelcome.afternoon"), SunIcon];
   return (
-    <header className="flex items-center gap-3.5 py-5 @min-[32rem]/welcome:gap-4 @min-[32rem]/welcome:py-7">
-      <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/[0.07] text-primary @min-[32rem]/welcome:size-13">
-        <Icon className="size-6" strokeWidth={1.6} aria-hidden />
-      </div>
-      <div className="min-w-0">
-        <h2 className="text-2xl leading-tight font-semibold tracking-tight @min-[32rem]/welcome:text-3xl">
+    <header className="mb-6 flex flex-col items-center gap-2.5 text-center @min-[32rem]/welcome:mb-9">
+      <div className="flex max-w-full items-center justify-center gap-3">
+        <Icon
+          aria-hidden
+          strokeWidth={1.65}
+          className={cn(
+            "size-7 shrink-0 @min-[32rem]/welcome:size-8",
+            evening ? "text-primary" : "text-warning",
+          )}
+        />
+        <h2 className="text-2xl leading-tight font-semibold tracking-tight text-balance @min-[32rem]/welcome:text-3xl">
           {greeting}
         </h2>
-        <p className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-          <span className="min-w-0 break-words">{title}</span>
-          <span aria-hidden>·</span>
-          <time dateTime={now.toISOString()}>
-            {now.toLocaleDateString(locale, { month: "long", day: "numeric", weekday: "long" })}
-          </time>
-        </p>
       </div>
+      <p className="flex max-w-full flex-wrap items-baseline justify-center gap-x-2 text-sm text-muted-foreground">
+        <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
+        <span aria-hidden>·</span>
+        <time dateTime={now.toISOString()}>
+          {now.toLocaleDateString(locale, { month: "long", day: "numeric", weekday: "long" })}
+        </time>
+      </p>
     </header>
   );
 }
@@ -115,9 +127,9 @@ export function ProjectWelcome({
   const total = values.reduce((sum, value) => sum + value, 0);
   const peak = Math.max(...values);
   return (
-    <section className="@container/welcome mx-auto w-full max-w-3xl shrink-0 px-3 pt-2 pb-5 text-start sm:px-6">
+    <section className="@container/welcome mx-auto w-full max-w-xl shrink-0 px-3 py-5 text-start sm:px-5">
       {onReturnToConversation && (
-        <Button size="sm" variant="ghost-muted" onClick={onReturnToConversation}>
+        <Button size="sm" variant="ghost-muted" className="mb-6" onClick={onReturnToConversation}>
           <ArrowLeftIcon aria-hidden />
           {t("coreWelcome.backToChat")}
         </Button>
@@ -125,7 +137,7 @@ export function ProjectWelcome({
       <ProjectGreeting title={project.title} />
       <section
         aria-label={t("coreWelcome.usageRegion")}
-        className="rounded-2xl border border-border/80 bg-linear-to-br from-primary/[0.045] via-background to-background px-4 py-4 @min-[32rem]/welcome:px-5 @min-[32rem]/welcome:py-5"
+        className="rounded-2xl bg-foreground/[0.035] px-4 pt-4 pb-2 @min-[32rem]/welcome:px-5 dark:bg-foreground/[0.055]"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -135,13 +147,13 @@ export function ProjectWelcome({
           <div
             role="group"
             aria-label={t("coreWelcome.usagePeriod")}
-            className="flex gap-0.5 rounded-lg border border-border/65 bg-background p-0.5"
+            className="flex gap-0.5 rounded-lg bg-foreground/[0.04] p-0.5"
           >
             {([7, 30] as const).map((days) => (
               <Button
                 key={days}
                 size="xs"
-                variant={period === days ? "secondary" : "ghost-muted"}
+                variant={period === days ? "outline" : "ghost-muted"}
                 aria-pressed={period === days}
                 onClick={() => setPeriod(days)}
               >
@@ -151,23 +163,23 @@ export function ProjectWelcome({
           </div>
         </div>
         {available ? (
-          <div className="my-4 grid min-w-0 items-end gap-3 @min-[29rem]/welcome:grid-cols-[minmax(0,1fr)_minmax(8rem,0.85fr)] @min-[29rem]/welcome:gap-6">
+          <div className="my-4 flex min-h-10 min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3">
             <p className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <strong className="text-4xl leading-none font-semibold tracking-tight tabular-nums @min-[32rem]/welcome:text-5xl">
+              <strong className="text-2xl leading-none font-semibold tracking-tight tabular-nums @min-[32rem]/welcome:text-3xl">
                 <TokenCount value={total} />
               </strong>
               <span className="text-sm text-muted-foreground">tokens</span>
             </p>
             <div
-              className="flex h-8 min-w-0 items-end gap-0.75 border-b border-primary/15 @min-[29rem]/welcome:h-11"
+              className="flex h-9 min-w-0 flex-1 basis-28 items-end justify-end gap-0.75"
               aria-hidden
             >
               {values.map((value, i) => (
                 <span
                   key={dates[i]}
                   className={cn(
-                    "min-w-0 flex-1 rounded-t-xs",
-                    !value ? "bg-primary/15" : value === peak ? "bg-primary" : "bg-primary/45",
+                    "min-w-0 max-w-3 flex-1 rounded-xs",
+                    !value ? "bg-foreground/15" : value === peak ? "bg-primary" : "bg-primary/45",
                   )}
                   style={{ height: value ? "max(3px, " + (value / peak) * 100 + "%)" : "2px" }}
                 />
@@ -175,7 +187,7 @@ export function ProjectWelcome({
             </div>
           </div>
         ) : (
-          <div className="my-4 flex min-h-11 flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <div className="my-4 flex min-h-10 flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span role="status">
               {t(pending ? "coreWelcome.usageLoading" : "coreWelcome.usageUnavailable")}
             </span>
@@ -186,7 +198,7 @@ export function ProjectWelcome({
             )}
           </div>
         )}
-        <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+        <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground">
           <span>
             {formatDayShort(dates[0]!, locale)} – {formatDayShort(window.untilDay, locale)}
           </span>
@@ -199,14 +211,23 @@ export function ProjectWelcome({
         </footer>
       </section>
       <div className="mt-3">
-        <Button
-          size="sm"
-          variant="outline"
-          aria-expanded={showProject}
-          onClick={() => setExpandedScope(showProject ? null : projectScope)}
-        >
-          {locale === "zh-CN" ? "仅看当前项目用量" : "Usage for this project only"}
-        </Button>
+        <div className="flex justify-center">
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            aria-expanded={showProject}
+            onClick={() => setExpandedScope(showProject ? null : projectScope)}
+          >
+            {locale === "zh-CN" ? "当前项目用量" : "Usage for this project only"}
+            <ChevronDownIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 motion-safe:in-data-[panel-animations=true]:transition-transform",
+                showProject && "rotate-180",
+              )}
+            />
+          </Button>
+        </div>
         {showProject && (
           <div className="mt-3">
             <ProjectUsageSummary key={projectScope} project={project} />
