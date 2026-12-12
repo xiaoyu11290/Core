@@ -30,6 +30,7 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, useState, type ComponentProps, type Ref } from "react";
+import { projectModelName } from "../../deepSeekHarness";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useEnvironment } from "../../state/environments";
 import { useProject, useQuietThreadShell } from "../../state/entities";
@@ -717,7 +718,7 @@ function ActivityCard({
             <span>
               {t("projectActivity.assignmentStatus", { status: t(`projectTasks.${to.status}`) })}
             </span>
-            {to.model && <span className="max-w-full truncate">{to.model}</span>}
+            {to.model && <span className="max-w-full truncate">{projectModelName(to.model)}</span>}
           </div>
         )}
         {dispatch ? (

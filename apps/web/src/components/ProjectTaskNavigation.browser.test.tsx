@@ -1611,7 +1611,12 @@ async function setupActivity(locale: "en" | "zh-CN" = "en") {
               members:
                 task === tasks[0]
                   ? [
-                      { ...members[0]!, id: firstRound, status: "failed" },
+                      {
+                        ...members[0]!,
+                        id: firstRound,
+                        status: "failed",
+                        model: JSON.stringify(["local-route", "Local Model 35B"]),
+                      },
                       { ...members[0]!, id: retry, status: "completed" },
                       {
                         ...members[0]!,
@@ -1935,6 +1940,8 @@ it("shows recorded directions in Chinese without turning a main update into a ch
   await expect.element(initial).toHaveAccessibleName("分派任务");
   await expect.element(initial.getByRole("link", { name: new RegExp(first!.title) })).toBeVisible();
   await expect.element(initial.getByText("分派状态：失败")).toBeVisible();
+  expect(initial.element().textContent).toContain("Local Model 35B");
+  expect(initial.element().textContent).not.toContain("local-route");
   expect(initial.element().querySelector("time")?.dateTime).toBe(fixture.tasks[0]!.updatedAt);
   expect(participants("dispatch/measure-initial")).toEqual([
     expect.stringContaining("主对话"),

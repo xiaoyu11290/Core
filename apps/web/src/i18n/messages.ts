@@ -12476,6 +12476,7 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Mute tab": "将标签页静音",
   "Close others": "关闭其他标签页",
   "Close to the right": "关闭右侧标签页",
+  "Close tab": "关闭标签页",
   "Close all": "关闭全部标签页",
   "Browser previews are only available in the Core desktop app.":
     "浏览器预览仅在 Core 桌面应用中可用。",

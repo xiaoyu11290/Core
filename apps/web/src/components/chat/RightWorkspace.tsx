@@ -571,7 +571,9 @@ function WorkspaceDivider({
     const property = vertical ? "gridTemplateColumns" : "gridTemplateRows";
     const applyRatio = (value: number) => {
       grid.style[property] = tracks(value);
-      handle.setAttribute("aria-valuenow", String(Math.round(value)));
+      const percent = String(Math.round(value));
+      handle.setAttribute("aria-valuenow", percent);
+      handle.setAttribute("aria-valuetext", percent + "%");
     };
     const start = (ratio / 100) * span;
     return {

@@ -1,4 +1,6 @@
 export { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import * as Schema from "effect/Schema";
 import harnessIcon from "./assets/deepseek-whale.svg";
 
 export { harnessIcon };
@@ -14,9 +16,18 @@ const routeLabels = new Map(
   namedRoutes.map((route) => [JSON.stringify([route.route, route.model]), route]),
 );
 
+const decodeRoute = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString])),
+);
+
 export function projectModelName(slug: string, advertised?: string) {
   const route = routeLabels.get(slug);
   if (route && (!advertised || advertised === slug || advertised === route.model))
     return route.name;
-  return advertised || slug;
+  if (advertised && advertised !== slug) return advertised;
+  if (slug.startsWith("[")) {
+    const id = decodeRoute(slug);
+    if (id._tag === "Some") return formatModelSlugName(id.value[1]);
+  }
+  return formatModelSlugName(slug);
 }

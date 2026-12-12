@@ -476,6 +476,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   const candidates = new Map<RunId | null, TurnItemId>();
   const replies = new Set<TurnItemId>();
   const finalAnswers = new Map<RunId | null, TurnItemId>();
+  const latestReport = new Map<string, { index: number; id: TurnItemId }>();
   for (const [index, { item }] of rows.entries()) {
     if (item.type === "user_message") {
       if (
@@ -509,8 +510,18 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
     } else if (item.type === "assistant_message") {
       if (item.phase === "partial_answer") replies.add(item.id);
       if (item.phase === "final_answer") finalAnswers.set(item.runId, item.id);
-      if (item.phase === undefined || item.phase === "final_answer")
+      if (item.phase === undefined || item.phase === "final_answer") {
         candidates.set(item.runId, item.id);
+        const cards = item.runId && reports?.get(item.runId)?.taskCards;
+        if (
+          cards &&
+          !item.streaming &&
+          item.text.trim() &&
+          item.text.trim() !== quietChildReceipt
+        ) {
+          for (const card of cards) latestReport.set(card.id, { index, id: item.id });
+        }
+      }
     } else if (item.type === "subagent" && item.origin === "app_owned") {
       tasks.set(item.subagentId, item);
       if (discussions?.has(item.subagentId)) continue;
@@ -560,7 +571,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
 
   for (const id of finalAnswers.values()) replies.add(id);
 
-  return rows.flatMap((row): T[] => {
+  return rows.flatMap((row, index): T[] => {
     const { item } = row;
     switch (item.type) {
       case "assistant_message": {
@@ -581,6 +592,11 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           !item.attachments?.length &&
           receipt.taskIds.length &&
           (report?.userCommentOnly ||
+            (report?.taskCards?.length &&
+              report.taskCards.every((card) => {
+                const last = latestReport.get(card.id);
+                return last && last.index > index && replies.has(last.id);
+              })) ||
             receipt.taskIds.every((id) => {
               const task = tasks.get(id);
               return (

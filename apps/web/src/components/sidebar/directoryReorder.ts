@@ -207,14 +207,30 @@ export function useDirectoryReorder(
     drag.current?.finish();
     drag.current = undefined;
   };
-  function startGrip(event: ReactPointerEvent<HTMLElement>) {
-    if (kind !== "project" || event.button !== 0 || !(event.target instanceof Element)) return;
-    const grip = event.target.closest('[data-slot="project-monogram"]');
+  function startPointer(event: ReactPointerEvent<HTMLElement>) {
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      !(event.target instanceof Element)
+    )
+      return;
+    const project = kind === "project";
+    const row = event.target.closest<HTMLElement>("[data-sidebar-row]");
+    if (
+      !row ||
+      (project
+        ? !row.closest("[data-reorder-project] > [data-project-heading]")
+        : !row.draggable || event.target.closest("button, a, input, textarea"))
+    )
+      return;
+    const grip = project && event.target.closest('[data-slot="project-monogram"]');
+    if (!grip && event.pointerType !== "mouse") return;
     const container = event.currentTarget;
-    if (!grip || !grip.closest("[data-reorder-project]")) return;
     const { pointerId, clientY } = event;
-    // The grip stays inside the directory. Titles still support native drag into a composer.
-    event.preventDefault();
+    if (grip) event.preventDefault();
     end();
     const listeners = new AbortController();
     const { signal } = listeners;
@@ -224,6 +240,9 @@ export function useDirectoryReorder(
       session?.finish();
     };
     window.addEventListener("blur", cancel, { signal });
+    // A native drop owns the gesture. A new press invalidates an unreleased pointer.
+    window.addEventListener("drop", cancel, { capture: true, signal });
+    window.addEventListener("pointerdown", cancel, { capture: true, signal });
     window.addEventListener(
       "pointercancel",
       (e) => {
@@ -238,33 +257,38 @@ export function useDirectoryReorder(
       },
       { signal },
     );
-    window.addEventListener(
-      "pointermove",
-      (e) => {
-        if (e.pointerId !== pointerId) return;
-        if (!container.isConnected || !(e.buttons & 1)) return cancel();
-        if (!session) {
-          if (Math.abs(e.clientY - clientY) < 4) return;
-          cancelSettle(container, true);
-          const list = rowsFor(container, grip, true);
-          if (!list) return cancel();
-          session = begin(container, list);
-        }
-        const rect = container.getBoundingClientRect();
-        if (e.clientX < rect.left || e.clientX > rect.right) session.leave();
-        else session.move(e.clientY, false);
-      },
-      { signal },
-    );
+    const position = (e: PointerEvent, dropping: boolean) => {
+      if (!container.isConnected) return;
+      const rect = container.getBoundingClientRect();
+      if (e.clientX < rect.left || e.clientX > rect.right) {
+        session?.leave();
+        return;
+      }
+      // A fast drag may have no pointermove between press and release.
+      if (!session) {
+        if (Math.abs(e.clientY - clientY) < 4) return;
+        cancelSettle(container, true);
+        const list = rowsFor(container, row, project);
+        if (!list) return;
+        session = begin(container, list);
+      }
+      return session.move(e.clientY, dropping);
+    };
+    if (grip) {
+      window.addEventListener(
+        "pointermove",
+        (e) => {
+          if (e.pointerId !== pointerId) return;
+          if (e.buttons & 1) position(e, false);
+        },
+        { signal },
+      );
+    }
     window.addEventListener(
       "pointerup",
       (e) => {
         if (e.pointerId !== pointerId) return;
-        const rect = container.getBoundingClientRect();
-        const placement =
-          container.isConnected && e.clientX >= rect.left && e.clientX <= rect.right
-            ? session?.move(e.clientY, true)
-            : undefined;
+        const placement = drag.current ? undefined : position(e, true);
         cancel();
         if (placement) commit(placement.source, placement.target, placement.edge);
       },
@@ -272,7 +296,7 @@ export function useDirectoryReorder(
     );
   }
   return {
-    onPointerDownCapture: startGrip,
+    onPointerDownCapture: startPointer,
     onDragStart(event: DragEvent<HTMLElement>) {
       end();
       cancelSettle(event.currentTarget, true);

@@ -204,6 +204,7 @@ it("splits only the right workspace, retains real views, and restores drafts on 
     await vi.waitFor(() =>
       expect(slot("first").getBoundingClientRect()[axis]).toBeCloseTo(initial + 21, 0),
     );
+    expect(handle.getAttribute("aria-valuetext")).toBe(handle.getAttribute("aria-valuenow") + "%");
     pointer("pointerup", 21);
     expect(slot("first").getBoundingClientRect()[axis]).toBeCloseTo(initial + 21, 0);
   };
