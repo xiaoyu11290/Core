@@ -53,6 +53,37 @@ test(
     await screen.getByRole("button", "#f49a14", { exact: true }).tap();
     await screen.getByRole("textbox", "Label text").fill("Station · 01\nSound & Light");
     await app.screenshot("edit");
+    await screen.getByRole("button", "Zoom to selection").tap();
+    const fit = screen.getByRole("button", "Fit to view");
+    await expect(fit).not.toContainText("100%");
+    const centerError = await browser.evaluate(() => {
+      const area = document.querySelector("[data-design-viewport]")!.getBoundingClientRect();
+      const box = document
+        .querySelector("[data-editor-only][data-layer] rect")!
+        .getBoundingClientRect();
+      return Math.hypot(
+        box.x + box.width / 2 - area.x - area.width / 2,
+        box.y + box.height / 2 - area.y - area.height / 2,
+      );
+    });
+    expect(centerError).toBeLessThan(3);
+    await app.screenshot("selection");
+    const grip = () =>
+      browser.evaluate(() => {
+        const rect = document
+          .querySelector("[data-design-viewport] [data-size]")!
+          .getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+    const start = await grip();
+    await browser.mouse.move(start.x, start.y);
+    await browser.mouse.down();
+    await browser.mouse.move(start.x - 40, start.y);
+    await browser.mouse.up();
+    expect(Math.abs((await grip()).x - (start.x - 40))).toBeLessThan(3);
+    await screen.getByRole("button", "Undo", { exact: true }).tap();
+    await browser.keyboard.press("Shift+1");
+    await expect(fit).toContainText("100%");
     await screen.getByRole("button", "Close", { exact: true }).last().tap();
     await expect(screen.getByRole("img", "Artboard")).toBeHidden();
     const route = await browser.evaluate(() => location.pathname);

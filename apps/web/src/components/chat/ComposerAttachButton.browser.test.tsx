@@ -170,3 +170,51 @@ it("keeps a conflicting design open for export instead of closing over newer loc
     await forgetDesignDrafts({ threadKey: key });
   }
 });
+
+it("keeps the zoom anchor under the pointer and pans without changing the artwork or tool", async () => {
+  const { actions } = setup();
+  await using screen = await render(
+    <ComposerAttachButton
+      actions={actions}
+      focusComposer={() => {}}
+      addComposerAttachments={async () => true}
+    />,
+  );
+  await screen.getByRole("button", { name: "Tools and commands" }).click();
+  await page.getByRole("menuitem", { name: "Design canvas" }).click();
+  const artboard = page.getByLabelText("Artboard");
+  await expect.element(artboard).toBeVisible();
+  const svg = document.querySelector<SVGSVGElement>("[data-design-viewport] svg")!;
+  const viewport = svg.parentElement!;
+  const rect = () => svg.getBoundingClientRect();
+  const initial = rect();
+  const cursor = {
+    clientX: Math.round(initial.x + initial.width * 0.35),
+    clientY: Math.round(initial.y + initial.height * 0.68),
+  };
+  const point = () =>
+    new DOMPoint(cursor.clientX, cursor.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
+  const before = point();
+  function wheel(init: WheelEventInit) {
+    const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, ...cursor, ...init });
+    svg.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  }
+  wheel({ ctrlKey: true, deltaY: -50 });
+  await vi.waitFor(() => expect(rect().width).toBeGreaterThan(initial.width));
+  expect(point().x).toBeCloseTo(before.x, 1);
+  expect(point().y).toBeCloseTo(before.y, 1);
+  const zoomed = rect();
+  wheel({ deltaX: 17, deltaY: -25 });
+  await vi.waitFor(() => expect(rect().left).toBeCloseTo(zoomed.left - 17, 1));
+  expect(rect().top).toBeCloseTo(zoomed.top + 25, 1);
+  await page.getByRole("button", { name: "Fit to view" }).click();
+  await vi.waitFor(() => expect(rect().width).toBeCloseTo(initial.width));
+  await page.getByRole("button", { name: "Draw", exact: true }).click();
+  viewport.focus();
+  await userEvent.keyboard("{Space>}");
+  await vi.waitFor(() => expect(viewport.dataset.tool).toBe("pan"));
+  await userEvent.keyboard("{/Space}");
+  await vi.waitFor(() => expect(viewport.dataset.tool).toBe("pen"));
+  await expect.element(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+});

@@ -17,6 +17,7 @@ import {
   PencilIcon,
   PlusIcon,
   Redo2Icon,
+  ScanIcon,
   SquareIcon,
   Trash2Icon,
   TypeIcon,
@@ -41,6 +42,7 @@ import {
   type Layer,
   type Point,
 } from "./designBoard";
+import { useDesignViewport } from "./useDesignViewport";
 import { useDesignDraft } from "./useDesignDraft";
 import "./designCanvas.css";
 
@@ -261,8 +263,6 @@ export default function DesignCanvas({
   const [tool, setTool] = useState<Tool>("select");
   const [selected, setSelected] = useState("");
   const [color, setColor] = useState(inks[1]!);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState(zero);
   const [preview, setPreview] = useState<Layer>();
   const [working, setBusy] = useState(false);
   const busy = working || status === "opening";
@@ -280,8 +280,10 @@ export default function DesignCanvas({
     [future, setFuture] = useState<Board[]>([]);
   const gesture = useRef<Gesture | null>(null);
   const pen = useRef<SVGPolylineElement>(null);
-  const svg = useRef<SVGSVGElement>(null),
-    fileInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const { svg, connect, zoom, pan, setPan, resetView, hand, setHand, stepZoom, frameLayer } =
+    useDesignViewport(gesture);
+  const activeTool = hand ? "pan" : tool;
   const selection = board.items.find((i) => i.id === selected);
   const layers = board.items.filter((i) => i.kind !== "pin").reverse();
   const pins = board.items.filter((i) => i.kind === "pin");
@@ -291,10 +293,6 @@ export default function DesignCanvas({
       : [...board.items, preview]
     : board.items;
   const active = drawn.find((i) => i.id === selected);
-  const resetView = () => {
-    setPan(zero);
-    setZoom(1);
-  };
   const current = useRef("");
   function commit(next: Board, id = "", typing = false) {
     const coalesced = typing && current.current === id;
@@ -408,9 +406,11 @@ export default function DesignCanvas({
     pen.current.points.appendItem(point);
   }
   function down(e: BoardEvent<HTMLDivElement>) {
-    if (e.button !== 0 || busy || gesture.current || !svg.current) return;
+    if ((e.button !== 0 && e.button !== 1) || busy || gesture.current || !svg.current) return;
+    const action = e.button === 1 ? "pan" : activeTool;
     const el = e.target as Element;
-    if (tool !== "pan" && !svg.current.contains(el)) {
+    e.currentTarget.focus({ preventScroll: true });
+    if (action !== "pan" && !svg.current.contains(el)) {
       setSelected("");
       return;
     }
@@ -418,7 +418,7 @@ export default function DesignCanvas({
     const start = point(e);
     const id = el.closest("[data-layer]")?.getAttribute("data-layer");
     const layer = board.items.find((i) => i.id === id);
-    const op = tool === "select" && el.hasAttribute("data-size") ? "resize" : tool;
+    const op = action === "select" && el.hasAttribute("data-size") ? "resize" : action;
     current.current = "";
     if (op === "pin" || op === "text") {
       add(
@@ -454,13 +454,13 @@ export default function DesignCanvas({
     const g = gesture.current;
     if (!g || g.id !== e.pointerId) return;
     const { op, layer, start, points, offset } = g;
-    const p = point(e),
-      delta = { x: p.x - start.x, y: p.y - start.y };
     if (end) cancel();
     if (op === "pan") {
       setPan({ x: e.clientX + offset.x, y: e.clientY + offset.y });
       return;
     }
+    const p = point(e),
+      delta = { x: p.x - start.x, y: p.y - start.y };
     if (op === "select" || op === "resize") {
       if (!layer || (!delta.x && !delta.y)) {
         setPreview(undefined);
@@ -468,7 +468,11 @@ export default function DesignCanvas({
       }
       const next =
         op === "resize"
-          ? resizeLayer(layer, p, board)
+          ? resizeLayer(
+              layer,
+              { x: layer.x + layer.w + delta.x, y: layer.y + layer.h + delta.y },
+              board,
+            )
           : moveLayer(
               layer,
               delta,
@@ -504,6 +508,8 @@ export default function DesignCanvas({
       : label("Label text", "文字内容");
   const editor = selection && selection.kind !== "pin";
   const ratio = board.width / board.height;
+  const outline = 3 / zoom;
+  const handle = 16 / zoom;
   return (
     <Dialog
       open
@@ -548,6 +554,21 @@ export default function DesignCanvas({
             gesture.current
           )
             return;
+          if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (e.code === "Space" && !e.shiftKey && !(e.target instanceof HTMLButtonElement)) {
+              e.preventDefault();
+              e.stopPropagation();
+              setHand(true);
+              return;
+            }
+            if (e.shiftKey && (e.code === "Digit1" || (e.code === "Digit2" && selection))) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (selection && e.code === "Digit2") frameLayer(selection);
+              else resetView();
+              return;
+            }
+          }
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
             e.preventDefault();
             e.stopPropagation();
@@ -682,8 +703,10 @@ export default function DesignCanvas({
         <div className="flex min-h-0 flex-1 max-md:flex-col">
           <div data-design-stage="">
             <div
+              ref={connect}
+              tabIndex={-1}
               data-design-viewport=""
-              data-tool={tool}
+              data-tool={activeTool}
               onPointerDown={down}
               onPointerMove={(e) => drag(e)}
               onPointerUp={(e) => drag(e, true)}
@@ -746,12 +769,12 @@ export default function DesignCanvas({
                 {active && tool === "select" && (
                   <g data-editor-only="" data-layer={active.id}>
                     <rect
-                      x={active.x - 3}
-                      y={active.y - 3}
-                      width={active.w + 6}
-                      height={active.h + 6}
+                      x={active.x - outline}
+                      y={active.y - outline}
+                      width={active.w + 2 * outline}
+                      height={active.h + 2 * outline}
                       stroke={inks[1]}
-                      strokeWidth="1.5"
+                      strokeWidth={1.5 / zoom}
                       vectorEffect="non-scaling-stroke"
                       fill="transparent"
                       pointerEvents="none"
@@ -759,14 +782,15 @@ export default function DesignCanvas({
                     {active.kind !== "pin" && (
                       <rect
                         data-size=""
-                        x={active.x + active.w - 14}
-                        y={active.y + active.h - 14}
-                        width={16}
-                        height={16}
-                        rx={3}
+                        x={active.x + active.w - handle + outline}
+                        y={active.y + active.h - handle + outline}
+                        width={handle}
+                        height={handle}
+                        rx={outline}
                         fill={paper}
                         stroke={inks[1]}
-                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                        strokeWidth={1.25 / zoom}
                         style={{ cursor: "nwse-resize" }}
                       />
                     )}
@@ -791,8 +815,9 @@ export default function DesignCanvas({
                         type="button"
                         aria-pressed={tool === id}
                         aria-label={label(en, cn)}
-
-                        onClick={() => {
+                        onClick={(event) => {
+                          if (event.detail > 0)
+                            svg.current?.parentElement?.focus({ preventScroll: true });
                           setTool(id);
                           if (id !== "select") setSelected("");
                         }}
@@ -801,7 +826,11 @@ export default function DesignCanvas({
                       </button>
                     }
                   />
-                  <TooltipPopup>{label(en, cn)}</TooltipPopup>
+                  <TooltipPopup>
+                    {id === "pan"
+                      ? label("Pan · Hold Space and drag", "平移 · 按住空格拖动")
+                      : label(en, cn)}
+                  </TooltipPopup>
                 </Tooltip>
               ))}
               <span className="mx-1 h-5 border-l" />
@@ -832,27 +861,47 @@ export default function DesignCanvas({
               />
             </fieldset>
             <div data-design-zoom="">
+              {selection && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        aria-label={label("Zoom to selection", "定位所选图层")}
+                        aria-keyshortcuts="Shift+2"
+                        onClick={() => frameLayer(selection)}
+                      >
+                        <ScanIcon />
+                      </button>
+                    }
+                  />
+                  <TooltipPopup>{label("Zoom to selection", "定位所选图层")} · ⇧2</TooltipPopup>
+                </Tooltip>
+              )}
               <button
                 aria-label={label("Zoom out", "缩小")}
                 disabled={zoom <= 0.5}
-                onClick={() => setZoom(zoom - 0.25)}
+                onClick={() => stepZoom(-1)}
               >
                 <MinusIcon />
               </button>
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button aria-label={label("Fit to view", "适应窗口")} onClick={resetView}>
+                    <button
+                      aria-label={label("Fit to view", "适应窗口")}
+                      aria-keyshortcuts="Shift+1"
+                      onClick={resetView}
+                    >
                       {Math.round(zoom * 100)}%
                     </button>
                   }
                 />
-                <TooltipPopup>{label("Fit to view", "适应窗口")}</TooltipPopup>
+                <TooltipPopup>{label("Fit to view", "适应窗口")} · ⇧1</TooltipPopup>
               </Tooltip>
               <button
                 aria-label={label("Zoom in", "放大")}
-                disabled={zoom >= 4}
-                onClick={() => setZoom(zoom + 0.25)}
+                disabled={zoom >= 8}
+                onClick={() => stepZoom(1)}
               >
                 <PlusIcon />
               </button>
