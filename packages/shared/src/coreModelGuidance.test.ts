@@ -176,6 +176,14 @@ describe("work-specific model guidance", () => {
       coreModelGuidance("opencode", { slug: "openai/claude-opus-5.5" }, false),
     ).toBeUndefined();
     expect(coreAssignmentTopics("rapid interaction")).toEqual([]);
+    expect(coreAssignmentTopics("实验设计")).toEqual(coreAssignmentTopics("research"));
+    expect(coreAssignmentTopics("review an experimental design")).toEqual(
+      coreAssignmentTopics("论文"),
+    );
+    expect(coreAssignmentTopics("canvas UI")).toEqual(coreAssignmentTopics("画布界面"));
+    expect(coreAssignmentTopics("scientific charts")).toEqual(coreAssignmentTopics("科研图表"));
+    expect(coreAssignmentTopics("API design")).toEqual(coreAssignmentTopics("后端接口"));
+    expect(coreAssignmentTopics("系统设计")).not.toEqual(coreAssignmentTopics("画布"));
     expect(coreAssignmentTopics("请写React组件并接API")).toHaveLength(2);
     expect(coreModelAssignment("opencode/gpt-6.2-sol")).toBe("delivery");
   });

@@ -1,6 +1,10 @@
 import { CORE_TASK_MANAGER, quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
-import { coreAssignmentTopics, coreModelAssignment } from "@t3tools/shared/coreModelGuidance";
+import {
+  coreAssignmentTopics,
+  coreModelAssignment,
+  coreRoutingText,
+} from "@t3tools/shared/coreModelGuidance";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import {
   indexLine,
@@ -219,7 +223,9 @@ export function workerNoteDirectory(
 ) {
   const needle = request.toLowerCase().slice(0, 4096);
   const terms = new Set<string>();
-  for (const [word] of needle.matchAll(/[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\d_.-])+/gu)) {
+  for (const [word] of coreRoutingText(needle).matchAll(
+    /[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\d_.-])+/gu,
+  )) {
     if (terms.size >= 48) break;
     if (/^\p{Script=Han}/u.test(word)) {
       for (let i = 0; i + 1 < word.length && terms.size < 48; i++) terms.add(word.slice(i, i + 2));
@@ -243,7 +249,11 @@ export function workerNoteDirectory(
     }
     return false;
   };
-  const keywords = [...terms];
+  const keywords = [...terms].map((term) => {
+    if (/\p{Script=Han}/u.test(term)) return (text: string) => text.includes(term);
+    const word = new RegExp("(?<![a-z0-9])" + RegExp.escape(term) + "(?![a-z0-9])");
+    return (text: string) => word.test(text);
+  });
   function* entries() {
     for (const entry of workerNotes(shared, project)) yield { ...entry, preset: false };
     for (const entry of workerNotes(suggestions, undefined)) yield { ...entry, preset: true };
@@ -253,11 +263,11 @@ export function workerNoteDirectory(
     // Bound the hot top-k list even for projects with thousands of saved notes.
     // Oversized IDs are never split or emitted partially.
     if (instanceId.length + model.length + note.length > WORKER_DIRECTORY_BYTES) continue;
-    const body = note.toLowerCase();
+    const body = coreRoutingText(note.toLowerCase());
     const matched = topics.length
       ? coreAssignmentTopics(body).filter((group) => topics.includes(group)).length
       : 0;
-    const exact = keywords.reduce((n, term) => n + Number(body.includes(term)), 0);
+    const exact = keywords.reduce((n, matches) => n + Number(matches(body)), 0);
     const score =
       (mentions(model) ? 1000 + Math.min(90, model.length) : 0) +
       (mentions(instanceId) ? 200 : 0) +

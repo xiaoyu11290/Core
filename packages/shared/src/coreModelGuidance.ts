@@ -758,19 +758,99 @@ export function coreWorkerReasoning(
 }
 // Match the same specialties in the picker, the lead's short list and MCP searches.
 const terms = [
-  ["前端", "frontend", "front-end", "front end", "网页", "web ui", "react", "html", "界面"],
-  ["后端", "backend", "back-end", "api", "接口"],
-  ["设计", "design", "画布", "原型", "mockup"],
+  [
+    "前端",
+    "frontend",
+    "front-end",
+    "front end",
+    "网页",
+    "web ui",
+    "react",
+    "html",
+    "界面",
+    "ui",
+    "css",
+    "vue",
+    "svelte",
+    "reactjs",
+  ],
+  ["后端", "backend", "back-end", "api", "apis", "接口"],
+  [
+    "设计",
+    "design",
+    "designs",
+    "画布",
+    "canvas",
+    "原型",
+    "prototype",
+    "mockup",
+    "排版",
+    "layout",
+    "版式",
+    "wireframe",
+    "figma",
+  ],
   ["演示", "幻灯片", "slides", "ppt", "pptx", "powerpoint", "课件"],
   ["3d", "三维", "three.js", "webgl"],
   ["表格", "工作簿", "excel", "spreadsheet", "spreadsheets", "工作表"],
-  ["图表", "chart", "数据看板", "dashboard"],
-  ["论文", "科研", "实验设计", "research", "paper"],
-  ["写作", "文稿", "润色", "writing", "prose"],
+  ["图表", "chart", "charts", "数据看板", "dashboard", "可视化", "visualization", "制图"],
+  [
+    "论文",
+    "科研",
+    "文献",
+    "综述",
+    "学术",
+    "研究",
+    "research",
+    "paper",
+    "papers",
+    "scientific",
+    "academic",
+    "literature",
+  ],
+  [
+    "写作",
+    "文稿",
+    "润色",
+    "writing",
+    "prose",
+    "文案",
+    "copywriting",
+    "proofread",
+    "copyedit",
+    "讲稿",
+    "manuscript",
+  ],
   ["调试", "debug", "debugging", "回归", "regression", "排错"],
   ["数学", "推导", "math", "公式"],
   ["截图", "screenshot", "读图"],
-  ["数据处理", "数据分析", "data analysis", "sql"],
+  [
+    "数据处理",
+    "数据分析",
+    "data analysis",
+    "sql",
+    "数据清洗",
+    "清洗字段",
+    "data cleaning",
+    "统计",
+    "statistics",
+  ],
+  ["教学", "教案", "备课", "授课", "讲义", "课堂", "teaching", "lesson", "curriculum"],
+  [
+    "需求说明",
+    "需求文档",
+    "用户反馈",
+    "用户调研",
+    "产品需求",
+    "prd",
+    "requirements",
+    "onboarding",
+    "首用流程",
+  ],
+  ["会议纪要", "行动项", "meeting minutes", "action items"],
+  ["报价单", "费用", "预算", "财务", "budget", "finance", "financial"],
+  ["核对", "核验", "验证", "复核", "验收", "verify", "verification", "audit", "cross-check"],
+  ["系统架构", "架构", "architecture", "架构设计"],
 ];
 const matchers = terms.map((group) => {
   const han = group.filter((word) => /\p{Script=Han}/u.test(word));
@@ -782,12 +862,31 @@ const matchers = terms.map((group) => {
     pattern: new RegExp(han.join("|") + "|\\b(?:" + english.join("|") + ")\\b", "i"),
   };
 });
-export function coreAssignmentTopics(text: string) {
-  return matchers.filter(({ pattern }) => pattern.test(text)).map(({ group }) => group);
+const specialtyByName = new Map(
+  matchers.flatMap(({ group, pattern }) => group.map((name) => [name, pattern] as const)),
+);
+
+export function coreRoutingText(text: string) {
+  return text
+    .replace(
+      /(?:实验|试验|研究)设计|\b(?:experimental|experiment|research|study) design\b/gi,
+      "research",
+    )
+    .replace(/(?:系统|架构)设计|\b(?:system|architecture) design\b/gi, "architecture")
+    .replace(/(?:接口|后端|\bapi)\s*设计|\bapi design\b/gi, "api");
 }
 
-export function coreGuidanceSearchText(note: string) {
-  return [note, ...coreAssignmentTopics(note).flat()].join(" ").toLowerCase();
+export function coreAssignmentTopics(text: string) {
+  const normalized = coreRoutingText(text);
+  return matchers.filter(({ pattern }) => pattern.test(normalized)).map(({ group }) => group);
+}
+
+export function coreGuidanceMatches(note: string, term: string) {
+  const needle = coreRoutingText(term).toLowerCase();
+  const pattern = specialtyByName.get(needle);
+  return pattern
+    ? pattern.test(coreRoutingText(note))
+    : note.toLowerCase().includes(term.toLowerCase());
 }
 
 export function coreModelVisible(

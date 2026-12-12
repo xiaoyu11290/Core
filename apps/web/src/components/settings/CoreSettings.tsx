@@ -4,7 +4,7 @@ import { BoxesIcon, NotebookPenIcon, PencilIcon, RefreshCwIcon, StarIcon } from 
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useGT } from "gt-react";
 import {
-  coreGuidanceSearchText,
+  coreGuidanceMatches,
   coreModelGuidance,
   coreModelVisible,
   coreReasoningDescriptor,
@@ -244,25 +244,37 @@ function CollaborationSettings({
         allowed && resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
       const checked = (model: (typeof provider.models)[number]) =>
         coreModelVisible(model, hidden) && !excluded.includes(model.slug);
-      const models = provider.models.filter(
-        (model) =>
-          (!showNotes || !enabledOnly || (enabled && checked(model))) &&
-          (!editingProjectNotes || coreModelVisible(model, hidden)) &&
-          ([name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle) ||
-            (showNotes &&
-              (coreGuidanceSearchText(
-                routingNote(provider.instanceId, model.slug).effective,
-              ).includes(needle) ||
-                coreGuidanceSearchText(
-                  coreModelGuidance(
-                    provider.driver,
-                    model,
-                    nativeHarness,
-                    settings.coreWorkProfile,
-                    zh ? undefined : gt,
-                  ) ?? "",
-                ).includes(needle)))),
-      );
+      const models = provider.models.filter((model) => {
+        if (showNotes && enabledOnly && (!enabled || !checked(model))) return false;
+        if (editingProjectNotes && !coreModelVisible(model, hidden)) return false;
+        if ([name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle))
+          return true;
+        if (!showNotes) return false;
+        const note = routingNote(provider.instanceId, model.slug);
+        if (coreGuidanceMatches(note.effective, needle)) return true;
+        if (note.own) return false;
+        const guidance = coreModelGuidance(
+          provider.driver,
+          model,
+          nativeHarness,
+          settings.coreWorkProfile,
+        );
+        return (
+          !!guidance &&
+          (coreGuidanceMatches(guidance, needle) ||
+            (!zh &&
+              coreGuidanceMatches(
+                coreModelGuidance(
+                  provider.driver,
+                  model,
+                  nativeHarness,
+                  settings.coreWorkProfile,
+                  gt,
+                ) ?? "",
+                needle,
+              )))
+        );
+      });
       return models.length || ((!showNotes || !enabledOnly) && name.toLowerCase().includes(needle))
         ? [
             {
@@ -729,11 +741,19 @@ function CollaborationSettings({
                           {shared}
                         </p>
                       )}
-                      {guidance && (
+                      {editingProjectNotes && own ? (
                         <p className="text-xs leading-relaxed text-muted-foreground">
-                          {zh ? "内置能力参考 · " : "Built-in guidance · "}
-                          {guidance}
+                          {zh
+                            ? "此项目按这条备注分工。清空后恢复通用备注和内置建议。"
+                            : "This project uses your note for assignments. Clear it to restore shared notes and built-in guidance."}
                         </p>
+                      ) : (
+                        guidance && (
+                          <p className="text-xs leading-relaxed text-muted-foreground">
+                            {zh ? "内置能力参考 · " : "Built-in guidance · "}
+                            {guidance}
+                          </p>
+                        )
                       )}
                       <p
                         id={hintId}

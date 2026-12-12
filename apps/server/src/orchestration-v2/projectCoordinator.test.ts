@@ -118,6 +118,14 @@ describe("native project coordination", () => {
       },
     );
     expect(handwritten.split("\n")[0]).toContain("custom");
+    const experiment = workerNoteDirectory({ pool: { layout: "海报设计" } }, {}, "实验设计", true, {
+      pool: { scientist: "论文与科研" },
+    });
+    expect(experiment.split("\n")[0]).toContain("scientist");
+    const interfaceTask = workerNoteDirectory({ pool: { demo: "build a graph" } }, {}, "UI", true, {
+      pool: { interface: "网页界面" },
+    });
+    expect(interfaceTask.split("\n")[0]).toContain("interface");
     const offline = workerNoteDirectory(notes, {}, request, false);
     expect(offline).toContain(entries[31]![1]);
     expect(offline).not.toContain("orchestrator_capabilities");

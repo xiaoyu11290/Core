@@ -258,6 +258,14 @@ it("finds an effective routing note without opening editors and restores inherit
   projectScope.mockReturnValue(true);
   await using screen = await render(<CoreSettings />);
   const search = screen.getByRole("textbox", { name: /Find models/i });
+  await search.fill("前端");
+  await expect
+    .element(screen.getByRole("region", { name: "Codex", exact: true }))
+    .not.toBeInTheDocument();
+  await search.fill("图表");
+  await expect
+    .element(screen.getByText("Review charts for accessibility", { exact: true }))
+    .toBeVisible();
   await search.fill("ACCESSIBILITY");
   expect(screen.container.querySelectorAll("section[data-collaboration-agent]")).toHaveLength(1);
   await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();

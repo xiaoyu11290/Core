@@ -6,7 +6,8 @@ import {
 import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import {
-  coreGuidanceSearchText,
+  coreGuidanceMatches,
+  coreRoutingText,
   coreModelAssignment,
   coreModelGuidance,
   coreModelVisible,
@@ -403,27 +404,29 @@ function listCapabilityModels(input: {
     ...providerText.split(/\s+/),
     ...providerText.split(/[^\p{L}\p{N}]+/u),
   ]);
-  const modelText = (model: ServerProviderModel) =>
-    `${model.slug} ${model.name} ${model.subProvider ?? ""} ${coreGuidanceSearchText(input.usageNote(model) ?? "")}`.toLowerCase();
+  const matchesTerm = (model: ServerProviderModel, term: string) =>
+    `${model.slug} ${model.name} ${model.subProvider ?? ""}`.toLowerCase().includes(term) ||
+    coreGuidanceMatches(input.usageNote(model) ?? "", term);
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
       !providerWords.has(term) &&
-      (!providerText.includes(term) || visible.some((model) => modelText(model).includes(term))),
+      (!providerText.includes(term) || visible.some((model) => matchesTerm(model, term))),
   );
   if (modelTerms.length > 0) {
-    const matches = visible.filter((model) => {
-      const text = modelText(model);
-      return modelTerms.every((term) => text.includes(term));
-    });
-    const priority = (model: ServerProviderModel) => {
-      if (modelTerms.includes(model.slug.toLowerCase())) return 2;
-      const note = input.savedNote(model.slug)?.toLowerCase();
-      return note && modelTerms.some((term) => note.includes(term)) ? 1 : 0;
-    };
-    const listed = matches
-      .toSorted((a, b) => priority(b) - priority(a))
-      .slice(0, LISTED_MODEL_LIMIT);
+    const byId: ServerProviderModel[] = [];
+    const byNote: ServerProviderModel[] = [];
+    const other: ServerProviderModel[] = [];
+    for (const model of visible) {
+      if (!modelTerms.every((term) => matchesTerm(model, term))) continue;
+      const note = input.savedNote(model.slug);
+      if (modelTerms.includes(model.slug.toLowerCase())) byId.push(model);
+      else if (note && modelTerms.some((term) => coreGuidanceMatches(note, term)))
+        byNote.push(model);
+      else other.push(model);
+    }
+    const matches = [...byId, ...byNote, ...other];
+    const listed = matches.slice(0, LISTED_MODEL_LIMIT);
     return { listed, omitted: matches.length - listed.length };
   }
   const current = visible.filter((model) => !model.isLegacy);
@@ -3045,7 +3048,11 @@ const make = Effect.gen(function* () {
           ? selection
           : undefined;
       const now = yield* Clock.currentTimeMillis;
-      const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const query = input.search ?? "";
+      const searchTerms = (coordinatesTasks ? coreRoutingText(query) : query)
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean);
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3088,6 +3095,8 @@ const make = Effect.gen(function* () {
               : undefined;
           const usageNote = (model: ServerProviderModel) => {
             if (!parent || !coordinatesTasks) return undefined;
+            const projectNote = projectNotes?.[model.slug]?.trim();
+            if (projectNote) return projectNote;
             const defaults = coreModelGuidance(
               provider.driver,
               model,

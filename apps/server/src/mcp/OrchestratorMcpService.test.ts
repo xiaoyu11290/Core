@@ -2172,7 +2172,11 @@ describe("OrchestratorMcpService provider resolution", () => {
                         [codexInstanceId]: { "gpt-6.2-sol": "low", "sol-fast": "retired" },
                       },
                       modelUsageNotes: {
-                        [opencodeInstanceId]: { "oc/m11": "复核论文", "oc/m07": null },
+                        [opencodeInstanceId]: {
+                          "oc/m11": "复核论文",
+                          "oc/m07": null,
+                          "openai/gpt-6.2-sol": "仅核对图表",
+                        },
                       },
                     },
                     [ProjectId.make("another-project")]: {
@@ -2230,6 +2234,15 @@ describe("OrchestratorMcpService provider resolution", () => {
         const preferred = yield* capabilitiesWith("复核论文", true, crowded);
         assert.equal(preferred.providers[0]?.models[0]?.id, "oc/m11");
         assert.equal(preferred.providers[0]?.omittedModels, 2);
+        const translated = yield* capabilitiesWith("research", true, [
+          { ...catalog[1]!, models: crowded[0]!.models.map((m) => ({ ...m, name: "research" })) },
+        ]);
+        assert.equal(translated.providers[0]?.models[0]?.id, "oc/m11");
+        const scoped = [{ ...catalog[1]!, models: [model("openai/gpt-6.2-sol")] }];
+        const front = yield* capabilitiesWith("frontend", true, scoped);
+        assert.deepEqual(front.providers[0]?.models, []);
+        const chart = yield* capabilitiesWith("chart", true, scoped);
+        assert.equal(chart.providers[0]?.models[0]?.usageNote, "仅核对图表");
         const worker = yield* capabilitiesWith("复核论文");
         assert.deepEqual(
           worker.providers.flatMap((p) => p.models),
