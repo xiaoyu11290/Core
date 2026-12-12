@@ -553,10 +553,12 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
-it("Enter on an empty prompt resumes an interrupted thread", async () => {
+it("Enter on an empty prompt resumes an interrupted thread in the selected mode", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
   const thread = { ...history, runs: [interruptedRun] };
+  const target = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore.getState().setInteractionMode(target, "plan");
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -575,11 +577,19 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Enter}");
 
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ manualContinuationOfRunId: interruptedRun.id }),
-    ),
-  );
+  await vi.waitFor(() => {
+    const commands = dispatchedCommands();
+    const resumeIndex = commands.findIndex(
+      (command) =>
+        "manualContinuationOfRunId" in command &&
+        command.manualContinuationOfRunId === interruptedRun.id,
+    );
+    expect(resumeIndex).toBeGreaterThan(0);
+    expect(commands.slice(0, resumeIndex)).toContainEqual(
+      expect.objectContaining({ type: "thread.interaction-mode.set", interactionMode: "plan" }),
+    );
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.interactionMode).toBeFalsy();
+  });
 });
 
 it("opening a thread or returning to the window on a touch tablet does not focus the composer", async () => {

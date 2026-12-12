@@ -4,6 +4,7 @@ import {
   CommandId,
   type EnvironmentId,
   type ModelSelection,
+  type ProviderInteractionMode,
   type ScopedThreadRef,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -23,7 +24,7 @@ import {
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "../../session-logic";
-import { type ChatMessage } from "../../types";
+import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { randomUUID } from "~/lib/utils";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newThreadId } from "~/lib/utils";
@@ -50,6 +51,26 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
+
+export function captureTurnInteractionMode(
+  target: ComposerThreadTarget,
+  saved: ProviderInteractionMode | null | undefined,
+  executionChild: boolean,
+) {
+  const draft = useComposerDraftStore.getState().getComposerDraft(target)?.interactionMode;
+  return {
+    interactionMode: executionChild
+      ? DEFAULT_INTERACTION_MODE
+      : (draft ?? saved ?? DEFAULT_INTERACTION_MODE),
+    commitInteractionMode() {
+      // A different selection made while the turn was starting belongs to the next send.
+      const store = useComposerDraftStore.getState();
+      if (draft && store.getComposerDraft(target)?.interactionMode === draft) {
+        store.setInteractionMode(target, null);
+      }
+    },
+  };
+}
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.

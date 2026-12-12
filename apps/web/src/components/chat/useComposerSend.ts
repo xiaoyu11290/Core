@@ -64,7 +64,7 @@ import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
 } from "../../composer-logic";
-import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
+import type { ChatMessage } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -132,6 +132,7 @@ import {
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
+  captureTurnInteractionMode,
   draftSendState,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
@@ -862,12 +863,11 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
-    const draftInteractionMode = useComposerDraftStore
-      .getState()
-      .getComposerDraft(composerDraftTarget)?.interactionMode;
-    const interactionMode = executionChild
-      ? DEFAULT_INTERACTION_MODE
-      : (draftInteractionMode ?? activeThread.interactionMode ?? DEFAULT_INTERACTION_MODE);
+    const { interactionMode, commitInteractionMode } = captureTurnInteractionMode(
+      composerDraftTarget,
+      activeThread.interactionMode,
+      executionChild,
+    );
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend(
       {
@@ -1509,14 +1509,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
-        // A committed selection now belongs to the thread, including a plan the server just approved.
-        const drafts = useComposerDraftStore.getState();
-        if (
-          draftInteractionMode &&
-          drafts.getComposerDraft(composerDraftTarget)?.interactionMode === draftInteractionMode
-        ) {
-          drafts.setInteractionMode(composerDraftTarget, null);
-        }
+        commitInteractionMode();
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),

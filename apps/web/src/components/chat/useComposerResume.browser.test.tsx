@@ -32,6 +32,7 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 import { render } from "../../../test/render";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useComposerResume } from "./useComposerResume";
+import { makeThreadFixture } from "../../test-fixtures";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -60,6 +61,7 @@ function ResumeButton(props: {
   readonly composerRef: ComposerHandleRef;
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
   readonly showErrors?: boolean;
+  readonly root?: ThreadId | undefined;
 }) {
   const [entries, setEntries] = useState<Record<string, LocalThreadErrorEntry>>({});
   const [, setDismissTick] = useState(0);
@@ -73,10 +75,24 @@ function ResumeButton(props: {
     setLocalDraftErrorsByDraftId: setEntries,
   });
   const { onResume, isResuming } = useComposerResume({
+    composerDraftTarget: ref,
     environmentId: EnvironmentId.make("environment:test"),
     routeThreadKey: "environment:test:thread:a",
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
-    activeThread: { id: threadA } as never,
+    mainConversationId: props.root,
+    activeThread: makeThreadFixture({
+      id: threadA,
+      interactionMode: "plan",
+      ...(props.root
+        ? {
+            lineage: {
+              parentThreadId: props.root,
+              rootThreadId: props.root,
+              relationshipToParent: "subagent" as const,
+            },
+          }
+        : {}),
+    }),
     resumableRunId: RunId.make("run:interrupted"),
     hasHeldQueuedRuns: false,
     canResume: true,
@@ -117,25 +133,36 @@ function ResumeButton(props: {
   );
 }
 
-it("continues on the resumed thread's model after the composer moves to another thread", async () => {
-  const { startedTurn } = setup();
-  const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
-  // ChatView keeps one composer across thread routes, so its ref follows navigation.
-  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
-  await using screen = await render(
-    <ResumeButton composerRef={composerRef} persistSettings={() => settingsPersisted.promise} />,
-  );
+it.each([
+  { root: undefined, expected: "plan" },
+  { root: ThreadId.make("thread:project"), expected: "default" },
+])(
+  "continues on the resumed thread's model in $expected mode after switching threads",
+  async ({ root, expected }) => {
+    const { startedTurn } = setup();
+    const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
+    // ChatView keeps one composer across thread routes, so its ref follows navigation.
+    const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
+    await using screen = await render(
+      <ResumeButton
+        root={root}
+        composerRef={composerRef}
+        persistSettings={() => settingsPersisted.promise}
+      />,
+    );
 
-  await screen.getByRole("button", { name: "Resume" }).click();
-  composerRef.current = composerShowing(threadBModel);
-  settingsPersisted.resolve(AsyncResult.success(undefined));
+    await screen.getByRole("button", { name: "Resume" }).click();
+    composerRef.current = composerShowing(threadBModel);
+    settingsPersisted.resolve(AsyncResult.success(undefined));
 
-  expect(await startedTurn.promise).toMatchObject({
-    threadId: threadA,
-    manualContinuationOfRunId: "run:interrupted",
-    modelSelection: threadAModel,
-  });
-});
+    expect(await startedTurn.promise).toMatchObject({
+      threadId: threadA,
+      manualContinuationOfRunId: "run:interrupted",
+      modelSelection: threadAModel,
+      interactionMode: expected,
+    });
+  },
+);
 
 it.each(["owned", "raw", "empty", "interrupted"] as const)(
   "keeps resume pipeline %s failure current without another operation",

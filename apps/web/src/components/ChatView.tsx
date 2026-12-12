@@ -3215,6 +3215,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onResume, isResuming } = useComposerResume({
     environmentId,
+    composerDraftTarget,
+    mainConversationId,
     routeThreadKey,
     currentRouteThreadKeyRef,
     activeThread,
