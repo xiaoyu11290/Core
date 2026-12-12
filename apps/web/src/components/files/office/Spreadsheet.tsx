@@ -1,3 +1,4 @@
+import { openOfficeWorker } from "./openOfficeWorker";
 import { createFilePreviewError } from "@t3tools/shared/filePreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { translateWebSource } from "~/i18n/messages";
@@ -76,8 +77,9 @@ export default function Spreadsheet(props: {
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const bytes = source.slice(0);
-    void engine
-      .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
+    void openOfficeWorker("xlsx", controller.signal, () =>
+      engine.call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal }),
+    )
       .then((value) => {
         if (!value) throw createFilePreviewError("This workbook has no visible sheets.");
         setOpened({ ...value, engine });

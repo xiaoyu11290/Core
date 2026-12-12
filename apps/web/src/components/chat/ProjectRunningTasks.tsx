@@ -1,11 +1,45 @@
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { ChevronDownIcon, ListChecksIcon } from "lucide-react";
+import { ChevronDownIcon, ListChecksIcon, RouteIcon, ArrowUpRightIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { workflowForThread } from "@t3tools/shared/coreWorkflows";
 import { useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useProjectTaskBoard } from "../sidebar/useProjectTaskBoard";
 import { Button } from "../ui/button";
 import { ProjectTaskLink } from "./ProjectTaskLink";
+
+export function WorkflowChatLink({
+  host,
+  projectId,
+  working,
+}: {
+  host: ScopedThreadRef;
+  projectId: ProjectId;
+  working: boolean;
+}) {
+  const id = workflowForThread(host.threadId);
+  const zh = useI18n().locale === "zh-CN";
+  if (!id) return null;
+  return (
+    <Link
+      to="/workbench"
+      search={{ environmentId: host.environmentId, projectId, section: "workflows", item: id }}
+      className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-border/70 px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      <RouteIcon className="size-3.5" />
+      {working
+        ? zh
+          ? "流程步骤执行中"
+          : "Workflow step in progress"
+        : zh
+          ? "协作流程步骤"
+          : "Workflow step"}
+      <span className="ms-auto">{zh ? "查看流程进度" : "View workflow"}</span>
+      <ArrowUpRightIcon className="size-3.5" />
+    </Link>
+  );
+}
 
 export function ProjectRunningTasks({
   host,

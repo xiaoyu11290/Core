@@ -565,10 +565,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const cwd = yield* makeTempDir;
         yield* writeTextFile(config.secretsDir, "example.bin", "example\n");
         yield* writeTextFile(config.stateDir, "statev2.sqlite", "example\n");
+        yield* writeTextFile(config.stateDir, "core-versions/abc/def", "private");
 
         for (const input of [
           { cwd, relativePath: path.join(config.secretsDir, "example.bin") },
           { cwd: config.stateDir, relativePath: "statev2.sqlite" },
+          { cwd: config.stateDir, relativePath: "core-versions/abc/def" },
         ]) {
           const error = yield* workspaceFileSystem.readFile(input).pipe(Effect.flip);
           expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);

@@ -48,7 +48,7 @@ function xmlPart(parts: Map<string, Part>, name: string) {
   return xml;
 }
 /** Presentation order comes from presentation.xml, not slideN filenames. */
-function slidePart(parts: Map<string, Part>, index: number) {
+function slideParts(parts: Map<string, Part>) {
   const order: string[] = [];
   const ids = parser();
   const stack: SaxesTagNS[] = [];
@@ -64,25 +64,92 @@ function slidePart(parts: Map<string, Part>, index: number) {
     stack.pop();
   });
   ids.write(xmlPart(parts, "ppt/presentation.xml")).close();
-  const rid = order[index];
-  if (!rid || !Number.isInteger(index)) unsupported();
-  const names: string[] = [];
+  const names = new Map<string, string>();
+  const wanted = new Set(order);
   const rels = parser();
   rels.on("opentag", (tag) => {
     const a = tag.attributes;
-    if (tag.uri !== PR || tag.local !== "Relationship" || a.Id?.value !== rid) return;
+    if (tag.uri !== PR || tag.local !== "Relationship" || !a.Id || !wanted.has(a.Id.value)) return;
+    if (names.has(a.Id.value)) unsupported();
     if (a.TargetMode?.value === "External" || a.Type?.value !== OR + "/slide") unsupported();
     const value = a.Target?.value ?? "";
     if (!/^(?:\/ppt\/|(?:\.\/)?)(?:slides\/[^/\\?#%]+\.xml)$/.test(value) || value.includes(".."))
       unsupported();
-    names.push(value.startsWith("/") ? value.slice(1) : "ppt/" + value.replace(/^\.\//, ""));
+    names.set(
+      a.Id.value,
+      value.startsWith("/") ? value.slice(1) : "ppt/" + value.replace(/^\.\//, ""),
+    );
   });
   rels.write(xmlPart(parts, "ppt/_rels/presentation.xml.rels")).close();
-  if (names.length !== 1) unsupported();
-  return names[0]!;
+  if (
+    !order.length ||
+    order.length > 2048 ||
+    wanted.size !== order.length ||
+    new Set(names.values()).size !== order.length
+  )
+    unsupported();
+  return order.map((id) => names.get(id) ?? unsupported());
+}
+
+function slidePart(parts: Map<string, Part>, index: number) {
+  if (!Number.isInteger(index)) return unsupported();
+  return slideParts(parts)[index] ?? unsupported();
+}
+
+export interface OfficeTextUnit {
+  readonly text: string;
+  readonly blocks: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly target: OfficeTextTarget | null;
+  }[];
+  readonly signature: string;
+}
+export async function officeTextUnits(
+  bytes: ArrayBuffer,
+  kind: "pptx" | "docx",
+): Promise<OfficeTextUnit[]> {
+  const parts = await boundedZip(bytes, 48 * 1024 * 1024);
+  if (!parts.has("[Content_Types].xml") || !parts.has("_rels/.rels")) return unsupported();
+  const editable =
+    bytes.byteLength <= OFFICE_EDIT_MAX_BYTES &&
+    ![...parts.keys()].some((name) => /^_xmlsignatures\/|(?:^|\/)vbaProject\.bin$/i.test(name));
+  const read = (name: string, slideIndex: number) =>
+    paragraphs(xmlPart(parts, name), kind).map((p, index) => {
+      const text = p.pieces.map((piece) => piece.value).join("");
+      const target: OfficeTextTarget | null =
+        !editable ||
+        p.blocked ||
+        !text ||
+        p.pieces.some((piece) => piece.run.style !== p.pieces[0]?.run.style)
+          ? null
+          : kind === "pptx"
+            ? p.shape
+              ? { kind, slideIndex, shapeId: p.shape.id, text }
+              : null
+            : { kind, text };
+      return { id: name + "#" + index, text, target };
+    });
+  if (kind === "docx")
+    return read("word/document.xml", 0)
+      .filter((block) => block.text)
+      .map((block) => ({ text: block.text, signature: block.text, blocks: [block] }));
+  return slideParts(parts).map((name, index) => {
+    const blocks = read(name, index);
+    const text = blocks.map((block) => block.text).join("\n");
+    const signature = Array.from(sha256(parts.get(name)!.bytes)).join(".");
+    return { text, blocks, signature };
+  });
 }
 type Run = { style: string };
-type Piece = { value: string; start: number; end: number; open: number; space: string | undefined; run: Run };
+type Piece = {
+  value: string;
+  start: number;
+  end: number;
+  open: number;
+  space: string | undefined;
+  run: Run;
+};
 type Paragraph = { pieces: Piece[]; blocked: boolean; shape?: { id: string } };
 function paragraphs(xml: string, kind: OfficeTextTarget["kind"]) {
   const ns = kind === "docx" ? W : A;

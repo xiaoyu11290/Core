@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - descriptor checks, no-follow opens and nanosecond stat fields protect the read.
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
+import {
+  fileSnapshot,
+  safePath,
+  type VersionWorkspace,
+  type Snapshot,
+} from "./CoreVersionsFiles.ts";
 import {
   CoreProjectError,
   type CoreFileReview,
@@ -19,15 +21,15 @@ import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as CoreVersionsStore from "./CoreVersionsStore.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
 type Entry = Pick<MemoryEntry, "id" | "source" | "text">;
 type Reviews = ProjectCoordinator["reportReviews"];
 type Change = CoreFileReview["changes"][number];
-type Snapshot = { path: string; sha256: string; size: number; stamp: string };
 type Check = { fileRevision: string; fileReview: CoreFileReview };
 const maxFiles = 24;
-const maxBytes = 128 * 1024 * 1024;
 const maxTotal = 256 * 1024 * 1024;
 
 // Revisions with files must be rechecked by the calling service before the pure goal gate.
@@ -73,130 +75,65 @@ export function reviewFilePaths(text: string) {
   return [...files];
 }
 
-const stamp = (s: NodeFS.BigIntStats) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
-const available = (s: NodeFS.BigIntStats) =>
-  s.isFile() && s.nlink === 1n && s.size <= BigInt(maxBytes);
-const privateName =
-  /^(?:\.git|\.svn|\.hg|\.ssh|\.aws|\.gnupg|\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials(?:\..+)?|.+\.(?:key|pem|p12|pfx))$/iu;
-function relativeFile(root: string, canonicalRoot: string, value: string) {
-  if (
-    !value ||
-    value.length > 1024 ||
-    /[\x00-\x1f]|^[\\/]{2}|(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(value)
-  )
-    return;
-  const target = /^file:/iu.test(value) ? NodeURL.fileURLToPath(value) : value;
-  if (/^[\\/]{2}/u.test(target)) return;
-  const resolved = NodePath.resolve(root, target);
-  const raw = NodePath.relative(root, resolved);
-  const relative = raw.startsWith(".." + NodePath.sep)
-    ? NodePath.relative(canonicalRoot, resolved)
-    : raw;
-  if (
-    !relative ||
-    NodePath.isAbsolute(relative) ||
-    relative
-      .split(NodePath.sep)
-      .some((part) => part === ".." || privateName.test(part) || part.includes(":"))
-  )
-    return;
-  return relative.split(NodePath.sep).join("/");
-}
-async function fileSnapshot(
-  root: string,
-  value: string,
-  previous?: Snapshot,
-): Promise<Snapshot | Change> {
-  const unavailable = { path: value, state: "unavailable" as const };
-  let relative: string | undefined;
-  try {
-    if (!NodePath.isAbsolute(root)) return unavailable;
-    const canonical = await NodeFSP.realpath(root);
-    relative = relativeFile(root, canonical, value);
-    if (!relative) return unavailable;
-    const file = NodePath.join(canonical, relative);
-    const parent = NodePath.dirname(file);
-    if ((await NodeFSP.realpath(parent)) !== parent) return unavailable;
-    const before = await NodeFSP.lstat(file, { bigint: true });
-    if (!available(before)) return unavailable;
-    const version = stamp(before);
-    if (previous?.stamp === version && previous.path === relative) return previous;
-    if (previous && previous.size !== Number(before.size))
-      return { path: relative, state: "changed" };
-    const handle = await NodeFSP.open(
-      file,
-      NodeFS.constants.O_RDONLY |
-        (NodeFS.constants.O_NOFOLLOW ?? 0) |
-        (NodeFS.constants.O_NONBLOCK ?? 0),
-    );
-    try {
-      const actual = await handle.stat({ bigint: true });
-      if (
-        !available(actual) ||
-        version !== stamp(actual) ||
-        (await NodeFSP.realpath(parent)) !== parent
-      )
-        return unavailable;
-      const hash = NodeCrypto.createHash("sha256");
-      const buffer = Buffer.alloc(Math.min(Number(actual.size) + 1, 256 * 1024));
-      let size = 0;
-      for (;;) {
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, size);
-        if (!bytesRead) break;
-        size += bytesRead;
-        if (size > Number(actual.size)) return unavailable;
-        hash.update(buffer.subarray(0, bytesRead));
-      }
-      const after = await NodeFSP.lstat(file, { bigint: true });
-      if (
-        !available(after) ||
-        size !== Number(after.size) ||
-        version !== stamp(after) ||
-        (await NodeFSP.realpath(parent)) !== parent
-      )
-        return unavailable;
-      return { path: relative, sha256: hash.digest("hex"), size, stamp: version };
-    } finally {
-      await handle.close();
-    }
-  } catch (error) {
-    return relative && error instanceof Error && "code" in error && error.code === "ENOENT"
-      ? { path: relative, state: "missing" }
-      : unavailable;
-  }
-}
-
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const isReviewError = Schema.is(CoreProjectError);
 const storageError = () => new CoreProjectError({ message: "无法读取或保存文件验收记录。" });
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const versions = Option.getOrUndefined(
+    yield* Effect.serviceOption(CoreVersionsStore.CoreVersionsStore),
+  );
   const workspace = sql`COALESCE(NULLIF(json_extract(owner.payload_json,'$.worktreePath'),''),p.workspace_root)`;
   const scope = sql`JOIN orchestration_v2_projection_threads owner ON owner.project_id=main.project_id AND owner.deleted_at IS NULL
     LEFT JOIN projection_projects p ON p.project_id=main.project_id AND p.deleted_at IS NULL`;
-  const sameWorkspace = sql`${workspace}=COALESCE(NULLIF(json_extract(main.payload_json,'$.worktreePath'),''),p.workspace_root)`;
+  const sameWorkspace = sql`${workspace}=COALESCE(NULLIF(json_extract(main.payload_json,'$.worktreePath'),''),p.workspace_root)
+    AND (p.project_id IS NULL OR ${workspace}=p.workspace_root)`;
+  const permitted = (work: VersionWorkspace | null | undefined, path: string) => {
+    if (work === undefined) return true;
+    if (!work || work.offline) return false;
+    try {
+      safePath(work, path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const checkedRoot = Effect.fn("CoreReviewFiles.checkedRoot")(function* (
+    project: ProjectId,
+    root: ThreadId,
+    folder: string | undefined,
+  ) {
+    if (!folder || !versions?.required()) return undefined;
+    return yield* versions
+      .scope(project, root, folder, true)
+      .pipe(Effect.orElseSucceed(() => null));
+  });
   const inspect = Effect.fn("CoreReviewFiles.inspect")(
     function* (
       project: ProjectId,
       root: ThreadId,
       entry: Entry,
-      verdict?: { revision: string; outcome: "accepted" | "needs_work" },
+      verdict?: { revision: string; outcome: "accepted" | "needs_work"; note?: string },
     ) {
       const revision = reportRevision(entry);
       const paths = reviewFilePaths(entry.text);
       const rows = paths.length
-        ? yield* sql<{ root: string }>`SELECT ${workspace} AS root
+        ? yield* sql<{
+            root: string;
+            title: string;
+          }>`SELECT ${workspace} AS root,owner.title AS title
       FROM orchestration_v2_projection_threads main ${scope}
       WHERE main.thread_id=${root} AND main.project_id=${project} AND main.deleted_at IS NULL
       AND owner.thread_id=${entry.source} AND ${sameWorkspace} LIMIT 1`
         : [];
       const folder = rows[0]?.root;
+      const work = yield* checkedRoot(project, root, folder);
       const files = new Map<string, Snapshot>();
       const issues: Change[] = [];
       let bytes = 0;
       for (const value of paths.slice(0, maxFiles)) {
         const read =
-          folder && bytes <= maxTotal
+          folder && bytes <= maxTotal && permitted(work, value)
             ? yield* Effect.promise(() => fileSnapshot(folder, value))
             : { path: value, state: "unavailable" as const };
         if ("state" in read) issues.push(read);
@@ -232,8 +169,16 @@ const make = Effect.gen(function* () {
             return yield* new CoreProjectError({
               message: "交付文件缺失、超出项目范围或无法核对，请补齐后再验收。",
             });
+          if (versions && folder)
+            yield* versions.captureGroup(project, root, folder, [...files.values()], {
+              author: rows[0]?.title || "执行对话",
+              threadId: entry.source,
+              entryId: entry.id,
+              source: "review",
+              reason: verdict.note || "核验通过的交付文件",
+            });
           const now = yield* Clock.currentTimeMillis;
-          const rows = [...files.values()].map((file) => ({
+          const records = [...files.values()].map((file) => ({
             project_id: project,
             root_thread_id: root,
             source_thread_id: entry.source,
@@ -246,8 +191,8 @@ const make = Effect.gen(function* () {
             stamp: file.stamp,
             reviewed_at: now,
           }));
-          if (!Arr.isArrayNonEmpty(rows)) return yield* storageError();
-          yield* sql`INSERT INTO core_review_files ${sql.insert(rows)} ON CONFLICT DO UPDATE SET stamp=excluded.stamp,reviewed_at=excluded.reviewed_at`;
+          if (!Arr.isArrayNonEmpty(records)) return yield* storageError();
+          yield* sql`INSERT INTO core_review_files ${sql.insert(records)} ON CONFLICT DO UPDATE SET stamp=excluded.stamp,reviewed_at=excluded.reviewed_at`;
         }
       }
       return {
@@ -281,13 +226,16 @@ const make = Effect.gen(function* () {
         AND main.project_id=files.project_id AND main.deleted_at IS NULL
       ${scope}
       WHERE owner.thread_id=files.source_thread_id`;
+    const folder = rows.find((item) => item.root)?.root ?? undefined;
+    const work = yield* checkedRoot(project, root, folder);
     const checked = yield* Effect.forEach(
       rows,
       (row) =>
         Effect.promise(async () => {
-          const current = row.root
-            ? await fileSnapshot(row.root, row.path, row)
-            : { path: row.path, state: "unavailable" as const };
+          const current =
+            row.root && row.root === folder && permitted(work, row.path)
+              ? await fileSnapshot(row.root, row.path, row)
+              : { path: row.path, state: "unavailable" as const };
           const issue: Change | undefined =
             "state" in current
               ? current

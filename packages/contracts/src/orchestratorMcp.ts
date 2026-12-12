@@ -757,6 +757,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       usageNote: Schema.optional(Schema.String),
       projectHistory: Schema.optional(
         Schema.Struct({
+          adopted: Schema.optional(NonNegativeInt),
+          rejected: Schema.optional(NonNegativeInt),
           completed: NonNegativeInt,
           failed: NonNegativeInt,
           accepted: NonNegativeInt,

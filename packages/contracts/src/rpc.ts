@@ -38,6 +38,36 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import {
+  CoreVersionsQuery,
+  CoreVersionsView,
+  CoreVersionsAction,
+  CoreVersionsReceipt,
+} from "./coreVersions.ts";
+import {
+  CoreCoordinationQuery,
+  CoreCoordinationView,
+  CoreCoordinationAction,
+  CoreCoordinationReceipt,
+} from "./coreCoordination.ts";
+import {
+  CoreWorkflowsQuery,
+  CoreWorkflowsView,
+  CoreWorkflowsAction,
+  CoreWorkflowsReceipt,
+} from "./coreWorkflows.ts";
+import {
+  CoreProfilesQuery,
+  CoreProfilesView,
+  CoreProfilesAction,
+  CoreProfilesReceipt,
+} from "./coreInsights.ts";
+import {
+  CoreImpactQuery,
+  CoreImpactView,
+  CoreImpactAction,
+  CoreImpactReceipt,
+} from "./coreInsights.ts";
+import {
   CoreOpenProject,
   CoreProposal,
   CoreDecision,
@@ -587,6 +617,17 @@ export const WS_METHODS = {
   coreMemoryLookup: "core.memoryLookup",
   coreTaskBoard: "core.taskBoard",
   coreDecision: "core.decision",
+  coreVersionsQuery: "core.versionsQuery",
+  coreVersionsAction: "core.versionsAction",
+  coreCoordinationQuery: "core.coordinationQuery",
+  coreCoordinationAction: "core.coordinationAction",
+  coreWorkflowsQuery: "core.workflowsQuery",
+  coreWorkflowsAction: "core.workflowsAction",
+  coreProfilesQuery: "core.profilesQuery",
+  coreProfilesAction: "core.profilesAction",
+  coreImpactQuery: "core.impactQuery",
+  coreImpactAction: "core.impactAction",
+
   peerLinksAnswerRequest: "peerLinks.answerRequest",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
@@ -1012,6 +1053,56 @@ const WsPeerLinksUnlinkRpc = Rpc.make(WS_METHODS.peerLinksUnlink, {
 });
 
 const coreError = Schema.Union([CoreProjectError, EnvironmentAuthorizationError]);
+const WsCoreVersionsQuery = Rpc.make(WS_METHODS.coreVersionsQuery, {
+  payload: CoreVersionsQuery,
+  success: CoreVersionsView,
+  error: coreError,
+});
+const WsCoreVersionsAction = Rpc.make(WS_METHODS.coreVersionsAction, {
+  payload: CoreVersionsAction,
+  success: CoreVersionsReceipt,
+  error: coreError,
+});
+const WsCoreCoordinationQuery = Rpc.make(WS_METHODS.coreCoordinationQuery, {
+  payload: CoreCoordinationQuery,
+  success: CoreCoordinationView,
+  error: coreError,
+});
+const WsCoreCoordinationAction = Rpc.make(WS_METHODS.coreCoordinationAction, {
+  payload: CoreCoordinationAction,
+  success: CoreCoordinationReceipt,
+  error: coreError,
+});
+const WsCoreWorkflowsQuery = Rpc.make(WS_METHODS.coreWorkflowsQuery, {
+  payload: CoreWorkflowsQuery,
+  success: CoreWorkflowsView,
+  error: coreError,
+});
+const WsCoreWorkflowsAction = Rpc.make(WS_METHODS.coreWorkflowsAction, {
+  payload: CoreWorkflowsAction,
+  success: CoreWorkflowsReceipt,
+  error: coreError,
+});
+const WsCoreProfilesQuery = Rpc.make(WS_METHODS.coreProfilesQuery, {
+  payload: CoreProfilesQuery,
+  success: CoreProfilesView,
+  error: coreError,
+});
+const WsCoreProfilesAction = Rpc.make(WS_METHODS.coreProfilesAction, {
+  payload: CoreProfilesAction,
+  success: CoreProfilesReceipt,
+  error: coreError,
+});
+const WsCoreImpactQuery = Rpc.make(WS_METHODS.coreImpactQuery, {
+  payload: CoreImpactQuery,
+  success: CoreImpactView,
+  error: coreError,
+});
+const WsCoreImpactAction = Rpc.make(WS_METHODS.coreImpactAction, {
+  payload: CoreImpactAction,
+  success: CoreImpactReceipt,
+  error: coreError,
+});
 const WsCoreOpenProject = Rpc.make(WS_METHODS.coreOpenProject, {
   payload: CoreOpenProject,
   success: ThreadId,
@@ -2379,6 +2470,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksListRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
+  WsCoreVersionsQuery,
+  WsCoreVersionsAction,
+  WsCoreCoordinationQuery,
+  WsCoreCoordinationAction,
+  WsCoreWorkflowsQuery,
+  WsCoreWorkflowsAction,
+  WsCoreProfilesQuery,
+  WsCoreProfilesAction,
+  WsCoreImpactQuery,
+  WsCoreImpactAction,
   WsCoreOpenProject,
   WsCoreProposals,
   WsCoreTaskBoard,

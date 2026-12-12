@@ -1,4 +1,5 @@
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { Link } from "@tanstack/react-router";
 import { useProjectTaskBoard } from "./useProjectTaskBoard";
 import { Alert, AlertTitle, AlertDescription, AlertAction } from "../ui/alert";
 import { useRightPanelStore, type ThreadRightPanelState } from "../../rightPanelStore";
@@ -23,6 +24,7 @@ import {
   ClockIcon,
   ListChecksIcon,
   RotateCcwIcon,
+  RouteIcon,
   Trash2Icon,
 } from "lucide-react";
 import { groupBy } from "effect/Array";
@@ -231,8 +233,13 @@ export default function ProjectTaskBoard({
   host: ScopedThreadRef;
   projectId: ProjectId;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const zh = locale === "zh-CN";
   const { environmentId } = root;
+  const workflowsAvailable = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.coreWorkbench === true,
+  );
   const [offset, setOffset] = useState(0);
   const selected = useRightPanelStore(
     (state) => state.byThreadKey[scopedThreadKey(host)]?.taskActivity,
@@ -395,7 +402,48 @@ export default function ProjectTaskBoard({
       aria-label={t("projectTasks.title")}
       className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
-      {!board.open.length && !board.closedTotal ? (
+      {workflowsAvailable && (
+        <div className="mb-2 border-b border-border/60 pb-2">
+          <Link
+            to="/workbench"
+            search={{ environmentId, projectId, section: "workflows" }}
+            className="flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <RouteIcon className="size-3.5" />
+            {zh ? "协作流程" : "Workflows"}
+            <ChevronRightIcon className="ms-auto size-3" />
+          </Link>
+          {board.workflows?.map((flow) => (
+            <Link
+              key={flow.id}
+              to="/workbench"
+              search={{ environmentId, projectId, section: "workflows", item: flow.id }}
+              className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1.5 text-sm hover:bg-accent"
+            >
+              <span className="min-w-0 flex-1 truncate">{flow.title}</span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {flow.completed}/{flow.total}
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {flow.state === "review"
+                  ? t("projectTasks.awaitingReview")
+                  : flow.state === "failed"
+                    ? t("projectTasks.attention")
+                    : flow.state === "paused"
+                      ? zh
+                        ? "暂停"
+                        : "Paused"
+                      : flow.state === "cancelling"
+                        ? zh
+                          ? "取消中"
+                          : "Cancelling"
+                        : t("projectTasks.active")}
+              </span>
+            </Link>
+          ))}
+        </div>
+      )}
+      {!board.open.length && !board.closedTotal && !board.workflows?.length ? (
         <div className="mx-auto flex min-h-[80%] max-w-72 flex-col items-center justify-center gap-3 px-4 py-7 text-center">
           <ListChecksIcon
             aria-hidden

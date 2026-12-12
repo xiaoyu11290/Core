@@ -1951,6 +1951,16 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const scopes = new Map([
         ["deferringToken", scopeFor("deferringToken")],
         ["managerToken", scopeFor("managerToken")],
+        [
+          "flowToken",
+          {
+            ...scopeFor("flowToken"),
+            thread: {
+              ...scopeFor("flowToken").thread,
+              threadId: ThreadId.make("core-step-flow_" + "a".repeat(64) + "_" + "b".repeat(64)),
+            },
+          },
+        ],
         ["otherToken", scopeFor("otherToken")],
       ]);
       const tool = (name: string, description: string) =>
@@ -2056,6 +2066,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           };
         });
 
+      const workflow = yield* session("flowToken", false);
+      expect(yield* workflow.listed).toEqual(["preview_open"]);
+      expect((yield* workflow.call("delegate_task", {})).isError).toBe(true);
+      expect((yield* workflow.call("schedule_task", {})).isError).toBe(true);
+      expect((yield* workflow.call("preview_open", {})).structuredContent).toEqual({});
       const manager = yield* session("managerToken", true);
       expect(yield* manager.listed).toEqual(["delegate_task"]);
       expect((yield* manager.call("schedule_task", {})).isError).toBe(true);

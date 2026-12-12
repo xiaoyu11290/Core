@@ -8,6 +8,12 @@ import {
   readCoreTaskRouting,
 } from "./CoreTaskRouting.ts";
 import { readProjectTaskBoard } from "./CoreProjectTaskBoard.ts";
+import * as CoreVersionsStore from "./CoreVersionsStore.ts";
+import { makeCoreVersions } from "./CoreVersions.ts";
+import { makeCoreWorkflows } from "./CoreWorkflows.ts";
+import { makeCoreCoordination } from "./CoreCoordination.ts";
+import { makeCoreProfiles } from "./CoreProfiles.ts";
+import { makeCoreImpact } from "./CoreImpact.ts";
 import * as CoreReviewFiles from "./CoreReviewFiles.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import {
@@ -913,7 +919,15 @@ const make = Effect.gen(function* () {
       .pipe(Effect.provideService(SqlClient.SqlClient, sql));
   }, Effect.mapError(errorOf));
 
+  const workflows = yield* makeCoreWorkflows;
   return {
+    ...(yield* makeCoreVersions),
+    ...(yield* makeCoreCoordination),
+    ...(yield* makeCoreProfiles),
+    ...(yield* makeCoreImpact),
+    workflowsAction: workflows.workflowsAction,
+    workflowsQuery: workflows.workflowsQuery,
+    restoreWorkflows: () => workflows.restoreWorkflows,
     open,
     watch,
     decide,
@@ -935,4 +949,7 @@ const make = Effect.gen(function* () {
 export class CoreProjects extends Context.Service<CoreProjects, Effect.Success<typeof make>>()(
   "t3/orchestration-v2/CoreProjects",
 ) {}
-export const layer = Layer.effect(CoreProjects, make).pipe(Layer.provide(CoreReviewFiles.layer));
+export const layer = Layer.effect(CoreProjects, make).pipe(
+  Layer.provide(CoreReviewFiles.layer),
+  Layer.provide(CoreVersionsStore.layer),
+);

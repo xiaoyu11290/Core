@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { CoreWorkflowRunSummary } from "./coreWorkflows.ts";
 import {
   CommandId,
   EnvironmentId,
@@ -155,6 +156,8 @@ export const CoreOpenProject = Schema.Struct({
   fallback: Schema.optionalKey(ModelSelection),
 });
 export const CoreModelHistory = Schema.Struct({
+  adoptedCount: Schema.optionalKey(NonNegativeInt),
+  rejectedCount: Schema.optionalKey(NonNegativeInt),
   instanceId: ProviderInstanceId,
   model: Schema.String,
   completedCount: NonNegativeInt,
@@ -387,6 +390,7 @@ const CoreProjectTask = Schema.Struct({
 });
 export type CoreProjectTask = typeof CoreProjectTask.Type;
 export const CoreTaskBoard = Schema.Struct({
+  workflows: Schema.optionalKey(Schema.Array(CoreWorkflowRunSummary)),
   activityTask: Schema.optionalKey(CoreProjectTask),
   open: Schema.Array(CoreProjectTask),
   closed: Schema.Array(CoreProjectTask),

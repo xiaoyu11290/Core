@@ -78,6 +78,20 @@ task, **Draft continuation** appends the remaining work to your current draft fo
 
 In **Project tasks**, open a task to see which reviewed files have changed or disappeared. Ask the main chat to check the current version before accepting it again. When delivering files, use links to regular files in the shared project folder. Each review can cover up to 24 links, 128 MiB per file and 256 MiB in total. Earlier reviews that only recorded the report keep their original status.
 
+## Work center
+
+On desktop and web, open **Work center** from the sidebar or command palette. **Use as home** makes the inbox your landing page on this device. Select the same option to undo it.
+
+- **Inbox** brings questions, approvals, blocked work and reviews together across the current environment. Add a to-do, set a deadline or snooze an item until it should reappear in this list.
+- **Versions** lets you save a file, compare up to three versions, and apply selected text changes to the current file. Word and PowerPoint support unique, compatible text ranges only. Web previews block scripts and external resources. Restore backs up the replaced file. To keep the original untouched, continue from a copy instead.
+- **Impact** compares against saved file history or your chosen baseline. Inspect references, add missing links and record what you checked. Similar interactions are suggestions for testing. Open or refresh the page to check for external changes.
+- **Workflows** runs independent steps in parallel and waits for dependencies or required reviews. Check the outgoing briefs, models and permissions before starting. Runs consume provider quota. Pausing keeps active steps running. Retry failed steps after checking the work already saved.
+- **Exchange** sends a previewed message to another main chat in the same environment. Select up to five text excerpts of 1,800 characters each. Returning an answer requires separate approval. Cancellation cannot recall delivered messages.
+- **Models** summarizes the latest 300 recorded assignments and workflow attempts. Filter by work type, review outcomes and add your own feedback. The main chat’s review and your decision to adopt a result are counted separately.
+- **Time machine** reconstructs previously recorded work or exports a named snapshot to a separate project. Settings are captured at snapshot time only. A snapshot includes at most 1,000 files and 256 MiB. Hidden files, common credentials, links and caches are excluded. Version history uses up to 2 GiB per project, with a 128 MiB file limit. Back up important material outside this history too.
+
+[简体中文使用指南](core-work-center.md)
+
 ## Keep project decisions current
 
 On web and desktop, open **Settings → Memory library → Project decisions** and select a project.

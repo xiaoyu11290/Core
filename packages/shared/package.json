@@ -8,6 +8,7 @@
     "./nativeScheduleImport": "./src/nativeScheduleImport.ts",
     "./packedClientAsset": "./src/packedClientAsset.ts",
     "./deepSeekHarness": "./src/deepSeekHarness.ts",
+    "./coreWorkflows": "./src/coreWorkflows.ts",
     "./coreRoutingQuota": "./src/coreRoutingQuota.ts",
     "./coreModelGuidance": "./src/coreModelGuidance.ts",
     "./chatChart": "./src/chatChart.ts",

@@ -30,6 +30,10 @@ Assignments submitted together share a confirmation. Expand a title to check its
 
 Open a project task to see dependencies, progress and usage by role. Shared turns are listed separately. Missing counters can leave the visible total below actual usage. After an interruption, check delivered work and edit the continuation draft before sending.
 
+## Follow work across projects
+
+Open **Work center** in the sidebar to review action items, exchange selected text between projects, and run reusable workflows. Compare saved file versions, trace affected work, and use Time machine to start from a copy. Model profiles distinguish completed work from reviewed and adopted results. [Work center guide](docs/user/project-settings.md#work-center)
+
 ## What goes into project memory?
 
 Project memory keeps decisions you’ve confirmed, completed task reports, and the review attached to each report version. If you come back to the snow globe a week later, you can search for the snowfall task, see which file the worker reported, check what passed review, and reopen the original conversation.

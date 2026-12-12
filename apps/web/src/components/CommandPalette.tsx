@@ -1545,6 +1545,35 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  if (environments.some((env) => env.serverConfig?.environment.capabilities.coreWorkbench)) {
+    actionItems.push({
+      kind: "action",
+      value: "action:workbench",
+      searchTerms: [
+        "work center",
+        "tasks",
+        "projects",
+        "versions",
+        "工作中心",
+        "协作",
+        "待办",
+        "版本",
+        "时间机器",
+        "模型档案",
+      ],
+      title: uiLocale === "zh-CN" ? "打开工作中心" : "Open work center",
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/workbench",
+          search: {
+            section: "inbox",
+            ...(contextualProjectRef ? { ...contextualProjectRef } : {}),
+          },
+        });
+      },
+    });
+  }
   for (const direction of [1, -1] as const) {
     const title = direction === 1 ? "Focus Next Workspace Area" : "Focus Previous Workspace Area";
     actionItems.push({

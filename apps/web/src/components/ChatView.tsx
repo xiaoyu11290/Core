@@ -18,7 +18,7 @@ import { CoreDispatchBanner } from "./sidebar/CoreDispatchBanner";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
-import { ProjectRunningTasks } from "./chat/ProjectRunningTasks";
+import { ProjectRunningTasks, WorkflowChatLink } from "./chat/ProjectRunningTasks";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveManualContinuation } from "@t3tools/shared/manualContinuation";
@@ -4146,6 +4146,15 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {activeThreadRef?.threadId.startsWith("core-step-") &&
+                      activeProject &&
+                      serverConfig?.environment.capabilities.coreWorkbench && (
+                        <WorkflowChatLink
+                          host={activeThreadRef}
+                          projectId={activeProject.id}
+                          working={isWorking}
+                        />
+                      )}
                     {isMainConversation && activeThreadRef && activeProject && (
                       <ProjectRunningTasks host={activeThreadRef} projectId={activeProject.id} />
                     )}

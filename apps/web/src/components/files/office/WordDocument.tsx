@@ -1,3 +1,4 @@
+import { openOfficeWorker } from "./openOfficeWorker";
 import { createFilePreviewError } from "@t3tools/shared/filePreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { translateWebSource } from "~/i18n/messages";
@@ -86,8 +87,9 @@ export default function WordDocument(props: {
       });
       if (!signal.aborted) await paint(index, canvas, scale, signal, true);
     };
-    void engine
-      .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
+    void openOfficeWorker("docx", controller.signal, () =>
+      engine.call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal }),
+    )
       .then(async (first) => {
         if (controller.signal.aborted) return;
         setOpened({

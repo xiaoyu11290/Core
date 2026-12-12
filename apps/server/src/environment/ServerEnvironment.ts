@@ -236,6 +236,7 @@ export const make = Effect.gen(function* () {
       coreProjectMemoryControls: true,
       coreDecisionReview: true,
       coreProjectTasks: true,
+      coreWorkbench: true,
       coreProjectThreadSearch: true,
       threadSettlement: true,
       threadAutoSettlement: true,

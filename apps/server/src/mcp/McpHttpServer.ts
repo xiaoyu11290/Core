@@ -1,4 +1,5 @@
 import { isCoreDirectorTool, isCoreManagerTool } from "@t3tools/shared/coreProjectRole";
+import { workflowForThread } from "@t3tools/shared/coreWorkflows";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -244,10 +245,22 @@ const executionRestrictedTools = new Set([
   "send_to_user",
 ]);
 
+const workflowLaunchTools = new Set([
+  ...executionRestrictedTools,
+  "t3_thread_send_attachments",
+  "t3_queue",
+  "t3_thread_configure",
+  "t3_thread_transfer",
+  "t3_worktree_handoff",
+  "schedule_task",
+  "run_scheduled_task_now",
+]);
+
 const coreToolAccess = (
   scope: McpInvocationContext.McpInvocationScope | undefined,
   tool: string,
 ) => {
+  if (workflowLaunchTools.has(tool) && workflowForThread(scope?.thread?.threadId)) return false;
   if (scope?.coreProjectMain) return isCoreDirectorTool(tool);
   if (scope?.coreTaskRole === "manager") return isCoreManagerTool(tool);
   if (scope?.coreTaskRole === "worker" && executionRestrictedTools.has(tool)) return false;

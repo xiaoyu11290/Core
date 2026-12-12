@@ -98,7 +98,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useRouter, useLocation } from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -1179,6 +1179,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threads.find(
         (t) => t.environmentId === routeThreadRef.environmentId && t.id === routeThreadRef.threadId,
       ));
+  const inWorkbench = useLocation({ select: (location) => location.pathname === "/workbench" });
+  const centerEnvironment = selectedThreadProject?.environmentId ?? primaryEnvironmentId;
   const routeCoordinator =
     selectedThreadProject &&
     serverConfigs.get(selectedThreadProject.environmentId)?.settings?.projectCoordinators?.[
@@ -3245,6 +3247,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
+              inWorkbench={inWorkbench}
+              onWorkbench={
+                centerEnvironment &&
+                serverConfigs.get(centerEnvironment)?.environment.capabilities.coreWorkbench
+                  ? () => {
+                      if (isMobile) setOpenMobile(false);
+                      void router.navigate({
+                        to: "/workbench",
+                        search: {
+                          environmentId: centerEnvironment,
+                          ...(routeCoordinator?.enabled && selectedThreadProject
+                            ? { projectId: selectedThreadProject.projectId }
+                            : {}),
+                          section: "inbox",
+                        },
+                      });
+                    }
+                  : undefined
+              }
               onNewChat={() => {
                 if (isMobile) setOpenMobile(false);
                 void openNewChat();

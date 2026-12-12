@@ -3169,6 +3169,9 @@ const make = Effect.gen(function* () {
                 ...(h
                   ? {
                       projectHistory: {
+                        ...(h.adoptedCount !== undefined
+                          ? { adopted: h.adoptedCount, rejected: h.rejectedCount }
+                          : {}),
                         completed: h.completedCount,
                         failed: h.failedCount,
                         accepted: h.acceptedCount,

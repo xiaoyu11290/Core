@@ -108,8 +108,12 @@ import Migration0098 from "./Migrations/098_ProjectAdditionalFolders.ts";
 import Migration0099 from "./Migrations/099_CoreTaskRoutingIndexes.ts";
 import Migration0100 from "./Migrations/100_CoreTaskProgress.ts";
 import Migration0101 from "./Migrations/101_ShellContextUsageIndex.ts";
+import Migration0110 from "./Migrations/110_CoreCoordination.ts";
+import Migration0109 from "./Migrations/109_CoreWorkflows.ts";
+import Migration0108 from "./Migrations/108_CoreVersions.ts";
 import Migration0107 from "./Migrations/107_CoreReviewFiles.ts";
 import Migration0106 from "./Migrations/106_CoreDispatchBatch.ts";
+import Migration0111 from "./Migrations/111_CoreInsights.ts";
 import Migration0105 from "./Migrations/105_ProjectReportRevision.ts";
 import Migration0104 from "./Migrations/104_ProviderAccountCleanup.ts";
 import Migration0103 from "./Migrations/103_ProviderAccountFailoverEvents.ts";
@@ -225,6 +229,10 @@ const migrationEntries = [
   [105, "ProjectReportRevision", Migration0105],
   [106, "CoreDispatchBatch", Migration0106],
   [107, "CoreReviewFiles", Migration0107],
+  [108, "CoreVersions", Migration0108],
+  [109, "CoreWorkflows", Migration0109],
+  [110, "CoreCoordination", Migration0110],
+  [111, "CoreInsights", Migration0111],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

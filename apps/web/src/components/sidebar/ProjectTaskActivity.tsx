@@ -1006,6 +1006,7 @@ export function ProjectTaskActivityView({
                 )}
               </div>
               <ProjectTaskSummary
+                projectId={projectId}
                 activity={activity}
                 host={host}
                 fileReview={fileReview}

@@ -26,6 +26,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as CoreVersionsStore from "../orchestration-v2/CoreVersionsStore.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -167,7 +169,13 @@ export class WorkspaceFileSystem extends Context.Service<
     >;
     readonly writeOfficeFile: (
       input: ProjectWriteOfficeFileInput,
-    ) => Effect.Effect<ProjectWriteFileResult, WorkspaceFileSystemError | WorkspaceResourceWriteError | WorkspacePaths.WorkspacePathOutsideRootError | KnownWorkspaces.UnknownWorkspaceError>;
+    ) => Effect.Effect<
+      ProjectWriteFileResult,
+      | WorkspaceFileSystemError
+      | WorkspaceResourceWriteError
+      | WorkspacePaths.WorkspacePathOutsideRootError
+      | KnownWorkspaces.UnknownWorkspaceError
+    >;
     readonly modifyFolder: (
       input: ProjectModifyFolderInput,
     ) => Effect.Effect<
@@ -208,6 +216,20 @@ export const make = Effect.gen(function* () {
   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
+  const versions = Option.getOrUndefined(
+    yield* Effect.serviceOption(CoreVersionsStore.CoreVersionsStore),
+  );
+  const withVersions = <A, E, R>(
+    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
+    edit: Effect.Effect<A, E, R>,
+  ) =>
+    versions
+      ? versions.protectEdit(
+          input.cwd,
+          path.normalize(input.relativePath).split(path.sep).join("/"),
+          edit,
+        )
+      : edit;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const toHostPath = (requestedPath: string) =>
@@ -663,10 +685,10 @@ export const make = Effect.gen(function* () {
     const realTargetPath = target.realTargetPath;
     const expected = input.expectedContents;
     if (
-      expected !== undefined &&
-      (realTargetPath !== target.namedTargetPath ||
-        (yield* isUserConfiguration(target.realWorkspaceRoot, realTargetPath)) ||
-        (yield* isServerInternalPath(realTargetPath)))
+      (yield* isServerInternalPath(realTargetPath)) ||
+      (expected !== undefined &&
+        (realTargetPath !== target.namedTargetPath ||
+          (yield* isUserConfiguration(target.realWorkspaceRoot, realTargetPath))))
     ) {
       return yield* new WorkspaceResourceWriteError({ reason: "external-path" });
     }
@@ -778,7 +800,9 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
-    const { relativePath, replacesFile } = yield* edits.withPermit(saveFile(input));
+    const { relativePath, replacesFile } = yield* edits.withPermit(
+      withVersions(input, saveFile(input)),
+    );
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
@@ -792,23 +816,39 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.writeOfficeFile",
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
-    return yield* edits.withPermit(Effect.gen(function* () {
-      const target = yield* resolveWriteTarget(input);
-      if (
-        target.realTargetPath !== target.namedTargetPath ||
-        (yield* isUserConfiguration(target.realWorkspaceRoot,target.realTargetPath)) ||
-        (yield* isServerInternalPath(target.realTargetPath))
-      ) return yield* new WorkspaceResourceWriteError({reason:"external-path"});
-      const failure = yield* Effect.tryPromise({
-        try: () => replaceOfficeTextPackage(target.realTargetPath,input.contentsBase64,input.expectedSha256),
-        catch: cause => new WorkspaceFileSystemOperationError({
-          workspaceRoot:input.cwd, relativePath:input.relativePath, resolvedPath:target.realTargetPath,
-          operationPath:target.realTargetPath, operation:"write-file", cause,
+    return yield* edits.withPermit(
+      withVersions(
+        input,
+        Effect.gen(function* () {
+          const target = yield* resolveWriteTarget(input);
+          if (
+            target.realTargetPath !== target.namedTargetPath ||
+            (yield* isUserConfiguration(target.realWorkspaceRoot, target.realTargetPath)) ||
+            (yield* isServerInternalPath(target.realTargetPath))
+          )
+            return yield* new WorkspaceResourceWriteError({ reason: "external-path" });
+          const failure = yield* Effect.tryPromise({
+            try: () =>
+              replaceOfficeTextPackage(
+                target.realTargetPath,
+                input.contentsBase64,
+                input.expectedSha256,
+              ),
+            catch: (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: target.realTargetPath,
+                operationPath: target.realTargetPath,
+                operation: "write-file",
+                cause,
+              }),
+          });
+          if (failure) return yield* new WorkspaceResourceWriteError({ reason: failure });
+          return { relativePath: target.relativePath };
         }),
-      });
-      if (failure) return yield* new WorkspaceResourceWriteError({reason:failure});
-      return {relativePath:target.relativePath};
-    }));
+      ),
+    );
   });
 
   const modifyFolder: WorkspaceFileSystem["Service"]["modifyFolder"] = Effect.fn(

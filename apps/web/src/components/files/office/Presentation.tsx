@@ -1,3 +1,4 @@
+import { openOfficeWorker } from "./openOfficeWorker";
 import { createFilePreviewError } from "@t3tools/shared/filePreview";
 import { translateWebSource } from "~/i18n/messages";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -81,8 +82,9 @@ export default function Presentation(props: {
       if (!signal.aborted) await paint(index, canvas, scale, signal, true);
     };
     const bytes = source.slice(0);
-    void engine
-      .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
+    void openOfficeWorker("pptx", controller.signal, () =>
+      engine.call("open", { bytes }, { transfer: [bytes], signal: controller.signal }),
+    )
       .then((slides) => {
         if (slides.length === 0 || slides.length > 500)
           throw createFilePreviewError("Preview limited to presentations with 1 to 500 slides.");

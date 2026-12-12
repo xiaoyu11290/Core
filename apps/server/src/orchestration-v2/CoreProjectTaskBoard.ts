@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { VerifiedFileRevisions } from "./CoreReviewFiles.ts";
 import { readTaskActivity } from "./CoreTaskActivity.ts";
+import { activeWorkflowCards } from "./CoreWorkflowsStore.ts";
 
 type BossRunRow = {
   id: string;
@@ -272,6 +273,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   input: CoreTaskBoardInput,
   config: ProjectCoordinator,
   checks: ReadonlyMap<string, { fileRevision: string; fileReview: CoreFileReview }>,
+  summaryOnly = false,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const historicalRoots = yield* sql<{ id: ThreadId }>`
@@ -815,6 +817,17 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     });
   }
 
+  if (summaryOnly) {
+    const summary: Omit<CoreTaskBoard, "activity"> & { activity: null } = {
+      open,
+      closed: [],
+      closedTotal: closed.length,
+      nextWakeAt,
+      counts,
+      activity: null,
+    };
+    return summary;
+  }
   const byRecent = (a: CoreProjectTask, b: CoreProjectTask) =>
     b.updatedAt.localeCompare(a.updatedAt) ||
     (b.number ?? 0) - (a.number ?? 0) ||
@@ -964,8 +977,10 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       })
     : null;
 
+  const workflows = !input.activityTaskId ? yield* activeWorkflowCards(input) : [];
   const withReply = (task: CoreProjectTask) => ({ ...task, reply: replies.get(task.id) ?? null });
   return {
+    ...(workflows.length ? { workflows } : {}),
     ...(offPageTask ? { activityTask: withReply(offPageTask) } : {}),
     open: open.sort(byRecent).map(withReply),
     closed: page.map(withReply),
