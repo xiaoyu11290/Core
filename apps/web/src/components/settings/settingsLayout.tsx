@@ -551,7 +551,10 @@ export function SettingsRow({
         className,
       )}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-6">
+      <div
+        data-setting-fields
+        className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-6"
+      >
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-5 min-w-0 items-center gap-1.5">
             <h3 className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
@@ -577,7 +580,7 @@ export function SettingsRow({
             )}
           </div>
           {renderedDescription ? (
-            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground max-md:leading-snug">
               {renderedDescription}
             </p>
           ) : null}
@@ -586,7 +589,10 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          <div
+            data-setting-control
+            className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40"
+          >
             {renderedControl}
           </div>
         ) : null}

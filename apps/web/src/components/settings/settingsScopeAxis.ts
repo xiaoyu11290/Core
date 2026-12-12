@@ -83,6 +83,33 @@ export function projectScopeMenuGroups(
   );
 }
 
+export function projectScopeLocations(
+  groups: readonly SidebarProjectSnapshot[],
+  environments: readonly ScopeEnvironment[],
+) {
+  const names = new Map<string, number>();
+  for (const { displayName } of groups) names.set(displayName, (names.get(displayName) ?? 0) + 1);
+  const locations = new Map<string, number>();
+  const projects = groups.map((group) => {
+    if (names.get(group.displayName) === 1) return { group };
+    const machines = settingsScopeProjectMachines(group, environments, true).join(", ");
+    const key = JSON.stringify([group.displayName, machines]);
+    locations.set(key, (locations.get(key) ?? 0) + 1);
+    return { group, key, machines };
+  });
+  return projects.map(({ group, key, machines }) => ({
+    group,
+    location:
+      key === undefined
+        ? environments.length > 1
+          ? group.workspaceRoot
+          : ""
+        : locations.get(key) === 1
+          ? machines
+          : machines + " · " + group.workspaceRoot,
+  }));
+}
+
 export function selectEnvironmentAxis(
   search: SettingsScopeSearch,
   value: string,

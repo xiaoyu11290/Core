@@ -2,7 +2,7 @@ import { translateWebSource } from "../../i18n/messages";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
-import { useLocation, useSearch } from "@tanstack/react-router";
+import { useMatches, useSearch } from "@tanstack/react-router";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
@@ -46,7 +46,7 @@ import {
   settingsScopeEnvironmentAddress,
   settingsScopeEnvironmentLabel,
   settingsScopeEnvironmentLabels,
-  settingsScopeProjectMachines,
+  projectScopeLocations,
 } from "./settingsScopeAxis";
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
@@ -71,7 +71,7 @@ interface SettingsScopeMenuProps {
 export function SettingsScopeSentence() {
   const { locale } = useI18n();
   const scope = useOptionalSettingsScope();
-  const pathname = useLocation({ select: (location) => location.pathname });
+  const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "/settings" });
   const { view } = useSearch({ strict: false });
   const machineOnly =
     (pathname === "/settings/memory" && view === "documents") ||
@@ -90,12 +90,14 @@ export function SettingsScopeSentence() {
     onChange: scope.selectScope,
   };
   return (
-    <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-      <span className="me-1 text-xs font-medium">
+    <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground max-md:mt-1 max-md:gap-1 max-md:[&:not(:has(>span:last-child))]:flex-nowrap">
+      <span className="me-1 text-xs font-medium max-md:sr-only">
         {locale === "zh-CN" ? "应用范围" : "Applies to"}
       </span>
       {!machineOnly && <ProjectScopeMenu {...props} />}
-      {!machineOnly && <span aria-hidden className="mx-0.5 h-3.5 border-s border-border" />}
+      {!machineOnly && (
+        <span aria-hidden className="mx-0.5 h-3.5 border-s border-border max-md:hidden" />
+      )}
       <EnvironmentScopeMenu {...props} />
       {!machineOnly && <CheckoutScopeMenu {...props} />}
     </div>
@@ -158,7 +160,7 @@ function ScopeMenu({
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
       render={<Button variant={prominent ? "secondary" : "ghost-muted"} size="sm" />}
-      className="min-w-0 max-w-56"
+      className={prominent ? "min-w-0 max-w-56 max-md:max-w-3/5" : "min-w-0 max-w-56 max-md:shrink"}
     >
       {icon}
       <span className="min-w-0 truncate">{label}</span>
@@ -172,9 +174,13 @@ function ScopeMenu({
   const choices = allOption ? [allOption, ...options] : options;
   if (options.length > 6) {
     const needle = query.trim().toLowerCase();
-    const filteredItems = choices.filter((option) =>
-      `${option.label} ${option.secondary ?? ""} ${option.value}`.toLowerCase().includes(needle),
-    );
+    const filteredItems = needle
+      ? choices.filter((option) =>
+          `${option.label} ${option.secondary ?? ""} ${option.value}`
+            .toLowerCase()
+            .includes(needle),
+        )
+      : choices;
     return (
       <Combobox
         items={choices}
@@ -367,10 +373,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   const tx = (source: string) => translateWebSource(locale, source);
 
   const selected = groups.find((group) => group.projectKey === value.project);
-  const projects = projectScopeMenuGroups(groups, value).map((group) => ({
-    group,
-    machines: settingsScopeProjectMachines(group, environments, true).join(", "),
-  }));
+  const projects = projectScopeLocations(projectScopeMenuGroups(groups, value), environments);
   return (
     <ScopeMenu
       prominent
@@ -389,20 +392,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
       onChange={(next) => onChange(selectProjectAxis(value, next))}
       searchLabel={tx("Search projects")}
       allOption={{ value: ALL_PROJECTS_VALUE, label: tx("All projects") }}
-      options={projects.map(({ group, machines }) => {
-        const sameName = projects.filter(
-          (other) =>
-            other.group.projectKey !== group.projectKey &&
-            other.group.displayName === group.displayName,
-        );
-        const location =
-          sameName.length === 0
-            ? environments.length > 1
-              ? group.workspaceRoot
-              : ""
-            : sameName.some((other) => other.machines === machines)
-              ? `${machines} · ${group.workspaceRoot}`
-              : machines;
+      options={projects.map(({ group, location }) => {
         return {
           value: group.projectKey,
           label: group.displayName,

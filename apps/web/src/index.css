@@ -680,6 +680,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@container settings-row (width < 32rem) {
+  [data-setting-fields]:has(> [data-setting-control] > [data-slot="switch"]:first-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+}
+
 [data-settings-section] {
   position: relative;
 
@@ -688,16 +696,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     pointer-events: none;
     position: absolute;
     inset-inline-start: 0;
-    inset-block: 25%;
+    inset-block: 28%;
     width: 2px;
     border-radius: 2px;
-    background: currentColor;
+    background: var(--ring);
     opacity: 0;
     scale: 1 0.4;
   }
 
-  &[aria-current="page"]::before {
-    opacity: 0.85;
+  &[aria-current]::before {
+    opacity: 1;
     scale: 1;
   }
 

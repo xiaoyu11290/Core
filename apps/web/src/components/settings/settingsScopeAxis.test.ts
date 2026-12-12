@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
+  projectScopeLocations,
   selectEnvironmentAxis,
   selectProjectAxis,
   settingsScopeCheckoutChoices,
@@ -37,6 +38,26 @@ describe("settings scope axes", () => {
     expect(settingsScopeCheckoutChoices(group(a, b, c), { checkout: "b" })).toEqual([a, b]);
     expect(settingsScopeCheckoutChoices(group(a, b, c), {})).toEqual([]);
     expect(settingsScopeCheckoutChoices(group(a, b, c), { machine: "server" })).toEqual([]);
+  });
+
+  it("disambiguates names only among projects on the same machines", () => {
+    const project = (displayName: string, machine: string, workspaceRoot: string) => ({
+      ...group(member(machine, workspaceRoot, workspaceRoot)),
+      displayName,
+      workspaceRoot,
+    });
+    const projects = [
+      project("App", "laptop", "/home/app"),
+      project("App", "remote", "/shared/app"),
+      project("Tools", "laptop", "/home/tools"),
+      project("App", "laptop", "/work/app"),
+    ];
+    expect(projectScopeLocations(projects, []).map(({ location }) => location)).toEqual([
+      "laptop · /home/app",
+      "remote",
+      "",
+      "laptop · /work/app",
+    ]);
   });
 
   it("labels a checkout by its full path only when its folder name repeats", () => {

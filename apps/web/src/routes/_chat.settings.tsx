@@ -1,7 +1,14 @@
 import { translateWebSource } from "~/i18n/messages";
 import { useI18n } from "../i18n/WebI18nContext";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, redirect, useLocation, useSearch } from "@tanstack/react-router";
+import {
+  Outlet,
+  createFileRoute,
+  redirect,
+  useLocation,
+  useMatches,
+  useSearch,
+} from "@tanstack/react-router";
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
@@ -124,23 +131,22 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   return children;
 }
 
-function SettingsContentLayout() {
+function SettingsContentLayout({ pathname }: { pathname: string }) {
   const { locale } = useI18n();
   const contentArea = workspaceAreaProps(
     "settings",
     1,
     translateWebSource(locale, "Settings content"),
   );
-  const location = useLocation();
   const { search, environment } = useSettingsScope();
   const contentScopeKey =
-    location.pathname === "/settings/diagnostics" || location.pathname === "/settings/providers"
+    pathname === "/settings/diagnostics" || pathname === "/settings/providers"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
 
   const contentFrame = useRef<HTMLDivElement>(null);
-  useSurfaceArrival(location.pathname, contentFrame);
+  useSurfaceArrival(pathname, contentFrame);
   const back = useBackFromSettings();
   const titlebarHeight = useNativeTitlebarHeight();
   return (
@@ -158,30 +164,30 @@ function SettingsContentLayout() {
         />
       )}
       <div className="relative z-10 flex min-h-0 shrink-0 flex-col [-webkit-app-region:no-drag] max-md:pt-(--settings-native-inset)">
-        <SettingsSidebarNav pathname={location.pathname} onBack={back} />
+        <SettingsSidebarNav pathname={pathname} onBack={back} />
       </div>
       <main
         {...contentArea}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:border-s md:border-border/55"
       >
-        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-10 lg:pt-13">
+        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-10 lg:pt-14 2xl:pt-17">
           <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
-            <SettingsPageHeading pathname={location.pathname} />
-            {location.pathname === "/settings/maintenance" ? (
+            <SettingsPageHeading pathname={pathname} />
+            {pathname === "/settings/maintenance" ? (
               <RestoreDeviceDefaultsButton
                 onRestored={() => setRestoreSignal((value) => value + 1)}
               />
             ) : null}
           </div>
           <SettingsScopeSentence />
-          <SettingsSectionTabs pathname={location.pathname} />
+          <SettingsSectionTabs pathname={pathname} />
         </header>
         <div
           ref={contentFrame}
           key={`${contentScopeKey}:${restoreSignal}`}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <SettingsScopeBoundary pathname={location.pathname}>
+          <SettingsScopeBoundary pathname={pathname}>
             <Outlet />
           </SettingsScopeBoundary>
         </div>
@@ -193,7 +199,8 @@ function SettingsContentLayout() {
 function SettingsRouteLayout() {
   const rawSearch = Route.useSearch();
   const navigate = Route.useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
+  // The address can change while the outlet is still showing the previous settings screen.
+  const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "/settings" });
   const { view } = useSearch({ strict: false });
   const viewingMemoryFiles = pathname === "/settings/memory" && view === "documents";
   const environmentWide = viewingMemoryFiles || pathname === "/settings/providers";
@@ -227,7 +234,7 @@ function SettingsRouteLayout() {
         });
       }}
     >
-      <SettingsContentLayout />
+      <SettingsContentLayout pathname={pathname} />
     </SettingsScopeProvider>
   );
 }

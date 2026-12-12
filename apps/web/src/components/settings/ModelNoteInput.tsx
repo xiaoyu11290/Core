@@ -1,0 +1,85 @@
+import { useGT } from "gt-react";
+import { createContext, use, useState, type ReactNode } from "react";
+import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
+
+function useDrafts() {
+  return useState<Record<string, string>>({});
+}
+
+const Drafts = createContext<ReturnType<typeof useDrafts> | null>(null);
+
+// Filtered rows unmount. Keep their drafts for this scope without subscribing the whole catalog to typing.
+export function ModelNoteDrafts({ children }: { children: ReactNode }) {
+  const value = useDrafts();
+  return <Drafts value={value}>{children}</Drafts>;
+}
+
+export function ModelNoteInput({
+  id,
+  hintId,
+  saved,
+  disabled,
+  placeholder,
+  resetLabel,
+  onSave,
+}: {
+  id: string;
+  hintId: string;
+  saved: string;
+  disabled: boolean;
+  placeholder: string;
+  resetLabel: string;
+  onSave: (text: string) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const [drafts, setDrafts] = use(Drafts)!;
+  const value = drafts[id] ?? saved;
+  const dirty = value.trim() !== saved;
+
+  async function save(text: string) {
+    if (disabled || !(await onSave(text))) return;
+    setDrafts((old) => {
+      if (old[id] !== value) return old;
+      const next = { ...old };
+      delete next[id];
+      return next;
+    });
+  }
+
+  return (
+    <>
+      <Textarea
+        rows={2}
+        id={id}
+        aria-describedby={hintId}
+        value={value}
+        maxLength={240}
+        disabled={disabled}
+        placeholder={placeholder}
+        onChange={(event) => {
+          const next = event.target.value;
+          setDrafts((old) => ({ ...old, [id]: next }));
+        }}
+      />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <span className="me-auto text-xs tabular-nums text-muted-foreground">
+          {value.length} / 240
+        </span>
+        {saved && (
+          <Button size="sm" variant="ghost-muted" disabled={disabled} onClick={() => void save("")}>
+            {resetLabel}
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant={dirty ? "default" : "outline"}
+          disabled={disabled || !dirty}
+          onClick={() => void save(value)}
+        >
+          {gt("Save")}
+        </Button>
+      </div>
+    </>
+  );
+}

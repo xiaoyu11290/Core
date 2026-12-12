@@ -296,6 +296,11 @@ it("finds an effective routing note without opening editors and restores inherit
     .not.toBeInTheDocument();
   await search.fill("Separate private project note");
   await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
+  await enabled.click();
+  await screen.getByRole("button", { name: "Clear filters" }).click();
+  await expect.element(search).toHaveValue("");
+  await expect.element(enabled).toHaveAttribute("aria-pressed", "false");
+  await expect.element(studio).toBeVisible();
   await search.fill("layout");
   await expect
     .element(screen.getByRole("region", { name: "Studio Codex", exact: true }))
@@ -401,7 +406,12 @@ it("keeps same-name account tags stable through filtering and reordering and edi
   await expect.element(second.getByText("#WPVL", { exact: true })).toBeVisible();
   await search.fill("#wpvl");
   await second.getByRole("button", { name: "Project note for Sol", exact: true }).click();
-  await second.getByRole("textbox", { name: /Sol/ }).fill("Review footnotes for print");
+  const editor = second.getByRole("textbox", { name: /Sol/ });
+  await editor.fill("Review footnotes for print");
+  await search.fill("accessibility");
+  await expect.element(second).not.toBeInTheDocument();
+  await search.fill("#wpvl");
+  await expect.element(editor).toHaveValue("Review footnotes for print");
   await second.getByRole("button", { name: "Save", exact: true }).click();
   expect(update).toHaveBeenCalledExactlyOnceWith({
     environmentId: "local",

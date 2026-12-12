@@ -300,7 +300,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
       {...navArea}
       role="navigation"
       className={cn(
-        "flex h-full min-h-0 w-56 flex-col text-sidebar-foreground max-md:w-14 xl:w-60 2xl:w-64",
+        "flex h-full min-h-0 w-56 flex-col text-sidebar-foreground max-md:w-14 xl:w-64 2xl:w-[17rem]",
         compactSearchOpen &&
           "max-md:fixed max-md:inset-0 max-md:z-10 max-md:w-full max-md:bg-sidebar max-md:pt-(--settings-native-inset)",
       )}
@@ -325,7 +325,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
         </div>
         <div
           className={cn(
-            "flex min-h-9 items-center gap-2 rounded-xl border border-sidebar-border/80 bg-background/70 px-3 text-sm text-sidebar-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/30",
+            "flex min-h-9 items-center gap-2 rounded-full border border-sidebar-border bg-background/45 px-3 text-sm text-sidebar-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/30",
             !compactSearchOpen && "max-md:hidden",
           )}
         >
@@ -458,7 +458,10 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
               ))}
             </SidebarMenu>
           ) : (
-            <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+            <div
+              onKeyDown={handleSettingsSectionKeyDown}
+              className="flex flex-col gap-5 max-md:gap-3"
+            >
               {SETTINGS_NAV_GROUPS.map((group, index) => (
                 <div
                   key={group.heading}
@@ -496,9 +499,9 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                               pathname === to ? "page" : isActive ? "location" : undefined
                             }
                             className={cn(
-                              "flex h-8 w-full items-center gap-3 rounded-lg px-3 text-start text-sm text-sidebar-foreground/90 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                              "flex min-h-8 w-full items-center gap-2.5 rounded-lg px-3 text-start text-sm text-sidebar-foreground motion-safe:transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                               isActive &&
-                                "bg-sidebar-foreground/9 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/9",
+                                "bg-sidebar-foreground/7 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/7",
                               !compactSearchOpen && "max-md:h-9 max-md:justify-center max-md:px-0",
                             )}
                             onClick={() => handleSectionClick(to)}
