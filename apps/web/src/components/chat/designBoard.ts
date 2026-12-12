@@ -10,6 +10,10 @@ export type Layer = Point & {
   text?: string;
   image?: string;
   path?: string;
+  inkWidth?: number;
+  inkHeight?: number;
+  filled?: boolean;
+  bold?: boolean;
   flipX?: boolean;
   flipY?: boolean;
 };
@@ -46,7 +50,12 @@ export function stroke(points: Point[], color: string): Layer {
   }
   const layer = mark("pen", { x: left, y: top }, { x: right, y: bottom }, color);
   const path = points.map((p) => p.x - left + "," + (p.y - top)).join(" ");
-  return { ...layer, path: points.length === 1 ? "0,0 0.1,0.1" : path };
+  return {
+    ...layer,
+    inkWidth: layer.w,
+    inkHeight: layer.h,
+    path: points.length === 1 ? "0,0 0.1,0.1" : path,
+  };
 }
 
 export function moveLayer(layer: Layer, delta: Point, board: Board, snap = 0) {
@@ -67,7 +76,7 @@ export function moveLayer(layer: Layer, delta: Point, board: Board, snap = 0) {
 export function resizeLayer(layer: Layer, p: Point, board: Board) {
   const w = clamp(Math.max(8, p.x - layer.x), board.width - layer.x);
   const h = clamp(Math.max(8, p.y - layer.y), board.height - layer.y);
-  if (layer.kind === "image" || layer.kind === "text") {
+  if (layer.kind === "image" || layer.kind === "text" || layer.kind === "pen") {
     const scale = Math.min(w / layer.w, h / layer.h);
     return { ...layer, w: layer.w * scale, h: layer.h * scale };
   }

@@ -350,6 +350,7 @@ export function CoreAddMenu({
       {tool === "sketch" && (
         <Suspense fallback={null}>
           <DesignCanvas
+            key={actions.canvasKey}
             draftKey={actions.canvasKey}
             close={() => setTool(null)}
             attach={attach}

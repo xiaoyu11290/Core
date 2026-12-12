@@ -21,7 +21,7 @@
   touch-action: none;
   user-select: none;
 }
-[data-design-viewport] svg {
+[data-design-viewport] > svg {
   display: block;
   box-shadow:
     0 0 0 1px #10182814,
@@ -109,7 +109,10 @@
   cursor: pointer;
 }
 [data-core-canvas] :is([data-design-options], [data-design-tools], [data-design-zoom]) button:hover,
-[data-design-pin]:hover {
+[data-design-pin]:hover,
+[data-design-layers] button:hover,
+[data-design-layers] button[aria-pressed="true"],
+[data-design-options] button[aria-pressed="true"] {
   background-color: var(--muted);
 }
 [data-core-canvas] [data-design-tools] button[aria-pressed="true"] {
@@ -130,7 +133,37 @@
   background: var(--popover);
 }
 [data-design-colors] {
-  gap: 14px;
+  gap: 11px;
+}
+[data-design-colors] input {
+  appearance: none;
+  cursor: pointer;
+  width: 23px;
+  height: 23px;
+  flex: none;
+  padding: 3px;
+  border-radius: 50%;
+  background: conic-gradient(#e54158, #fba72f, #6fa835, #438fdd, #9050ef, #e54158);
+}
+[data-design-colors] input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+[data-design-colors] input::-webkit-color-swatch {
+  border-radius: 50%;
+  border: 2px solid var(--popover);
+}
+[data-design-layers] button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  padding: 7px;
+  border-radius: 8px;
+}
+[data-design-layers] svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
 }
 [data-design-colors] button {
   height: 20px;

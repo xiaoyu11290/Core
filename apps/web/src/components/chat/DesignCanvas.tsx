@@ -1,6 +1,8 @@
 import { randomUUID } from "~/lib/utils";
 import { useRef, useState, type PointerEvent as BoardEvent } from "react";
 import {
+  BoldIcon,
+  PaintBucketIcon,
   ArrowDownToLineIcon,
   ArrowUpToLineIcon,
   ArrowUpRightIcon,
@@ -25,6 +27,7 @@ import { useI18n } from "~/i18n/WebI18nContext";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   boardFeedback,
   clamp,
@@ -38,6 +41,7 @@ import {
   type Layer,
   type Point,
 } from "./designBoard";
+import { useDesignDraft } from "./useDesignDraft";
 import "./designCanvas.css";
 
 const tools = [
@@ -60,7 +64,6 @@ const formats = [
 ] as const;
 const paper = "#ffffff";
 const inks = ["#222633", "#4666ef", "#ef495a", "#f49a14", "#069273", "#9950db"];
-const drafts = new Map<string, Board>();
 type Gesture = {
   id: number;
   start: Point;
@@ -73,6 +76,23 @@ const zero = { x: 0, y: 0 };
 function replace(board: Board, layer: Layer): Board {
   return { ...board, items: board.items.map((item) => (item.id === layer.id ? layer : item)) };
 }
+const lineSpacing = 1.25;
+
+function fontSize(layer: Layer) {
+  return layer.h / (1 + ((layer.text ?? "").split("\n").length - 1) * lineSpacing);
+}
+
+function layoutText(layer: Layer, board: Board, text: string, size = fontSize(layer)) {
+  const lines = text.split("\n");
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return { ...layer, text };
+  ctx.font = (layer.bold ? "700 " : "500 ") + size + "px system-ui, sans-serif";
+  const w = Math.max(8, ...lines.map((line) => ctx.measureText(line).width)) + 1;
+  const h = size * (1 + (lines.length - 1) * lineSpacing);
+  const ratio = Math.min(1, board.width / w, board.height / h);
+  return moveLayer({ ...layer, text, w: w * ratio, h: h * ratio }, zero, board);
+}
+
 function artwork(item: Layer, number: number) {
   const { w, h, color } = item;
   switch (item.kind) {
@@ -94,15 +114,34 @@ function artwork(item: Layer, number: number) {
           </text>
         </>
       );
-    case "text":
+    case "text": {
+      const size = fontSize(item);
       return (
-        <text y={h * 0.82} fontSize={h} fontWeight="500" fill={color}>
-          {item.text}
+        <text
+          fontSize={size}
+          fontWeight={item.bold ? "700" : "500"}
+          fill={color}
+          style={{ whiteSpace: "pre" }}
+        >
+          {(item.text ?? "").split("\n").map((line, i) => {
+            const y = size * (0.82 + i * lineSpacing);
+            return (
+              <tspan key={y} x={0} y={y}>
+                {line}
+              </tspan>
+            );
+          })}
         </text>
       );
+    }
     case "pen":
       return (
-        <svg width={w} height={h} viewBox={"0 0 " + w + " " + h} overflow="visible">
+        <svg
+          width={w}
+          height={h}
+          viewBox={"0 0 " + (item.inkWidth ?? w) + " " + (item.inkHeight ?? h)}
+          overflow="visible"
+        >
           <polyline
             points={item.path}
             fill="none"
@@ -119,7 +158,7 @@ function artwork(item: Layer, number: number) {
           width={w}
           height={h}
           rx={Math.min(8, w / 5, h / 5)}
-          fill="transparent"
+          fill={item.filled ? color : "transparent"}
           stroke={color}
           strokeWidth="4"
         />
@@ -131,7 +170,7 @@ function artwork(item: Layer, number: number) {
           cy={h / 2}
           rx={w / 2}
           ry={h / 2}
-          fill="transparent"
+          fill={item.filled ? color : "transparent"}
           stroke={color}
           strokeWidth="4"
         />
@@ -153,15 +192,21 @@ function artwork(item: Layer, number: number) {
   }
 }
 
-async function rasterize(svg: SVGSVGElement, board: Board) {
+function vectorFile(svg: SVGSVGElement, board: Board) {
   const copy = svg.cloneNode(true) as SVGSVGElement;
   copy.querySelectorAll("[data-editor-only]").forEach((el) => el.remove());
+  copy.querySelectorAll("[data-layer]").forEach((el) => el.removeAttribute("data-layer"));
+  copy.removeAttribute("aria-busy");
   copy.removeAttribute("style");
   copy.setAttribute("width", String(board.width));
   copy.setAttribute("height", String(board.height));
-  const url = URL.createObjectURL(
-    new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }),
-  );
+  return new File([new XMLSerializer().serializeToString(copy)], "Design.svg", {
+    type: "image/svg+xml",
+  });
+}
+
+async function rasterize(svg: File, board: Board) {
+  const url = URL.createObjectURL(svg);
   try {
     const image = new Image();
     image.src = url;
@@ -212,15 +257,25 @@ export default function DesignCanvas({
   const { locale, t } = useI18n(),
     zh = locale.startsWith("zh");
   const label = (en: string, cn: string) => (zh ? cn : en);
-  const [board, setBoard] = useState(() => (draftKey && drafts.get(draftKey)) || emptyBoard);
+  const { board, status, save, flush } = useDesignDraft(draftKey);
   const [tool, setTool] = useState<Tool>("select");
   const [selected, setSelected] = useState("");
   const [color, setColor] = useState(inks[1]!);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState(zero);
   const [preview, setPreview] = useState<Layer>();
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = working || status === "opening";
   const [error, setError] = useState("");
+  async function dismiss() {
+    setBusy(true);
+    const stored = await flush();
+    if (stored === false || (status === "unavailable" && board.items.length)) {
+      setBusy(false);
+      return;
+    }
+    close();
+  }
   const [past, setPast] = useState<Board[]>([]),
     [future, setFuture] = useState<Board[]>([]);
   const gesture = useRef<Gesture | null>(null);
@@ -228,6 +283,7 @@ export default function DesignCanvas({
   const svg = useRef<SVGSVGElement>(null),
     fileInput = useRef<HTMLInputElement>(null);
   const selection = board.items.find((i) => i.id === selected);
+  const layers = board.items.filter((i) => i.kind !== "pin").reverse();
   const pins = board.items.filter((i) => i.kind === "pin");
   const drawn = preview
     ? board.items.some((i) => i.id === preview.id)
@@ -240,20 +296,14 @@ export default function DesignCanvas({
     setZoom(1);
   };
   const current = useRef("");
-  function save(next: Board) {
-    setBoard(next);
-    if (!draftKey) return;
-    drafts.delete(draftKey);
-    if (next.items.length) drafts.set(draftKey, next);
-    if (drafts.size > 5) drafts.delete(drafts.keys().next().value!);
-  }
   function commit(next: Board, id = "", typing = false) {
-    if (!typing || current.current !== id) {
+    const coalesced = typing && current.current === id;
+    if (!coalesced) {
       setPast([...past.slice(-34), board]);
     }
     current.current = typing ? id : "";
     setFuture([]);
-    save(next);
+    save(next, coalesced);
     setSelected(id);
     setError("");
   }
@@ -270,6 +320,10 @@ export default function DesignCanvas({
   function add(item: Layer) {
     commit({ ...board, items: [...board.items, item] }, item.id);
     setTool("select");
+  }
+  function duplicate() {
+    if (!selection || selection.kind === "pin") return;
+    add({ ...moveLayer(selection, { x: 18, y: 18 }, board), id: randomUUID() });
   }
   function remove() {
     if (selection) commit({ ...board, items: board.items.filter((i) => i !== selection) });
@@ -301,7 +355,7 @@ export default function DesignCanvas({
     }
     setBusy(false);
   }
-  async function finish(download = false) {
+  async function finish(download?: "png" | "svg") {
     if (!svg.current || busy || gesture.current) return;
     if (!download) {
       const empty = pins.find((i) => !i.text?.trim());
@@ -314,18 +368,20 @@ export default function DesignCanvas({
     setBusy(true);
     setError("");
     try {
-      const png = await rasterize(svg.current, board);
+      const vector = vectorFile(svg.current, board);
+      const output = download === "svg" ? vector : await rasterize(vector, board);
       if (!svg.current) return;
       if (download) {
         const link = document.createElement("a");
-        link.href = URL.createObjectURL(png);
-        link.download = png.name;
+        link.href = URL.createObjectURL(output);
+        link.download = output.name;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-      } else if (await attach([png])) {
+      } else if (await attach([output])) {
         if (!svg.current) return;
         const feedback = boardFeedback(board, zh);
         if (feedback) insert(feedback);
+        await flush();
         close();
       } else
         setError(
@@ -365,7 +421,13 @@ export default function DesignCanvas({
     const op = tool === "select" && el.hasAttribute("data-size") ? "resize" : tool;
     current.current = "";
     if (op === "pin" || op === "text") {
-      add(moveLayer(mark(op, start, start, color), zero, board));
+      add(
+        moveLayer(
+          mark(op, start, start, op === "pin" && !inks.includes(color) ? inks[1]! : color),
+          zero,
+          board,
+        ),
+      );
       return;
     }
     if (op === "select") {
@@ -446,7 +508,7 @@ export default function DesignCanvas({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open && !working) void dismiss();
       }}
     >
       <DialogPopup
@@ -493,6 +555,12 @@ export default function DesignCanvas({
             return;
           }
           if (!selection) return;
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+            e.preventDefault();
+            e.stopPropagation();
+            duplicate();
+            return;
+          }
           if (e.key === "Delete" || e.key === "Backspace") {
             e.preventDefault();
             remove();
@@ -560,23 +628,28 @@ export default function DesignCanvas({
           >
             <Redo2Icon />
           </Button>
-          <Tooltip>
-            <TooltipTrigger
+          <Menu>
+            <MenuTrigger
+              disabled={busy || !board.items.length}
               render={
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={label("Save PNG", "保存 PNG")}
-
-                  disabled={busy || !board.items.length}
-                  onClick={() => void finish(true)}
-                >
-                  <DownloadIcon />
-                </Button>
+                  aria-label={label("Export design", "导出设计稿")}
+                />
               }
-            />
-            <TooltipPopup>{label("Save PNG", "保存 PNG")}</TooltipPopup>
-          </Tooltip>
+            >
+              <DownloadIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => void finish("png")}>
+                {label("PNG image", "PNG 图片")}
+              </MenuItem>
+              <MenuItem onClick={() => void finish("svg")}>
+                {label("SVG with editable layers", "SVG 可编辑图层")}
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
           <Button size="sm" disabled={busy || !board.items.length} onClick={() => void finish()}>
             {label("Add to draft", "加入草稿")}
           </Button>
@@ -584,12 +657,28 @@ export default function DesignCanvas({
             variant="ghost"
             size="icon-sm"
             aria-label={t("common.close")}
-            disabled={busy}
-            onClick={close}
+            disabled={working}
+            onClick={() => void dismiss()}
           >
             <XIcon />
           </Button>
         </header>
+        {(status === "unsaved" || (status === "unavailable" && board.items.length > 0)) && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 border-b bg-muted px-4 py-2 text-xs"
+          >
+            <span>
+              {label(
+                "Local edits could not be saved. Export your design before closing.",
+                "修改未能保存到本机，请在关闭前导出设计稿。",
+              )}
+            </span>
+            <Button size="xs" variant="outline" disabled={busy} onClick={close}>
+              {label("Close without saving", "不保存并关闭")}
+            </Button>
+          </div>
+        )}
         <div className="flex min-h-0 flex-1 max-md:flex-col">
           <div data-design-stage="">
             <div
@@ -604,7 +693,10 @@ export default function DesignCanvas({
               <svg
                 ref={svg}
                 role="img"
-                aria-label={label("Artboard", "设计稿")}
+                aria-busy={status === "opening"}
+                aria-label={
+                  status === "opening" ? label("Opening", "正在打开") : label("Artboard", "设计稿")
+                }
                 viewBox={"0 0 " + board.width + " " + board.height}
                 style={{
                   width: "min(100cqw - 64px, (100cqh - 140px) * " + ratio + ")",
@@ -664,7 +756,7 @@ export default function DesignCanvas({
                       fill="transparent"
                       pointerEvents="none"
                     />
-                    {active.kind !== "pin" && active.kind !== "pen" && (
+                    {active.kind !== "pin" && (
                       <rect
                         data-size=""
                         x={active.x + active.w - 14}
@@ -682,7 +774,7 @@ export default function DesignCanvas({
                 )}
               </svg>
             </div>
-            {!board.items.length && !preview && (
+            {!board.items.length && !preview && tool !== "pen" && status !== "opening" && (
               <p data-design-empty="">
                 {label(
                   "Draw here, drop an image or paste a screenshot",
@@ -791,10 +883,72 @@ export default function DesignCanvas({
                     }}
                   />
                 ))}
+                {selection?.kind !== "pin" && (
+                  <input
+                    type="color"
+                    aria-label={label("Custom color", "自定义颜色")}
+                    value={selection?.color ?? color}
+                    onChange={(e) => {
+                      const ink = e.target.value;
+                      setColor(ink);
+                      if (selection)
+                        commit(replace(board, { ...selection, color: ink }), selected, true);
+                    }}
+                  />
+                )}
               </div>
             )}
             {selection && (
               <div data-design-options="">
+                {(selection.kind === "box" || selection.kind === "ellipse") && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          aria-pressed={!!selection.filled}
+                          aria-label={label("Fill shape", "填充形状")}
+                          onClick={() =>
+                            commit(
+                              replace(board, { ...selection, filled: !selection.filled }),
+                              selected,
+                            )
+                          }
+                        >
+                          <PaintBucketIcon />
+                        </button>
+                      }
+                    />
+                    <TooltipPopup>{label("Fill shape", "填充形状")}</TooltipPopup>
+                  </Tooltip>
+                )}
+                {selection.kind === "text" && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          aria-pressed={!!selection.bold}
+                          aria-label={label("Bold", "加粗")}
+                          onClick={() =>
+                            commit(
+                              replace(
+                                board,
+                                layoutText(
+                                  { ...selection, bold: !selection.bold },
+                                  board,
+                                  selection.text ?? "",
+                                ),
+                              ),
+                              selected,
+                            )
+                          }
+                        >
+                          <BoldIcon />
+                        </button>
+                      }
+                    />
+                    <TooltipPopup>{label("Bold", "加粗")}</TooltipPopup>
+                  </Tooltip>
+                )}
                 {editor && (
                   <>
                     <Tooltip>
@@ -842,15 +996,7 @@ export default function DesignCanvas({
                     <Tooltip>
                       <TooltipTrigger
                         render={
-                          <button
-                            aria-label={label("Duplicate", "复制")}
-                            onClick={() =>
-                              add({
-                                ...moveLayer(selection, { x: 18, y: 18 }, board),
-                                id: randomUUID(),
-                              })
-                            }
-                          >
+                          <button aria-label={label("Duplicate", "复制")} onClick={duplicate}>
                             <CopyIcon />
                           </button>
                         }
@@ -871,6 +1017,47 @@ export default function DesignCanvas({
                 </Tooltip>
               </div>
             )}
+            {textItem?.kind === "text" && (
+              <label className="flex items-center justify-between">
+                {label("Font size", "字号")}
+                <select
+                  className="rounded-lg bg-muted px-2 py-1 text-xs tabular-nums"
+                  value={Math.round(fontSize(textItem))}
+                  onChange={(e) =>
+                    commit(
+                      replace(
+                        board,
+                        layoutText(textItem, board, textItem.text ?? "", Number(e.target.value)),
+                      ),
+                      selected,
+                    )
+                  }
+                >
+                  {[
+                    ...new Set([
+                      Math.round(fontSize(textItem)),
+                      12,
+                      16,
+                      20,
+                      24,
+                      32,
+                      40,
+                      48,
+                      64,
+                      80,
+                      96,
+                      120,
+                    ]),
+                  ]
+                    .sort((a, b) => a - b)
+                    .map((size) => (
+                      <option key={size} value={size}>
+                        {size} px
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             {textItem && (
               <label className="grid gap-2">
                 {textLabel}
@@ -883,28 +1070,22 @@ export default function DesignCanvas({
                     }
                   }}
                   className="resize-none rounded-lg border bg-background p-2"
-                  rows={textItem.kind === "text" ? 1 : 3}
-                  maxLength={textItem.kind === "text" ? 100 : 1200}
+                  rows={3}
+                  maxLength={textItem.kind === "text" ? 500 : 1200}
                   placeholder={
                     textItem.kind === "text"
                       ? label("Enter text", "输入文字")
                       : label("What should change here?", "这里想怎么改？")
                   }
+                  onBlur={() => void flush()}
                   value={textItem.text ?? ""}
                   onChange={(e) => {
-                    const text =
+                    const text = e.target.value;
+                    const next =
                       textItem.kind === "text"
-                        ? e.target.value.replace(/[\n\r]/g, " ")
-                        : e.target.value;
-                    const next = { ...textItem, text };
-                    if (next.kind === "text") {
-                      const ctx = document.createElement("canvas").getContext("2d");
-                      if (ctx) {
-                        ctx.font = "500 " + next.h + "px system-ui, sans-serif";
-                        next.w = Math.max(8, ctx.measureText(text).width);
-                      }
-                    }
-                    commit(replace(board, moveLayer(next, zero, board)), selected, true);
+                        ? layoutText(textItem, board, text)
+                        : { ...textItem, text };
+                    commit(replace(board, next), selected, true);
                   }}
                 />
               </label>
@@ -939,13 +1120,55 @@ export default function DesignCanvas({
                 </p>
               )}
             </div>
+            {layers.length > 0 && (
+              <section data-design-layers="" className="grid gap-1 border-t pt-4">
+                <strong className="mb-1">
+                  {label("Layers", "图层")} · {layers.length}
+                </strong>
+                {layers.map((item, i) => {
+                  const tool = tools.find(([kind]) => kind === item.kind);
+                  const Icon = tool?.[1] ?? ImagePlusIcon;
+                  const kind = tool ? label(tool[2], tool[3]) : label("Image", "图片");
+                  return (
+                    <button
+                      type="button"
+                      key={item.id}
+                      aria-label={label("Layer ", "图层 ") + (layers.length - i) + " · " + kind}
+                      aria-pressed={selected === item.id}
+                      onClick={() => {
+                        setTool("select");
+                        setSelected(item.id);
+                      }}
+                    >
+                      <Icon style={{ color: item.kind === "image" ? undefined : item.color }} />
+                      <span className="truncate">{item.text?.trim() || kind}</span>
+                      <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                        {layers.length - i}
+                      </span>
+                    </button>
+                  );
+                })}
+              </section>
+            )}
             {error && (
               <p role="alert" className="text-destructive">
                 {error}
               </p>
             )}
             <div className="mt-auto flex items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
-              <span>{label("In this window only", "仅在当前窗口保留")}</span>
+              <span>
+                {status === "opening"
+                  ? label("Opening…", "正在打开…")
+                  : status === "temporary"
+                    ? label("This edit only", "仅本次编辑")
+                    : status === "saving"
+                      ? label("Saving…", "正在保存…")
+                      : status === "saved"
+                        ? label("Saved here · Last 5 boards", "已存本机 · 最近 5 份")
+                        : status === "ready"
+                          ? label("Local · Last 5 boards", "本机保留最近 5 份")
+                          : label("Not saved", "未保存")}
+              </span>
               <button
                 className="hover:text-foreground disabled:opacity-50"
                 disabled={!board.items.length}

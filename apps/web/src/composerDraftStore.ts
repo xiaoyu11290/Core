@@ -1,3 +1,4 @@
+import { forgetDesignDrafts } from "./assets/designDraft";
 import { DraftId } from "./draftId";
 
 import {
@@ -3245,6 +3246,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         },
         clearDraftThread: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          const session = get().draftThreadsByThreadKey[threadKey];
+          const target = session
+            ? scopeThreadRef(session.environmentId, session.threadId)
+            : threadRef;
+          if (typeof target !== "string")
+            void forgetDesignDrafts({ threadKey: scopedThreadKey(target) });
           if (threadKey.length === 0) {
             return;
           }

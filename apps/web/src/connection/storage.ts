@@ -40,6 +40,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { forgetDesignDrafts } from "../assets/designDraft";
 import { clearLegacyProjectFavicons } from "../assets/projectFaviconCache";
 
 import * as ThreadCacheJournal from "./threadCacheJournal";
@@ -1066,6 +1067,7 @@ export const layer = Layer.effectContext(
         return Effect.all(
           [
             Effect.promise(() => clearLegacyProjectFavicons(environmentId)),
+            Effect.promise(() => forgetDesignDrafts({ environmentId })),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
             threadJournal("clear-environment", (db) =>
               ThreadCacheJournal.clearThreadEnvironment(db, environmentId),

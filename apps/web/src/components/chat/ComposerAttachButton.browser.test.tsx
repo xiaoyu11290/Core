@@ -2,6 +2,8 @@ import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 import { userEvent, page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { openDesignDraft, forgetDesignDrafts } from "~/assets/designDraft";
+import { mark, emptyBoard } from "./designBoard";
 import { ComposerAttachButton } from "./ComposerAttachmentStrip";
 
 function setup() {
@@ -100,6 +102,24 @@ it("keeps editable feedback on attachment failure and pairs the numbered notes w
   await page.getByRole("button", { name: "Comment", exact: true }).click();
   await board.click();
   await page.getByRole("textbox", { name: "Comment 1" }).fill("Keep the mark centered");
+  let exported: Promise<string> | undefined;
+  using _save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    if (this.download === "Design.svg")
+      exported = fetch(this.href).then((response) => response.text());
+  });
+  await page.getByRole("button", { name: "Export design" }).click();
+  await page.getByRole("menuitem", { name: /SVG/ }).click();
+  await vi.waitFor(() => expect(exported).toBeDefined());
+  const sourceText = await exported!;
+  const svg = new DOMParser().parseFromString(sourceText, "image/svg+xml");
+  expect(svg.documentElement.getAttribute("width")).toBe("840");
+  expect(svg.querySelector("image")?.getAttribute("href")).toMatch(/^data:image\//);
+  expect(svg.querySelector("text")?.textContent).toBe("1");
+  expect(svg.querySelector("[data-editor-only], [data-layer], [data-size], script")).toBeNull();
+  expect(sourceText).not.toContain("Keep the mark centered");
+  expect(attached).toEqual([]);
   const add = page.getByRole("button", { name: "Add to draft" });
   await add.click();
   await expect.element(page.getByRole("alert")).toBeVisible();
@@ -117,4 +137,36 @@ it("keeps editable feedback on attachment failure and pairs the numbered notes w
   expect(pixels[2]!).toBeGreaterThan(165);
   expect(pixels[0]!).toBeLessThan(45);
   image.close();
+});
+
+it("keeps a conflicting design open for export instead of closing over newer local work", async () => {
+  const layer = mark("pin", { x: 200, y: 150 }, { x: 0, y: 0 }, "#4666ef");
+  const key = layer.id + ":thread";
+  const { actions } = setup();
+  try {
+    await using screen = await render(
+      <ComposerAttachButton
+        actions={{ ...actions, canvasKey: key }}
+        focusComposer={() => {}}
+        addComposerAttachments={async () => true}
+      />,
+    );
+    await screen.getByRole("button", { name: "Tools and commands" }).click();
+    await page.getByRole("menuitem", { name: "Design canvas" }).click();
+    await expect.element(page.getByLabelText("Artboard")).toBeVisible();
+    using newer = await openDesignDraft(key);
+    await newer.save({ ...emptyBoard, items: [layer] });
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.getByLabelText("Artboard").click();
+    await page.getByRole("textbox", { name: "Comment 1" }).fill("My edit");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Comment 1" })).toHaveValue("My edit");
+    await page.getByRole("button", { name: "Close without saving" }).click();
+    await expect.element(page.getByLabelText("Artboard")).not.toBeInTheDocument();
+    using restored = await openDesignDraft(key);
+    expect(restored.initial?.items).toEqual([layer]);
+  } finally {
+    await forgetDesignDrafts({ threadKey: key });
+  }
 });
