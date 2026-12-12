@@ -1,0 +1,183 @@
+[data-design-stage] {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: color-mix(in srgb, var(--foreground) 3%, var(--background));
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--foreground) 12%, transparent) 0.9px,
+    transparent 1px
+  );
+  background-size: 17px 17px;
+}
+[data-design-viewport] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  touch-action: none;
+  user-select: none;
+}
+[data-design-viewport] svg {
+  display: block;
+  box-shadow:
+    0 0 0 1px #10182814,
+    0 6px 24px #10182812;
+  cursor: crosshair;
+  overflow: hidden;
+}
+[data-design-viewport][data-tool="select"] svg {
+  cursor: default;
+}
+[data-design-viewport][data-tool="select"] [data-layer] {
+  cursor: move;
+}
+[data-design-viewport][data-tool="pan"],
+[data-design-viewport][data-tool="pan"] svg {
+  cursor: grab;
+}
+[data-design-viewport][data-tool="pan"]:active svg {
+  cursor: grabbing;
+}
+[data-design-empty] {
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 14px;
+  color: #687086;
+  text-align: center;
+}
+[data-design-tools],
+[data-design-zoom],
+[data-design-options],
+[data-design-colors] {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+[data-design-tools],
+[data-design-zoom] {
+  position: absolute;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 5px;
+  box-shadow:
+    0 2px 6px #1018280a,
+    0 8px 22px #1018280d;
+  background: var(--popover);
+}
+[data-design-tools] {
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 96%;
+  overflow: auto;
+  min-width: 0;
+}
+[data-design-zoom] {
+  right: 16px;
+  bottom: 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px;
+  border-radius: 10px;
+}
+[data-core-canvas] :is([data-design-options], [data-design-tools], [data-design-zoom]) button {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  padding: 0 4px;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+[data-core-canvas] :is([data-design-options], [data-design-tools], [data-design-zoom]) svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.7;
+}
+[data-core-canvas]
+  :is([data-design-options], [data-design-tools], [data-design-zoom], [data-design-inspector])
+  button:not(:disabled) {
+  cursor: pointer;
+}
+[data-core-canvas] :is([data-design-options], [data-design-tools], [data-design-zoom]) button:hover,
+[data-design-pin]:hover {
+  background-color: var(--muted);
+}
+[data-core-canvas] [data-design-tools] button[aria-pressed="true"] {
+  background-color: var(--foreground);
+  color: var(--background);
+}
+[data-design-inspector] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  width: 252px;
+  min-width: 0;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.55;
+  background: var(--popover);
+}
+[data-design-colors] {
+  gap: 14px;
+}
+[data-design-colors] button {
+  height: 20px;
+  width: 20px;
+  border-radius: 50%;
+}
+[data-design-colors] button[aria-pressed="true"] {
+  outline: 1.5px solid var(--foreground);
+  outline-offset: 3px;
+}
+[data-design-pin] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  padding: 7px;
+  border-radius: 8px;
+  min-width: 0;
+}
+[data-design-pin][aria-pressed="true"] {
+  background: var(--muted);
+}
+[data-design-pin] span:first-child {
+  background: #4666ef;
+  color: white;
+  width: 21px;
+  height: 21px;
+  font-size: 12px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+@media (width < 768px) {
+  [data-design-inspector] {
+    width: 100%;
+    max-height: 33vh;
+    padding: 12px 16px;
+    gap: 10px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  [data-core-canvas] header {
+    padding: 8px;
+    gap: 3px;
+  }
+  [data-core-canvas] header h2 {
+    display: none;
+  }
+}

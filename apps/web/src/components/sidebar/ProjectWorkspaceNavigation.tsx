@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   FolderIcon,
   FolderOpenIcon,
+  GripVerticalIcon,
   PinIcon,
   EllipsisIcon,
   MessageCircleIcon,
@@ -220,6 +221,7 @@ export function ProjectWorkspaceNavigation({
                 className="flex size-4 shrink-0 items-center justify-center text-sidebar-muted-foreground"
               >
                 {folderIcon}
+                <GripVerticalIcon className="size-4" data-project-grip="" />
               </span>
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {activityLabel && (

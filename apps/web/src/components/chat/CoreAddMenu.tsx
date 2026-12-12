@@ -1,5 +1,5 @@
 import type { ServerProviderSlashCommand, ServerProviderPlugin } from "@t3tools/contracts";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   PlusIcon,
   MonitorIcon,
@@ -36,11 +36,14 @@ import { useComposerMenuProps } from "./composerEventScope";
 import { PluginIcon } from "./PluginChip";
 import {
   captureDraftWindow,
-  CoreDraftTools,
+  SkillRecorder,
   showCaptureError,
   type AppshotTarget,
 } from "./CoreDraftTools";
+const DesignCanvas = lazy(() => import("./DesignCanvas"));
+
 export type DraftActions = {
+  canvasKey?: string;
   commands: readonly ServerProviderSlashCommand[];
   skills: readonly { name: string; description?: string | undefined }[];
   skill: (name: string) => void;
@@ -344,14 +347,18 @@ export function CoreAddMenu({
           {t("coreMenu.executePlan")}
         </Button>
       )}
-      {tool && (
-        <CoreDraftTools
-          key={tool}
-          mode={tool}
-          close={() => setTool(null)}
-          attach={attach}
-          insert={actions.insert}
-        />
+      {tool === "sketch" && (
+        <Suspense fallback={null}>
+          <DesignCanvas
+            draftKey={actions.canvasKey}
+            close={() => setTool(null)}
+            attach={attach}
+            insert={actions.insert}
+          />
+        </Suspense>
+      )}
+      {tool === "record" && (
+        <SkillRecorder close={() => setTool(null)} attach={attach} insert={actions.insert} />
       )}
     </>
   );

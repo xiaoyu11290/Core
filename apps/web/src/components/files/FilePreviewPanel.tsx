@@ -228,9 +228,11 @@ function VisualFileReview(props: {
     ? "pptx"
     : /\.docx$/iu.test(props.path)
       ? "docx"
-      : isWorkspaceImagePreviewPath(props.path)
-        ? "image"
-        : null;
+      : isPdfPreviewFile(props.path)
+        ? "pdf"
+        : isWorkspaceImagePreviewPath(props.path)
+          ? "image"
+          : null;
   if (!kind || (!props.attachmentId && isHostPath(props.path))) return props.children;
   return (
     <VisualReviewProvider
@@ -315,6 +317,7 @@ function WorkspaceImagePreview(props: {
 }
 
 export function WorkspaceBrowserPreview(props: {
+  readonly composerTarget?: ScopedThreadRef | DraftId;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;
@@ -375,6 +378,15 @@ export function WorkspaceBrowserPreview(props: {
       documentId={`${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`}
       title={props.title}
       pdf={pdf}
+      review={
+        pdf && props.composerTarget && !isHostPath(props.title)
+          ? {
+              source: { path: props.title, revision: revision ?? null, kind: "pdf" },
+              scopeKey: JSON.stringify([props.environmentId, props.threadRef.threadId]),
+              target: props.composerTarget,
+            }
+          : undefined
+      }
     />
   );
 }
@@ -1987,6 +1999,7 @@ export default function FilePreviewPanel({
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
+              composerTarget={composerDraftTarget}
               key={absolutePath}
               environmentId={environmentId}
               threadRef={threadRef}

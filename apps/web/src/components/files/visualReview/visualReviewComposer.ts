@@ -65,7 +65,7 @@ export async function attachVisualReview(
   const r = s.bounds,
     loc = [r.x, r.y, r.width, r.height].map((n) => Number(n.toFixed(4)));
   const label =
-    file.kind === "pptx" ? `Slide ${page}` : file.kind === "docx" ? `Page ${page}` : "Image";
+    file.kind === "pptx" ? `Slide ${page}` : file.kind !== "image" ? `Page ${page}` : "Image";
   const snippet = [
     `File: ${file.path}`,
     `${label} · normalized region [x,y,width,height]: [${loc.join(", ")}]`,

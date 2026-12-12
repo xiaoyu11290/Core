@@ -33,6 +33,11 @@ import {
 } from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import {
+  VisualReviewProvider,
+  useVisualReview,
+  type VisualReviewProps,
+} from "./visualReview/VisualReviewProvider";
 import type { PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -75,9 +80,15 @@ export const isPdfPreviewFile = (path: string): boolean =>
 const PdfViewer = lazy(() => import("./PdfViewer"));
 
 // The document stays mounted while each revision gets a fresh PDF.js document.
-function PdfDocument(props: { src: string; title: string; documentKey: string }) {
+type PdfReview = Omit<VisualReviewProps, "children">;
+function PdfDocument(props: {
+  review: PdfReview | undefined;
+  src: string;
+  title: string;
+  documentKey: string;
+}) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
-  return (
+  const content = (
     <PdfDocumentRevision
       key={props.documentKey}
       src={props.src}
@@ -86,6 +97,11 @@ function PdfDocument(props: { src: string; title: string; documentKey: string })
       initialView={view}
       onViewChange={setView}
     />
+  );
+  return props.review ? (
+    <VisualReviewProvider {...props.review}>{content}</VisualReviewProvider>
+  ) : (
+    content
   );
 }
 
@@ -100,7 +116,9 @@ function PdfDocumentRevision(props: {
   const [src] = useState(props.src);
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
+  const review = useVisualReview();
   const native =
+    !review &&
     !isElectron &&
     navigator.pdfViewerEnabled &&
     !/iPad|iPhone|iPod/.test(navigator.userAgent) &&
@@ -133,6 +151,7 @@ export function BrowserDocumentFrame(props: {
   readonly src: string;
   readonly title: string;
   readonly pdf: boolean;
+  readonly review?: PdfReview | undefined;
   readonly htmlRender?: boolean;
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
@@ -143,6 +162,7 @@ export function BrowserDocumentFrame(props: {
   const key = props.documentKey ?? props.src;
   return props.pdf ? (
     <PdfDocument
+      review={props.review}
       key={props.documentId ?? key}
       documentKey={key}
       src={props.src}

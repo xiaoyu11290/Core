@@ -2310,6 +2310,24 @@ describe("OrchestratorMcpService provider resolution", () => {
               { id: "thinking_level", value: "balanced" },
             ],
           );
+          const subset = [
+            {
+              ...catalog[1]!,
+              models: [
+                "minimax/MiniMax-M3",
+                "moonshotai/kimi-k3",
+                "google/gemini-4-neon",
+                "project-excluded",
+              ].map((id) => model(id, { name: "Web" })),
+            },
+          ];
+          for (const query of ["前端", "frontend"]) {
+            const web = yield* capabilitiesWith(query, true, subset);
+            assert.deepEqual(
+              web.providers.flatMap((p) => p.models.map((m) => m.id)),
+              ["minimax/MiniMax-M3", "moonshotai/kimi-k3", "google/gemini-4-neon"],
+            );
+          }
           const worker = yield* capabilitiesWith("补测试", false, providers);
           assert.deepEqual(worker.providers[0]?.models, []);
         }),

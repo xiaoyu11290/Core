@@ -6,6 +6,7 @@ import {
 import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import {
+  coreGuidanceSearchText,
   coreModelAssignment,
   coreModelGuidance,
   coreModelVisible,
@@ -403,7 +404,7 @@ function listCapabilityModels(input: {
     ...providerText.split(/[^\p{L}\p{N}]+/u),
   ]);
   const modelText = (model: ServerProviderModel) =>
-    `${model.slug} ${model.name} ${model.subProvider ?? ""} ${input.usageNote(model) ?? ""}`.toLowerCase();
+    `${model.slug} ${model.name} ${model.subProvider ?? ""} ${coreGuidanceSearchText(input.usageNote(model) ?? "")}`.toLowerCase();
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
@@ -470,6 +471,7 @@ function projectWorkerReasoning(
   const requestedEffort = requested?.find((option) => option.id === effortId)?.value;
   return coreWorkerReasoning(
     model,
+    settings.coreWorkProfile,
     ...preferences,
     typeof requestedEffort === "string" ? requestedEffort : undefined,
   );
@@ -3094,7 +3096,7 @@ const make = Effect.gen(function* () {
             );
             const custom = savedNote(model.slug);
             if (custom && defaults && !custom.includes(defaults))
-              return `${custom}（内置能力参考：${defaults}）`;
+              return `${custom}（内置能力参考，优先遵守用户备注：${defaults}）`;
             return custom || defaults;
           };
           const { listed, omitted } = listCapabilityModels({

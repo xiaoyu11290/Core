@@ -114,17 +114,40 @@ function begin(
   const count = threads();
   // The expanded children fold away; keep the scroll range and hit-test the compact list.
   const folded = from.height - from.node.getBoundingClientRect().height;
+  const trailingGroup = rows
+    .at(-1)!
+    .node.nextElementSibling?.hasAttribute("data-project-chat-directory");
   if (folded > 0) {
+    const animate =
+      container.closest('[data-panel-animations="true"]') &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches;
     from.height -= folded;
     for (const row of rows.slice(index + 1)) {
       row.y -= folded;
       row.split -= folded;
+      if (animate)
+        row.node.animate([{ transform: `translateY(${folded}px)` }, { transform: "none" }], {
+          id: settleId,
+          duration: 170,
+          easing: "cubic-bezier(.2,.8,.2,1)",
+        });
     }
     container.style.setProperty("--reorder-space", folded + "px");
   }
   const move = (event: DragEvent<HTMLElement>) => {
     const y = event.clientY - container.getBoundingClientRect().top;
-    const to = rows.findIndex((item) => y >= item.y && y < item.y + item.height);
+    // Folding a folder leaves a gap below the last row. Keep both ends reachable
+    // without treating the next group or the scratch directory as a drop target.
+    const last = rows.at(-1)!;
+    const end = last.y + last.height;
+    if (
+      y < rows[0]!.y - (group === "regular" ? 0 : 12) ||
+      y > end + (trailingGroup ? 0 : folded + 12)
+    ) {
+      preview();
+      return;
+    }
+    const to = y >= end ? rows.length - 1 : rows.findIndex((item) => y < item.y + item.height);
     const row = rows[to];
     if (!row || row === from) {
       preview();
@@ -132,7 +155,8 @@ function begin(
     }
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    const edge = y < row.split ? "before" : "after";
+    // At the centre of a neighbouring heading, push it out of the way in either direction.
+    const edge = y < row.split + (to < index ? 2 : -2) ? "before" : "after";
     const slot = to + Number(edge === "after");
     if (slot === index || slot === index + 1) {
       preview();
@@ -145,9 +169,7 @@ function begin(
       if (
         current.length !== rows.length ||
         threads() !== count ||
-        rows.some(
-          ({ node, height }, i) => current[i] !== node || Math.round(height) !== node.offsetHeight,
-        )
+        rows.some(({ node }, i) => current[i] !== node)
       )
         return;
     }

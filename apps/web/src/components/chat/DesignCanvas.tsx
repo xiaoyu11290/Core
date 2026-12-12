@@ -1,0 +1,965 @@
+import { randomUUID } from "~/lib/utils";
+import { useRef, useState, type PointerEvent as BoardEvent } from "react";
+import {
+  ArrowDownToLineIcon,
+  ArrowUpToLineIcon,
+  ArrowUpRightIcon,
+  CircleIcon,
+  CopyIcon,
+  DownloadIcon,
+  HandIcon,
+  ImagePlusIcon,
+  MessageCirclePlusIcon,
+  MinusIcon,
+  MousePointer2Icon,
+  PencilIcon,
+  PlusIcon,
+  Redo2Icon,
+  SquareIcon,
+  Trash2Icon,
+  TypeIcon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react";
+import { useI18n } from "~/i18n/WebI18nContext";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Button } from "../ui/button";
+import {
+  boardFeedback,
+  clamp,
+  emptyBoard,
+  fitBoard,
+  mark,
+  moveLayer,
+  resizeLayer,
+  stroke,
+  type Board,
+  type Layer,
+  type Point,
+} from "./designBoard";
+import "./designCanvas.css";
+
+const tools = [
+  ["select", MousePointer2Icon, "Select", "选择"],
+  ["pan", HandIcon, "Pan", "平移"],
+  ["pen", PencilIcon, "Draw", "画笔"],
+  ["box", SquareIcon, "Rectangle", "矩形"],
+  ["ellipse", CircleIcon, "Ellipse", "椭圆"],
+  ["arrow", ArrowUpRightIcon, "Arrow", "箭头"],
+  ["text", TypeIcon, "Text", "文字"],
+  ["pin", MessageCirclePlusIcon, "Comment", "批注"],
+] as const;
+type Tool = (typeof tools)[number][0];
+const formats = [
+  [1440, 900, "Web", "网页"],
+  [390, 844, "Phone", "手机"],
+  [1080, 1080, "Square", "方形"],
+  [1080, 1440, "Poster", "海报"],
+  [1600, 900, "Slides", "演示"],
+] as const;
+const paper = "#ffffff";
+const inks = ["#222633", "#4666ef", "#ef495a", "#f49a14", "#069273", "#9950db"];
+const drafts = new Map<string, Board>();
+type Gesture = {
+  id: number;
+  start: Point;
+  points: Point[];
+  op: Tool | "resize";
+  layer: Layer | undefined;
+  offset: Point;
+};
+const zero = { x: 0, y: 0 };
+function replace(board: Board, layer: Layer): Board {
+  return { ...board, items: board.items.map((item) => (item.id === layer.id ? layer : item)) };
+}
+function artwork(item: Layer, number: number) {
+  const { w, h, color } = item;
+  switch (item.kind) {
+    case "image":
+      return <image href={item.image} width={w} height={h} />;
+    case "pin":
+      return (
+        <>
+          <circle cx={w / 2} cy={h / 2} r={w / 2 - 1} fill={color} stroke={paper} strokeWidth={2} />
+          <text
+            x={w / 2}
+            y={h / 2 + 6}
+            fontSize="18"
+            fontWeight="bold"
+            textAnchor="middle"
+            fill={paper}
+          >
+            {number}
+          </text>
+        </>
+      );
+    case "text":
+      return (
+        <text y={h * 0.82} fontSize={h} fontWeight="500" fill={color}>
+          {item.text}
+        </text>
+      );
+    case "pen":
+      return (
+        <svg width={w} height={h} viewBox={"0 0 " + w + " " + h} overflow="visible">
+          <polyline
+            points={item.path}
+            fill="none"
+            stroke={color}
+            strokeWidth={4}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "box":
+      return (
+        <rect
+          width={w}
+          height={h}
+          rx={Math.min(8, w / 5, h / 5)}
+          fill="transparent"
+          stroke={color}
+          strokeWidth="4"
+        />
+      );
+    case "ellipse":
+      return (
+        <ellipse
+          cx={w / 2}
+          cy={h / 2}
+          rx={w / 2}
+          ry={h / 2}
+          fill="transparent"
+          stroke={color}
+          strokeWidth="4"
+        />
+      );
+    case "arrow": {
+      const x = item.flipX ? 0 : w,
+        y = item.flipY ? 0 : h,
+        angle = (Math.atan2(2 * y - h, 2 * x - w) * 180) / Math.PI;
+      return (
+        <g fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
+          <line x1={w - x} y1={h - y} x2={x} y2={y} />
+          <path
+            d="M-16 -8 L0 0 L-16 8"
+            transform={"translate(" + x + " " + y + ") rotate(" + angle + ")"}
+          />
+        </g>
+      );
+    }
+  }
+}
+
+async function rasterize(svg: SVGSVGElement, board: Board) {
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  copy.querySelectorAll("[data-editor-only]").forEach((el) => el.remove());
+  copy.removeAttribute("style");
+  copy.setAttribute("width", String(board.width));
+  copy.setAttribute("height", String(board.height));
+  const url = URL.createObjectURL(
+    new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }),
+  );
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const c = document.createElement("canvas");
+    c.width = board.width;
+    c.height = board.height;
+    const ctx = c.getContext("2d");
+    if (!ctx) throw new Error();
+    ctx.drawImage(image, 0, 0);
+    const png = await new Promise<Blob | null>((done) => c.toBlob(done, "image/png"));
+    if (!png) throw new Error();
+    return new File([png], "Design.png", { type: "image/png" });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function loadReference(file: File) {
+  if (!/^image\/(png|jpeg|webp|avif)$/i.test(file.type) || file.size > 20 * 1024 * 1024)
+    throw new Error();
+  const image = await createImageBitmap(file);
+  try {
+    const c = document.createElement("canvas");
+    const scale = Math.min(1, 1920 / Math.max(image.width, image.height));
+    c.width = Math.max(1, Math.round(image.width * scale));
+    c.height = Math.max(1, Math.round(image.height * scale));
+    const ctx = c.getContext("2d");
+    if (!ctx) throw new Error();
+    ctx.drawImage(image, 0, 0, c.width, c.height);
+    return { url: c.toDataURL("image/webp", 0.95), w: c.width, h: c.height };
+  } finally {
+    image.close();
+  }
+}
+
+export default function DesignCanvas({
+  draftKey,
+  close,
+  attach,
+  insert,
+}: {
+  draftKey: string | undefined;
+  close: () => void;
+  attach: (files: File[]) => Promise<boolean>;
+  insert: (text: string) => void;
+}) {
+  const { locale, t } = useI18n(),
+    zh = locale.startsWith("zh");
+  const label = (en: string, cn: string) => (zh ? cn : en);
+  const [board, setBoard] = useState(() => (draftKey && drafts.get(draftKey)) || emptyBoard);
+  const [tool, setTool] = useState<Tool>("select");
+  const [selected, setSelected] = useState("");
+  const [color, setColor] = useState(inks[1]!);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState(zero);
+  const [preview, setPreview] = useState<Layer>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [past, setPast] = useState<Board[]>([]),
+    [future, setFuture] = useState<Board[]>([]);
+  const gesture = useRef<Gesture | null>(null);
+  const pen = useRef<SVGPolylineElement>(null);
+  const svg = useRef<SVGSVGElement>(null),
+    fileInput = useRef<HTMLInputElement>(null);
+  const selection = board.items.find((i) => i.id === selected);
+  const pins = board.items.filter((i) => i.kind === "pin");
+  const drawn = preview
+    ? board.items.some((i) => i.id === preview.id)
+      ? replace(board, preview).items
+      : [...board.items, preview]
+    : board.items;
+  const active = drawn.find((i) => i.id === selected);
+  const resetView = () => {
+    setPan(zero);
+    setZoom(1);
+  };
+  const current = useRef("");
+  function save(next: Board) {
+    setBoard(next);
+    if (!draftKey) return;
+    drafts.delete(draftKey);
+    if (next.items.length) drafts.set(draftKey, next);
+    if (drafts.size > 5) drafts.delete(drafts.keys().next().value!);
+  }
+  function commit(next: Board, id = "", typing = false) {
+    if (!typing || current.current !== id) {
+      setPast([...past.slice(-34), board]);
+    }
+    current.current = typing ? id : "";
+    setFuture([]);
+    save(next);
+    setSelected(id);
+    setError("");
+  }
+  function history(redo = false) {
+    const next = (redo ? future : past).at(-1);
+    if (!next) return;
+    setPast(redo ? [...past, board] : past.slice(0, -1));
+    setFuture(redo ? future.slice(0, -1) : [...future, board]);
+    current.current = "";
+    save(next);
+    setSelected("");
+    setError("");
+  }
+  function add(item: Layer) {
+    commit({ ...board, items: [...board.items, item] }, item.id);
+    setTool("select");
+  }
+  function remove() {
+    if (selection) commit({ ...board, items: board.items.filter((i) => i !== selection) });
+  }
+  async function importImage(file: File | undefined) {
+    if (!file || busy || gesture.current) return;
+    setBusy(true);
+    try {
+      const { url, w, h } = await loadReference(file);
+      if (!svg.current) return;
+      const base = board.items.length ? board : { width: w, height: h, items: [] };
+      const scale = Math.min(base.width / w, base.height / h) * (board.items.length ? 0.7 : 1);
+      const layer = {
+        ...mark("image", zero, { x: w * scale, y: h * scale }, color),
+        image: url,
+        x: (base.width - w * scale) / 2,
+        y: (base.height - h * scale) / 2,
+      };
+      commit({ ...base, items: [...base.items, layer] }, layer.id);
+      resetView();
+      setTool("select");
+    } catch {
+      setError(
+        label(
+          "Use a PNG, JPEG, WebP or AVIF image under 20 MB.",
+          "请使用 20 MB 以内的 PNG、JPEG、WebP 或 AVIF 图片。",
+        ),
+      );
+    }
+    setBusy(false);
+  }
+  async function finish(download = false) {
+    if (!svg.current || busy || gesture.current) return;
+    if (!download) {
+      const empty = pins.find((i) => !i.text?.trim());
+      if (empty) {
+        setSelected(empty.id);
+        setError(label("Add a comment for this pin.", "请补充这个标记的修改要求。"));
+        return;
+      }
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const png = await rasterize(svg.current, board);
+      if (!svg.current) return;
+      if (download) {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(png);
+        link.download = png.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      } else if (await attach([png])) {
+        if (!svg.current) return;
+        const feedback = boardFeedback(board, zh);
+        if (feedback) insert(feedback);
+        close();
+      } else
+        setError(
+          label(
+            "Could not add the image. Your edits are intact. Check attachment limits and retry.",
+            "图片未能加入草稿，画布内容已保留。请检查附件限制后重试。",
+          ),
+        );
+    } catch {
+      setError(label("Export failed. Your edits are intact.", "导出失败，画布内容已保留。"));
+    }
+    setBusy(false);
+  }
+  function point(e: BoardEvent) {
+    const m = svg.current!.getScreenCTM()!;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    return { x: Math.round(clamp(p.x, board.width)), y: Math.round(clamp(p.y, board.height)) };
+  }
+  function appendInk({ x, y }: Point) {
+    if (!svg.current || !pen.current) return;
+    const point = svg.current.createSVGPoint();
+    point.x = x;
+    point.y = y;
+    pen.current.points.appendItem(point);
+  }
+  function down(e: BoardEvent<HTMLDivElement>) {
+    if (e.button !== 0 || busy || gesture.current || !svg.current) return;
+    const el = e.target as Element;
+    if (tool !== "pan" && !svg.current.contains(el)) {
+      setSelected("");
+      return;
+    }
+    e.preventDefault();
+    const start = point(e);
+    const id = el.closest("[data-layer]")?.getAttribute("data-layer");
+    const layer = board.items.find((i) => i.id === id);
+    const op = tool === "select" && el.hasAttribute("data-size") ? "resize" : tool;
+    current.current = "";
+    if (op === "pin" || op === "text") {
+      add(moveLayer(mark(op, start, start, color), zero, board));
+      return;
+    }
+    if (op === "select") {
+      setSelected(id ?? "");
+      if (!layer) return;
+    } else if (op !== "resize" && op !== "pan") setSelected("");
+    if (op === "pen") appendInk(start);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    gesture.current = {
+      id: e.pointerId,
+      start,
+      points: [start],
+      layer,
+      op,
+      offset: { x: pan.x - e.clientX, y: pan.y - e.clientY },
+    };
+  }
+  function cancel() {
+    pen.current?.points.clear();
+    gesture.current = null;
+    setPreview(undefined);
+  }
+  function drag(e: BoardEvent<HTMLDivElement>, end = false) {
+    const g = gesture.current;
+    if (!g || g.id !== e.pointerId) return;
+    const { op, layer, start, points, offset } = g;
+    const p = point(e),
+      delta = { x: p.x - start.x, y: p.y - start.y };
+    if (end) cancel();
+    if (op === "pan") {
+      setPan({ x: e.clientX + offset.x, y: e.clientY + offset.y });
+      return;
+    }
+    if (op === "select" || op === "resize") {
+      if (!layer || (!delta.x && !delta.y)) {
+        setPreview(undefined);
+        return;
+      }
+      const next =
+        op === "resize"
+          ? resizeLayer(layer, p, board)
+          : moveLayer(
+              layer,
+              delta,
+              board,
+              e.altKey || layer.kind === "pin" ? 0 : 5 / (svg.current?.getScreenCTM()?.a || 1),
+            );
+      if (end) commit(replace(board, next), next.id);
+      else setPreview(next);
+      return;
+    }
+    if (op === "pen") {
+      const last = points[points.length - 1]!;
+      if (Math.abs(last.x - p.x) + Math.abs(last.y - p.y) > 1) {
+        points.push(p);
+        if (!end) appendInk(p);
+      }
+      if (!end) return;
+    } else if (Math.abs(delta.x) + Math.abs(delta.y) < 4) {
+      setPreview(undefined);
+      return;
+    }
+    const next = op === "pen" ? stroke(points, color) : mark(op, start, p, color);
+    if (end) {
+      if (op === "pen") commit({ ...board, items: [...board.items, next] });
+      else add(next);
+    } else setPreview(next);
+  }
+  const textItem =
+    selection && (selection.kind === "pin" || selection.kind === "text") ? selection : undefined;
+  const textLabel =
+    textItem?.kind === "pin"
+      ? label("Comment ", "批注 ") + (pins.indexOf(textItem) + 1)
+      : label("Label text", "文字内容");
+  const editor = selection && selection.kind !== "pin";
+  const ratio = board.width / board.height;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogPopup
+        bottomStickOnMobile={false}
+        showCloseButton={false}
+        data-core-canvas=""
+        className="h-[min(88dvh,60rem)] w-[95vw] max-w-[90rem] overflow-hidden"
+        onPaste={(e) => {
+          const img = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
+          if (img) {
+            e.preventDefault();
+            e.stopPropagation();
+            void importImage(img);
+          }
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void importImage(e.dataTransfer.files[0]);
+        }}
+        onKeyDown={(e) => {
+          if (busy) return;
+          if (e.key === "Escape" && gesture.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            cancel();
+            return;
+          }
+          if (
+            e.target instanceof HTMLInputElement ||
+            e.target instanceof HTMLTextAreaElement ||
+            e.target instanceof HTMLSelectElement ||
+            gesture.current
+          )
+            return;
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+            e.preventDefault();
+            e.stopPropagation();
+            history(e.shiftKey);
+            return;
+          }
+          if (!selection) return;
+          if (e.key === "Delete" || e.key === "Backspace") {
+            e.preventDefault();
+            remove();
+            return;
+          }
+          const dir: Record<string, number> = {
+            ArrowLeft: -1,
+            ArrowRight: 1,
+            ArrowUp: -1,
+            ArrowDown: 1,
+          };
+          const step = (dir[e.key] ?? 0) * (e.shiftKey ? 10 : 1);
+          if (step) {
+            e.preventDefault();
+            const dx = e.key === "ArrowLeft" || e.key === "ArrowRight";
+            commit(
+              replace(board, moveLayer(selection, { x: dx ? step : 0, y: dx ? 0 : step }, board)),
+              selected,
+            );
+          }
+        }}
+      >
+        <header className="flex items-center gap-2 border-b px-4 py-3">
+          <DialogTitle>{t("coreMenu.sketch")}</DialogTitle>
+          <select
+            className="min-w-0 rounded-lg bg-muted px-2 py-1 text-xs"
+            aria-label={label("Format", "画布尺寸")}
+            disabled={busy}
+            value={board.width + "x" + board.height}
+            onChange={(e) => {
+              const size = formats.find(([w, h]) => e.target.value === w + "x" + h);
+              if (size) {
+                commit(fitBoard(board, size[0], size[1]));
+                resetView();
+              }
+            }}
+          >
+            {!formats.some(([w, h]) => board.width === w && board.height === h) && (
+              <option value={board.width + "x" + board.height}>
+                {board.width} × {board.height}
+              </option>
+            )}
+            {formats.map(([w, h, en, cn]) => (
+              <option key={en} value={w + "x" + h}>
+                {label(en, cn)} · {w} × {h}
+              </option>
+            ))}
+          </select>
+          <span className="flex-1" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label("Undo", "撤销")}
+            disabled={busy || !past.length}
+            onClick={() => history()}
+          >
+            <Undo2Icon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label("Redo", "重做")}
+            disabled={busy || !future.length}
+            onClick={() => history(true)}
+          >
+            <Redo2Icon />
+          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={label("Save PNG", "保存 PNG")}
+
+                  disabled={busy || !board.items.length}
+                  onClick={() => void finish(true)}
+                >
+                  <DownloadIcon />
+                </Button>
+              }
+            />
+            <TooltipPopup>{label("Save PNG", "保存 PNG")}</TooltipPopup>
+          </Tooltip>
+          <Button size="sm" disabled={busy || !board.items.length} onClick={() => void finish()}>
+            {label("Add to draft", "加入草稿")}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("common.close")}
+            disabled={busy}
+            onClick={close}
+          >
+            <XIcon />
+          </Button>
+        </header>
+        <div className="flex min-h-0 flex-1 max-md:flex-col">
+          <div data-design-stage="">
+            <div
+              data-design-viewport=""
+              data-tool={tool}
+              onPointerDown={down}
+              onPointerMove={(e) => drag(e)}
+              onPointerUp={(e) => drag(e, true)}
+              onPointerCancel={cancel}
+              onLostPointerCapture={cancel}
+            >
+              <svg
+                ref={svg}
+                role="img"
+                aria-label={label("Artboard", "设计稿")}
+                viewBox={"0 0 " + board.width + " " + board.height}
+                style={{
+                  width: "min(100cqw - 64px, (100cqh - 140px) * " + ratio + ")",
+                  aspectRatio: String(ratio),
+                  transform: "translate(" + pan.x + "px," + pan.y + "px) scale(" + zoom + ")",
+                }}
+                fontFamily="system-ui, sans-serif"
+              >
+                <rect width={board.width} height={board.height} fill={paper} />
+                {[
+                  ...drawn.filter((item) => item.kind !== "pin"),
+                  ...drawn.filter((item) => item.kind === "pin"),
+                ].map((item) => (
+                  <g
+                    data-layer={item.id}
+                    key={item === preview && !active ? "pending" : item.id}
+                    transform={"translate(" + item.x + " " + item.y + ")"}
+                  >
+                    {artwork(item, pins.findIndex((i) => i.id === item.id) + 1)}
+                  </g>
+                ))}
+                <polyline
+                  ref={pen}
+                  data-editor-only=""
+                  fill="none"
+                  stroke={color}
+                  strokeWidth={4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  pointerEvents="none"
+                />
+                {preview && active && tool === "select" && active.kind !== "pin" && (
+                  <g
+                    data-editor-only=""
+                    pointerEvents="none"
+                    stroke={inks[5]}
+                    strokeDasharray="6 4"
+                  >
+                    {active.x * 2 + active.w === board.width && (
+                      <line x1="50%" y1="0" x2="50%" y2="100%" />
+                    )}
+                    {active.y * 2 + active.h === board.height && (
+                      <line x1="0" y1="50%" x2="100%" y2="50%" />
+                    )}
+                  </g>
+                )}
+                {active && tool === "select" && (
+                  <g data-editor-only="" data-layer={active.id}>
+                    <rect
+                      x={active.x - 3}
+                      y={active.y - 3}
+                      width={active.w + 6}
+                      height={active.h + 6}
+                      stroke={inks[1]}
+                      strokeWidth="1.5"
+                      vectorEffect="non-scaling-stroke"
+                      fill="transparent"
+                      pointerEvents="none"
+                    />
+                    {active.kind !== "pin" && active.kind !== "pen" && (
+                      <rect
+                        data-size=""
+                        x={active.x + active.w - 14}
+                        y={active.y + active.h - 14}
+                        width={16}
+                        height={16}
+                        rx={3}
+                        fill={paper}
+                        stroke={inks[1]}
+                        strokeWidth={2}
+                        style={{ cursor: "nwse-resize" }}
+                      />
+                    )}
+                  </g>
+                )}
+              </svg>
+            </div>
+            {!board.items.length && !preview && (
+              <p data-design-empty="">
+                {label(
+                  "Draw here, drop an image or paste a screenshot",
+                  "在这里绘制，拖入图片或粘贴截图",
+                )}
+              </p>
+            )}
+            <fieldset data-design-tools="" disabled={busy}>
+              {tools.map(([id, Icon, en, cn]) => (
+                <Tooltip key={id}>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-pressed={tool === id}
+                        aria-label={label(en, cn)}
+
+                        onClick={() => {
+                          setTool(id);
+                          if (id !== "select") setSelected("");
+                        }}
+                      >
+                        <Icon />
+                      </button>
+                    }
+                  />
+                  <TooltipPopup>{label(en, cn)}</TooltipPopup>
+                </Tooltip>
+              ))}
+              <span className="mx-1 h-5 border-l" />
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={label("Import image", "导入图片")}
+
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <ImagePlusIcon />
+                    </button>
+                  }
+                />
+                <TooltipPopup>{label("Import image", "导入图片")}</TooltipPopup>
+              </Tooltip>
+              <input
+                hidden
+                ref={fileInput}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/avif"
+                onChange={(e) => {
+                  void importImage(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </fieldset>
+            <div data-design-zoom="">
+              <button
+                aria-label={label("Zoom out", "缩小")}
+                disabled={zoom <= 0.5}
+                onClick={() => setZoom(zoom - 0.25)}
+              >
+                <MinusIcon />
+              </button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button aria-label={label("Fit to view", "适应窗口")} onClick={resetView}>
+                      {Math.round(zoom * 100)}%
+                    </button>
+                  }
+                />
+                <TooltipPopup>{label("Fit to view", "适应窗口")}</TooltipPopup>
+              </Tooltip>
+              <button
+                aria-label={label("Zoom in", "放大")}
+                disabled={zoom >= 4}
+                onClick={() => setZoom(zoom + 0.25)}
+              >
+                <PlusIcon />
+              </button>
+            </div>
+          </div>
+          <fieldset disabled={busy} data-design-inspector="">
+            <div className="flex items-center justify-between gap-2">
+              <strong>
+                {selection ? label("Selection", "所选元素") : label("Canvas", "画布")}
+              </strong>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {Math.round(selection?.w ?? board.width)} ×{" "}
+                {Math.round(selection?.h ?? board.height)}
+              </span>
+            </div>
+            {selection?.kind !== "image" && (
+              <div data-design-colors="">
+                {inks.map((ink) => (
+                  <button
+                    key={ink}
+                    aria-label={ink}
+                    type="button"
+                    style={{ backgroundColor: ink }}
+                    aria-pressed={(selection?.color ?? color) === ink}
+                    onClick={() => {
+                      setColor(ink);
+                      if (selection) commit(replace(board, { ...selection, color: ink }), selected);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {selection && (
+              <div data-design-options="">
+                {editor && (
+                  <>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            aria-label={label("Send to back", "置底")}
+                            onClick={() =>
+                              commit(
+                                {
+                                  ...board,
+                                  items: [selection, ...board.items.filter((i) => i !== selection)],
+                                },
+                                selected,
+                              )
+                            }
+                          >
+                            <ArrowDownToLineIcon />
+                          </button>
+                        }
+                      />
+                      <TooltipPopup>{label("Send to back", "置底")}</TooltipPopup>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            aria-label={label("Bring to front", "置顶")}
+                            onClick={() =>
+                              commit(
+                                {
+                                  ...board,
+                                  items: [...board.items.filter((i) => i !== selection), selection],
+                                },
+                                selected,
+                              )
+                            }
+                          >
+                            <ArrowUpToLineIcon />
+                          </button>
+                        }
+                      />
+                      <TooltipPopup>{label("Bring to front", "置顶")}</TooltipPopup>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            aria-label={label("Duplicate", "复制")}
+                            onClick={() =>
+                              add({
+                                ...moveLayer(selection, { x: 18, y: 18 }, board),
+                                id: randomUUID(),
+                              })
+                            }
+                          >
+                            <CopyIcon />
+                          </button>
+                        }
+                      />
+                      <TooltipPopup>{label("Duplicate", "复制")}</TooltipPopup>
+                    </Tooltip>
+                  </>
+                )}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button aria-label={label("Delete", "删除")} onClick={remove}>
+                        <Trash2Icon />
+                      </button>
+                    }
+                  />
+                  <TooltipPopup>{label("Delete", "删除")}</TooltipPopup>
+                </Tooltip>
+              </div>
+            )}
+            {textItem && (
+              <label className="grid gap-2">
+                {textLabel}
+                <textarea
+                  key={selected}
+                  ref={(node) => {
+                    if (node && node.dataset.ready !== "1") {
+                      node.dataset.ready = "1";
+                      node.focus();
+                    }
+                  }}
+                  className="resize-none rounded-lg border bg-background p-2"
+                  rows={textItem.kind === "text" ? 1 : 3}
+                  maxLength={textItem.kind === "text" ? 100 : 1200}
+                  placeholder={
+                    textItem.kind === "text"
+                      ? label("Enter text", "输入文字")
+                      : label("What should change here?", "这里想怎么改？")
+                  }
+                  value={textItem.text ?? ""}
+                  onChange={(e) => {
+                    const text =
+                      textItem.kind === "text"
+                        ? e.target.value.replace(/[\n\r]/g, " ")
+                        : e.target.value;
+                    const next = { ...textItem, text };
+                    if (next.kind === "text") {
+                      const ctx = document.createElement("canvas").getContext("2d");
+                      if (ctx) {
+                        ctx.font = "500 " + next.h + "px system-ui, sans-serif";
+                        next.w = Math.max(8, ctx.measureText(text).width);
+                      }
+                    }
+                    commit(replace(board, moveLayer(next, zero, board)), selected, true);
+                  }}
+                />
+              </label>
+            )}
+            <div className="grid gap-2 border-t pt-4">
+              <strong>
+                {label("Comments", "批注")} · {pins.length}
+              </strong>
+              {pins.map((pin, n) => (
+                <button
+                  type="button"
+                  data-design-pin=""
+                  key={pin.id}
+                  aria-pressed={selected === pin.id}
+                  onClick={() => {
+                    setSelected(pin.id);
+                    setTool("select");
+                  }}
+                >
+                  <span style={{ backgroundColor: pin.color }}>{n + 1}</span>
+                  <span className="truncate">
+                    {pin.text || label("Add your feedback", "补充修改要求")}
+                  </span>
+                </button>
+              ))}
+              {!pins.length && (
+                <p className="text-muted-foreground">
+                  {label(
+                    "Place a comment on the canvas. The image and numbered requests go into your draft for review.",
+                    "选择批注工具，在画面上点出修改位置。图片和对应的要求会一起加入草稿。",
+                  )}
+                </p>
+              )}
+            </div>
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="mt-auto flex items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+              <span>{label("In this window only", "仅在当前窗口保留")}</span>
+              <button
+                className="hover:text-foreground disabled:opacity-50"
+                disabled={!board.items.length}
+                onClick={() => {
+                  commit(emptyBoard);
+                  resetView();
+                }}
+              >
+                {label("Clear", "清空")}
+              </button>
+            </div>
+          </fieldset>
+        </div>
+      </DialogPopup>
+    </Dialog>
+  );
+}

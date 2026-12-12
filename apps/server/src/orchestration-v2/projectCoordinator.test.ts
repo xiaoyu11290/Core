@@ -81,6 +81,43 @@ describe("native project coordination", () => {
     expect(Buffer.byteLength(directory)).toBeLessThanOrEqual(WORKER_DIRECTORY_BYTES);
     expect(directory.split("\n")[0]).toBe(JSON.stringify(["模型池", ...entries[31]!]));
     expect(directory).toContain("orchestrator_capabilities");
+    const ranked = workerNoteDirectory(
+      { pool: { 专家3: "格式整理", 专家31: "实验", 绘图: "前端实现" } },
+      {},
+      "请让专家31负责前端",
+    );
+    expect(ranked.split("\n")[1]).toContain('"绘图"');
+    const dotted = workerNoteDirectory(
+      { pool: { "gpt-6": "old", "gpt-6.2": "new" } },
+      {},
+      "请用gpt-6.2完成",
+    );
+    expect(dotted.split("\n")[0]).toContain('"gpt-6.2"');
+    const custom = workerNoteDirectory({ pool: { 专业版: "前端开发" } }, {}, "请开发前端", true, {
+      pool: { 备选: "前端开发" },
+    });
+    expect(custom.split("\n")[0]).toContain('"专业版"');
+    const assorted = workerNoteDirectory({}, {}, "Build the frontend and slides", true, {
+      local: {
+        ...Object.fromEntries(
+          Array.from({ length: 16 }, (_, i) => [`openai/gpt-${i}`, "前端实现"]),
+        ),
+        "anthropic/claude-opus-5-5": "前端设计",
+        "google/gemini-4-neon": "界面设计、幻灯片",
+      },
+    });
+    expect(assorted.split("\n")[0]).toContain("gemini-4-neon");
+    expect(assorted.split("\n")[2]).toContain("claude-opus-5-5");
+    const handwritten = workerNoteDirectory(
+      { pool: { custom: "只做界面" } },
+      {},
+      "实现 React 前端",
+      true,
+      {
+        pool: { builtin: "前端" },
+      },
+    );
+    expect(handwritten.split("\n")[0]).toContain("custom");
     const offline = workerNoteDirectory(notes, {}, request, false);
     expect(offline).toContain(entries[31]![1]);
     expect(offline).not.toContain("orchestrator_capabilities");

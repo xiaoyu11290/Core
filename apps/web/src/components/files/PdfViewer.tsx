@@ -30,6 +30,8 @@ import {
   stepPdfZoom,
   visiblePdfPages,
 } from "./pdfLayout";
+import { RegionOverlay } from "./visualReview/RegionOverlay";
+import { VisualReviewToolbar } from "./visualReview/VisualReviewProvider";
 import "./pdfViewer.css";
 
 const MAX_PAGES = 2000;
@@ -135,6 +137,7 @@ function PdfPage(props: {
         className="block h-full w-full"
       />
       <div ref={text} data-pdf-text-layer />
+      <RegionOverlay pageIndex={index} />
     </>
   );
 }
@@ -390,6 +393,7 @@ export default function PdfViewer(props: {
               })
             : "PDF"}
         </span>
+        {pdf && <VisualReviewToolbar onJump={showPage} />}
         <FileSurfaceAction
           label={translateWebSource(previewLocale, "Previous page")}
           disabled={!pdf || current === 0}

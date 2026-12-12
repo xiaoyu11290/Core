@@ -238,7 +238,8 @@ export function VisualReviewToolbar({ onJump }: { onJump?: (pageIndex: number) =
                 #{i + 1} ·{" "}
                 {zh
                   ? "第 " + (m.selection.pageIndex + 1) + " 页"
-                  : "Slide " + (m.selection.pageIndex + 1)}{" "}
+                  : (ctx.source.kind === "pptx" ? "Slide " : "Page ") +
+                    (m.selection.pageIndex + 1)}{" "}
                 · {m.comment.slice(0, 64)}
               </option>
             ))}

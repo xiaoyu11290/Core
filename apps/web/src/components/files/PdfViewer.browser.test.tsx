@@ -1,4 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { randomUUID } from "~/lib/utils";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { VisualReviewProvider } from "./visualReview/VisualReviewProvider";
 import { render } from "../../../test/render";
 import "~/index.css";
 
@@ -85,9 +90,22 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
   try {
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
-    await using screen = await render(<PdfViewer src={url} title="Planning PDF" />, {
-      container,
-    });
+    const target = {
+      environmentId: EnvironmentId.make("pdf-review"),
+      threadId: ThreadId.make(randomUUID()),
+    };
+    await using screen = await render(
+      <VisualReviewProvider
+        source={{ kind: "pdf", path: "plan.pdf", revision: "v1" }}
+        scopeKey="project"
+        target={target}
+      >
+        <PdfViewer src={url} title="Planning PDF" />
+      </VisualReviewProvider>,
+      {
+        container,
+      },
+    );
     // The milestone is pdf.js booting its worker and parsing the document, not a frame count.
     await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
@@ -137,6 +155,18 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
     await find.fill(" ");
     await expect.element(screen.getByRole("status")).toHaveTextContent("0/0");
+    await screen.getByRole("button", { name: "Annotate", exact: true }).click();
+    const area = screen.container.querySelector<HTMLElement>(
+      '[data-file-review-layer="1"] [role="button"]',
+    )!;
+    await page.elementLocator(area).click({ position: { x: 64, y: 60 } });
+    await page.getByRole("textbox", { name: "Annotation text" }).fill("Move this heading");
+    await page.getByRole("button", { name: "Add to chat" }).click();
+    await vi.waitFor(() => {
+      const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
+      expect(draft.reviewComments.at(-1)?.diff).toContain("Page 2");
+      expect(draft.images.at(-1)?.file.size).toBeGreaterThan(0);
+    });
   } finally {
     URL.revokeObjectURL(url);
   }

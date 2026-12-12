@@ -15,6 +15,7 @@ import {
   coreModelGuidance,
   coreModelVisible,
   coreReasoningDescriptor,
+  coreWorkerReasoning,
 } from "@t3tools/shared/coreModelGuidance";
 import { useId, useRef, useState } from "react";
 import { useGT } from "gt-react";
@@ -58,18 +59,21 @@ type NoteEdit = {
 function EffortSelect({
   label,
   descriptor,
+  suggested,
   value,
   disabled,
   onChange,
 }: {
   label: string;
   descriptor: SelectProviderOptionDescriptor;
+  suggested?: string | undefined;
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
   const id = useId();
   const gt = useGT();
+  const recommendation = descriptor.options.find((option) => option.id === suggested);
   return (
     <div className="grid gap-2">
       <label className="text-sm font-medium" htmlFor={id}>
@@ -82,7 +86,10 @@ function EffortSelect({
         value={descriptor.options.some((option) => option.id === value) ? value : ""}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="">{gt("Automatic")}</option>
+        <option value="">
+          {gt("Automatic")}
+          {recommendation ? " (" + gt(recommendation.label) + ")" : ""}
+        </option>
         {descriptor.options.map((option) => (
           <option key={option.id} value={option.id}>
             {gt(option.label)}
@@ -207,14 +214,15 @@ export function CoreWelcomePage({
           instanceId: p.instanceId,
           slug: model.slug,
           effort: coreReasoningDescriptor(model),
+          suggested: coreWorkerReasoning(model, profile)?.value,
           label:
             model.slug === "default"
               ? `${agentName(p)} · ${gt("Default model")}`
               : projectModelName(model.slug, model.name),
           saved:
-            configured?.[model.slug] === undefined
-              ? (coreModelGuidance(p.driver, model, harness, profile, gt) ?? "")
-              : (configured[model.slug] ?? ""),
+            configured?.[model.slug]?.trim() ||
+            coreModelGuidance(p.driver, model, harness, profile, zh ? undefined : gt) ||
+            "",
         })),
       };
     })
@@ -735,6 +743,7 @@ export function CoreWelcomePage({
                   <EffortSelect
                     label={gt("Worker reasoning effort")}
                     descriptor={current.effort}
+                    suggested={current.suggested}
                     value={
                       workerEfforts[current.key] ??
                       settings?.coreModelReasoning?.[current.instanceId]?.[current.slug] ??

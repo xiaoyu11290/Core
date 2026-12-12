@@ -1,331 +1,620 @@
 import type { CoreWorkProfile, ServerProviderModel } from "@t3tools/contracts";
 
-// Keys are model IDs advertised by providers. Work-specific assignments supplement these strengths.
-type Guidance = readonly [agentText: string, english: string];
+type Guidance = readonly [chinese: string, english: string];
+type Specialty =
+  | "investigate"
+  | "build"
+  | "visual"
+  | "verify"
+  | "reason"
+  | "quick"
+  | "write"
+  | "assets";
+type Preset = {
+  specialty: Specialty;
+  effort: "low" | "medium" | "high";
+  note: Guidance;
+};
+const models = new Map<string, Preset>();
+function register(
+  ids: readonly string[],
+  specialty: Specialty,
+  effort: Preset["effort"],
+  note: Guidance,
+) {
+  const preset = { specialty, effort, note };
+  for (const id of ids) models.set(id, preset);
+}
 
-const codex = new Map<string, Guidance>([
-  [
-    "gpt-6.2-astra",
-    [
-      "路线还没定时用它做独立判断。比较两种架构或实验方案，指出各自依赖什么假设，以及哪项验证最能帮你做决定",
-      "Compare architectures or experiment designs. State each assumption and propose a test that could decide between them.",
-    ],
-  ],
-  [
-    "gpt-6.2-sol",
-    [
-      "全栈开发。方案定了，交给它从页面、接口到数据库实现功能并补测试。做交互 3D 时，把模型、灯光和操作连起来，走一遍用户流程",
-      "Build and test features from UI to database. Interactive 3D work covers geometry, lighting and controls in one user flow.",
-    ],
-  ],
-  [
-    "gpt-6.1-terra",
-    [
-      "需要亲手点一遍时，让它按用户步骤操作桌面，记下点到哪一步、屏幕显示了什么。也适合对照截图校对图文",
-      "Walk through a desktop task as a user. Record the step and screen where behavior changes, or proofread text against a screenshot.",
-    ],
-  ],
-  [
-    "gpt-6.1-sol",
-    [
-      "适合改已有功能，例如给列表加筛选、给 HTML 页面补导出。沿现有代码改到调用处，复测原来的用法",
-      "Extend an existing feature, such as filtering a list or exporting an HTML page. Update its callers and retest the original flow.",
-    ],
-  ],
-  [
-    "gpt-6-astra",
-    [
-      "适合牵涉存量数据的大改动。先用旧数据走一遍迁移和回滚，再改依赖它的模块。复杂浏览器 3D 可交给它设计场景结构",
-      "Plan changes that affect stored data. Rehearse migration and rollback before updating dependent modules. For complex browser 3D, design the scene structure.",
-    ],
-  ],
-  [
-    "gpt-6-sol",
-    [
-      "适合接着上一版迭代业务功能。按反馈修改一条流程，把这次改动和原有行为一起写进回归用例",
-      "Iterate on a working feature from user feedback. Cover both the change and the behavior users already rely on.",
-    ],
-  ],
-  [
-    "gpt-6-luna",
-    [
-      "适合随手问的小问题。给它一段报错、一行数据或一张表头，让它解释含义、定位先看哪一处，或按样例抽取字段",
-      "Triage a short error, explain a row or column heading, or extract fields from a worked example.",
-    ],
-  ],
-  [
-    "gpt-5.6-sol",
-    [
-      "接入搜索时可核对库版本和接口变更。找出官方示例、标明适用版本，再把现有调用改到能跑",
-      "With search, verify a library or API change against the official example. Identify the applicable version and update the caller.",
-    ],
-  ],
-  [
-    "gpt-5.6-terra",
-    [
-      "适合把业务规则讲清楚。把组合条件整理成决策表，列出容易漏掉的边界，再据此补测试",
-      "Turn business rules into a decision table. Identify missing boundary cases and turn them into tests.",
-    ],
-  ],
-  [
-    "gpt-5.6-luna",
-    [
-      "适合量大、格式固定的整理工作。按给定样例生成短标题、归类条目或转换格式，把判断不出的记录单列",
-      "Generate short titles, classify items or convert records to a fixed format. Flag ambiguous entries separately.",
-    ],
-  ],
+// These are task suggestions, not availability, tool grants or a leaderboard. See docs/user/welcome-page.md.
+register(["gpt-6.3-astra"], "investigate", "high", [
+  "前端从设计稿到交互验收，跨服务诊断和科研建模。交付可运行实现，注明复现条件和未验证的假设",
+  "Frontend from mockup to tested interaction, cross-service debugging and scientific modeling. Deliver working code with testable assumptions.",
 ]);
-const google = new Map<string, Guidance>([
-  [
-    "gemini-4-neon",
-    [
-      "做前端展示页、汇报封面或 3D 场景时，用它定构图、色彩和材质。已有论文或讲稿要润色时，让它保留数字、作者语气和结论的分寸",
-      "Design pages, covers or 3D scenes. When polishing a paper or talk, preserve its figures, voice and qualifications.",
-    ],
-  ],
-  [
-    "gemini-4-carbon",
-    [
-      "适合查“为什么只在这里出错”。把日志、配置或异常实验放在一起，设计一次能区分两种原因的对照，再复测",
-      "Investigate a bug or experiment that fails only in one setting. Use logs and configuration to design a comparison that distinguishes two causes.",
-    ],
-  ],
-  [
-    "gemini-4-argon",
-    [
-      "规格已定、改动牵涉多个模块时用它。沿调用链列出受影响的接口，让改动后的新旧调用方都跑通",
-      "Implement a settled specification across modules. Trace affected interfaces and verify both existing and new callers.",
-    ],
-  ],
-  [
-    "gemini-4-hydrogen",
-    [
-      "有参考稿、截图或 PDF 时，让它做交付前的视觉验收。逐页标出截断、错位、图例或单位不一致的位置，方便作者直接改",
-      "Check screenshots or PDFs against a reference. Pinpoint clipped text, misalignment, and inconsistent legends or units by page.",
-    ],
-  ],
-  [
-    "gemini-pro-orchestrator-neon",
-    [
-      "展示项目同时涉及视觉和开发时，先定构图和交互方向，交给开发后再对照原稿验收",
-      "For a project combining design and development, have Neon set the visual direction and review the implementation against the original composition and interactions.",
-    ],
-  ],
-  [
-    "gemini-pro-orchestrator",
-    [
-      "故障要分几轮查时，先安排复现、验证假设和回归，按每轮证据决定下一步查什么",
-      "For a multi-stage investigation, have Carbon sequence reproduction, hypothesis tests and regression checks using the evidence from each round.",
-    ],
-  ],
-  [
-    "gemini-pro-orchestrator-argon",
-    [
-      "适合拆分跨模块需求。先定接口和依赖顺序，再把各部分接起来验证同一条用户流程",
-      "Have Argon split a cross-module feature by interface and dependency, then test one user journey through the integrated parts.",
-    ],
-  ],
-  [
-    "gemini-pro-orchestrator-g1-pro",
-    [
-      "把多步工程需求拆成能分别交付的任务，标明前后依赖和最后需要一起验证的环节",
-      "Split an engineering request into deliverables, record dependencies and identify what needs a joint integration test.",
-    ],
-  ],
-  [
-    "gemini-3.8-flash",
-    [
-      "适合快速试交互。先做一个能点的筛选器、动画或表单，让人试过再决定哪些细节值得继续做",
-      "Prototype a clickable filter, animation or form so users can try the interaction before investing in polish.",
-    ],
-  ],
-  [
-    "gpt-oss-120b-medium",
-    [
-      "可自部署的文本模型。已有本地服务时，可让它按内部术语做资料问答，或用给定样例验证工具调用",
-      "Use a self-hosted instance for questions about internal material in its own terminology, or check tool calls against examples.",
-    ],
-  ],
+register(["gpt-6.2-astra"], "investigate", "high", [
+  "复杂前端、3D、跨模块调试和科研推理。比较架构或实验方案，用最小对照排除一种解释，再跑回归",
+  "Complex frontend, 3D, debugging and research. Compare architectures or experiments with a discriminating test, then run regressions.",
 ]);
-const claude = new Map<string, Guidance>([
-  [
-    "claude-fable-5-2",
-    [
-      "适合把有明确美术意图的作品做出来。浏览器 3D 可从造型、镜头到交互一起打磨，精细前端可直接交付可操作的页面",
-      "Turn an art direction into a working front end or browser 3D scene. Refine shapes, camera and interaction together.",
-    ],
-  ],
-  [
-    "claude-fable-5-1",
-    [
-      "适合审跨仓库的大改动，追到调用方核对兼容性。做性能优化时用同一负载比改前改后",
-      "Review a change across repositories and check compatibility at its callers. Compare performance under the same workload.",
-    ],
-  ],
-  [
-    "claude-fable-5",
-    [
-      "接手陌生系统时，先理清入口、数据流和模块边界，再做一个跑得通的原型验证改法",
-      "Map the entry points, data flow and module boundaries of an unfamiliar system, then validate a change with a working prototype.",
-    ],
-  ],
-  [
-    "claude-opus-5-5",
-    [
-      "适合把复杂材料讲清楚。给它研究问题、结果表和笔记，可起草技术报告。做数据看板时，让它理清指标含义、比较分组和阅读顺序",
-      "Draft a technical report from results and notes. Organize dashboard metrics, groups and reading order.",
-    ],
-  ],
-  [
-    "claude-opus-5",
-    [
-      "适合退款、折扣、续费等相互影响的规则。按一笔订单的时间线推演金额与状态，再整理例外情形",
-      "Trace interacting refund, discount and renewal rules through one order. Track amounts, state changes and exceptions.",
-    ],
-  ],
-  [
-    "claude-opus-4-8",
-    [
-      "适合连续修改、构建和验证的工程任务。让它接手一段迁移或重构，交付可重复执行的构建与测试步骤",
-      "Own a migration or refactor through editing, building and testing. Deliver reproducible build and verification steps.",
-    ],
-  ],
-  [
-    "claude-opus-4-7",
-    [
-      "适合把截图里的问题追到代码。根据错位、裁切或缩放异常找到对应组件，修好后按同一尺寸复测",
-      "Trace clipping, misalignment or scaling defects from a screenshot to the component. Retest at the same dimensions.",
-    ],
-  ],
-  [
-    "claude-opus-4-6",
-    [
-      "接入搜索时可做技术调研。追溯文档和原始出处，把不同版本、适用范围和有争议的说法分开说明",
-      "With search, trace technical claims to original documentation. Distinguish versions, scope and disputed findings.",
-    ],
-  ],
-  [
-    "claude-opus-4-5",
-    [
-      "适合含公式的工作簿和多语言仓库。改表时核对公式引用、汇总行与边界值，改代码时检查各语言版本",
-      "Maintain formula-heavy workbooks and multilingual repositories. Check references, totals and edge values in sheets, or verify each language variant in code.",
-    ],
-  ],
-  [
-    "claude-sonnet-5-5",
-    [
-      "适合做需要来回操作的界面、小游戏和仿真，把选择、撤销、失败重试都做通。已有内容要排成 Word 或 PPT 时，可按模板逐页落版",
-      "Build UIs, games and simulations with undo and retry. Lay out existing content in a Word or slide template.",
-    ],
-  ],
-  [
-    "claude-sonnet-5",
-    [
-      "接口范围清楚时，让它完成请求校验、正常返回和错误返回，再用终端命令复测",
-      "Implement a scoped API with request validation and success and error responses. Verify it from the terminal.",
-    ],
-  ],
-  [
-    "claude-sonnet-4-6",
-    [
-      "适合通过桌面操作验证表单。走一遍填写、提交和重开，把失败步骤整理成可复现的缺陷",
-      "Test a desktop form through entry, submission and reopening. Record a failing sequence as a reproducible bug.",
-    ],
-  ],
-  [
-    "claude-haiku-5-5",
-    [
-      "适合高频分拣，把工单按主题归类、提取负责人和截止时间，信息缺失的条目留给人工判断",
-      "Triage incoming tickets by topic, extract owners and deadlines, and flag missing information for review.",
-    ],
-  ],
-  [
-    "claude-haiku-4-5",
-    [
-      "适合读一小段代码或日志，解释报错并补一个能触发该分支的测试",
-      "Explain a short code fragment or error log and write a test that reaches the relevant branch.",
-    ],
-  ],
+register(["gpt-6.2-sol"], "build", "medium", [
+  "全栈开发。前端交互、后端接口和数据库可一起实现功能并补测试。做 3D 时联调场景、灯光和操作",
+  "Full-stack delivery across frontend, APIs and data, with regression tests. Interactive 3D work includes lighting and controls.",
 ]);
-const flashNote: Guidance = [
-  "适合整理成批的记录、报表和素材清单。先给一行样例，按同一口径提取字段并标出缺失值。接入支持图片时可逐项对图",
-  "Extract fields from records, reports or asset lists using a sample row. Flag missing values and check images when the connection supports them.",
-];
-const proNote: Guidance = [
-  "适合复核数学推导、公式和实验指标。给它定义与原始数字，让它手算一个小样例，找出分母、单位或平均方式是否改变了结论",
-  "Check formulas and metrics on a small worked example. Test how denominators, units and averaging affect the conclusion.",
-];
-const deepSeek = new Map<string, Guidance>([
-  ["deepseek-v4.1-flash", flashNote],
-  ["deepseek-flash", flashNote],
-  ["deepseek-v4-pro", proNote],
-  [
-    "deepseek-v3-2-volc",
-    [
-      "适合从长材料中回答具体问题。按主题归并证据，给出原文位置，再列出材料尚未回答的问题",
-      "Answer a specific question from long documents. Group evidence by topic, cite its location and identify what the material leaves open.",
-    ],
-  ],
+register(["gpt-6.1-terra"], "verify", "medium", [
+  "图表理解与界面验收。有桌面工具时逐步操作，核查前端截断、坐标和表格数字，记录异常发生的位置",
+  "Read charts and verify frontend layouts. With desktop tools, reproduce clipping or data mismatches and identify the exact step.",
 ]);
-const mimoPro: Guidance = [
-  "适合把几个已写好的部分接成一条流程。例如接通数据读取、处理和导出，用同一份样例找到哪一步丢了字段",
-  "Integrate existing stages such as data import, processing and export. Follow one sample through them to find lost fields.",
-];
-const mimoFlash: Guidance = [
-  "适合有输入输出样例的小脚本或页面改动，例如改文件名、转换表格或加一个按钮，改完用样例核对",
-  "Make a small script or page change, such as renaming files, converting a table or adding a button. Check it against sample input and output.",
-];
-const kimiK3: Guidance = [
-  "论文、访谈或会议记录攒了一摞时，让它按问题归并材料，保留出处和分歧，写成综述初稿。接手旧项目时，也可让它沿需求追到相关文件，写交接说明",
-  "Turn papers, interviews or meeting notes into a first synthesis with sources and disagreements. For a project handover, trace requirements back to the relevant files.",
-];
-const doubaoNote: Guidance = [
-  "适合把中文需求写成具体流程。把用户怎么操作、页面怎么提示、出错怎么恢复说清楚，再用一组样例接通页面和接口",
-  "Turn a Chinese brief into a user flow with prompts and recovery steps. Connect the UI and API and exercise them with sample data.",
-];
-const grokNote: Guidance = [
-  "适合核查版本变化或有分歧的技术说法。能联网时追到原始公告或论文，标出日期、出处和仍缺证据的部分",
-  "Check version changes or disputed technical claims. When search is available, trace original announcements or papers and record dates and gaps in evidence.",
-];
-const qwenCoder: Guidance = [
-  "已有失败用例时，沿调用链找到引入回归的位置，提交补丁并用同一用例复测",
-  "Give it a failing test in an existing repository. Trace the call chain, make a focused patch and rerun that test.",
-];
-const grok = new Map<string, Guidance>([
-  ["grok-4.5", grokNote],
-  ["grok-4.6", grokNote],
-  ["grok-4.7", grokNote],
+register(["gpt-6.1-sol"], "build", "medium", [
+  "已有仓库的前端功能迭代、接口联调和回归。沿调用链修改，保留原有行为",
+  "Iterate on frontend features in existing apps, integrate APIs and cover prior behavior with tests.",
 ]);
-const relayModels = new Map<string, Guidance>([
-  [
-    "glm-5.3",
-    [
-      "适合接手已有代码里的具体缺陷。先找出最短复现步骤，再定位出错模块，交付补丁和回归用例",
-      "Fix a specific defect in existing code. Find the shortest reproduction, identify the faulty module and deliver a patch with a regression test.",
-    ],
-  ],
-  [
-    "glm-5.4",
-    [
-      "适合把有明确功能清单的想法做成可操作原型。接好数据、界面和状态变化，交付一条从输入到结果能走通的演示",
-      "Build a working prototype from a feature list. Connect data, interface and state changes into a demo that goes from input to result.",
-    ],
-  ],
-  [
-    "glm-5.3-flash",
-    [
-      "适合已定位的小改动，如补字段校验、补一个边界用例。接入支持图片时，可对照改前改后截图检查局部变化",
-      "Make focused changes such as field validation or an edge-case test. Compare screenshots for visual changes when the connection supports images.",
-    ],
-  ],
-  ["mimo-v2-pro", mimoPro],
-  ["mimo-v2.6-pro", mimoPro],
-  ["mimo-v2-flash", mimoFlash],
-  ["mimo-v2.6-flash", mimoFlash],
-  ["kimi-k3", kimiK3],
-  ["doubao-seed-evolving", doubaoNote],
-  ["qwen3-coder-next", qwenCoder],
+register(["gpt-6-astra"], "investigate", "high", [
+  "高风险迁移、复杂前端与 3D 架构。用旧数据验证兼容性，明确回滚路径",
+  "Plan migrations, frontend architecture or 3D scenes. Verify old data and the rollback path.",
 ]);
+register(["gpt-6-sol"], "build", "medium", [
+  "按反馈改前端流程和后端业务逻辑，交付补丁和可重复测试",
+  "Iterate on frontend flows and backend rules from feedback. Deliver a patch and repeatable tests.",
+]);
+register(["gpt-6-luna"], "quick", "low", [
+  "短报错、表头解释和按样例提取字段。适合重复整理，单列不能确定的记录",
+  "Triage short errors and extract fields from examples. Flag ambiguous records for review.",
+]);
+register(["gpt-5.6-sol"], "build", "medium", [
+  "前端组件、接口升级和依赖兼容。有检索工具时对照官方示例，标出适用版本",
+  "Update frontend components and APIs. With search, verify examples and version requirements.",
+]);
+register(["gpt-5.6-terra"], "verify", "medium", [
+  "把业务条件整理成决策表，结合界面截图定位异常分支并补测试",
+  "Build decision tables, trace failures from screenshots and test edge cases.",
+]);
+register(["gpt-5.6-luna"], "quick", "low", [
+  "批量提取、分类和格式转换。先对齐一个样例，保留缺失值",
+  "Classify and convert records in batches. Agree on one example and preserve missing values.",
+]);
+register(["gpt-5.5"], "investigate", "high", [
+  "跨文件开发、前端原型和数据分析。打通关键流程，用真实输入检查结果",
+  "Build frontend prototypes, multi-file features and data analyses. Exercise the main path with representative inputs.",
+]);
+register(["gpt-5.4"], "build", "medium", [
+  "前端与桌面自动化、工作簿和演示制作。用前后样本检查输出",
+  "Build frontend and desktop workflows, spreadsheets and slides. Check the output against source samples.",
+]);
+register(["gpt-5.4-mini"], "quick", "medium", [
+  "小范围代码修改、前端表单检查和截图比对。一次核对一个问题",
+  "Make scoped code edits or verify frontend forms and screenshots, one issue at a time.",
+]);
+register(["gpt-5.4-nano"], "quick", "low", [
+  "短文本分类、标签和字段抽取，按给定格式返回异常项",
+  "Classify, tag and extract short records. Report exceptions in the supplied format.",
+]);
+register(["gpt-5.3-codex"], "build", "high", [
+  "仓库级修复、前端交互和自动化测试，从失败用例追到调用者",
+  "Repair repository code and frontend flows, following failed tests to callers.",
+]);
+register(["gpt-5.2-codex", "gpt-5.1-codex-max"], "build", "high", [
+  "多文件重构、兼容性修复与测试迁移，按模块验证",
+  "Refactor across modules and migrate tests. Verify caller compatibility.",
+]);
+register(["gpt-5.2", "gpt-5.1"], "reason", "medium", [
+  "结构化分析、代码解释、报告和工作表核算，注明假设与数据口径",
+  "Analyze structured data, explain code and check report calculations with stated assumptions.",
+]);
+register(["claude-fable-5-2"], "visual", "high", [
+  "高保真前端、浏览器 3D、复杂工程与 Excel 建模。按参考稿打磨构图和交互，复测关键路径",
+  "Deliver polished frontend, browser 3D, complex engineering and Excel models. Match references and retest key paths.",
+]);
+register(["claude-fable-5-1"], "investigate", "high", [
+  "跨仓库兼容性、前端性能和多表模型。沿调用方追踪影响，按同一负载比较前后结果",
+  "Review cross-repository changes, frontend performance and linked spreadsheets. Compare under the same load.",
+]);
+register(["claude-fable-5"], "build", "high", [
+  "接手陌生系统、前端原型与长流程重构，先画清入口与数据流再验证",
+  "Map an unfamiliar system, prototype a frontend or refactor a workflow. Verify the data flow.",
+]);
+register(["claude-opus-5-5"], "visual", "medium", [
+  "前端视觉与交互、数据看板、PPT 叙事和技术写作。先理清阅读顺序，再按设计规范完成可用界面",
+  "Frontend design and interaction, dashboards, slides and technical writing. Build around the reading order and existing design system.",
+]);
+register(["claude-opus-5"], "reason", "high", [
+  "复杂业务推理、前端状态流和长文结构。按时间线检查金额、状态与异常处理",
+  "Analyze business rules, frontend state and long drafts. Trace changing amounts, state and exceptions.",
+]);
+register(["claude-opus-4-8"], "build", "high", [
+  "前端工程、迁移重构和持续调试。交付构建步骤、补丁和回归结果",
+  "Own frontend engineering, migrations and iterative debugging with reproducible builds and tests.",
+]);
+register(["claude-opus-4-7"], "verify", "high", [
+  "前端截图还原与视觉回归。定位错位、裁切和缩放问题，按原尺寸复测",
+  "Recreate frontend designs and fix clipping or scaling from screenshots. Retest at original dimensions.",
+]);
+register(["claude-opus-4-6"], "investigate", "high", [
+  "前端、资料调研和长文综合。有检索时追溯原始文档，区分版本、争议与适用范围",
+  "Build frontend features and synthesize long documents. With search, trace claims to versions and primary sources.",
+]);
+register(["claude-opus-4-5"], "reason", "high", [
+  "多语言代码、复杂工作簿和公式审查，核对跨表引用与极端值",
+  "Maintain multilingual code and formula-heavy workbooks. Check references and extremes.",
+]);
+register(["claude-sonnet-5-5"], "visual", "high", [
+  "前端交互、游戏、仿真与 PPT 排版。完成键盘、撤销、空状态和失败重试，让原型可实际操作",
+  "Build interactive frontend, games, simulations and slides. Cover keyboard use, undo, empty states and retry.",
+]);
+register(["claude-sonnet-5"], "build", "medium", [
+  "前端组件和后端接口联调，核对请求校验、错误返回与重试",
+  "Integrate frontend components with APIs. Test validation, failure and retry.",
+]);
+register(["claude-sonnet-4-6"], "build", "medium", [
+  "前端页面、设计稿实现与表单自动化。覆盖提交、失败、恢复和重新打开",
+  "Build frontend pages and forms from mockups. Test submission, recovery and reopening.",
+]);
+register(["claude-sonnet-4-5", "claude-sonnet-4"], "build", "medium", [
+  "已有仓库里的前端迭代、定向修复与测试，沿用组件约定",
+  "Iterate on frontend components, targeted fixes and tests within existing conventions.",
+]);
+register(["claude-haiku-5-5"], "quick", "medium", [
+  "高频工单分类、摘要和字段提取。交付负责人、截止日及缺失项",
+  "Triage tickets, summarize and extract owners, deadlines and missing details.",
+]);
+register(["claude-haiku-4-5"], "quick", "low", [
+  "日志筛选、局部代码解释和单个复现用例",
+  "Filter logs, explain a code fragment and reproduce a specific failure.",
+]);
+register(["gemini-4-neon"], "visual", "high", [
+  "前端设计与实现、PPT、图表、3D 和文稿润色。先定构图、层次与交互，保留原稿数字和限定条件",
+  "Design and implement frontend, slides, charts and 3D. Polish prose without changing figures or qualifications.",
+]);
+register(["gemini-4-carbon"], "investigate", "high", [
+  "多轮工程、复杂前端、实验诊断和工作簿建模。联查日志与配置，用对照定位根因",
+  "Investigate complex frontend, long engineering tasks, research anomalies and linked sheets. Test competing explanations.",
+]);
+register(["gemini-4-argon"], "build", "high", [
+  "大型代码库迁移、算法与前端工程。沿调用链梳理接口，验证新旧调用方",
+  "Handle migrations, algorithms and frontend engineering. Trace interfaces and test old and new callers.",
+]);
+register(["gemini-4-hydrogen"], "verify", "low", [
+  "快速前端修订、截图与 PDF 比对。逐页定位截断、错位、图例或单位不一致",
+  "Make quick frontend edits. Compare screenshots or PDFs for clipping, mismatched legends and units.",
+]);
+register(["gemini-pro-orchestrator-neon"], "visual", "high", [
+  "统筹前端、PPT 和交互设计，约定组件与视觉规范，再对照成品验收",
+  "Coordinate frontend and slide design. Define components and verify the rendered result.",
+]);
+register(["gemini-pro-orchestrator"], "investigate", "high", [
+  "安排多轮调试，按复现、假设检验和回归组织证据",
+  "Coordinate reproduction, hypothesis tests and regression checks.",
+]);
+register(["gemini-pro-orchestrator-argon", "gemini-pro-orchestrator-g1-pro"], "build", "high", [
+  "拆分跨模块开发，约定接口、依赖顺序与联合验收步骤",
+  "Plan cross-module work around interfaces, dependencies and joint verification.",
+]);
+register(["gemini-3.8-flash", "gemini-3.5-flash"], "quick", "medium", [
+  "快速前端原型、表单和动画，先验证一项核心交互",
+  "Prototype frontend forms and animation. Test one interaction end to end.",
+]);
+register(["gemini-3.1-pro", "gemini-3-pro"], "visual", "high", [
+  "多模态资料、图表分析、前端与 3D 可视化，按参考图核对空间关系",
+  "Analyze charts and mixed media or build frontend and 3D visuals. Verify spatial relationships.",
+]);
+register(
+  ["gemini-3-flash", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"],
+  "quick",
+  "low",
+  [
+    "批量图片分类、短文摘要和结构化抽取，逐项标出不确定值",
+    "Classify images, summarize and extract fields. Flag uncertain items.",
+  ],
+);
+register(["gemini-2.5-pro"], "reason", "high", [
+  "长文档分析、数学推导和代码解释，保留引用位置",
+  "Analyze long documents, mathematics and code with traceable references.",
+]);
+register(["gpt-oss-120b-medium", "gpt-oss-120b"], "reason", "medium", [
+  "按内部术语做文本问答、代码分析和样例推演",
+  "Answer technical questions in the team's terminology and trace examples through code.",
+]);
+register(["deepseek-v4-pro"], "reason", "high", [
+  "数学推导、算法、实验指标与数据型前端。用小样例复算分母和边界值，核对图表与原表",
+  "Verify math, algorithms and metrics. Build data-driven frontend and check charts against source rows with a worked example.",
+]);
+register(["deepseek-v4.1-flash", "deepseek-flash", "deepseek-v4-flash"], "quick", "high", [
+  "快速前端原型、局部代码修复与批量提取。明确修改边界，按验收样例验证后再扩展",
+  "Prototype frontend, fix scoped bugs and extract fields in batches. Check one example before expanding the scope.",
+]);
+register(["deepseek-v3-2-volc", "deepseek-v3.2", "deepseek-v3.1"], "write", "medium", [
+  "中文长文梳理、代码解释与结构化问答，保留出处和分歧",
+  "Synthesize Chinese documents, explain code and trace disagreements to source passages.",
+]);
+register(["deepseek-r1", "deepseek-reasoner"], "reason", "high", [
+  "推导、算法和数值复核，列出关键假设与能推翻结论的反例",
+  "Check derivations and algorithms. State assumptions and a counterexample.",
+]);
+register(["minimax-m3.1-flash"], "build", "medium", [
+  "高频前端迭代、跨文件修复和工具自动化。按一个用户流程验证页面、接口和错误处理",
+  "Iterate on frontend features, multi-file fixes and automation. Test one flow including API failures.",
+]);
+register(["minimax-m3"], "visual", "medium", [
+  "前端与多模态设计、PPT、工作簿和长文档。按图片或样稿做可运行页面，逐屏检查溢出与图文对应",
+  "Build frontend from visual references, slides and workbooks. Check overflow, labels and figure placement screen by screen.",
+]);
+register(["minimax-m2.7"], "build", "high", [
+  "前端与后端联调、长任务调试、文档和表格自动化。按阶段交付可复测结果",
+  "Integrate frontend and APIs, debug workflows and automate documents. Verify each milestone.",
+]);
+register(["minimax-m2.5"], "build", "medium", [
+  "多文件代码修改、前端组件和资料整理。先定位已有实现，按样例验证小步改动",
+  "Edit linked files, build frontend components and organize research. Test changes against a worked example.",
+]);
+register(["minimax-m2.1", "minimax-m2"], "build", "medium", [
+  "已有框架内的前端页面和多语言代码修改，限制改动范围并运行构建",
+  "Implement frontend pages and multilingual code changes within an existing framework. Check the build.",
+]);
+register(["qwen4-35b-a3b"], "build", "high", [
+  "中文需求、前端表单、脚本和长材料整理。把自然语言约束变成输入、状态与错误用例",
+  "Translate Chinese briefs into frontend forms, scripts and document summaries. Cover input, state and failure cases.",
+]);
+register(
+  ["qwen4-max", "qwen4-max-preview", "qwen3.8-max", "qwen3.6-max", "qwen3-max"],
+  "reason",
+  "high",
+  [
+    "中文分析、数学和前端业务流程。把多条件规则写成决策表，核对异常路径",
+    "Analyze Chinese material and business logic. Validate frontend conditions with a decision table.",
+  ],
+);
+register(
+  [
+    "qwen3.7-plus",
+    "qwen3.6-plus",
+    "qwen3.5-plus",
+    "qwen3.5-397b-a17b",
+    "qwen3.6-35b-a3b",
+    "qwen3.5-35b-a3b",
+    "qwen-plus",
+  ],
+  "write",
+  "medium",
+  [
+    "中文长文、产品说明与前端文案。统一术语、交互提示和示例，标出资料空缺",
+    "Write Chinese documents, product copy and frontend messages. Align terms and flag missing evidence.",
+  ],
+);
+register(
+  [
+    "qwen3-coder-next",
+    "qwen3-coder-plus",
+    "qwen3-coder-480b-a35b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+  ],
+  "build",
+  "medium",
+  [
+    "根据失败用例定位仓库回归、改前端组件和脚本。给出最小补丁并复测",
+    "Trace a failing test to a regression in frontend components or scripts. Deliver a focused patch and retest.",
+  ],
+);
+register(["glm-5.4"], "build", "high", [
+  "全栈原型、前端与工具联动。接通数据、页面和状态变化，演示端到端流程",
+  "Build full-stack prototypes with a connected frontend, data and tools. Demonstrate the complete flow.",
+]);
+register(["glm-5.3", "glm-5.2", "glm-5.1"], "investigate", "high", [
+  "多轮工程、前端缺陷修复和迁移。缩小复现步骤，按依赖顺序修改并逐段验证",
+  "Repair frontend regressions and migrate code over multiple iterations. Reproduce first, then verify in dependency order.",
+]);
+register(["glm-5", "glm-4.7", "glm-4.6"], "build", "medium", [
+  "跨文件开发和前端组件。沿用仓库风格，补接口与关键路径测试",
+  "Build frontend components across files using repository conventions. Test API boundaries and key paths.",
+]);
+register(["glm-5.3-flash", "glm-4.7-flash"], "quick", "low", [
+  "前端局部修订、字段校验和测试补全。能读图时对比改前改后",
+  "Make focused frontend edits and add validation. Compare before and after when vision is available.",
+]);
+register(["kimi-k3"], "visual", "high", [
+  "长材料综合、前端还原、3D 空间关系与图文报告。结合参考图和原始数据复核成品",
+  "Synthesize long material, recreate frontend designs and verify 3D geometry. Check reports against images and data.",
+]);
+register(["kimi-k2.6"], "build", "high", [
+  "前端交互、复杂代码和长流程开发。从需求追到相关文件，按步骤验证产物",
+  "Trace requirements through a repository and deliver interactive frontend or multi-step workflows.",
+]);
+register(["kimi-k2.5"], "visual", "medium", [
+  "多模态资料、前端原型与 PPT。按参考图还原布局，交付可试用的交互",
+  "Turn mixed media into frontend prototypes and slides. Recreate reference layouts with working controls.",
+]);
+register(["kimi-k2", "kimi-k2-thinking"], "write", "medium", [
+  "中英文长资料综述、会议纪要和技术交接。按问题保留出处、未决项和责任人",
+  "Synthesize bilingual materials and meeting notes. Retain sources, open questions and owners.",
+]);
+register(["mimo-v2-pro", "mimo-v2.5-pro", "mimo-v2.6-pro"], "build", "high", [
+  "多步骤工具调用、前端和接口联调。用一条样本查清从读取到导出的字段变化",
+  "Connect tools, frontend and APIs. Trace one record from input to export.",
+]);
+register(["mimo-v2-flash", "mimo-v2.6-flash"], "quick", "low", [
+  "批量转换、短脚本和前端小改动，按样例逐项核对",
+  "Convert records, write small scripts and make scoped frontend edits. Check against examples.",
+]);
+register(["doubao-seed-evolving", "doubao-seed-2.0-pro"], "write", "medium", [
+  "中文产品需求、前端流程和界面文案。把操作、提示和错误恢复写成可验收步骤",
+  "Turn Chinese briefs into frontend flows and UI copy with explicit recovery steps.",
+]);
+register(["grok-4.5", "grok-4.6", "grok-4.7"], "investigate", "high", [
+  "技术调研、争议核查与代码分析。能联网时追到原始公告和日期，区分事实与推测",
+  "Research technical issues and review code. With search, trace disputed claims to dated primary sources.",
+]);
+register(
+  ["hunyuan", "hy", "hy3", "hy4", "hy4std", "hy4-preview", "hy4flash", "hy4-flash"],
+  "assets",
+  "low",
+  [
+    "素材清单、前端局部修复与工具串联。按样稿核对规格，验证单个交互及失败提示",
+    "Check assets against the brief, make targeted frontend fixes and test one interaction and its failure state.",
+  ],
+);
+register(["minimax-m4"], "visual", "high", [
+  "多模态前端、PPT、3D 交互和持续迭代。先限定修改目录，用截图验证布局，再逐项试用关键操作",
+  "Build multimodal frontend, slides and 3D interactions. Constrain the edit scope, compare screenshots and exercise controls.",
+]);
+register(["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"], "investigate", "high", [
+  "长程工程、交互前端与 3D 场景。按阶段验证文件变动和可运行结果，检查遮挡、碰撞与输入反馈",
+  "Build long-running software, interactive frontend and 3D scenes. Verify scope, occlusion, collisions and controls.",
+]);
+register(["kimi-k2.7-code", "kimi-k2.7-code-highspeed"], "build", "high", [
+  "仓库级开发、前端接入和旧模块迁移。先定位调用链和受影响测试，再分步改造并报告兼容性",
+  "Trace repository callers and tests for frontend integrations and migrations. Verify compatibility after each change.",
+]);
+register(["qwen3.8-flash", "qwen3.6-flash"], "quick", "medium", [
+  "中文资料提取、快速前端修改与表单校验。小批量试跑，列出未能识别的输入",
+  "Extract Chinese documents and make small frontend form fixes. Try a sample and flag unrecognized inputs.",
+]);
+register(["qwen3.8-27b", "qwen3.8-2.4t-a95b"], "build", "high", [
+  "中英技术材料、前端组件和代码实现。把规格转成可测案例，核对处理前后数据",
+  "Turn bilingual specifications into testable frontend components and reconcile data against the source.",
+]);
+register(["glm-5v-turbo"], "verify", "medium", [
+  "截图还原前端、视觉排错和操作核验。定位到具体控件，按原尺寸对照布局和状态",
+  "Recreate frontend from screenshots, locate a failing control and verify layout and states at the original size.",
+]);
+register(["step-5-preview", "step-5"], "investigate", "high", [
+  "多步骤工程与表格分析。分阶段整合工具结果，核对计算口径和前端展示值",
+  "Coordinate tools for multi-step engineering and spreadsheet analysis. Verify calculations against frontend displays.",
+]);
+register(["longcat-2.5"], "build", "medium", [
+  "跨文件代码实现与工具串联。按依赖梳理前端和后端的数据契约，逐步试跑",
+  "Implement cross-file changes and verify the frontend and backend data contract with incremental checks.",
+]);
+register(["nemotron-3.5-super-vl"], "verify", "medium", [
+  "界面截图、图表和扫描件复核。标明页面与单元格位置，低清内容保留不确定性",
+  "Check frontend screenshots, plots and scanned pages. Report locations and flag unreadable details.",
+]);
+register(["nemotron-3.5-lightning"], "quick", "low", [
+  "检索材料整理、结构化抽取与短指令执行。按原文标记出处和缺失字段",
+  "Organize retrieved materials, extract structured fields and flag missing sources.",
+]);
+const assignments: Record<Exclude<CoreWorkProfile, "general">, Record<Specialty, Guidance>> = {
+  engineering: {
+    investigate: [
+      "定位第一个失败的调用，验证并发与回滚",
+      "Trace the first failure, concurrency and rollback.",
+    ],
+    build: [
+      "从前端操作走到存储，补接口和回归测试",
+      "Trace the frontend action to storage and test the API and regressions.",
+    ],
+    visual: [
+      "让前端组件适配窄屏、键盘和深色模式",
+      "Test frontend components on narrow screens, with keyboard and dark mode.",
+    ],
+    verify: [
+      "按用户步骤复现，标出首次异常的界面和输入",
+      "Identify the first failing screen and input.",
+    ],
+    reason: [
+      "从不变量推导极端用例，用基准实现交叉验证",
+      "Derive edge cases and compare with a reference.",
+    ],
+    quick: ["为一个失败分支写最小测试", "Add a small test for one failing branch."],
+    write: [
+      "整理接口约定、迁移步骤和可运行示例",
+      "Document APIs, migration steps and runnable examples.",
+    ],
+    assets: ["核对资源引用、大小和重复文件", "Check asset paths, sizes and duplicates."],
+  },
+  research: {
+    investigate: [
+      "审实验设计，找混杂因素和有区分力的对照",
+      "Audit confounders and propose a discriminating control.",
+    ],
+    build: [
+      "交付可重复的数据处理、制图脚本，记录筛选条件",
+      "Build reproducible analysis and plotting scripts with explicit filters.",
+    ],
+    visual: [
+      "做论文图或组会 PPT，标注样本量、误差和出处",
+      "Create research figures or slides with sample size, uncertainty and sources.",
+    ],
+    verify: ["逐图查图例、单位和正文引用", "Cross-check legends, units and figure references."],
+    reason: [
+      "复算消融表指标，核对数据划分和统计假设",
+      "Recompute ablations and verify splits and statistical assumptions.",
+    ],
+    quick: [
+      "按来源抽取研究对象、方法和指标",
+      "Extract populations, methods and metrics by source.",
+    ],
+    write: [
+      "按问题写综述，区分原文证据和推测",
+      "Write a synthesis separating evidence from conjecture.",
+    ],
+    assets: ["核对附录、图表编号与数据版本", "Reconcile appendices, figure IDs and data versions."],
+  },
+  product: {
+    investigate: [
+      "比较两种方案的代价、验证指标与停止条件",
+      "Compare options, costs, success metrics and stop conditions.",
+    ],
+    build: [
+      "把需求做成可点击的原型，记录首次卡住的步骤",
+      "Prototype the flow and record where users first get stuck.",
+    ],
+    visual: [
+      "设计首用流程，覆盖空白、加载与出错状态",
+      "Design onboarding, loading, empty and failure states.",
+    ],
+    verify: [
+      "逐屏查转化路径是否有中断和死路",
+      "Check the conversion path for interruptions and dead ends.",
+    ],
+    reason: [
+      "用样本复算留存、转化率和去重口径",
+      "Recompute retention, conversion and deduplication.",
+    ],
+    quick: [
+      "按影响和频次分拣反馈，保留原话",
+      "Triage feedback by impact and frequency with quotes.",
+    ],
+    write: [
+      "写需求说明、验收条件和上线公告",
+      "Write requirements, acceptance criteria and release notes.",
+    ],
+    assets: ["整理上线所需物料与缺件", "List release assets and missing items."],
+  },
+  design: {
+    investigate: [
+      "比较画布方案，验证 3D 性能和交互约束",
+      "Compare canvas designs, 3D performance and interaction constraints.",
+    ],
+    build: [
+      "按设计稿实现响应式前端，接通真实数据与状态",
+      "Build responsive frontend from a mockup and wire real states.",
+    ],
+    visual: [
+      "从参考图提炼网格、字阶和配色，完成前端、海报或 PPT 并逐屏比对",
+      "Match reference grids, type and color in frontend, posters or slides.",
+    ],
+    verify: [
+      "检查对齐、对比度、裁切和触控范围",
+      "Check alignment, contrast, clipping and touch targets.",
+    ],
+    reason: [
+      "计算网格、比例与动画节奏，检查边界",
+      "Verify grid ratios, animation timing and bounds.",
+    ],
+    quick: [
+      "试做一个控件或转场，比较两个版本",
+      "Prototype one control or transition in two variations.",
+    ],
+    write: [
+      "给版面写标题、按钮和说明，控制字数",
+      "Fit titles, labels and captions to layout constraints.",
+    ],
+    assets: [
+      "按画板核对素材分辨率、裁切与导出尺寸",
+      "Check resolution, crops and export sizes per artboard.",
+    ],
+  },
+  writing: {
+    investigate: [
+      "查证关键说法，给出反例与出处",
+      "Check claims against counterexamples and sources.",
+    ],
+    build: [
+      "把稿件做成可发布页面，保留脚注和链接",
+      "Publish the draft as a page with footnotes and links.",
+    ],
+    visual: [
+      "把文章改编成图文、分镜或演示稿，统一叙事节奏",
+      "Adapt a story to illustrations, storyboards or slides.",
+    ],
+    verify: [
+      "比对原文与成稿，检查数字、人名和引用",
+      "Check names, figures and quotations against the source.",
+    ],
+    reason: [
+      "检查论证链，指出结论超出证据的地方",
+      "Audit the argument for unsupported conclusions.",
+    ],
+    quick: ["生成短标题、导语和摘要备选", "Draft alternative titles, leads and summaries."],
+    write: [
+      "根据读者调整行文和语气，润色时保留事实与原意",
+      "Adapt voice to the reader and polish prose without changing facts.",
+    ],
+    assets: ["逐项标明图片出处和待确认授权", "List image credits and unconfirmed rights."],
+  },
+  business: {
+    investigate: [
+      "形成决策备忘，区分成本、风险与待确认事项",
+      "Prepare a decision memo with costs, risks and open points.",
+    ],
+    build: [
+      "把重复报表和文档导出做成可复跑流程",
+      "Automate repeatable report and document exports.",
+    ],
+    visual: [
+      "制作客户提案 PPT，用图表呈现选择和取舍",
+      "Create client slides showing options and tradeoffs.",
+    ],
+    verify: ["逐项核对报价单、汇总表和交付清单", "Cross-check quotes, totals and deliverables."],
+    reason: [
+      "核验 Excel 公式和费用假设，做情景比较",
+      "Audit spreadsheet formulas and compare expense scenarios.",
+    ],
+    quick: ["从会议纪要提取行动项、负责人和期限", "Extract action items, owners and deadlines."],
+    write: [
+      "按对象起草邮件、提案与会议纪要",
+      "Draft audience-specific emails, proposals and minutes.",
+    ],
+    assets: ["核对交付文件版本和附件清单", "Verify deliverable versions and attachments."],
+  },
+  education: {
+    investigate: [
+      "诊断误区，设计能检验理解的追问",
+      "Identify misconceptions and design follow-up questions.",
+    ],
+    build: [
+      "制作可调参数的教学演示，给出使用步骤",
+      "Build an interactive lesson with adjustable parameters.",
+    ],
+    visual: [
+      "用分步图示、动画和课件解释抽象概念",
+      "Explain concepts with diagrams, animation and slides.",
+    ],
+    verify: ["检查题干、答案、评分标准是否一致", "Compare questions, answers and marking guides."],
+    reason: [
+      "给出两种解法，用极端例子检查适用条件",
+      "Compare two solutions and test limiting cases.",
+    ],
+    quick: ["把讲义拆成复习卡和小测题", "Turn notes into flashcards and short quizzes."],
+    write: [
+      "按年级改写讲解，配例题与常见错误",
+      "Adapt explanations to level with examples and common errors.",
+    ],
+    assets: ["整理课件、插图和练习的对应关系", "Match lesson materials to figures and exercises."],
+  },
+  data: {
+    investigate: [
+      "区分相关性与因果，检查偏差和替代解释",
+      "Check bias and alternatives to causal explanations.",
+    ],
+    build: [
+      "编写 SQL 和数据处理流程，核验连接前后行数",
+      "Build SQL pipelines and reconcile row counts after joins.",
+    ],
+    visual: [
+      "做前端数据看板，注明口径、单位和异常区间",
+      "Build a frontend dashboard with definitions, units and outliers.",
+    ],
+    verify: [
+      "对照原始行检查图表、筛选器和导出值",
+      "Check charts, filters and exports against raw rows.",
+    ],
+    reason: [
+      "复算分组与加权结果，查空值和重复计数",
+      "Verify weighting, nulls and double counting.",
+    ],
+    quick: ["按模板清洗字段，单列无法解析的数据", "Clean fields and list unparseable values."],
+    write: ["把分析结论写成摘要，交代样本局限", "Summarize findings and sample limits."],
+    assets: ["建立文件和字段字典，核对数据版本", "Catalog datasets, fields and versions."],
+  },
+};
 const harnessIds = new Map<string, string>();
 for (const route of ["deepseek-official", "deepseek-account"]) {
   harnessIds.set(JSON.stringify([route, "deepseek-flash"]), "deepseek-v4.1-flash");
@@ -333,16 +622,6 @@ for (const route of ["deepseek-official", "deepseek-account"]) {
 }
 harnessIds.set(JSON.stringify(["deepseek-official", "deepseek-v4-flash"]), "deepseek-v4.1-flash");
 
-const hyChatIds = new Set([
-  "hunyuan",
-  "hy",
-  "hy3",
-  "hy4",
-  "hy4std",
-  "hy4-preview",
-  "hy4flash",
-  "hy4-flash",
-]);
 const boundedIds = new Set([
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
@@ -353,43 +632,78 @@ const boundedIds = new Set([
   "claude-haiku-5-5",
   "claude-haiku-4-5",
 ]);
-const deliveryIds = new Set([
-  ...codex.keys(),
-  ...claude.keys(),
-  ...grok.keys(),
-  ...relayModels.keys(),
-  "gemini-4-neon",
-  "gemini-4-carbon",
-  "gemini-4-argon",
-  "deepseek-v4-pro",
-]);
-
-function routingId(slug: string) {
-  return harnessIds.get(slug) ?? relayModelId(slug);
-}
-
 function relayModelId(slug: string) {
   return slug
     .toLowerCase()
+    .replace(/^(?:opencode(?:-go)?|codebuddy)\//, "")
     .replace(
-      /^zai\/(?=glm-)|^xiaomi\/(?=mimo-)|^moonshotai\/(?=kimi-)|^x-ai\/(?=grok-)|^qwen\/(?=qwen3-coder-)/,
-      "",
-    )
-    .replace(
-      /^(?:opencode(?:-go)?|deepseek(?:-v4-pro)?|codebuddy|tencent|openai|anthropic|google)\//,
+      /^(?:openai\/(?=gpt-)|anthropic\/(?=claude-)|google\/(?=gemini-)|deepseek(?:-v4-pro)?\/(?=deepseek-)|minimax(?:ai)?\/(?=minimax-)|z-?ai\/(?=glm-)|xiaomi\/(?=mimo-)|moonshotai\/(?=kimi-)|x-ai\/(?=grok-)|qwen\/(?=qwen)|tencent\/(?=hy|hunyuan))/,
       "",
     )
     .replace(/-free$/, "")
-    .replace(/^(claude-(?:sonnet|fable|opus|haiku)-\d+)\.(\d+)$/, "$1-$2");
+    .replace(/^(claude-(?:sonnet|fable|opus|haiku)-\d+)\.(\d+)$/, "$1-$2")
+    .replace(
+      /^(claude-(?:sonnet|opus|haiku)-\d+(?:-\d+)?|gpt-[\d.]+(?:-(?:mini|nano|sol|astra|terra|luna))?)-\d{4}-?\d{2}-?\d{2}$/,
+      "$1",
+    )
+    .replace(
+      /^(gemini-[\d.]+-(?:pro|flash|flash-lite)|deepseek-v4\.1-flash)-(?:(?:preview)(?:-\d\d-\d\d)?|20261017)$/,
+      "$1",
+    );
 }
-
+function routingId(slug: string) {
+  return harnessIds.get(slug) ?? relayModelId(slug);
+}
 export function coreModelAssignment(slug: string) {
   const id = routingId(slug);
-  if (hyChatIds.has(id) || boundedIds.has(id)) return "bounded";
-  if (deliveryIds.has(id)) return "delivery";
-  return undefined;
+  const preset = models.get(id);
+  if (!preset) return undefined;
+  if (preset.specialty === "assets" || preset.specialty === "quick" || boundedIds.has(id))
+    return "bounded";
+  return "delivery";
 }
 
+function advertised(driver: string, id: string) {
+  switch (driver) {
+    case "codex":
+      return id.startsWith("gpt-");
+    case "antigravity":
+      return /^(gemini-|claude-|gpt-oss-)/.test(id);
+    case "grok":
+      return id.startsWith("grok-");
+    case "claudeAgent":
+      return /^(claude-|doubao-|deepseek-|minimax-)/.test(id);
+    case "kiro":
+      return /^(claude-|kimi-|gpt-)/.test(id);
+    case "acpRegistry":
+    case "opencode":
+    case "pi":
+    case "cursor":
+    case "muse":
+    case "fx":
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function coreModelGuidance(
+  driver: string,
+  model: Pick<ServerProviderModel, "slug">,
+  nativeHarness: boolean,
+  profile: CoreWorkProfile = "general",
+  translate?: (source: string) => string,
+) {
+  const id =
+    nativeHarness && driver === "acpRegistry" ? routingId(model.slug) : relayModelId(model.slug);
+  const preset = models.get(id);
+  if (!preset || (preset.specialty !== "assets" && !advertised(driver, id))) return undefined;
+  const render = ([zh, en]: Guidance) => (translate ? translate(en) : zh);
+  const note = render(preset.note);
+  if (profile === "general") return note;
+  const example = assignments[profile][preset.specialty];
+  return note + (note === preset.note[0] ? "。" : " ") + render(example);
+}
 export function coreReasoningDescriptor(model: Pick<ServerProviderModel, "capabilities">) {
   return model.capabilities?.optionDescriptors?.find(
     (d) =>
@@ -414,179 +728,66 @@ export function coreReasoningSelection(
 }
 
 export function coreWorkerReasoning(
-  model: Pick<ServerProviderModel, "capabilities">,
+  model: Pick<ServerProviderModel, "capabilities"> & { readonly slug?: string },
+  profile: CoreWorkProfile = "general",
   ...preferences: ReadonlyArray<string | null | undefined>
 ) {
   const descriptor = coreReasoningDescriptor(model);
   if (descriptor?.type !== "select") return undefined;
+  const preset = model.slug ? models.get(routingId(model.slug)) : undefined;
+  const analytical = profile === "research" || profile === "data";
+  const recommended =
+    preset?.effort === "medium" &&
+    analytical &&
+    (preset.specialty === "build" || preset.specialty === "reason")
+      ? "high"
+      : preset?.effort;
+  const defaultId = descriptor.options.find((option) => option.isDefault)?.id;
+  const balanced = ["medium", "balanced", "standard", "normal"];
   return coreReasoningSelection(
     model,
     ...preferences,
-    "high",
-    "medium",
-    "balanced",
-    "standard",
-    "normal",
-    descriptor.options.find((option) => option.isDefault)?.id,
+    recommended,
+    ...(recommended === "medium" || recommended === "low" ? balanced : []),
+    defaultId,
     descriptor.currentValue,
+    "high",
+    ...balanced,
     "low",
   );
 }
+// Match the same specialties in the picker, the lead's short list and MCP searches.
+const terms = [
+  ["前端", "frontend", "front-end", "front end", "网页", "web ui", "react", "html", "界面"],
+  ["后端", "backend", "back-end", "api", "接口"],
+  ["设计", "design", "画布", "原型", "mockup"],
+  ["演示", "幻灯片", "slides", "ppt", "pptx", "powerpoint", "课件"],
+  ["3d", "三维", "three.js", "webgl"],
+  ["表格", "工作簿", "excel", "spreadsheet", "spreadsheets", "工作表"],
+  ["图表", "chart", "数据看板", "dashboard"],
+  ["论文", "科研", "实验设计", "research", "paper"],
+  ["写作", "文稿", "润色", "writing", "prose"],
+  ["调试", "debug", "debugging", "回归", "regression", "排错"],
+  ["数学", "推导", "math", "公式"],
+  ["截图", "screenshot", "读图"],
+  ["数据处理", "数据分析", "data analysis", "sql"],
+];
+const matchers = terms.map((group) => {
+  const han = group.filter((word) => /\p{Script=Han}/u.test(word));
+  const english = group
+    .filter((word) => !han.includes(word))
+    .map((word) => word.replaceAll(".", "\\."));
+  return {
+    group,
+    pattern: new RegExp(han.join("|") + "|\\b(?:" + english.join("|") + ")\\b", "i"),
+  };
+});
+export function coreAssignmentTopics(text: string) {
+  return matchers.filter(({ pattern }) => pattern.test(text)).map(({ group }) => group);
+}
 
-// Profession-specific examples and the evaluations behind them are listed in docs/user/welcome-page.md.
-const workNotes: Record<string, Record<Exclude<CoreWorkProfile, "general">, Guidance>> = {
-  "gpt-6.2-sol": {
-    engineering: [
-      "例如新增导出功能时，同时验证按钮、接口和导出文件",
-      "For an export feature, verify the button, API and exported file together.",
-    ],
-    research: [
-      "负责实验数据处理，把原始记录整理成结果表和图，交付可复跑的脚本并注明筛选口径",
-      "Turn raw data into tables and figures with a reproducible script and explicit filters.",
-    ],
-    product: [
-      "把需求做成可点击的原型，让试用者从入口走到结果并记录卡住的步骤",
-      "Build a clickable prototype and record where users get stuck from entry to result.",
-    ],
-  },
-  "gpt-6.2-astra": {
-    engineering: [
-      "改架构前比较迁移成本、旧数据兼容性和回滚条件",
-      "Compare migration cost, compatibility with old data and rollback conditions before changing the architecture.",
-    ],
-    research: [
-      "审实验方案时找出混杂因素，提出最能区分两种解释的对照实验",
-      "Identify confounders and propose the control that best separates two explanations.",
-    ],
-    product: [
-      "把调研、预算和人手放在一起写决策备忘，点明本轮应优先解决的问题",
-      "Write a decision memo from research, budget and staffing, identifying the first problem to address.",
-    ],
-  },
-  "claude-sonnet-5-5": {
-    engineering: [
-      "做表单时逐项验证键盘操作、空状态和网络失败后的重试",
-      "Test keyboard navigation, empty states and retry after a network failure in a form.",
-    ],
-    research: [
-      "把已有结果做成组会 PPT，一页讲一个发现，图旁保留样本量和数据出处",
-      "Turn existing results into lab-meeting slides, one finding per slide, with sample sizes and sources by the figures.",
-    ],
-    product: [
-      "把用户反馈改写成工单，交代操作步骤、期望结果和复测方法",
-      "Turn user feedback into tickets with steps, expected results and a retest procedure.",
-    ],
-  },
-  "claude-opus-5-5": {
-    engineering: [
-      "审跨模块改动时，沿着一笔失败请求检查重试、重复写入和恢复",
-      "Review a failed request across modules for retries, duplicate writes and recovery.",
-    ],
-    research: [
-      "复核论文初稿时逐条对照论点与证据，指出哪些需要补实验、哪些只需收紧表述",
-      "Compare manuscript claims to evidence. Distinguish missing experiments from claims that need narrower wording.",
-    ],
-    product: [
-      "把多人需求整理成评审稿，保留争议点、备选方案和待决定事项",
-      "Turn stakeholder requirements into a review brief with disagreements, alternatives and open decisions.",
-    ],
-  },
-  "gemini-4-neon": {
-    engineering: [
-      "用同一份组件和示例数据打磨展示页的首屏、层级和动效",
-      "Refine the first screen, hierarchy and motion of a showcase page using the same components and sample data.",
-    ],
-    research: [
-      "润色摘要、结果段或审稿回复，统一中英文术语并保留原来的证据强度",
-      "Edit abstracts, results or reviewer responses while preserving terminology and the strength of evidence.",
-    ],
-    product: [
-      "把产品素材写成一条演示主线，配好首屏画面和演讲稿的过渡",
-      "Build a demo narrative from product material, with an opening visual and transitions for the talk.",
-    ],
-  },
-  "gemini-4-hydrogen": {
-    engineering: [
-      "对比宽窄屏截图，标明文字被截断的位置和复现宽度",
-      "Compare wide and narrow screenshots and record where text clips and at what width.",
-    ],
-    research: [
-      "逐图核对坐标轴、图例和单位，指出与表格或正文不一致的具体位置",
-      "Check axes, legends and units against tables and text, pinpointing discrepancies.",
-    ],
-    product: [
-      "按设计稿逐屏验收，把影响阅读或操作的问题标到对应区域",
-      "Review each screen against the design and mark the regions that impair reading or interaction.",
-    ],
-  },
-  "deepseek-v4-pro": {
-    engineering: [
-      "给算法准备零值、极端值和手算基准，用来验证实现",
-      "Check the implementation against zeros, extreme values and a hand-calculated reference.",
-    ],
-    research: [
-      "复核消融表是否使用同一数据划分和指标定义，再计算提升幅度",
-      "Verify splits and metric definitions in an ablation table before computing gains.",
-    ],
-    product: [
-      "用一组订单复算折扣、净收入和转化率，让报表上的每个分母都能解释",
-      "Recompute discounts, net revenue and conversion on sample orders so every denominator is accounted for.",
-    ],
-  },
-};
-export function coreModelGuidance(
-  driver: string,
-  model: Pick<ServerProviderModel, "slug">,
-  nativeHarness: boolean,
-  profile: CoreWorkProfile = "general",
-  translate?: (source: string) => string,
-) {
-  let slug = model.slug;
-  const render = ([agentText, english]: Guidance) => (translate ? translate(english) : agentText);
-  let general: Guidance | undefined;
-  if (hyChatIds.has(routingId(slug)))
-    return render([
-      "适合整理素材清单、校对文件命名和规格。做演示或三维作品前，让它按用途列出已有素材、尺寸和还缺的文件",
-      "Prepare asset lists and check names and specifications. Before a presentation or 3D project, list available assets, sizes and missing files by use.",
-    ]);
-  switch (driver) {
-    case "codex":
-      general = codex.get(slug);
-      break;
-    case "antigravity":
-      general = google.get(slug) ?? claude.get(slug);
-      break;
-    case "grok":
-      general = grok.get(slug);
-      break;
-    case "claudeAgent":
-      general =
-        slug === "doubao-seed-evolving" ? doubaoNote : (claude.get(slug) ?? deepSeek.get(slug));
-      break;
-    case "kiro":
-      slug = relayModelId(slug);
-      general = slug === "kimi-k3" ? kimiK3 : (claude.get(slug) ?? codex.get(slug));
-      break;
-    case "acpRegistry":
-    case "opencode":
-      slug = nativeHarness ? routingId(slug) : relayModelId(slug);
-      general =
-        codex.get(slug) ??
-        claude.get(slug) ??
-        google.get(slug) ??
-        grok.get(slug) ??
-        deepSeek.get(slug) ??
-        relayModels.get(slug);
-      break;
-  }
-  if (general === undefined) return undefined;
-  if (profile === "general") return render(general);
-  const assignment = workNotes[slug]?.[profile];
-  if (!assignment) return render(general);
-  const strength = render(general);
-  return strength === general[0]
-    ? `${strength}。${render(assignment)}`
-    : `${strength} ${render(assignment)}`;
+export function coreGuidanceSearchText(note: string) {
+  return [note, ...coreAssignmentTopics(note).flat()].join(" ").toLowerCase();
 }
 
 export function coreModelVisible(

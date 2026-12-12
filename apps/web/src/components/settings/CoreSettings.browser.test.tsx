@@ -316,6 +316,15 @@ it("searches only environment notes in default notes and never exposes notes in 
     .toBeVisible();
   await search.fill("accessibility");
   await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
+  const specialty = screen.getByRole("button", { name: "Frontend", exact: true });
+  await specialty.click();
+  await expect.element(search).toHaveValue("Frontend");
+  await specialty.click();
+  await expect.element(search).toHaveValue("");
+  await search.fill("frontend");
+  await expect
+    .element(screen.getByRole("button", { name: "Default note for Sol", exact: true }).first())
+    .toBeVisible();
   await preferences.click();
   await expect
     .element(screen.getByText("Reconcile receipts for finance", { exact: true }))

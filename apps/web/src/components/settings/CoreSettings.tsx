@@ -4,6 +4,7 @@ import { BoxesIcon, NotebookPenIcon, PencilIcon, RefreshCwIcon, StarIcon } from 
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useGT } from "gt-react";
 import {
+  coreGuidanceSearchText,
   coreModelGuidance,
   coreModelVisible,
   coreReasoningDescriptor,
@@ -180,6 +181,7 @@ function CollaborationSettings({
   const managedPolicy = useManagedPolicy(environmentId);
   const { locale } = useI18n();
   const [search, setSearch] = useState("");
+  const [enabledOnly, setEnabledOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
@@ -236,17 +238,47 @@ function CollaborationSettings({
       const displayModel = (model: (typeof provider.models)[number]) =>
         projectModelName(model.slug, model.name);
       const hidden = settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? [];
+      const excluded = projectExcludedModels(settings, projectId, provider.instanceId);
+      const allowed = isManagedDriverAllowed(managedPolicy, provider.driver);
+      const enabled =
+        allowed && resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
+      const checked = (model: (typeof provider.models)[number]) =>
+        coreModelVisible(model, hidden) && !excluded.includes(model.slug);
       const models = provider.models.filter(
         (model) =>
+          (!showNotes || !enabledOnly || (enabled && checked(model))) &&
           (!editingProjectNotes || coreModelVisible(model, hidden)) &&
           ([name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle) ||
             (showNotes &&
-              routingNote(provider.instanceId, model.slug)
-                .effective.toLowerCase()
-                .includes(needle))),
+              (coreGuidanceSearchText(
+                routingNote(provider.instanceId, model.slug).effective,
+              ).includes(needle) ||
+                coreGuidanceSearchText(
+                  coreModelGuidance(
+                    provider.driver,
+                    model,
+                    nativeHarness,
+                    settings.coreWorkProfile,
+                    zh ? undefined : gt,
+                  ) ?? "",
+                ).includes(needle)))),
       );
-      return models.length || name.toLowerCase().includes(needle)
-        ? [{ provider, name, displayName, marker, nativeHarness, displayModel, models, hidden }]
+      return models.length || ((!showNotes || !enabledOnly) && name.toLowerCase().includes(needle))
+        ? [
+            {
+              provider,
+              name,
+              displayName,
+              marker,
+              nativeHarness,
+              displayModel,
+              models,
+              checked,
+              enabled,
+              excluded,
+              allowed,
+            },
+          ]
         : [];
     })
     .sort(
@@ -487,8 +519,8 @@ function CollaborationSettings({
                   : "Choose models for this project and star a default. Project notes override shared notes."
                 : guidanceOpen
                   ? zh
-                    ? "点铅笔设置模型的分工备注和建议推理强度，项目可以覆盖。"
-                    : "Use the pencil to set shared assignment notes and suggested effort. Projects can override them."
+                    ? "按专长搜索，例如「前端」或「表格」。点铅笔自定义分工和推理强度，项目设置优先。"
+                    : "Find a specialty such as frontend or spreadsheets. Edit a note or effort with the pencil. Project preferences take priority."
                   : zh
                     ? "勾选要在对话中使用的模型。"
                     : "Choose which models appear in chat."}
@@ -511,19 +543,49 @@ function CollaborationSettings({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
+            {showNotes && accounts.some(({ provider }) => provider.models.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  size="xs"
+                  variant={enabledOnly ? "secondary" : "ghost-muted"}
+                  aria-pressed={enabledOnly}
+                  onClick={() => setEnabledOnly(!enabledOnly)}
+                >
+                  {zh ? "仅已启用" : "Enabled only"}
+                </Button>
+                <span className="mx-1 h-3 border-l" />
+                {(zh
+                  ? ["前端", "后端", "表格", "论文", "PPT", "3D", "调试"]
+                  : ["Frontend", "Backend", "Spreadsheets", "Research", "Slides", "3D", "Debug"]
+                ).map((s) => {
+                  const selected = needle === s.toLowerCase();
+                  return (
+                    <Button
+                      key={s}
+                      size="xs"
+                      variant={selected ? "secondary" : "ghost-muted"}
+                      aria-pressed={selected}
+                      onClick={() => setSearch(selected ? "" : s)}
+                    >
+                      {s}
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
             {!matches.length && (
               <div
                 role="status"
                 className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground"
               >
-                {search.trim()
+                {search.trim() || (showNotes && enabledOnly)
                   ? locale === "zh-CN"
                     ? "没有匹配的模型。"
                     : "No matching models."
                   : locale === "zh-CN"
                     ? "此环境还没有可用的 Agent。"
                     : "No agents are available in this environment."}
-                {!search.trim() && (
+                {!search.trim() && !(showNotes && enabledOnly) && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -552,16 +614,15 @@ function CollaborationSettings({
                 nativeHarness,
                 displayModel,
                 models,
-                hidden,
+                checked: isChecked,
+                enabled,
+                excluded,
+                allowed,
               } = match;
               const id = provider.instanceId;
-              const allowed = isManagedDriverAllowed(managedPolicy, provider.driver);
-              const enabled =
-                allowed && resolveProjectProviderInstanceEnabled(settings, projectId, id);
               const ownOverride = projectId
                 ? settings.projectSettingsOverrides[projectId]?.providerInstances?.[id]
                 : undefined;
-              const excluded = projectExcludedModels(settings, projectId, id);
               const agentSwitch = zh ? `在此项目启用 ${name}` : `Enable ${name} in this project`;
               const renderNote = (model: (typeof models)[number]) => {
                 const key = JSON.stringify([projectId, provider.instanceId, model.slug]);
@@ -571,7 +632,7 @@ function CollaborationSettings({
                   model,
                   nativeHarness,
                   settings.coreWorkProfile,
-                  gt,
+                  zh ? undefined : gt,
                 );
                 const descriptor = coreReasoningDescriptor(model);
                 const sharedEffort = coreReasoningSelection(
@@ -584,7 +645,8 @@ function CollaborationSettings({
                 );
                 const effort = editingProjectNotes ? ownEffort : sharedEffort;
                 const inherited =
-                  (editingProjectNotes && sharedEffort) || coreWorkerReasoning(model);
+                  (editingProjectNotes && sharedEffort) ||
+                  coreWorkerReasoning(model, settings.coreWorkProfile);
                 const levels =
                   descriptor?.type === "select"
                     ? descriptor.options.map((option) => ({
@@ -802,9 +864,30 @@ function CollaborationSettings({
                       const key = JSON.stringify([projectId, id, model.slug]);
                       const label = displayModel(model);
                       const note = showNotes ? routingNote(id, model.slug) : undefined;
-                      const checked = projectId
-                        ? !excluded.includes(model.slug)
-                        : coreModelVisible(model, hidden);
+                      const preset =
+                        showNotes && !note?.effective
+                          ? coreModelGuidance(
+                              provider.driver,
+                              model,
+                              nativeHarness,
+                              settings.coreWorkProfile,
+                              zh ? undefined : gt,
+                            )
+                          : undefined;
+                      const descriptor = showNotes && coreReasoningDescriptor(model);
+                      const choice =
+                        descriptor &&
+                        coreWorkerReasoning(
+                          model,
+                          settings.coreWorkProfile,
+                          project?.modelReasoning?.[id]?.[model.slug],
+                          settings.coreModelReasoning?.[id]?.[model.slug],
+                        );
+                      const level =
+                        descriptor && descriptor.type === "select" && choice
+                          ? descriptor.options.find((option) => option.id === choice.value)
+                          : undefined;
+                      const checked = isChecked(model);
                       const isDefault =
                         settings.defaultModelSelection?.instanceId === id &&
                         settings.defaultModelSelection.model === model.slug;
@@ -839,7 +922,19 @@ function CollaborationSettings({
                               }}
                             />
                             <div className="min-w-0 flex-1 py-2">
-                              <span className="block truncate text-sm">{label}</span>
+                              <div className="flex items-baseline gap-2">
+                                <span className="truncate text-sm">{label}</span>
+                                {level && (
+                                  <span className="shrink-0 text-xs text-muted-foreground">
+                                    {zh ? "推理" : "Effort"} · {gt(level.label)}
+                                  </span>
+                                )}
+                              </div>
+                              {preset && editing !== key && (
+                                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                                  {preset}
+                                </p>
+                              )}
                               {note?.effective && (
                                 <p className="truncate text-xs text-muted-foreground">
                                   <span>

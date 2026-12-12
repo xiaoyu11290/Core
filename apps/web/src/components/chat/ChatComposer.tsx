@@ -3664,6 +3664,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         actions={
           addMenuAvailable
             ? {
+                canvasKey: composerDraftTargetKey,
                 skills:
                   multipleModelSelections === null
                     ? getProviderSkillsForSlashMenu(

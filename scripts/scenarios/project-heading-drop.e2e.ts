@@ -70,5 +70,27 @@ test(
     await expect(projects.first()).toHaveAttribute("aria-label", moved);
     await expect(firstChat).toHaveAttribute("aria-label", chat);
     await app.screenshot("reopened");
+
+    // Dropping just below the last expanded folder should land at the end of the list.
+    const { x, start, end } = await browser.evaluate(() => {
+      const folders = document.querySelectorAll("[data-reorder-project]");
+      const handle = folders[0]!.querySelector("[data-project-heading]")!.getBoundingClientRect();
+      return {
+        x: handle.left + handle.width / 2,
+        start: handle.top + handle.height / 2,
+        end: folders[1]!.getBoundingClientRect().bottom + 5,
+      };
+    });
+    await browser.mouse.move(x, start);
+    await browser.mouse.down();
+    await browser.mouse.move(x, start + 10);
+    await browser.mouse.move(x, end);
+    await browser.mouse.move(x + 1, end);
+    await app.screenshot("push-to-end");
+    await browser.mouse.up();
+    await expect(projects.first()).toHaveAttribute("aria-label", first);
+    await app.open("/");
+    await expect(projects.first()).toHaveAttribute("aria-label", first);
+    await app.screenshot("order-after-reload");
   },
 );

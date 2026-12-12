@@ -1493,7 +1493,17 @@ export const CloudSpeechCredentials = Schema.Struct({
 
 export const CORE_CONFIRMATION_SECONDS = [10, 20, 30] as const;
 const CoreConfirmationSeconds = Schema.Literals(CORE_CONFIRMATION_SECONDS);
-export const CORE_WORK_PROFILES = ["general", "engineering", "research", "product"] as const;
+export const CORE_WORK_PROFILES = [
+  "general",
+  "engineering",
+  "research",
+  "product",
+  "design",
+  "writing",
+  "business",
+  "education",
+  "data",
+] as const;
 export const CoreWorkProfile = Schema.Literals(CORE_WORK_PROFILES);
 export type CoreWorkProfile = typeof CoreWorkProfile.Type;
 

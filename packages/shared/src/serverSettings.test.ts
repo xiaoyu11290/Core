@@ -962,7 +962,17 @@ describe("synchronized model preferences", () => {
       },
     });
     expect(settings.coreWorkProfile).toBeUndefined();
-    for (const profile of ["research", "engineering", "product", "general"] as const) {
+    for (const profile of [
+      "research",
+      "engineering",
+      "product",
+      "general",
+      "design",
+      "writing",
+      "business",
+      "education",
+      "data",
+    ] as const) {
       const saved = applyServerSettingsPatch(
         settings,
         decodeServerSettingsPatch({ coreWorkProfile: profile }),

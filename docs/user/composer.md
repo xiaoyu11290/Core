@@ -432,14 +432,26 @@ Follow an agent's file link to read a report or other file outside the workspace
 These files open read-only. An HTML file outside the workspace cannot load scripts,
 styles, or images from neighboring files.
 
+## Sketch a design and request changes
+
+In the web or desktop composer, open **Tools and commands → Design canvas**.
+Start with a blank page or drop or paste an image. Use **Comment** to mark a
+location and describe what to change. **Add to draft** attaches the rendered
+image and numbered instructions. Review them before sending.
+
+Reopen the canvas in the same conversation to continue editing. The window
+keeps up to five recent canvases until you reload or close it. Save a PNG to
+keep a flat copy, or clear the canvas to start over.
+
 ## Mark up a slide, document or image
 
-On web and desktop, open a PPTX, DOCX or image and choose **Annotate**. Click an object,
+On web and desktop, open a PPTX, DOCX, PDF or image and choose **Annotate**. Click an object,
 drag a box or draw a loop around the area. You can also select text in a Word document.
 Choose whether to ask a question or request changes. Add more notes to the same draft
 before sending. Removing a note from the message also removes its attached crop.
 
-On a writable workspace file, select an editable text box or passage to request replacement
+PDF notes include the page number and selected area. For PDFs, request a revised copy.
+On a writable presentation or Word document, select an editable text box or passage to request replacement
 text. Send the draft, then reopen that numbered note to review the suggestion. Compare
 the text before applying it. If the source changes, refresh it and make a new selection.
 For attachments and ambiguous selections, ask for a revised copy in chat.

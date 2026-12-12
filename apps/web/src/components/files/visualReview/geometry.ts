@@ -19,7 +19,7 @@ export interface SlideReviewShape {
 }
 export interface VisualFileSource {
   path: string;
-  kind: "pptx" | "docx" | "image";
+  kind: "pptx" | "docx" | "image" | "pdf";
   revision: string | null;
   attachmentId?: string;
 }

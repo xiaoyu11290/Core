@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - SHA-256 keeps isolated runtime session IDs stable and bounded.
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import { coreAssignmentTopics, coreModelGuidance } from "@t3tools/shared/coreModelGuidance";
+import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import { projectWorkerCatalog, runModelDisabled } from "./projectWorkerCatalog.ts";
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { CHAT_CHART_HINT, requestsInlineVisual } from "@t3tools/shared/chatChart";
@@ -1399,9 +1401,12 @@ export const layer: Layer.Layer<
         mcpForRouting.providerInstanceId === run.providerInstanceId &&
         mcpForRouting.capabilities?.has("orchestration") === true;
       const workerNotes: Record<string, Record<string, string>> = {};
+      const topics = showsWorkerNotes ? coreAssignmentTopics(requestText.slice(0, 4096)) : [];
+      const suggestions: Record<string, Record<string, string>> = {};
       if (
         showsWorkerNotes &&
-        (Object.keys(configuration.success.coreModelUsageNotes ?? {}).length ||
+        (topics.length ||
+          Object.keys(configuration.success.coreModelUsageNotes ?? {}).length ||
           Object.keys(coordinator?.modelUsageNotes ?? {}).length)
       ) {
         const catalog = projectWorkerCatalog(
@@ -1410,18 +1415,33 @@ export const layer: Layer.Layer<
           yield* providerRegistry.getProviders,
           new Set(yield* providerAdapters.list()),
         );
-        for (const { instanceId, models } of catalog) {
+        for (const { driver, instanceId, models } of catalog) {
+          const harness = isHarnessConfig(
+            configuration.success.providerInstances?.[instanceId]?.config,
+          );
+          const suggested: [string, string][] = [];
           const shared = configuration.success.coreModelUsageNotes?.[instanceId];
           const project = coordinator?.modelUsageNotes?.[instanceId];
-          const rows = models.flatMap(({ slug }) => {
+          const rows = models.flatMap(({ slug, isLegacy }) => {
             const note = project?.[slug]?.trim() || shared?.[slug]?.trim();
-            return note ? [[slug, note] as const] : [];
+            if (note) return [[slug, note] as const];
+            if (!topics.length || isLegacy) return [];
+            const hint = coreModelGuidance(
+              driver,
+              { slug },
+              harness,
+              configuration.success.coreWorkProfile,
+            );
+            if (hint && coreAssignmentTopics(hint).some((group) => topics.includes(group)))
+              suggested.push([slug, hint]);
+            return [];
           });
           if (rows.length) workerNotes[instanceId] = Object.fromEntries(rows);
+          if (suggested.length) suggestions[instanceId] = Object.fromEntries(suggested);
         }
       }
       const directory = showsWorkerNotes
-        ? workerNoteDirectory(undefined, workerNotes, providerMessage.text, canSearchNotes)
+        ? workerNoteDirectory(undefined, workerNotes, requestText, canSearchNotes, suggestions)
         : undefined;
       const taskScope =
         projectWorker && !coreProjectMain

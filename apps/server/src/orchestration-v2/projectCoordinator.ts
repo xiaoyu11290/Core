@@ -1,6 +1,6 @@
 import { CORE_TASK_MANAGER, quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
-import { coreModelAssignment } from "@t3tools/shared/coreModelGuidance";
+import { coreAssignmentTopics, coreModelAssignment } from "@t3tools/shared/coreModelGuidance";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import {
   indexLine,
@@ -215,32 +215,73 @@ export function workerNoteDirectory(
   project: WorkerNotes,
   request: string,
   canSearch = false,
+  suggestions?: WorkerNotes,
 ) {
   const needle = request.toLowerCase().slice(0, 4096);
   const terms = new Set<string>();
-  for (const [word] of needle.matchAll(/[\p{Script=Han}]+|[\p{L}\d_.-]+/gu)) {
+  for (const [word] of needle.matchAll(/[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\d_.-])+/gu)) {
     if (terms.size >= 48) break;
     if (/^\p{Script=Han}/u.test(word)) {
       for (let i = 0; i + 1 < word.length && terms.size < 48; i++) terms.add(word.slice(i, i + 2));
     } else if (word.length > 1) terms.add(word);
   }
-  const candidates: { score: number; row: string }[] = [];
+  const topics = coreAssignmentTopics(needle);
+  const candidates: { score: number; row: string; family: string; order: number }[] = [];
   let total = 0;
-  for (const { instanceId, model, note } of workerNotes(shared, project)) {
+  const mentions = (id: string) => {
+    const key = id.toLowerCase();
+    if (!key) return false;
+    for (let pos = needle.indexOf(key); pos >= 0; pos = needle.indexOf(key, pos + 1)) {
+      const before = needle[pos - 1] ?? "";
+      const after = needle[pos + key.length] ?? "";
+      if (
+        !/[a-z0-9_-]/.test(before) &&
+        !/[a-z0-9_-]/.test(after) &&
+        !(after === "." && /[0-9]/.test(needle[pos + key.length + 1] ?? ""))
+      )
+        return true;
+    }
+    return false;
+  };
+  const keywords = [...terms];
+  function* entries() {
+    for (const entry of workerNotes(shared, project)) yield { ...entry, preset: false };
+    for (const entry of workerNotes(suggestions, undefined)) yield { ...entry, preset: true };
+  }
+  for (const { instanceId, model, note, preset } of entries()) {
     total++;
     // Bound the hot top-k list even for projects with thousands of saved notes.
     // Oversized IDs are never split or emitted partially.
     if (instanceId.length + model.length + note.length > WORKER_DIRECTORY_BYTES) continue;
     const body = note.toLowerCase();
+    const matched = topics.length
+      ? coreAssignmentTopics(body).filter((group) => topics.includes(group)).length
+      : 0;
+    const exact = keywords.reduce((n, term) => n + Number(body.includes(term)), 0);
     const score =
-      (model && needle.includes(model.toLowerCase()) ? 1000 + Math.min(90, model.length) : 0) +
-      (instanceId && needle.includes(instanceId.toLowerCase()) ? 100 : 0) +
-      Array.from(terms).reduce((n, term) => n + Number(body.includes(term)), 0);
-    const row = JSON.stringify([instanceId, model, note]);
+      (mentions(model) ? 1000 + Math.min(90, model.length) : 0) +
+      (mentions(instanceId) ? 200 : 0) +
+      4 * matched +
+      2 * exact +
+      (preset ? 0 : matched || exact ? 3 : 1);
+    const row = JSON.stringify([instanceId, model, preset ? "内置建议 · " + note : note]);
     if (Buffer.byteLength(row, "utf8") > WORKER_DIRECTORY_BYTES - 128) continue;
-    if (candidates.length === 12 && score <= candidates[11]!.score) continue;
-    const i = candidates.findIndex((old) => old.score < score);
-    candidates.splice(i < 0 ? candidates.length : i, 0, { score, row });
+    if (candidates.length === 12 && score < candidates[11]!.score) continue;
+    // Interleave equally relevant presets so one gateway's long list of versions cannot fill every slot.
+    const family = preset
+      ? (model
+          .split("/")
+          .at(-1)
+          ?.match(/^[a-z]+/i)?.[0]
+          ?.toLowerCase() ?? instanceId)
+      : "";
+    const order = preset
+      ? candidates.filter((old) => old.score === score && old.family === family).length
+      : 0;
+    const i = candidates.findIndex(
+      (old) => old.score < score || (old.score === score && old.order > order),
+    );
+    candidates.splice(i < 0 ? candidates.length : i, 0, { score, row, family, order });
     if (candidates.length > 12) candidates.pop();
   }
   const more = canSearch
@@ -343,7 +384,7 @@ export function projectTurnText(
     : [
         routingNotes?.replaced &&
           "上一次自动附加的分工备注已被本次设置或筛选取代，以当前设置为准。",
-        noteDirectory && "用户保存的分工备注（接入、型号、备注）：\n" + noteDirectory,
+        noteDirectory && "分工备注（接入、型号、备注）。用户备注优先于内置建议：\n" + noteDirectory,
       ]
         .filter(Boolean)
         .join("\n");

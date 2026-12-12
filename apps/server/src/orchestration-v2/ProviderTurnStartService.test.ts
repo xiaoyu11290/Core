@@ -2390,7 +2390,7 @@ effectIt.effect(
         offline: { author: "禁用接入的写作者" },
       };
       let nativeId = "fixture-A";
-      const request = "请让专家31核对并准备讲稿；不能删原表。";
+      const request = "请让专家31核对并准备讲稿，另做前端页面；不能删原表。";
       const h = makeLocalCommandHarness({
         text: request,
         projectIndex: true,
@@ -2407,7 +2407,7 @@ effectIt.effect(
               version: "test",
               auth: { status: "authenticated" },
               checkedAt: "2026-01-01T00:00:00Z",
-              models: Object.keys(notes.codex)
+              models: [...Object.keys(notes.codex), "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]
                 .filter((slug) => slug !== "removed")
                 .map((slug) => ({
                   slug,
@@ -2449,6 +2449,10 @@ effectIt.effect(
         expect(prompts).toHaveLength(5);
         expect(prompts[0]).toBe(prompts[1]);
         expect(prompts[1]).toContain(notes.codex["专家31"]);
+        expect(prompts[1]).toContain("gpt-6.2-sol");
+        expect(prompts[1]).toContain("内置建议");
+        expect(prompts[1]).not.toContain("gpt-6-luna");
+        expect(prompts[4]).not.toContain("gpt-6.2-sol");
         expect(prompts[1]).not.toContain(notes.codex["专家28"]);
         expect(prompts[2]).not.toContain(notes.codex["专家31"]);
         expect(prompts[2]).toContain(request);
