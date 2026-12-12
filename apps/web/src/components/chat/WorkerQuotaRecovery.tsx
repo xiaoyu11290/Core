@@ -3,7 +3,12 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { usageLimitRecoveryBannerItem } from "./UsageLimitRecoveryBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { projectWorkerQuotaRun } from "./workerQuotaRecovery.logic";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  requiresResumeMessage,
+  resolveManualContinuation,
+} from "@t3tools/shared/manualContinuation";
+import { ProjectWorkerLink } from "./ProjectWorkerLink";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
@@ -97,6 +102,12 @@ export function WorkerQuotaRecovery({ thread }: { thread: EnvironmentThreadShell
   const detail = useQuietThreadProjection({ environmentId, threadId })?.projection;
   const failed = detail?.runs.find((run) => run.id === source.latestRunId);
   const original = failed?.modelSelection ?? thread.modelSelection;
+  const needsMessage =
+    detail &&
+    requiresResumeMessage(
+      resolveManualContinuation(source.latestRunId, detail)?.requiresMessageFor,
+      original,
+    );
   const project = useProject(scopeProjectRef(environmentId, projectId));
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
@@ -184,8 +195,23 @@ export function WorkerQuotaRecovery({ thread }: { thread: EnvironmentThreadShell
         }
         onInstanceModelChange={(instanceId, model) => void decide({ instanceId, model })}
       />
-      {resetPassed || manualWait ? (
-        <Button size="xs" variant="ghost" disabled={busy} onClick={() => void decide(original)}>
+      {needsMessage && (resetPassed || !resetAt) ? (
+        <ProjectWorkerLink
+          target={scopeThreadRef(environmentId, threadId)}
+          shell={thread}
+          status="failed"
+          appearance="plain"
+          size="compact"
+          showStatus={false}
+          title={zh ? "到执行对话补发消息" : "Send a follow-up in the worker chat"}
+        />
+      ) : resetPassed || manualWait ? (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={busy || !failed}
+          onClick={() => void decide(original)}
+        >
           {zh ? "重试原模型" : "Retry original model"}
         </Button>
       ) : (
@@ -199,7 +225,7 @@ export function WorkerQuotaRecovery({ thread }: { thread: EnvironmentThreadShell
               : "Wait for original model"}
         </Button>
       )}
-      {manualWait && !resetAt && (
+      {manualWait && !resetAt && !needsMessage && (
         <span className="text-muted-foreground">
           {zh
             ? "已暂停，重置时间未知，可手动重试。"

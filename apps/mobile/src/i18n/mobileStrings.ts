@@ -2682,6 +2682,7 @@ const ZH_CN_MESSAGES = {
   "Agent browser access": "Agent 浏览器访问",
   "All sections are hidden": "所有分区均已隐藏",
   "Allow agents to use the in-app preview browser.": "允许 Agent 使用应用内预览浏览器。",
+  "Send a new message to continue with this model.": "发一条新消息，用当前模型继续…",
   "Ask anything": "输入任何问题",
   "Close thread preview": "关闭任务预览",
   "Could not display diff": "无法显示差异",

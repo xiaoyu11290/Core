@@ -69,6 +69,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
+import { requiresResumeMessage } from "@t3tools/shared/manualContinuation";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
@@ -400,6 +401,7 @@ export interface ChatComposerProps {
   canInterrupt: boolean;
   isSendBusy: boolean;
   canResume: boolean;
+  resumeRequiresMessageFor?: ModelSelection | null;
   isRevertingCheckpoint?: boolean;
   sendDisabledReason: string | null;
   isPreparingWorktree: boolean;
@@ -1348,8 +1350,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isComplete: Boolean(activePendingResolvedAnswers),
       }
     : null;
-  const showResumeAction =
+  const emptyResume =
     canResume && !composerDraftHasUserContent(composerDraft) && !isEditingQueuedMessage;
+  const needsResumeMessage =
+    emptyResume && requiresResumeMessage(props.resumeRequiresMessageFor, selectedModelSelection);
+  const showResumeAction = emptyResume && !needsResumeMessage;
   const collapsedComposerPrimaryActionDisabled =
     phase === "running" ||
     isSendBusy ||
@@ -2546,6 +2551,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
   const offeredPromptSuggestion =
+    !needsResumeMessage &&
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
@@ -3955,6 +3961,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   ) : showProviderUnavailable ? (
                     t("composer.placeholder.collapsedEnableProvider")
+                  ) : needsResumeMessage ? (
+                    t("composer.placeholder.resumeWithMessage")
                   ) : props.projectRole === "main" ? (
                     t("composer.placeholder.projectMain")
                   ) : props.projectRole === "task" ? (
@@ -4166,14 +4174,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 ? t("composer.placeholder.enableProvider")
                                 : composingGoal
                                   ? t("composer.placeholder.goal")
-                                  : (offeredPromptSuggestion ??
-                                    (props.projectRole === "main"
-                                      ? t("composer.placeholder.projectMain")
-                                      : props.projectRole === "task"
-                                        ? t("composer.placeholder.projectTask")
-                                        : props.projectRole === "conversation"
-                                          ? t("composer.placeholder.projectConversation")
-                                          : t("composer.placeholder.default")))
+                                  : needsResumeMessage
+                                    ? t("composer.placeholder.resumeWithMessage")
+                                    : (offeredPromptSuggestion ??
+                                      (props.projectRole === "main"
+                                        ? t("composer.placeholder.projectMain")
+                                        : props.projectRole === "task"
+                                          ? t("composer.placeholder.projectTask")
+                                          : props.projectRole === "conversation"
+                                            ? t("composer.placeholder.projectConversation")
+                                            : t("composer.placeholder.default")))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

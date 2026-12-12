@@ -2864,6 +2864,7 @@ const EN_MESSAGES = {
   "composer.placeholder.disconnected": "Ask for changes, send follow-ups, or attach images",
   "composer.placeholder.default":
     "Ask anything, @tag files/folders, $use skills, or / for commands",
+  "composer.placeholder.resumeWithMessage": "Send a new message to continue with this model.",
   "composer.placeholder.projectMain": "Message the project main chat…",
   "composer.placeholder.projectTask": "Add instructions for this task…",
   "composer.placeholder.projectConversation": "Continue this project chat…",
@@ -7845,6 +7846,7 @@ const ZH_CN_MESSAGES = {
   "composer.placeholder.collapsedEnableProvider": "请先在设置中启用服务提供方",
   "composer.placeholder.disconnected": "提出修改、发送后续消息或添加图片",
   "composer.placeholder.default": "输入任何问题，@ 引用文件或文件夹，$ 使用技能，/ 使用命令",
+  "composer.placeholder.resumeWithMessage": "发一条新消息，用当前模型继续…",
   "composer.placeholder.projectMain": "发给项目主会话…",
   "composer.placeholder.projectTask": "补充这个子任务的要求…",
   "composer.placeholder.projectConversation": "继续这个项目对话…",

@@ -795,6 +795,8 @@ export function orchestrationV2RunWorkStartedAt(
 
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
+  // Capability of the adapter that received this attempt, even after detaching its session.
+  supportsNativeResume: Schema.optionalKey(Schema.Boolean),
   // Provider-thread rows can be reused after recovery; retain the native input destination.
   nativeThreadId: Schema.optional(Schema.String),
   runId: RunId,

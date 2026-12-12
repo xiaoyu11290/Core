@@ -14,7 +14,7 @@ test(
     await composer.press("Enter");
     await expect(stop).toBeVisible();
     await stop.tap();
-    await expect(screen.getByRole("button", "Resume thread")).toBeVisible();
+    await expect(screen.getByText("Run interrupted", { exact: false }).first()).toBeVisible();
 
     const route = await browser.evaluate(() => location.pathname);
     // Replay has no native empty resume. Switching models exercises the context handoff.
@@ -22,6 +22,7 @@ test(
     await browser.keyboard.type("Plan and reads");
     await browser.keyboard.press("Enter");
     await expect(screen.getByRole("button", "Plan and reads")).toBeVisible();
+    await expect(screen.getByRole("button", "Resume thread")).toBeVisible();
     await screen.getByRole("button", "Tools and commands").tap();
     await screen.getByRole("menuitem", "Plan mode", { exact: false }).tap();
     const exit = screen.getByRole("button", "Exit plan mode");

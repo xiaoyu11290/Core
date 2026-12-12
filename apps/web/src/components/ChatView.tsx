@@ -21,6 +21,7 @@ import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { ProjectRunningTasks } from "./chat/ProjectRunningTasks";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { resolveManualContinuation } from "@t3tools/shared/manualContinuation";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
@@ -924,6 +925,10 @@ export default function ChatView(props: ChatViewProps) {
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
+  const resumeRequiresMessageFor =
+    canResume && serverProjection
+      ? (resolveManualContinuation(resumableRunId, serverProjection)?.requiresMessageFor ?? null)
+      : null;
   const parentSubagentThreadId =
     activeThread?.lineage.relationshipToParent === "subagent"
       ? activeThread.lineage.parentThreadId
@@ -4223,6 +4228,7 @@ export default function ChatView(props: ChatViewProps) {
                                   isResuming
                                 }
                                 canResume={canResume}
+                                resumeRequiresMessageFor={resumeRequiresMessageFor}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread

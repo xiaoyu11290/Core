@@ -2605,6 +2605,9 @@ effectIt.effect.each([false, true])(
       yield* harness.start;
       expect(harness.startTurn).toHaveBeenCalledOnce();
       expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain("unfinished task");
+      expect(harness.projection().attempts.find((row) => row.runId === current.id)).toMatchObject({
+        supportsNativeResume: false,
+      });
       expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
     }),
 );
@@ -2690,6 +2693,9 @@ effectIt.effect.each([
       expect(harness.open).toHaveBeenCalledWith(
         expect.objectContaining({ runtimePolicy: expect.objectContaining({ runtimeMode }) }),
       );
+      expect(harness.projection().attempts.find((row) => row.status === "running")).toMatchObject({
+        supportsNativeResume: true,
+      });
       const resendsOriginal =
         "unsentResume" in sideChat &&
         (!("acceptedResume" in sideChat) || "restartedResume" in sideChat);

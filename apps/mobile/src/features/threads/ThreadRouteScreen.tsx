@@ -686,7 +686,7 @@ function ThreadRouteContent(
   };
 
   const handleResumeQueue = async () => {
-    if (!selectedThread) return;
+    if (!selectedThread || !composer.canResume) return;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
@@ -1104,6 +1104,7 @@ function ThreadRouteContent(
           onRemoveDraftImage={composer.onRemoveDraftImage}
           serverConfig={serverConfig}
           onStopThread={awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread}
+          resumeRequiresMessage={composer.resumeRequiresMessage}
           onResumeQueue={composer.canResume ? handleResumeQueue : null}
           onSendMessage={composer.onSendMessage}
           offersSideChat={composer.sideChatUnavailableReason === null}

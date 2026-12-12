@@ -303,6 +303,7 @@ export interface ThreadDetailScreenProps {
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
+  readonly resumeRequiresMessage?: boolean;
   readonly onResumeQueue: (() => Promise<void>) | null;
   readonly offersSideChat: boolean;
   readonly onSendMessage: (
@@ -1875,7 +1876,11 @@ function ThreadDetailBody(
                               : localizeMobileString(
                                   "Send a message to decline and redirect the agent",
                                 )
-                            : localizeMobileString("Ask anything")
+                            : props.resumeRequiresMessage
+                              ? localizeMobileString(
+                                  "Send a new message to continue with this model.",
+                                )
+                              : localizeMobileString("Ask anything")
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}

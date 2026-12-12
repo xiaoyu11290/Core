@@ -90,7 +90,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { continuationChangedModel, unsentManualContinuationSource } from "./manualContinuation.ts";
+import { resolveManualContinuation } from "@t3tools/shared/manualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -570,14 +570,15 @@ export const layer: Layer.Layer<
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
-      const resumeSource = manualResume
-        ? unsentManualContinuationSource(run, projection)
+      const continuation = manualResume
+        ? resolveManualContinuation(run.manualContinuationOfRunId, projection, run)
         : undefined;
+      const resumeSource = continuation?.unsentSource;
       const unsentResumeMessage =
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const switchedModel = manualResume && continuationChangedModel(run, projection);
+      const switchedModel = continuation?.switchedModel === true;
       const nativeResume =
         manualResume &&
         !switchedModel &&
@@ -2326,6 +2327,7 @@ export const layer: Layer.Layer<
       };
       const runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
+        supportsNativeResume: session.resumeTurn !== undefined,
         ...(runningProviderThread.nativeThreadRef?.nativeId == null
           ? {}
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),

@@ -1,3 +1,7 @@
+import {
+  requiresResumeMessage,
+  resolveManualContinuation,
+} from "@t3tools/shared/manualContinuation";
 import { localizeMobileString } from "../i18n/mobileStrings";
 import { formatMobileMessage } from "../i18n/mobileDisplayStrings";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
@@ -406,6 +410,15 @@ export function useThreadComposerState(input: {
   const canResume = selectedThreadProjection
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
+
+  const resumeRequiresMessage =
+    canResume &&
+    !!selectedThreadProjection &&
+    requiresResumeMessage(
+      resolveManualContinuation(resumableRunId, selectedThreadProjection.projection)
+        ?.requiresMessageFor,
+      modelSelection,
+    );
 
   const runlessWorkStartedAt = selectedThreadProjection
     ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
@@ -942,7 +955,8 @@ export function useThreadComposerState(input: {
     canSteerActiveTurn,
     queueHeld,
     resumableRunId,
-    canResume,
+    canResume: canResume && !resumeRequiresMessage,
+    resumeRequiresMessage,
     queuedRunEdit,
     isSavingQueuedEdit,
     cancelQueuedRunEdit,

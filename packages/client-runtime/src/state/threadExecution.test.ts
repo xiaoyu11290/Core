@@ -16,6 +16,10 @@ import {
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import {
+  requiresResumeMessage,
+  resolveManualContinuation,
+} from "@t3tools/shared/manualContinuation";
 import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -362,6 +366,80 @@ describe("thread execution presentation", () => {
         ],
       })?.providerStartingLabel,
     ).toBeUndefined();
+  });
+
+  it("asks for new input only for a delivered turn without native resume on the same model", () => {
+    const stopped = run("stopped", 1, "interrupted");
+    const selected = stopped.modelSelection;
+    const attempt = {
+      id: RunAttemptId.make("original"),
+      runId: stopped.id,
+      attemptOrdinal: 1,
+      rootNodeId: NodeId.make("root"),
+      providerInstanceId: stopped.providerInstanceId,
+      providerThreadId: ProviderThreadId.make("session"),
+      providerTurnId: null,
+      reason: "initial" as const,
+      status: "interrupted" as const,
+      startedAt: now,
+      completedAt: now,
+    };
+    const delivery = {
+      id: ProviderTurnId.make("delivery"),
+      providerThreadId: attempt.providerThreadId,
+      nodeId: attempt.rootNodeId,
+      runAttemptId: attempt.id,
+      nativeTurnRef: null,
+      ordinal: 1,
+      status: "interrupted" as const,
+      startedAt: now,
+      completedAt: now,
+    };
+    const unsupported = { ...attempt, supportsNativeResume: false };
+    const history = { runs: [stopped], attempts: [unsupported], providerTurns: [delivery] };
+    const restriction = resolveManualContinuation(stopped.id, history)?.requiresMessageFor;
+    expect(
+      requiresResumeMessage(restriction, {
+        ...selected,
+        options: [{ id: "reasoningEffort", value: "high" }],
+      }),
+    ).toBe(true);
+    expect(requiresResumeMessage(restriction, { ...selected, model: "another" })).toBe(false);
+    expect(
+      requiresResumeMessage(restriction, {
+        ...selected,
+        instanceId: ProviderInstanceId.make("another"),
+      }),
+    ).toBe(false);
+    for (const other of [attempt, { ...attempt, supportsNativeResume: true }]) {
+      expect(
+        resolveManualContinuation(stopped.id, { ...history, attempts: [other] })
+          ?.requiresMessageFor,
+      ).toBeNull();
+    }
+    expect(resolveManualContinuation(null, history)).toBeUndefined();
+    const retry = { ...run("rejected", 2, "failed"), manualContinuationOfRunId: stopped.id };
+    const rejected = { ...history, runs: [stopped, retry] };
+    expect(resolveManualContinuation(retry.id, rejected)?.requiresMessageFor).toEqual(selected);
+    const switched = { ...retry, modelSelection: { ...selected, model: "replacement" } };
+    expect(
+      resolveManualContinuation(retry.id, { ...history, runs: [stopped, switched] }),
+    ).toMatchObject({
+      switchedModel: true,
+      requiresMessageFor: null,
+    });
+    const restart = {
+      ...unsupported,
+      id: RunAttemptId.make("new-text"),
+      attemptOrdinal: 2,
+      reason: "steering_restart" as const,
+    };
+    expect(
+      resolveManualContinuation(retry.id, { ...rejected, attempts: [restart, unsupported] }),
+    ).toMatchObject({
+      unsentSource: stopped,
+      requiresMessageFor: null,
+    });
   });
 
   it("presents a held queue as the stopped run instead of queued work", () => {
