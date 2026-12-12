@@ -23,6 +23,7 @@ import {
   type ProjectMemoryQuery,
 } from "@t3tools/shared/coreProjectMemory";
 import { CoreProjects, dispatchChoices } from "../orchestration-v2/CoreProjects.ts";
+import { reviewFilePaths, VerifiedFileRevisions } from "../orchestration-v2/CoreReviewFiles.ts";
 import {
   editorialWorker,
   isEditorialAssignment,
@@ -2892,15 +2893,7 @@ const make = Effect.gen(function* () {
         const assignment = records.subagents.find(
           (task) => projectReportId(task.id) === input.entryId,
         );
-        if (
-          !assignment ||
-          !isProjectReport(assignment, config.rootThreadId) ||
-          reportRevision({
-            id: input.entryId,
-            source: assignment.childThreadId,
-            text: assignment.result,
-          }) !== input.revision
-        )
+        if (!assignment || !isProjectReport(assignment, config.rootThreadId))
           return yield* failure("invalid_request", "成果已更新或不属于本项目。请重新读取该条目。");
         const latest = latestCoreTaskForOwner(
           records.subagents.filter((task) =>
@@ -2921,13 +2914,31 @@ const make = Effect.gen(function* () {
             "invalid_request",
             "该负责人在此任务中有更新的派单。请按最新要求验收。",
           );
-        yield* serverSettings
+        const core = yield* Effect.serviceOption(CoreProjects);
+        const entry = {
+          id: input.entryId,
+          source: assignment.childThreadId,
+          text: assignment.result,
+        };
+        const revision = reportRevision(entry);
+        let fileRevision: string | null = null;
+        if (reviewFilePaths(entry.text).length) {
+          if (Option.isNone(core))
+            return yield* failure("orchestration_error", "文件验收服务暂不可用。");
+          const verified = yield* core.value
+            .inspectReviewFiles(projectId, records.thread.id, entry, input)
+            .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
+          fileRevision = verified.fileRevision;
+        } else if (revision !== input.revision)
+          return yield* failure("invalid_request", "成果已更新或不属于本项目。请重新读取该条目。");
+        const updated = yield* serverSettings
           .updateSettings({
             projectCoordinators: {
               [projectId]: {
                 reportReviews: {
                   [input.entryId]: {
-                    revision: input.revision,
+                    revision,
+                    fileRevision,
                     outcome: input.outcome,
                     note: input.note,
                   },
@@ -2946,6 +2957,18 @@ const make = Effect.gen(function* () {
         )
           return yield* failure("invalid_request", "验收已记录。目标已更新或仍有未完成的分工。");
         if (activeGoal?.status === "active") {
+          const verified = new Map<string, string>();
+          if (input.completeGoal && Option.isSome(core)) {
+            const checks = yield* core.value
+              .verifyReviewFiles(
+                projectId,
+                records.thread.id,
+                updated.projectCoordinators[projectId]?.reportReviews,
+              )
+              .pipe(Effect.mapError((e) => failure("orchestration_error", e.message)));
+            for (const [id, check] of checks)
+              if (!check.fileReview.changes.length) verified.set(id, check.fileRevision);
+          }
           yield* threadManagement
             .dispatch({
               type: "thread.metadata.update",
@@ -2963,6 +2986,7 @@ const make = Effect.gen(function* () {
               },
             })
             .pipe(
+              Effect.provideService(VerifiedFileRevisions, verified),
               Effect.mapError((error) => {
                 const message = userFacingDispatchErrorMessage(error);
                 return message
@@ -3007,7 +3031,13 @@ const make = Effect.gen(function* () {
       }
       const records = yield* loadThreadRecords(root, ["subagents"]);
       if (records.thread.projectId !== thread.projectId) return yield* denied;
-      const page = readProjectMemory(projectMemoryEntries(config, records.subagents), input);
+      const entries = projectMemoryEntries(config, records.subagents);
+      const core = yield* Effect.serviceOption(CoreProjects);
+      if (Option.isSome(core))
+        yield* core.value
+          .checkReviewMemory(thread.projectId, root, entries, input.entryId)
+          .pipe(Effect.mapError((e) => failure("orchestration_error", e.message)));
+      const page = readProjectMemory(entries, input);
       if (!page)
         return yield* failure(
           "invalid_request",
@@ -3033,6 +3063,13 @@ const make = Effect.gen(function* () {
               orchestrationCapableInstanceIds,
             )
           : providers;
+      const core = yield* Effect.serviceOption(CoreProjects);
+      const history =
+        parent && coordinatesTasks && Option.isSome(core)
+          ? yield* core.value
+              .modelHistory(parent.thread.projectId)
+              .pipe(Effect.orElseSucceed(() => []))
+          : [];
       const selection = parent?.thread.modelSelection;
       const inherited =
         !coordinatesTasks ||
@@ -3125,7 +3162,23 @@ const make = Effect.gen(function* () {
                 : undefined;
               const assignmentFit = coordinatesTasks ? coreModelAssignment(model.slug) : undefined;
               const note = savedNote(model.slug);
+              const h = history.find(
+                (row) => row.model === model.slug && row.instanceId === provider.instanceId,
+              );
               return {
+                ...(h
+                  ? {
+                      projectHistory: {
+                        completed: h.completedCount,
+                        failed: h.failedCount,
+                        accepted: h.acceptedCount,
+                        returned: h.returnedCount,
+                        ...(h.sampleCount >= 3 && h.medianDurationMs !== null
+                          ? { medianSeconds: Math.round(h.medianDurationMs / 1000) }
+                          : {}),
+                      },
+                    }
+                  : {}),
                 id: model.slug,
                 ...(assignmentFit ? { assignmentFit } : {}),
                 ...(quota ? { quota } : {}),
@@ -3162,6 +3215,14 @@ const make = Effect.gen(function* () {
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       if (callerScope.coreTaskRole === "worker")
         return yield* failure("capability_denied", "新增分工由上级会话安排。");
+      if (
+        input.parallel?.length &&
+        (input.mode === "wait" ||
+          input.afterTaskId ||
+          input.isolation === "worktree" ||
+          input.target?.environmentId !== undefined)
+      )
+        return yield* failure("invalid_request", "并行分工仅支持本项目共享工作区的独立异步任务。");
       if (input.projectTaskThreadId && input.newProjectTaskTitle)
         return yield* failure("invalid_request", "请选择已有任务或创建新任务。");
       const environmentId =
@@ -3234,6 +3295,8 @@ const make = Effect.gen(function* () {
       const coordinator = coordinatorSettings.projectCoordinators?.[parent.thread.projectId];
       const isProjectManager =
         coordinator?.enabled === true && coordinator.rootThreadId === parent.thread.id;
+      if (input.parallel?.length && !isProjectManager)
+        return yield* failure("invalid_request", "只有项目主对话可一次提交整组分工。");
       if (input.newProjectTaskTitle && !isProjectManager)
         return yield* failure("invalid_request", "只有项目主对话可以为项目任务命名。");
       const isTaskManager =
@@ -3392,6 +3455,7 @@ const make = Effect.gen(function* () {
         !input.afterTaskId &&
         input.mode !== "wait" &&
         input.continueDispatch === undefined &&
+        !input.parallel?.length &&
         input.lightweightUse !== "user_requested" &&
         (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed"
       ) {
@@ -3423,6 +3487,7 @@ const make = Effect.gen(function* () {
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId,
         ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
+        ...(input.afterTaskId ? { afterTaskId: input.afterTaskId } : {}),
         ...(input.newProjectTaskTitle ? { projectTaskTitle: input.newProjectTaskTitle } : {}),
         ...(isProjectManager && input.stageTitle ? { stageTitle: input.stageTitle } : {}),
         ...(continueDispatch ? { continueDispatch: true } : {}),
@@ -3445,6 +3510,133 @@ const make = Effect.gen(function* () {
         // gives up the wait (timeout, cancelled call) and upgrades the wake.
         completionWake: input.mode === "wait" && !coordinatesTasks ? "settled_only" : "always",
       } as const;
+      if (input.parallel?.length && isProjectManager) {
+        const gate = yield* Effect.serviceOption(CoreProjects);
+        if (Option.isNone(gate))
+          return yield* failure("orchestration_error", "Core 派单服务尚未就绪。");
+        const cardId = input.projectTaskThreadId ?? newProjectTaskId(commandId);
+        const titles = new Set([input.title?.trim().toLowerCase()]);
+        const partners = yield* Effect.forEach(input.parallel, (item, index) =>
+          Effect.gen(function* () {
+            const title = item.title.trim().toLowerCase();
+            if (titles.has(title))
+              return yield* failure("invalid_request", "同组分工请使用不同的标题。");
+            titles.add(title);
+            if (
+              item.target.environmentId !== undefined ||
+              (item.target.projectId && item.target.projectId !== parent.thread.projectId)
+            )
+              return yield* failure("invalid_request", "并行分工仅限本项目。");
+            if (
+              !isRetryOfAcceptedDelegation &&
+              (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed"
+            ) {
+              const issue = projectDispatchIssue(item, compatible, yield* Clock.currentTimeMillis);
+              if (issue) return yield* failure("invalid_request", issue);
+            }
+            const partner = yield* resolveTargetRechecking({
+              parent,
+              target: item.target,
+              providers,
+              skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+              ...(!isRetryOfAcceptedDelegation
+                ? { projectWorkerSettings: coordinatorSettings }
+                : {}),
+            });
+            const editorial =
+              !isRetryOfAcceptedDelegation &&
+              item.lightweightUse !== "required_capability" &&
+              (yield* checkEditorialAssignment(
+                item.task,
+                parent.thread,
+                parentRun,
+                partner.modelSelection,
+                coordinatorSettings,
+                visibleProviders,
+              ));
+            yield* resolveRuntimeMode(parent.thread.runtimeMode, runtimeMode, partner);
+            const {
+              projectTaskTitle: _cardTitle,
+              stageTitle: _stage,
+              continueDispatch: _more,
+              ...rest
+            } = dispatch;
+            return {
+              cmd: {
+                ...rest,
+                commandId: stableCommandId({
+                  scope,
+                  operation: "delegate-task",
+                  requestKey: key,
+                  index: index + 1,
+                }),
+                projectTaskThreadId: cardId,
+                ...(item.stageTitle ? { stageTitle: item.stageTitle } : {}),
+                title: item.title,
+                task: taskPrompt(item),
+                modelSelection: partner.modelSelection,
+                ...(continueDispatch || index + 1 < (input.parallel?.length ?? 0)
+                  ? { continueDispatch: true as const }
+                  : {}),
+              },
+              choices: dispatchChoices(compatible, partner.modelSelection),
+              routing: {
+                independent: true,
+                ...(editorial && item.independentWork.reason === "separate_deliverable"
+                  ? { specialistHandoff: true as const }
+                  : {}),
+              },
+            };
+          }),
+        );
+        const batch = yield* gate.value
+          .requestBatch(parent.thread.projectId, [
+            {
+              cmd: { ...dispatch, continueDispatch: true },
+              choices: dispatchChoices(compatible, target.modelSelection),
+              routing: {
+                independent: !!input.independentWork,
+                ...(writingHandoff && input.independentWork?.reason === "separate_deliverable"
+                  ? { specialistHandoff: true as const }
+                  : {}),
+              },
+            },
+            ...partners,
+          ])
+          .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
+        const parallel = yield* Effect.forEach(batch.parallel, (result, i) =>
+          Effect.gen(function* () {
+            const title = partners[i]!.cmd.title;
+            if (result._tag === "Failure")
+              return {
+                title,
+                error: result.failure.message,
+                taskId: null,
+                childThreadId: null,
+                model: null,
+              };
+            const worker = yield* readTask(scope, result.success, false, false);
+            return {
+              title,
+              taskId: worker.taskId,
+              childThreadId: worker.childThreadId,
+              model: worker.model,
+            };
+          }),
+        );
+        const failed = parallel.some((p) => p.taskId === null);
+        if (!continueDispatch && !failed && !isRetryOfAcceptedDelegation)
+          yield* waitForManagerYield(parent.thread, parentRun.id);
+        return {
+          ...(yield* readTask(scope, batch.taskId, false, false)),
+          parallel,
+          next: failed
+            ? "仅重试 parallel 中没有 taskId 的分工，保留已开始的工作。"
+            : continueDispatch
+              ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT
+              : CORE_MANAGER_HANDOFF_NEXT,
+        };
+      }
       if (!isRetryOfAcceptedDelegation && coordinatesTasks) {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))

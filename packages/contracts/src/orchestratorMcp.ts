@@ -189,29 +189,38 @@ const newProjectTaskTitle = Schema.optional(
   }),
 );
 
-export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
-  continueDispatch,
+const parallelAssignment = Schema.Struct({
+  task: OrchestratorMcpPrompt,
+  title: OrchestratorMcpTitle,
+  target: OrchestratorMcpTarget,
+  role: Schema.optional(OrchestratorMcpTaskRole),
   stageTitle,
-  newProjectTaskTitle,
   lightweightUse: Schema.optional(
     Schema.Literals(["bounded_task", "user_requested", "required_capability"]).annotate({
       description:
         "Core mixed-model dispatch. For a bounded model, give the applicable reason: bounded_task for a small edit, extraction or reference check; user_requested if the user specified this model for this assignment; required_capability if only this route has a required tool. Omit for specialist production such as creating a finished 3D model.",
     }),
   ),
-  independentWork: Schema.optional(
-    Schema.Struct({
-      deliverable: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
-      reason: Schema.Literals([
-        "separate_deliverable",
-        "independent_review",
-        "different_capability",
-      ]),
-    }).annotate({
+  independentWork: Schema.Struct({
+    deliverable: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+    reason: Schema.Literals(["separate_deliverable", "independent_review", "different_capability"]),
+  }).annotate({
+    description:
+      "Core project main with an existing assignment: name the separate output that needs a new owner and why. Revisions to the same output use t3_thread_send.",
+  }),
+});
+export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
+  parallel: Schema.optional(
+    Schema.Array(parallelAssignment).check(Schema.isMinLength(1), Schema.isMaxLength(5)).annotate({
       description:
-        "Core project main with an existing assignment: name the separate output that needs a new owner and why. Revisions to the same output use t3_thread_send.",
+        "Core project main only. Additional independent assignments ready now on this same card. The whole group shares one confirmation, permission mode and clientRequestId. Give each a unique title, scope, output and target. Omit for dependent stages or revisions.",
     }),
   ),
+  continueDispatch,
+  stageTitle,
+  newProjectTaskTitle,
+  lightweightUse: parallelAssignment.fields.lightweightUse,
+  independentWork: Schema.optional(parallelAssignment.fields.independentWork),
   projectTaskThreadId: Schema.optional(
     ThreadId.annotate({
       description:
@@ -283,6 +292,17 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 });
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
+  parallel: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        title: Schema.String,
+        taskId: Schema.NullOr(NodeId),
+        childThreadId: Schema.NullOr(ThreadId),
+        model: Schema.NullOr(Schema.String),
+        error: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   taskId: NodeId,
   projectTaskThreadId: Schema.optional(ThreadId),
   projectTaskTitle: Schema.optional(Schema.String),
@@ -735,6 +755,18 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       /** Omitted when it only restates the id. */
       label: Schema.optional(Schema.String),
       usageNote: Schema.optional(Schema.String),
+      projectHistory: Schema.optional(
+        Schema.Struct({
+          completed: NonNegativeInt,
+          failed: NonNegativeInt,
+          accepted: NonNegativeInt,
+          returned: NonNegativeInt,
+          medianSeconds: Schema.optional(NonNegativeInt),
+        }).annotate({
+          description:
+            "Recent assignments in this project only. Completed is not accepted. Prefer explicit user choices and job fit. Only compare like work with at least three measured samples.",
+        }),
+      ),
       assignmentFit: Schema.optional(Schema.Literals(["bounded", "delivery"])),
       quota: Schema.optional(
         Schema.Struct({

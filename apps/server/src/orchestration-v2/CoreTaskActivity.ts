@@ -21,6 +21,8 @@ import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { readCoreModelHistory } from "./CoreModelHistory.ts";
+import { readTaskUsage } from "./CoreTaskUsage.ts";
 
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeReuseTimes = Schema.encodeSync(
@@ -79,6 +81,8 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   workers: readonly CoreTaskMember[];
   runIds: readonly string[];
   sharedDispatchRuns: readonly string[];
+  sharedUsageRuns: readonly string[];
+  resolveSourceTask: (assignment: NodeId) => CoreTaskActivity["members"][number]["sourceTask"];
   unsuccessfulWakes: readonly string[];
   members: readonly CoreTaskMember[];
   workerSubagents: readonly CoreTaskMember[];
@@ -148,25 +152,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   // Expand up to 2 delegation hops: Boss (root) -> Task Manager -> Execution Workers.
   // For legacy 2-tier tasks (managerThreadId IS NULL), worker_work is empty and child runs stay scoped per assignment.
   // Drive history lookups from the selected runs so SQLite seeks their items instead of scanning other chats.
-  const rows = yield* sql<
-    Omit<CoreTaskActivityEntry, "actorRole" | "parentMemberId" | "receivedAt" | "userFacing"> & {
-      actorRole: CoreTaskActorRole;
-      parentMemberId: NodeId | null;
-      answerThreadId: ThreadId | null;
-      answerRole: CoreTaskActorRole | null;
-      sourceThreadId: ThreadId;
-      sourceId: string;
-      receivedAt: string | null;
-      userFacing: number | null;
-      dispatchAt: string | null;
-      dispatchText: string | null;
-      dispatchRun: string | null;
-      total: number;
-      latestDelivery: number | null;
-      latestFailure: number | null;
-      latestStop: number | null;
-    }
-  >`
+  const relatedRuns = sql`
     WITH RECURSIVE root_work AS (
       SELECT s.*, s.rowid AS sort_rowid FROM json_each(${rootMemberIds}) wanted
       JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
@@ -223,7 +209,33 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         AND t.project_id=${input.projectId} AND t.deleted_at IS NULL
       JOIN orchestration_v2_projection_runs r ON r.thread_id=t.thread_id AND r.status!='rolled_back'
         AND ${workerRunAssignment}=s.subagent_id
-    ), assignments AS (
+    )`;
+  const usage = yield* readTaskUsage(
+    relatedRuns,
+    encodeIds(input.sharedUsageRuns),
+    input.isThreeTier ? null : boardTaskKey,
+    input.projectId,
+  );
+  const rows = yield* sql<
+    Omit<CoreTaskActivityEntry, "actorRole" | "parentMemberId" | "receivedAt" | "userFacing"> & {
+      actorRole: CoreTaskActorRole;
+      parentMemberId: NodeId | null;
+      answerThreadId: ThreadId | null;
+      answerRole: CoreTaskActorRole | null;
+      sourceThreadId: ThreadId;
+      sourceId: string;
+      receivedAt: string | null;
+      userFacing: number | null;
+      dispatchAt: string | null;
+      dispatchText: string | null;
+      dispatchRun: string | null;
+      total: number;
+      latestDelivery: number | null;
+      latestFailure: number | null;
+      latestStop: number | null;
+    }
+  >`
+    ${relatedRuns}, assignments AS (
       SELECT subagent_id, run_id, thread_id, child_thread_id, started_at, completed_at, status, payload_json,
         ${rootRole} AS role, 'boss' AS parent_role, NULL AS parent_member FROM root_work
       UNION ALL
@@ -554,10 +566,25 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         title: string | null;
         stageTitle: string | null;
         previousId: NodeId | null;
+        afterTaskId: NodeId | null;
+        startedAt: string | null;
+        completedAt: string | null;
+        pendingKind: string | null;
       }>`
     SELECT s.subagent_id AS memberId, COALESCE(t.title,json_extract(s.payload_json,'$.remoteChild.title')) AS title,
       json_extract(s.payload_json,'$.stageTitle') AS stageTitle,
-      json_extract(s.payload_json,'$.followupToAssignmentId') AS previousId
+      json_extract(s.payload_json,'$.followupToAssignmentId') AS previousId,
+      json_extract(s.payload_json,'$.afterTaskId') AS afterTaskId,
+      s.started_at AS startedAt, s.completed_at AS completedAt,
+      CASE WHEN s.status IN ('running','waiting','pending') THEN (
+        SELECT req.kind FROM orchestration_v2_projection_runtime_requests req
+        JOIN orchestration_v2_projection_nodes n ON n.node_id=req.node_id AND n.thread_id=req.thread_id
+        JOIN orchestration_v2_projection_runs r ON r.thread_id=n.thread_id AND r.run_id=n.run_id
+        WHERE req.thread_id=t.thread_id AND req.status='pending' AND req.kind NOT IN ('dynamic_tool_call','auth_refresh')
+          AND r.status IN ('starting','running','waiting')
+          AND ${workerRunAssignment}=s.subagent_id
+        ORDER BY req.created_at LIMIT 1
+      ) END AS pendingKind
     FROM json_each(${allMemberIds}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=s.child_thread_id
@@ -578,9 +605,46 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     const root = stageRoots.get(current.memberId) ?? current.memberId;
     for (const id of path) stageRoots.set(id, root);
   }
+  const history = allMemberList.some(
+    (member) => member.status === "running" && member.model && !member.environmentId,
+  )
+    ? yield* readCoreModelHistory(input.projectId, input.root)
+    : [];
   const activityMember = (member: CoreTaskMember) => {
     const label = labels.get(member.id);
+    const sourceTask =
+      label?.afterTaskId && !labels.has(label.afterTaskId)
+        ? input.resolveSourceTask(label.afterTaskId)
+        : undefined;
+    const sample =
+      member.status === "running" && !member.environmentId
+        ? history.find((h) => h.model === member.model && h.instanceId === member.instanceId)
+        : undefined;
+    const waitingFor = label?.pendingKind
+      ? label.pendingKind === "user_input"
+        ? ("answer" as const)
+        : ("approval" as const)
+      : member.role === "manager" &&
+          member.status === "waiting" &&
+          input.workers.some((w) => ["pending", "waiting", "running"].includes(w.status))
+        ? ("workers" as const)
+        : null;
     return {
+      ...(waitingFor ? { waitingFor } : {}),
+      ...(sourceTask ? { sourceTask } : {}),
+      ...(label?.startedAt ? { startedAt: label.startedAt } : {}),
+      ...(label?.completedAt ? { completedAt: label.completedAt } : {}),
+      ...(sample?.medianDurationMs && sample.sampleCount >= 3
+        ? {
+            estimate: {
+              medianDurationMs: sample.medianDurationMs,
+              sampleCount: sample.sampleCount,
+            },
+          }
+        : {}),
+      ...(label?.afterTaskId && labels.has(label.afterTaskId)
+        ? { afterTaskId: label.afterTaskId }
+        : {}),
       ...member,
       model: member.model ?? null,
       ...(label?.title ? { threadTitle: label.title } : {}),
@@ -683,6 +747,15 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         sources.set(report.memberId, { memberId: report.memberId, files });
       }
     }
+    const prerequisite = labels.get(memberId)?.afterTaskId;
+    if (
+      prerequisite &&
+      prerequisite !== memberId &&
+      labels.has(prerequisite) &&
+      !discussionIds.has(prerequisite) &&
+      !sources.has(prerequisite)
+    )
+      sources.set(prerequisite, { memberId: prerequisite, files: [] });
     const followupSource = followupSources.get(memberId);
     if (followupSource && !discussionIds.has(followupSource) && !sources.has(followupSource))
       sources.set(followupSource, { memberId: followupSource, files: [] });
@@ -697,6 +770,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     if (!dispatches.has(round.memberId)) dispatches.set(round.memberId, round);
   return {
     taskId: input.taskId,
+    usage,
     rootThreadId: input.root,
     title: input.title,
     number: input.number,

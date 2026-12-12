@@ -27,6 +27,10 @@ import {
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
+export const reviewFileChangeAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`core:review-file-change:${environmentId}`)),
+);
+
 const METADATA_STALE_TIME_MS = 60_000;
 const METADATA_CACHE_LIMIT = 1024;
 

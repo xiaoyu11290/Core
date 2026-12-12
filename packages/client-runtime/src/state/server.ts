@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -16,6 +17,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { reviewFileChangeAtom } from "./fileMetadata.ts";
 import { persistQuery } from "./queryPersistence.ts";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -1323,6 +1325,20 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:settings:${environmentId}`),
     ),
   );
+  const reviewRefresh = ({
+    environmentId,
+    input,
+  }: {
+    environmentId: EnvironmentId;
+    input: { projectId: ProjectId };
+  }) =>
+    Atom.make((get) => {
+      const settings = get(settingsValueAtom(environmentId));
+      const reviews = settings?.projectCoordinators[input.projectId]?.reportReviews;
+      return reviews && Object.values(reviews).some((review) => review.fileRevision)
+        ? [settings, get(reviewFileChangeAtom(environmentId))]
+        : settings;
+    });
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
@@ -1475,21 +1491,21 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.coreMemorySearch,
       staleTimeMs: 0,
       idleTtlMs: 30_000,
-      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+      refreshTrigger: reviewRefresh,
     }),
     coreMemoryLookup: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "core:memory-lookup",
       tag: WS_METHODS.coreMemoryLookup,
       staleTimeMs: 0,
       idleTtlMs: 30_000,
-      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+      refreshTrigger: reviewRefresh,
     }),
     coreTaskBoard: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "core:task-board",
       tag: WS_METHODS.coreTaskBoard,
       staleTimeMs: 0,
       idleTtlMs: 60_000,
-      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+      refreshTrigger: reviewRefresh,
     }),
     coreOpenProject: createEnvironmentRpcCommand(runtime, {
       label: "core:open-project",

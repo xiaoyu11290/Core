@@ -50,6 +50,27 @@ describe("orchestrator MCP contracts", () => {
     expect(result.status).toBe("completed");
     expect(result.summary).toBe("Workspace inspected.");
     expect(result.pendingApproval).toBeNull();
+    const grouped = decodeDelegateTaskInput({
+      newProjectTaskTitle: "Release",
+      task: "Write notes",
+      title: "Write",
+      parallel: [
+        {
+          title: "Audit",
+          task: "Check the source history",
+          target: { providerInstanceId: "audit", model: "reviewer", options: { effort: "high" } },
+          independentWork: { reason: "independent_review", deliverable: "Evidence" },
+        },
+      ],
+    });
+    expect(grouped.newProjectTaskTitle).toBe("Release");
+    expect(grouped.parallel?.[0]?.target.options).toEqual([{ id: "effort", value: "high" }]);
+    expect(() =>
+      decodeDelegateTaskInput({
+        ...grouped,
+        parallel: [{ title: "Audit", task: "Check", target: {} }],
+      }),
+    ).toThrow();
     const pendingApproval = {
       requestId: "request-approval-1",
       kind: "command",

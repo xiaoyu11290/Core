@@ -64,6 +64,37 @@ Select an execution chat in a task to discuss that task with its worker. Type di
 
 For new tasks, **Awaiting review** means the workers have handed in their results. **Changes requested** means the main chat requested revisions. Accepted results appear under **Closed**. Older cards retain their recorded completion convention. Ask the main chat to continue the named task for another round of work, or select **Continue this task** on a card with a previous reply. Closing or snoozing a card controls its place on the board.
 
+When several agents can start independently, the main chat can send their assignments in one
+group. Expand a title to check the brief. Choose models and select **Start all** to apply any
+changes before the countdown ends. After the deadline Core uses the original recommendations.
+**Cancel all** stops the pending group. A worker already running on another card continues.
+
+Open **Assignments** to see which steps depend on earlier work. Timing estimates use at least
+three measured completions by the same model in this project. Expand the token count for a
+breakdown by role. A turn shared by multiple tasks is shown separately. For an interrupted
+task, **Draft continuation** appends the remaining work to your current draft for review.
+
+## File reviews
+
+In **Project tasks**, open a task to see which reviewed files have changed or disappeared. Ask the main chat to check the current version before accepting it again. When delivering files, use links to regular files in the shared project folder. Each review can cover up to 24 links, 128 MiB per file and 256 MiB in total. Earlier reviews that only recorded the report keep their original status.
+
+## Keep project decisions current
+
+On web and desktop, open **Settings → Memory library → Project decisions** and select a project.
+Use **Add decision** to record an agreement. A line such as “Export format = PDF” helps Core
+notice when a second decision assigns a different value. For a quoted agreement, **Find original
+message** takes you to the user's words while that message remains available.
+
+**Check due** lists possible conflicts, expired agreements and decisions with no end date
+that have gone 90 days without review. The 90-day reminder leaves a decision active.
+A chosen end date runs through that day in the time zone where it was set. Paused,
+expired and unresolved conflicting decisions stay in the memory library but are excluded from
+future automatic recall and agent searches. Existing chat messages remain unchanged.
+
+Compare the texts before choosing **Keep only this decision** or **Keep together**. The first
+choice pauses the alternatives. Open **Paused** to restore one. Free-form instructions may
+need manual review.
+
 ## Pin and archive projects
 
 Pinned projects come first in the project pickers: the project picker on a new thread, the

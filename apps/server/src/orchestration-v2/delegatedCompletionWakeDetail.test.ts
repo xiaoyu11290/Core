@@ -47,6 +47,11 @@ describe("parent completion wake", () => {
       `html_render(${JSON.stringify({ taskId: projectReportId(page.id) })})`,
     );
     expect(regular).not.toContain("html_render(");
+    const file = { ...plain, result: "已完成 [演示文稿](deck.pptx)" };
+    const receipt = delegatedCompletionWakeDetail([task.id], [file], project);
+    expect(receipt).toContain(file.result);
+    expect(receipt).toContain("t3_project_memory");
+    expect(receipt).not.toContain("revision=");
     expect(
       delegatedCompletionWakeDetail([task.id], [{ ...task, status: "failed" }], project),
     ).toContain(task.result);

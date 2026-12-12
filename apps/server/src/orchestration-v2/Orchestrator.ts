@@ -9990,6 +9990,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(directWorker ? { projectTaskThreadId } : {}),
         ...(projectTaskTitle ? { projectTaskTitle } : {}),
         ...(command.stageTitle ? { stageTitle: command.stageTitle } : {}),
+        ...(command.afterTaskId ? { afterTaskId: command.afterTaskId } : {}),
         threadId: command.parentThreadId,
         runId: parentRun.id,
         parentNodeId: command.parentNodeId,

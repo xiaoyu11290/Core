@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { projectDecisionId } from "@t3tools/shared/coreProjectMemory";
+import { decisionDeadline, DecisionDeadlineInput } from "./ProjectDecisionReview";
 import {
   brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
@@ -308,6 +310,7 @@ function DiscussionGroup({
 }
 
 export function SaveProjectDecision({
+  supportReview,
   environmentId,
   projectId,
   threadId,
@@ -315,11 +318,13 @@ export function SaveProjectDecision({
   environmentId: EnvironmentId;
   projectId: ProjectId;
   threadId: ThreadId;
+  supportReview: boolean;
 }) {
   const zh = useI18n().locale === "zh-CN";
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [day, setDay] = useState("");
   const [saving, setSaving] = useState(false);
   async function save() {
     if (!text.trim() || saving) return;
@@ -331,7 +336,20 @@ export function SaveProjectDecision({
         patch: {
           projectCoordinators: {
             [projectId]: {
-              decisions: { [key]: { text: text.trim(), sourceThreadId: threadId } },
+              decisions: {
+                [key]: {
+                  text: text.trim(),
+                  sourceThreadId: threadId,
+                  ...(supportReview ? { manual: true } : {}),
+                },
+              },
+              ...(day && supportReview
+                ? {
+                    decisionReviews: {
+                      [projectDecisionId(key)]: { expiresAt: decisionDeadline(day) },
+                    },
+                  }
+                : {}),
             },
           },
         },
@@ -346,6 +364,7 @@ export function SaveProjectDecision({
         variant="ghost"
         onClick={() => {
           setText("");
+          setDay("");
           setOpen(true);
         }}
       >
@@ -367,18 +386,38 @@ export function SaveProjectDecision({
               <textarea
                 autoFocus
                 rows={4}
+                placeholder={
+                  supportReview
+                    ? zh
+                      ? "例如，导出格式 = PDF"
+                      : "For example, Export format = PDF"
+                    : undefined
+                }
                 maxLength={800}
                 className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />
             </label>
+            {supportReview && (
+              <div className="mt-3 space-y-1">
+                <DecisionDeadlineInput day={day} disabled={saving} onChange={setDay} />
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {zh
+                    ? "留空则长期有效。使用「主题 = 内容」便于发现冲突。"
+                    : "Leave the date blank for no expiry. Use “Topic = value” to help spot conflicts."}
+                </p>
+              </div>
+            )}
           </DialogPanel>
           <DialogFooter>
             <Button variant="outline" disabled={saving} onClick={() => setOpen(false)}>
               {zh ? "取消" : "Cancel"}
             </Button>
-            <Button disabled={!text.trim() || saving} onClick={() => void save()}>
+            <Button
+              disabled={!text.trim() || saving || (!!day && !decisionDeadline(day))}
+              onClick={() => void save()}
+            >
               {zh ? "保存" : "Save"}
             </Button>
           </DialogFooter>

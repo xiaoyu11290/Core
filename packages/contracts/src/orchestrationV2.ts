@@ -971,6 +971,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   projectTaskThreadId: Schema.optional(ThreadId),
   projectTaskTitle: Schema.optional(Schema.String),
   stageTitle: Schema.optional(TrimmedNonEmptyString),
+  afterTaskId: Schema.optional(NodeId),
   followupToAssignmentId: Schema.optional(NodeId),
   quote: Schema.optional(OrchestrationV2TaskQuote),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
@@ -3600,6 +3601,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    afterTaskId: Schema.optional(NodeId),
     projectTaskThreadId: Schema.optional(ThreadId),
     projectTaskTitle: Schema.optional(TrimmedNonEmptyString),
     stageTitle: Schema.optional(TrimmedNonEmptyString),

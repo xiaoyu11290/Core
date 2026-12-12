@@ -24,7 +24,11 @@ _Counterform website example. Codex builds the type specimen and Claude Code che
 
 ## How the agents work together
 
-You give the main chat a goal. It assigns each task to a manager with inputs and acceptance criteria. The manager delegates the details to one or more coding agents, checks their results, and reports the outcome and file references to the main chat. The main chat gives you the final result. Open the manager’s conversation to follow an assignment or open its execution conversations for implementation details.
+Give the main chat a goal. It creates a card for each deliverable, assigns independent work to agents and reviews their reports. Open an assignee’s chat to revise the same file. Older projects still show their managers and workers.
+
+Assignments submitted together share a confirmation. Expand a title to check its brief. Change any model, then choose **Start all** before the timer ends. If it expires, the original suggestions run. **Cancel all** cancels only that pending group. The model picker summarizes up to 300 recent completed or failed assignments in the project. Completion and review are counted separately.
+
+Open a project task to see dependencies, progress and usage by role. Shared turns are listed separately. Missing counters can leave the visible total below actual usage. After an interruption, check delivered work and edit the continuation draft before sending.
 
 ## What goes into project memory?
 

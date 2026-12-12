@@ -14,6 +14,8 @@ import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   EnvironmentId,
+  MessageId,
+  NonNegativeInt,
   ForwardCompatibleNullable,
   ForwardCompatibleOptional,
   OmittedWhenNull,
@@ -1567,9 +1569,23 @@ const ProjectCoordinator = Schema.Struct({
       Schema.String,
       Schema.Struct({
         revision: Schema.String,
+        fileRevision: Schema.optionalKey(Schema.NullOr(Schema.String)),
         outcome: Schema.Literals(["accepted", "needs_work"]),
         note: Schema.String.check(Schema.isMaxLength(400)),
       }),
+    ),
+  ),
+  decisionReviews: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.NullOr(
+        Schema.Struct({
+          paused: Schema.optionalKey(Schema.Boolean),
+          reviewedAt: Schema.optionalKey(NonNegativeInt),
+          expiresAt: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+          coexist: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(40)))),
+        }),
+      ),
     ),
   ),
   decisions: Schema.optionalKey(
@@ -1579,6 +1595,8 @@ const ProjectCoordinator = Schema.Struct({
         Schema.Struct({
           text: Schema.String.check(Schema.isMaxLength(800)),
           sourceThreadId: ThreadId,
+          sourceMessageId: Schema.optionalKey(MessageId),
+          manual: Schema.optionalKey(Schema.Boolean),
         }),
       ),
     ),

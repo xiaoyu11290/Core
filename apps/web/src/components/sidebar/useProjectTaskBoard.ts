@@ -102,6 +102,18 @@ export function useProjectTaskBoard(
       refresh();
     }
   }, [signature, refresh]);
+  const tracksFiles = Boolean(
+    query.data?.activityTask?.fileReview ||
+    query.data?.open.some((task) => task.fileReview) ||
+    query.data?.closed.some((task) => task.fileReview),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a user can replace a reviewed file in another app while Core is unfocused.
+  useEffect(() => {
+    if (!tracksFiles) return;
+    const check = () => refresh();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [tracksFiles, refresh]);
   const nextWake = query.data?.nextWakeAt;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh once when the earliest snooze expires while the board stays open.
   useEffect(() => {

@@ -40,6 +40,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -5345,6 +5346,7 @@ describe("OrchestratorMcpService thread stop", () => {
     true,
     "stages",
     "parallel",
+    "batch",
     "components",
     "busy-router",
     "quoted-active-owner-reopen",
@@ -5647,6 +5649,90 @@ describe("OrchestratorMcpService thread stop", () => {
             clientRequestId: "core-task",
             mode: fastResult ? ("wait" as const) : ("async" as const),
           };
+          if (scenario === "batch") {
+            const request = {
+              ...args,
+              newProjectTaskTitle: "Release evidence",
+              parallel: [
+                {
+                  title: "Review docs",
+                  task: "Review the documentation independently.",
+                  target: { providerInstanceId: instanceId, model: developerModel },
+                  independentWork: {
+                    deliverable: "Checklist",
+                    reason: "independent_review" as const,
+                  },
+                },
+              ],
+            };
+            for (const badRequest of [
+              { ...request, mode: "wait" as const },
+              { ...request, parallel: [{ ...request.parallel[0]!, title: request.title }] },
+              {
+                ...request,
+                parallel: [
+                  {
+                    ...request.parallel[0]!,
+                    target: { ...args.target, projectId: ProjectId.make("another") },
+                  },
+                ],
+              },
+              {
+                ...request,
+                parallel: [
+                  { ...request.parallel[0]!, target: { ...args.target, model: "not-enabled" } },
+                ],
+              },
+            ]) {
+              const denied = yield* Effect.flip(mcp.delegateTask(scope, badRequest));
+              assert.equal(denied.code, "invalid_request");
+            }
+            const pending = yield* mcp.delegateTask(scope, request).pipe(Effect.forkScoped);
+            const batch = Option.getOrThrow(
+              yield* gate.watch(threadId).pipe(
+                Stream.filter((rows) => rows.length > 0),
+                Stream.runHead,
+              ),
+            );
+            assert.deepEqual(
+              batch.map((item) => item.title),
+              [args.title, "Review docs"],
+            );
+            assert.deepEqual(
+              batch.map((item) => item.batchId),
+              [batch[0]!.id, batch[0]!.id],
+            );
+            assert.lengthOf((yield* engine.getThreadProjection(threadId)).subagents, 0);
+            yield* gate.decide({
+              threadId,
+              id: batch[0]!.id,
+              action: "accept",
+              batch: batch.map(({ id }) => ({ id })),
+            });
+            yield* worker.drain();
+            const ack = yield* Fiber.join(pending);
+            yield* worker.drain();
+            const team = yield* engine.getThreadProjection(threadId);
+            assert.lengthOf(team.subagents, 2);
+            assert.equal(team.runs[0]?.status, "completed");
+            assert.isDefined(ack.projectTaskThreadId);
+            for (const item of team.subagents) {
+              const child = yield* engine.getThreadProjection(item.childThreadId!);
+              assert.equal(child.runs[0]?.status, "running");
+            }
+            assert.isTrue(
+              team.subagents.every((item) => item.projectTaskThreadId === ack.projectTaskThreadId),
+            );
+            assert.sameMembers(
+              team.subagents.map((item) => item.id),
+              [ack.taskId, ack.parallel![0]!.taskId!],
+            );
+            assert.sameMembers(
+              team.subagents.map((item) => item.modelSelection?.model),
+              [modelSelection.model, developerModel],
+            );
+            return;
+          }
           if (scenario === "parallel" || scenario === "components" || usesBusyRouter) {
             const firstOutput = scenario === "components" ? "visual-assets.svg" : "gather-evidence";
             const secondOutput = scenario === "components" ? "interactions.js" : "draft-outline";
@@ -6192,13 +6278,14 @@ describe("OrchestratorMcpService thread stop", () => {
               if (!reviewedAssignment?.result) throw new Error("Missing completed report");
               const reviewScope = { ...scope, coreProjectMain: true };
               const entryId = projectReportId(reviewedAssignment.id);
+              yield* (yield* FileSystem.FileSystem).writeFileString(
+                cwd + "/outline.md",
+                "# outline",
+              );
+              const detail = yield* mcp.projectMemory(reviewScope, { entryId });
               const verdict = {
                 entryId,
-                revision: reportRevision({
-                  id: entryId,
-                  source: firstAck.childThreadId!,
-                  text: reviewedAssignment.result,
-                }),
+                revision: detail.text.match(/revision ([a-f0-9]{20})/u)![1]!,
                 outcome: "accepted" as const,
                 note: "The outline belongs to the first task.",
               };
@@ -6347,7 +6434,20 @@ describe("OrchestratorMcpService thread stop", () => {
                 Stream.runDrain,
                 Effect.forkScoped,
               );
-              yield* finish.get(ack.childThreadId!)!("completed");
+              const fileDelivery = scenario === "components" && ack.taskId === firstAck.taskId;
+              if (fileDelivery)
+                yield* (yield* FileSystem.FileSystem).writeFileString(
+                  cwd + "/diagram.svg",
+                  "<svg>first</svg>",
+                );
+              yield* finish.get(ack.childThreadId!)!(
+                "completed",
+                fileDelivery
+                  ? "已导出 [图稿](diagram.svg)"
+                  : scenario === "components"
+                    ? "已验证键盘操作。"
+                    : undefined,
+              );
               yield* Fiber.join(reached);
               yield* worker.drain();
               yield* Fiber.join(created);
@@ -6421,7 +6521,16 @@ describe("OrchestratorMcpService thread stop", () => {
             );
             if (scenario === "components") {
               const caller = { ...scope, coreProjectMain: true };
-              const [visual, interactions] = settled.subagents;
+              const visual = settled.subagents.find((task) => task.id === firstAck.taskId)!;
+              const interactions = settled.subagents.find((task) => task.id === lastAck.taskId)!;
+              const fs = yield* FileSystem.FileSystem;
+              const visualId = projectReportId(visual.id);
+              const currentVersion = () =>
+                mcp
+                  .projectMemory(caller, { entryId: visualId })
+                  .pipe(Effect.map((page) => page.text.match(/revision ([a-f0-9]{20})/u)?.[1]));
+              let checkedRevision = yield* currentVersion();
+              assert.isDefined(checkedRevision);
               const review = (
                 task: typeof visual,
                 outcome: "accepted" | "needs_work",
@@ -6431,11 +6540,14 @@ describe("OrchestratorMcpService thread stop", () => {
                 const entryId = projectReportId(task.id);
                 return mcp.reviewProjectReport(caller, {
                   entryId,
-                  revision: reportRevision({
-                    id: entryId,
-                    source: task.childThreadId,
-                    text: task.result,
-                  }),
+                  revision:
+                    task.id === visual.id
+                      ? checkedRevision!
+                      : reportRevision({
+                          id: entryId,
+                          source: task.childThreadId,
+                          text: task.result,
+                        }),
                   outcome,
                   completeGoal,
                   note: "Checked the component",
@@ -6450,11 +6562,63 @@ describe("OrchestratorMcpService thread stop", () => {
                 (yield* engine.getThreadProjection(threadId)).thread.managedGoal?.status,
                 "active",
               );
+              yield* fs.writeFileString(cwd + "/diagram.svg", "<svg>other</svg>");
+              assert.include(
+                (yield* Effect.flip(review(visual, "accepted", true))).message,
+                "文件",
+              );
+              checkedRevision = yield* currentVersion();
+              yield* review(visual, "accepted");
+              assert.deepEqual((yield* gate.taskBoard(boardInput)).open[0]?.fileReview, {
+                checked: 1,
+                changes: [],
+              });
+              yield* fs.writeFileString(cwd + "/diagram.svg", "<svg>shift</svg>");
+              assert.include(
+                (yield* Effect.flip(review(interactions, "accepted", true))).message,
+                "未通过验收",
+              );
+              const changed = (yield* gate.taskBoard(boardInput)).open[0];
+              assert.equal(changed?.executing, true);
+              assert.deepEqual(changed?.fileReview, {
+                checked: 1,
+                changes: [{ path: "diagram.svg", state: "changed" }],
+              });
+              assert.include(
+                (yield* mcp.projectMemory(caller, { entryId: visualId })).text,
+                "需重新验收",
+              );
+              assert.equal(
+                (yield* gate.searchMemory({
+                  projectId,
+                  rootThreadId: threadId,
+                  offset: 0,
+                  query: "",
+                  filter: "pending",
+                })).entries[0]?.id,
+                visualId,
+              );
+              yield* fs.remove(cwd + "/diagram.svg");
+              checkedRevision = yield* currentVersion();
+              assert.isTrue(yield* Effect.isFailure(review(visual, "accepted")));
+              assert.equal(
+                (yield* gate.taskBoard(boardInput)).open[0]?.fileReview?.changes[0]?.state,
+                "missing",
+              );
+              yield* fs.writeFileString(cwd + "/diagram.svg", "<svg>final</svg>");
+              checkedRevision = yield* currentVersion();
               yield* review(visual, "accepted", true);
               assert.equal(
                 (yield* engine.getThreadProjection(threadId)).thread.managedGoal?.status,
                 "complete",
               );
+              const reviewEnded = yield* finishing(threadId);
+              yield* finish.get(threadId)!("completed");
+              yield* Fiber.join(reviewEnded);
+              yield* worker.drain();
+              assert.equal((yield* gate.taskBoard(boardInput)).closed[0]?.reviewStatus, "accepted");
+              yield* fs.writeFileString(cwd + "/diagram.svg", "<svg>after</svg>");
+              assert.equal((yield* gate.taskBoard(boardInput)).open[0]?.reviewStatus, "pending");
             }
             const deliveredIds = settled.messages.flatMap(
               (m) => m.delegatedCompletion?.taskIds ?? [],
@@ -6597,6 +6761,16 @@ describe("OrchestratorMcpService thread stop", () => {
             const next = yield* engine.getThreadProjection(second.childThreadId!);
             assert.equal(next.thread.modelSelection.model, "editor");
             assert.notEqual(next.thread.id, child.thread.id);
+            const detail = yield* gate.taskBoard({
+              projectId,
+              rootThreadId: threadId,
+              closedOffset: 0,
+              activityTaskId: `task:${second.projectTaskThreadId}`,
+            });
+            assert.equal(
+              detail.activity?.members[0]?.sourceTask?.id,
+              `task:${ack.projectTaskThreadId}`,
+            );
             assert.isTrue(
               next.messages.some(
                 (m) =>

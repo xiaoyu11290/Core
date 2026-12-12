@@ -154,7 +154,21 @@ export const CoreOpenProject = Schema.Struct({
   projectId: ProjectId,
   fallback: Schema.optionalKey(ModelSelection),
 });
+export const CoreModelHistory = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  model: Schema.String,
+  completedCount: NonNegativeInt,
+  failedCount: NonNegativeInt,
+  returnedCount: NonNegativeInt,
+  acceptedCount: NonNegativeInt,
+  sampleCount: NonNegativeInt,
+  medianDurationMs: Schema.NullOr(NonNegativeInt),
+});
+export type CoreModelHistory = typeof CoreModelHistory.Type;
 export const CoreProposal = Schema.Struct({
+  history: Schema.optionalKey(Schema.Array(CoreModelHistory)),
+  batchId: Schema.optionalKey(CommandId),
+  brief: Schema.optionalKey(Schema.String),
   id: CommandId,
   threadId: ThreadId,
   title: Schema.String,
@@ -167,6 +181,11 @@ export const CoreProposal = Schema.Struct({
 });
 export type CoreProposal = typeof CoreProposal.Type;
 export const CoreDecision = Schema.Struct({
+  batch: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ id: CommandId, selection: Schema.optionalKey(ModelSelection) }),
+    ).check(Schema.isMaxLength(6)),
+  ),
   id: CommandId,
   threadId: ThreadId,
   action: Schema.Literals(["shown", "accept", "choose", "cancel"]),
@@ -209,6 +228,20 @@ export type CoreTaskMember = typeof CoreTaskMember.Type;
 const CoreTaskActivityMember = Schema.Struct({
   ...CoreTaskMember.fields,
   threadTitle: Schema.optionalKey(Schema.String),
+  startedAt: Schema.optionalKey(Schema.String),
+  completedAt: Schema.optionalKey(Schema.String),
+  estimate: Schema.optionalKey(
+    Schema.Struct({ medianDurationMs: NonNegativeInt, sampleCount: NonNegativeInt }),
+  ),
+  afterTaskId: Schema.optionalKey(NodeId),
+  sourceTask: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      number: Schema.NullOr(NonNegativeInt),
+      title: Schema.String,
+    }),
+  ),
+  waitingFor: Schema.optionalKey(Schema.Literals(["approval", "answer", "workers"])),
   stageAssignmentId: Schema.optionalKey(NodeId),
   stageTitle: Schema.optionalKey(Schema.String),
   model: Schema.NullOr(Schema.String),
@@ -243,7 +276,18 @@ const CoreTaskActivityEntry = Schema.Struct({
   text: Schema.String,
 });
 export type CoreTaskActivityEntry = typeof CoreTaskActivityEntry.Type;
+const CoreTaskUsage = Schema.Struct({
+  role: Schema.Literals(["boss", "manager", "worker", "native"]),
+  memberId: Schema.NullOr(NodeId),
+  model: Schema.NullOr(Schema.String),
+  shared: Schema.Boolean,
+  inputTokens: Schema.NullOr(NonNegativeInt),
+  outputTokens: Schema.NullOr(NonNegativeInt),
+  turns: NonNegativeInt,
+  incomplete: NonNegativeInt,
+});
 const CoreTaskActivity = Schema.Struct({
+  usage: Schema.optionalKey(Schema.Array(CoreTaskUsage)),
   taskId: Schema.String,
   rootThreadId: Schema.optionalKey(ThreadId),
   title: Schema.String,
@@ -299,7 +343,18 @@ const CoreTaskSourceRequest = Schema.Struct({
   requestedAt: Schema.String,
 });
 export type CoreTaskSourceRequest = typeof CoreTaskSourceRequest.Type;
+const CoreFileReview = Schema.Struct({
+  checked: NonNegativeInt,
+  changes: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      state: Schema.Literals(["changed", "missing", "unavailable"]),
+    }),
+  ),
+});
+export type CoreFileReview = typeof CoreFileReview.Type;
 const CoreProjectTask = Schema.Struct({
+  fileReview: Schema.optionalKey(CoreFileReview),
   id: Schema.String,
   rootThreadId: Schema.optionalKey(ThreadId),
   revision: Schema.String,
@@ -355,6 +410,7 @@ export const CoreMemorySearch = Schema.Struct({
   rootThreadId: ThreadId,
   query: Schema.String.check(Schema.isMaxLength(500)),
   filter: CoreMemoryFilter,
+  decisionFilter: Schema.optionalKey(Schema.Literals(["attention", "paused"])),
   offset: NonNegativeInt,
 });
 export type CoreMemorySearch = typeof CoreMemorySearch.Type;
@@ -365,7 +421,28 @@ export const CoreMemoryLookup = Schema.Struct({
   source: ThreadId,
 });
 export type CoreMemoryLookup = typeof CoreMemoryLookup.Type;
+const CoreDecisionSummary = Schema.Struct({
+  state: Schema.Literals(["active", "conflict", "expired", "paused"]),
+  reviewDue: Schema.optionalKey(Schema.Boolean),
+  expiresAt: Schema.optionalKey(NonNegativeInt),
+  reviewedAt: Schema.optionalKey(NonNegativeInt),
+});
+const CoreDecisionDetail = Schema.Struct({
+  ...CoreDecisionSummary.fields,
+  conflictRevision: Schema.optionalKey(Schema.String),
+  conflicts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        text: Schema.String,
+        date: Schema.String,
+      }),
+    ),
+  ),
+});
 export const CoreMemorySummary = Schema.Struct({
+  fileReview: Schema.optionalKey(CoreFileReview),
+  decision: Schema.optionalKey(CoreDecisionSummary),
   id: Schema.String,
   source: ThreadId,
   title: Schema.String,
@@ -373,12 +450,20 @@ export const CoreMemorySummary = Schema.Struct({
   status: Schema.Literals(["pending", "needs_work", "accepted", "decision"]),
 });
 export const CoreMemoryPage = Schema.Struct({
+  nextDecisionCheck: Schema.optionalKey(NonNegativeInt),
+  decisionCounts: Schema.optionalKey(
+    Schema.Struct({ attention: NonNegativeInt, paused: NonNegativeInt, all: NonNegativeInt }),
+  ),
   entries: Schema.Array(CoreMemorySummary),
   offset: NonNegativeInt,
   total: NonNegativeInt,
   nextOffset: Schema.NullOr(NonNegativeInt),
 });
 export const CoreMemoryBody = Schema.Struct({
+  fileReview: Schema.optionalKey(CoreFileReview),
+  decision: Schema.optionalKey(CoreDecisionDetail),
+  sourceMessageId: Schema.optionalKey(MessageId),
+  sourceKind: Schema.optionalKey(Schema.Literals(["manual", "quote", "missing"])),
   text: Schema.String,
   files: Schema.Array(Schema.String),
   reviewNote: Schema.optionalKey(Schema.String),

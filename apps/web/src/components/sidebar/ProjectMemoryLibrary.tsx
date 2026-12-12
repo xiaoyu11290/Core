@@ -10,11 +10,13 @@ import {
 import { useI18n } from "~/i18n/WebI18nContext";
 import { cn } from "~/lib/utils";
 import { SaveProjectDecision } from "./ProjectCoordinator";
+import { DecisionBadge, DecisionReview } from "./ProjectDecisionReview";
+import { openThreadFindOnQuery } from "../chat/threadFindStore";
 import { Switch } from "../ui/switch";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   CoreMemoryBody,
   CoreMemoryFilter,
@@ -30,7 +32,8 @@ import {
   searchProjectMemoryPage,
 } from "@t3tools/shared/coreProjectMemory";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useState } from "react";
+import { useState, useEffect, useEffectEvent } from "react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 import { useQuietThreadProjection, readThreadShell } from "../../state/entities";
@@ -94,6 +97,11 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
         ? "reports"
         : "all"
       : selectedFilter;
+  const supportReview = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (value) => value?.environment.capabilities.coreDecisionReview === true,
+  );
+  const [decisionFilter, setDecisionFilter] = useState<"all" | "attention" | "paused">("all");
   const [offset, setOffset] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
   const term = useDebouncedValue(query.trim(), 160);
@@ -101,15 +109,25 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
   const pageAtom = modern
     ? serverEnvironment.coreMemorySearch({
         environmentId,
-        input: { ...target, query: term, filter, offset },
+        input: {
+          ...target,
+          query: term,
+          filter,
+          offset,
+          ...(filter === "decision" && supportReview && decisionFilter !== "all"
+            ? { decisionFilter }
+            : {}),
+        },
       })
     : noPage;
   const result = useAtomValue(pageAtom);
-  const refresh = useAtomRefresh(pageAtom);
+  const refreshPage = useAtomRefresh(pageAtom);
   // Older Core environments only expose the bounded chat projection.
   const legacy = useQuietThreadProjection(modern ? null : scopeThreadRef(environmentId, rootId));
   const legacyEntries = !modern
-    ? projectMemoryEntries(config, legacy?.projection.subagents ?? [])
+    ? projectMemoryEntries(config, legacy?.projection.subagents ?? [], {
+        includeInactiveDecisions: true,
+      })
     : [];
   const page = modern
     ? result._tag === "Success"
@@ -119,6 +137,34 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
       ? searchProjectMemoryPage(legacyEntries, term, filter, offset)
       : null;
   const selected = page?.entries.find((entry) => entry.id === expanded);
+  const refreshEntry = useAtomRefresh(
+    modern && selected
+      ? serverEnvironment.coreMemoryLookup({
+          environmentId,
+          input: { ...target, id: selected.id, source: selected.source },
+        })
+      : noBody,
+  );
+  const refresh = () => {
+    refreshPage();
+    if (selected) refreshEntry();
+  };
+  const checkDue = useEffectEvent(refresh);
+  const nextCheck = supportReview ? page?.nextDecisionCheck : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an open library needs one refresh at the next expiry, even without a settings change.
+  useEffect(() => {
+    if (nextCheck == null) return;
+    const remaining = () => nextCheck - toServerClock(environmentId, Date.now());
+    let timer: number;
+    function schedule() {
+      timer = window.setTimeout(
+        () => (remaining() > 0 ? schedule() : checkDue()),
+        Math.min(2_000_000_000, Math.max(0, remaining()) + 100),
+      );
+    }
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [environmentId, nextCheck]);
   const legacyEntry = selected
     ? legacyEntries.find((entry) => entry.id === selected.id)
     : undefined;
@@ -263,6 +309,7 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
             projectId={project.id}
             environmentId={environmentId}
             threadId={rootId}
+            supportReview={supportReview}
           />
         )}
         {modern && (
@@ -295,6 +342,39 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
         <p role="status">{zh ? "正在读取项目记忆…" : "Loading project memories…"}</p>
       ) : (
         <>
+          {supportReview && !viewingReports && page.decisionCounts && (
+            <div
+              role="group"
+              aria-label={zh ? "决定状态" : "Decision status"}
+              className="flex flex-wrap items-center gap-1"
+            >
+              {(["all", "attention", "paused"] as const).map((kind) => (
+                <Button
+                  key={kind}
+                  size="xs"
+                  variant={decisionFilter === kind ? "outline" : "ghost-muted"}
+                  aria-pressed={decisionFilter === kind}
+                  onClick={() => {
+                    setDecisionFilter(kind);
+                    changePage(0);
+                  }}
+                >
+                  {kind === "all"
+                    ? zh
+                      ? "全部"
+                      : "All"
+                    : kind === "attention"
+                      ? zh
+                        ? "待核对"
+                        : "Check due"
+                      : zh
+                        ? "已停用"
+                        : "Paused"}{" "}
+                  · {page.decisionCounts![kind]}
+                </Button>
+              ))}
+            </div>
+          )}
           {page.entries.length === 0 && (
             <div
               role="status"
@@ -309,17 +389,25 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
                 ? zh
                   ? "没有匹配的项目记忆。"
                   : "No matching memories."
-                : filter === "decision"
-                  ? zh
-                    ? "还没有项目决定。可以保存一条约定，供后续对话引用。"
-                    : "No project decisions yet. Save an agreement for future chats to recall."
-                  : filter !== "all"
+                : filter === "decision" && decisionFilter !== "all" && supportReview
+                  ? decisionFilter === "attention"
                     ? zh
-                      ? `没有“${labels[filter]}”条目。`
-                      : `No entries for “${labels[filter]}”.`
+                      ? "没有待核对的决定。"
+                      : "No decisions need review."
                     : zh
-                      ? "还没有项目决定或已完成的任务成果。"
-                      : "There are no project decisions or completed reports yet."}
+                      ? "没有停用的决定。"
+                      : "No paused decisions."
+                  : filter === "decision"
+                    ? zh
+                      ? "还没有项目决定。可以保存一条约定，供后续对话引用。"
+                      : "No project decisions yet. Save an agreement for future chats to recall."
+                    : filter !== "all"
+                      ? zh
+                        ? `没有“${labels[filter]}”条目。`
+                        : `No entries for “${labels[filter]}”.`
+                      : zh
+                        ? "还没有项目决定或已完成的任务成果。"
+                        : "There are no project decisions or completed reports yet."}
             </div>
           )}
           <ul
@@ -341,7 +429,7 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
                   ? zh
                     ? "主对话"
                     : "Main chat"
-                  : source?.title && source.title !== entry.title
+                  : source?.projectId === project.id && source.title && source.title !== entry.title
                     ? source.title
                     : "";
               return (
@@ -368,6 +456,9 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
                           {entry.title}
                         </span>
                         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          {supportReview && entry.decision && (
+                            <DecisionBadge decision={entry.decision} />
+                          )}
                           {!decision && (
                             <span
                               className={cn(
@@ -379,7 +470,13 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
                               {entry.status === "accepted" && (
                                 <CheckIcon className="size-3" aria-hidden />
                               )}
-                              {labels[entry.status]}
+                              {entry.fileReview?.changes.length ? (
+                                <span className="font-medium text-warning-foreground">
+                                  {zh ? "文件变动 · 需重新验收" : "Files changed · Review again"}
+                                </span>
+                              ) : (
+                                labels[entry.status]
+                              )}
                             </span>
                           )}
                           {day && <time dateTime={day}>{day}</time>}
@@ -487,6 +584,7 @@ function MemoryBody({
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
+  const [removing, setRemoving] = useState(false);
   if (modern && result._tag === "Failure")
     return (
       <p role="alert">
@@ -511,9 +609,46 @@ function MemoryBody({
   const key = body.decisionKey;
   return (
     <div className="space-y-2 pt-2">
+      {body.fileReview?.changes.length ? (
+        <div className="space-y-1 rounded-lg border border-warning/25 bg-warning-surface px-3 py-2 text-xs text-warning-foreground">
+          <p className="font-medium">
+            {zh
+              ? "验收文件已变化或无法核实，请重新验收。"
+              : "Reviewed files changed or cannot be verified. Review again."}
+          </p>
+          <ul className="space-y-1">
+            {body.fileReview.changes.map((change) => (
+              <li key={change.path} className="break-all">
+                {change.state === "changed"
+                  ? zh
+                    ? "已修改"
+                    : "Changed"
+                  : change.state === "missing"
+                    ? zh
+                      ? "已缺失"
+                      : "Missing"
+                    : zh
+                      ? "无法核实"
+                      : "Unavailable"}{" "}
+                · {change.path}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : body.fileReview?.checked ? (
+        <p className="text-xs text-muted-foreground">
+          {zh ? "已核对文件版本" : "File versions verified"} · {body.fileReview.checked}
+        </p>
+      ) : null}
       {body.reviewNote && (
         <p className="text-sm text-muted-foreground">
-          {zh ? "验收说明 · " : "Review · "}
+          {body.fileReview?.changes.length
+            ? zh
+              ? "上次验收说明 · "
+              : "Previous review · "
+            : zh
+              ? "验收说明 · "
+              : "Review · "}
           {body.reviewNote}
         </p>
       )}
@@ -536,47 +671,115 @@ function MemoryBody({
           ))}
         </ul>
       )}
-      {body.sourceAvailable ? (
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => {
-            if (entry.source === rootId) {
-              const panels = useRightPanelStore.getState();
-              if (
-                selectActiveRightPanelSurface(panels.byThreadKey, sourceRef)?.kind === "side-chat"
-              )
-                panels.close(sourceRef);
-            }
-            onNavigate();
-            void navigate(sourceRef);
-          }}
-        >
-          {zh ? "打开来源对话" : "Open source chat"}
-        </Button>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          {zh ? "来源对话已归档或不可用。" : "The source chat is archived or unavailable."}
-        </p>
+      {body.decision && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {body.sourceKind === "quote"
+              ? zh
+                ? "用户原话"
+                : "Quoted from a user message"
+              : body.sourceKind === "manual"
+                ? zh
+                  ? "手动添加"
+                  : "Added manually"
+                : body.sourceKind === "missing"
+                  ? zh
+                    ? "原消息已变更或不可用"
+                    : "Original message changed or unavailable"
+                  : zh
+                    ? "历史决定 · 未关联原消息"
+                    : "Earlier decision · No linked message"}
+          </p>
+          <DecisionReview
+            key={JSON.stringify([entry.id, body.decision.expiresAt, body.decision.state])}
+            decision={body.decision}
+            id={entry.id}
+            projectId={project.id}
+            environmentId={environmentId}
+            writable={writable}
+          />
+        </>
       )}
-      {key && writable && (
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() =>
-            void update({
-              environmentId,
-              input: {
-                patch: {
-                  projectCoordinators: { [project.id]: { decisions: { [key]: null } } },
-                },
-              },
-            })
-          }
-        >
-          {zh ? "移除决定" : "Remove decision"}
-        </Button>
-      )}
+      <div className="flex flex-wrap items-center gap-1">
+        {body.sourceAvailable ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => {
+              if (entry.source === rootId) {
+                const panels = useRightPanelStore.getState();
+                if (
+                  selectActiveRightPanelSurface(panels.byThreadKey, sourceRef)?.kind === "side-chat"
+                )
+                  panels.close(sourceRef);
+              }
+              onNavigate();
+              void navigate(sourceRef);
+              if (body.sourceMessageId) {
+                const query = body.text
+                  .trim()
+                  .split(/[\r\n]/u)[0]
+                  ?.slice(0, 180)
+                  .trim();
+                if (query)
+                  openThreadFindOnQuery(scopedThreadKey(sourceRef), {
+                    query,
+                    start: { entryId: body.sourceMessageId, occurrence: 0 },
+                  });
+              }
+            }}
+          >
+            {body.sourceMessageId
+              ? zh
+                ? "定位原消息"
+                : "Find original message"
+              : body.sourceKind === "manual"
+                ? zh
+                  ? "打开项目对话"
+                  : "Open project chat"
+                : zh
+                  ? "打开来源对话"
+                  : "Open source chat"}
+          </Button>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {zh ? "来源对话已归档或不可用。" : "The source chat is archived or unavailable."}
+          </p>
+        )}
+        {key && writable && !removing && (
+          <Button variant="ghost-muted" size="xs" onClick={() => setRemoving(true)}>
+            {zh ? "移除决定" : "Remove decision"}
+          </Button>
+        )}
+        {key && writable && removing && (
+          <>
+            <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
+              {zh ? "取消" : "Cancel"}
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              onClick={() =>
+                void update({
+                  environmentId,
+                  input: {
+                    patch: {
+                      projectCoordinators: {
+                        [project.id]: {
+                          decisions: { [key]: null },
+                          ...(body.decision ? { decisionReviews: { [entry.id]: null } } : {}),
+                        },
+                      },
+                    },
+                  },
+                })
+              }
+            >
+              {zh ? "确认移除" : "Confirm removal"}
+            </Button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -110,6 +110,7 @@ interface RightPanelSurfaceContentProps {
     readonly rootId: ThreadId;
     readonly onOpenBrowser: (() => void) | undefined;
     readonly onManageFolders: (() => void) | undefined;
+    readonly onDraftTask?: ((prompt: string) => void) | undefined;
     readonly onReplyToTask?: ((record: ResponseContextRecord) => boolean) | undefined;
   } | null;
 }
@@ -212,6 +213,7 @@ function ProjectPanel(props: RightPanelSurfaceContentProps & { view: ProjectWork
           host={threadRef}
           projectId={files.projectId}
           onReply={projectWorkspace.onReplyToTask}
+          onDraft={projectWorkspace.onDraftTask}
         />
       </Suspense>
     );

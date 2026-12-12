@@ -1,6 +1,7 @@
 import { requestsInlineVisual } from "@t3tools/shared/chatChart";
 import {
   projectMemoryEntries,
+  projectDecisionDetails,
   readProjectMemory,
   reportRevision,
   searchProjectMemoryPage,
@@ -322,6 +323,113 @@ describe("native project coordination", () => {
     });
     expect(removed.projectCoordinators[project]?.decisions?.b?.text).toBe("b");
     expect(removed.projectCoordinators[project]?.rootThreadId).toBe(root);
+  });
+  it("holds conflicting decisions out of recall and MCP until resolved, without erasing history", () => {
+    const saved = {
+      ...config,
+      decisions: {
+        first: { text: "导出格式：PDF。", sourceThreadId: root },
+        unrelated: { text: "预览格式：HTML", sourceThreadId: child },
+      },
+    };
+    const before = prepareProjectIndex(saved, [], "导出格式");
+    const mixed = {
+      ...saved,
+      decisions: { ...saved.decisions, second: { text: "导出格式 = DOCX", sourceThreadId: child } },
+    };
+    const held = prepareProjectIndex(mixed, [], "导出格式", before.receipt);
+    expect(held.text).toContain("已移出项目索引");
+    expect(held.text).not.toMatch(/PDF|DOCX/);
+    const recall = projectMemoryEntries(mixed, []);
+    expect(recall.map((e) => e.text)).toEqual(["预览格式：HTML"]);
+    const entries = projectMemoryEntries(mixed, [], { includeInactiveDecisions: true });
+    const first = entries.find((e) => e.decisionKey === "first")!;
+    const other = entries.find((e) => e.decisionKey === "second")!;
+    expect(readProjectMemory(recall, { entryId: first.id })).toBeUndefined();
+    expect(searchProjectMemoryPage(entries, "", "decision", 0, "attention").total).toBe(2);
+    expect(projectDecisionDetails(first, entries)?.conflicts?.[0]?.id).toBe(other.id);
+    expect(projectDecisionDetails(other, entries)?.conflicts?.[0]?.id).toBe(first.id);
+    const resolved = { ...mixed, decisionReviews: { [first.id]: { paused: true } } };
+    expect(projectMemoryEntries(resolved, []).map((e) => e.text)).toContain("导出格式 = DOCX");
+    expect(projectMemoryEntries(resolved, []).map((e) => e.text)).not.toContain("导出格式：PDF。");
+    expect(prepareProjectIndex(resolved, [], "导出格式", held.receipt).text).toContain("DOCX");
+    const together = {
+      ...mixed,
+      decisionReviews: {
+        [first.id]: { coexist: first.decision!.conflictRevision! },
+        [other.id]: { coexist: other.decision!.conflictRevision! },
+      },
+    };
+    expect(projectMemoryEntries(together, [])).toHaveLength(3);
+    expect(
+      projectMemoryEntries(
+        {
+          ...together,
+          decisions: { ...mixed.decisions, third: { text: "导出格式：SVG", sourceThreadId: root } },
+        },
+        [],
+      ),
+    ).toHaveLength(1);
+  });
+  it("compares explicit choices and opposite instructions without matching shared words or formatting", () => {
+    const active = (...quotes: string[]) =>
+      projectMemoryEntries(
+        {
+          ...config,
+          decisions: Object.fromEntries(
+            quotes.map((text, i) => [i, { text, sourceThreadId: root }]),
+          ),
+        },
+        [],
+      );
+    expect(active("导出文件一律使用 PDF。", "导出文件使用 DOCX")).toHaveLength(0);
+    expect(active("允许自动发布", "禁止自动发布")).toHaveLength(0);
+    expect(
+      active(
+        "前端使用 React",
+        "后端使用 Node",
+        "前端使用 React。",
+        "https://example.org/a",
+        "https://example.org/b",
+      ),
+    ).toHaveLength(5);
+  });
+  it("expires a decision at the chosen boundary and only reminds for an old undated agreement", () => {
+    const now = Date.parse("2026-07-05T11:00:00Z");
+    const saved = {
+      ...config,
+      decisions: {
+        "2026-01-01T00:00:00.000Z-note": { text: "使用蓝色封面", sourceThreadId: root },
+        legacy: { text: "第一版", sourceThreadId: child },
+      },
+    };
+    const all = projectMemoryEntries(saved, [], { now });
+    const old = all.find((e) => e.text === "使用蓝色封面")!;
+    expect(old.decision?.reviewDue).toBe(true);
+    expect(all.find((e) => e.text === "第一版")?.decision?.reviewDue).not.toBe(true);
+    const checked = {
+      ...saved,
+      decisionReviews: { [old.id]: { reviewedAt: now - 1000, expiresAt: now + 1 } },
+    };
+    expect(projectMemoryEntries(checked, [], { now })[0]?.decision?.reviewDue).not.toBe(true);
+    const beforeExpiry = projectMemoryEntries(checked, [], { now, includeInactiveDecisions: true });
+    expect(
+      searchProjectMemoryPage(beforeExpiry, "", "decision", 0, "attention").nextDecisionCheck,
+    ).toBe(now + 1);
+    expect(projectMemoryEntries(checked, [], { now: now + 1 }).map((e) => e.text)).toEqual([
+      "第一版",
+    ]);
+    const expired = projectMemoryEntries(checked, [], {
+      now: now + 1,
+      includeInactiveDecisions: true,
+    });
+    expect(expired[0]?.decision?.state).toBe("expired");
+    expect(searchProjectMemoryPage(expired, "", "decision", 0, "attention").total).toBe(1);
+    expect(
+      projectMemoryEntries({ ...saved, decisionReviews: { [old.id]: { expiresAt: null } } }, [], {
+        now,
+      }),
+    ).toHaveLength(2);
   });
   it("briefs the lead on live owners and waiting tasks without sending transcripts", () => {
     const active: OrchestrationV2Subagent = {

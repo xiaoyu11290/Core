@@ -31,6 +31,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { createProjectEnvironmentAtoms } from "./projectCommands.ts";
+import { reviewFileChangeAtom } from "./fileMetadata.ts";
 
 const decodeListEntriesInput = Schema.decodeUnknownSync(ProjectListEntriesInput);
 const decodeListEntriesResult = Schema.decodeUnknownSync(ProjectListEntriesResult);
@@ -365,6 +366,9 @@ describe("writeFile metadata", () => {
     Effect.gen(function* () {
       const h = yield* makeHarness();
       const threadId = ThreadId.make("write-metadata-thread");
+      const revision = reviewFileChangeAtom(ENVIRONMENT_ID);
+      h.registry.mount(revision);
+      const before = h.registry.get(revision);
       h.registry.mount(h.commands.fileMetadataThread({ environmentId: ENVIRONMENT_ID, threadId }));
       const atoms = ["/repo/foo", "/repo/./foo"].map((path) =>
         h.commands.fileMetadata({ environmentId: ENVIRONMENT_ID, input: { path, threadId } }),
@@ -387,6 +391,7 @@ describe("writeFile metadata", () => {
         }),
       );
       expect(result).toMatchObject({ _tag: "Success", value: { relativePath: "foo" } });
+      expect(h.registry.get(revision)).not.toEqual(before);
       expect(yield* read()).toEqual([
         { kind: "file", byteLength: 10 },
         { kind: "file", byteLength: 10 },

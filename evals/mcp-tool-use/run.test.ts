@@ -87,6 +87,31 @@ it("grades Codex shell and subagent calls with the shared rules", () => {
     input: { ...args, label: args.label.slice(1) },
   }));
   const run = (calls: SampleRun["calls"]) => ({ calls, text: "", stopReason: "end_turn" });
+  const assignments = {
+    assignments: [
+      { "target.model": "author", continueDispatch: true },
+      { "target.model": "reviewer", "target.options.effort": "high" },
+    ],
+    maxAssignments: 2,
+    maxCalls: { delegate_task: 1 },
+  };
+  const author = { target: { model: "author" } };
+  const review = { target: { model: "reviewer", options: [{ id: "effort", value: "high" }] } };
+  const group = (parallel: unknown[]) =>
+    run([{ step: 0, tool: "delegate_task", input: { ...author, parallel } }]);
+  assert.deepEqual(failed(assignments, group([review])), []);
+  assert.deepEqual(failed(assignments, group([author])), ["assignments"]);
+  assert.deepEqual(failed(assignments, group([review, author])), ["maxAssignments <= 2"]);
+  assert.deepEqual(
+    failed(
+      assignments,
+      run([
+        { step: 0, tool: "delegate_task", input: { ...author, continueDispatch: true } },
+        { step: 1, tool: "delegate_task", input: review },
+      ]),
+    ),
+    ["maxCalls delegate_task <= 1"],
+  );
   assert.deepEqual(failed({ distinctCalls }, run(cards)), []);
   assert.deepEqual(
     failed(

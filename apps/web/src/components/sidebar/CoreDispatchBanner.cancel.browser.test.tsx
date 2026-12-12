@@ -226,6 +226,75 @@ it.each([320, 360])(
   chooseDuplicateAccountAt,
 );
 
+it("edits a batch locally then starts only the displayed workers in one decision", async () => {
+  const main = threadWithHistory("batch-dispatch-root", 1);
+  using _environment = installFakeEnvironment([main], {
+    projectOrganization: true,
+    coreProjectTasks: true,
+    projectRoots: { [PROJECT_ID]: main.id },
+    acceptCommands: true,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const recommendation = main.runs[0]!.modelSelection;
+  const alternate = { instanceId: recommendation.instanceId, model: "audit-fixture" };
+  const batchId = CommandId.make("demo-batch");
+  const second = CommandId.make("demo-check");
+  const first = {
+    id: batchId,
+    batchId,
+    threadId: main.id,
+    title: "Produce",
+    recommendation,
+    choices: [recommendation, alternate],
+    deadline: 4_102_444_800_000,
+  };
+  const sent = Deferred.makeUnsafe<void>();
+  using _cards = answerRpc(WS_METHODS.coreProposals, ({ threadId }: { threadId: ThreadId }) =>
+    threadId === main.id
+      ? Stream.concat(
+          Stream.succeed([first, { ...first, id: second, title: "Review" }]),
+          Stream.fromEffect(Deferred.await(sent).pipe(Effect.as([]))),
+        )
+      : Stream.never,
+  );
+  const decisions: CoreDecision[] = [];
+  using _decide = answerRpc(WS_METHODS.coreDecision, (input: CoreDecision) =>
+    Effect.gen(function* () {
+      decisions.push(input);
+      yield* Deferred.succeed(sent, undefined);
+    }),
+  );
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+  );
+  await router.load();
+  const container = document.createElement("div");
+  container.id = "root";
+  await using screen = await render(<AppRoot router={router} />, { router: false, container });
+  const batch = screen.getByRole("region", { name: "Confirm assignments" });
+  await expect.element(batch).toBeVisible();
+  await batch.getByRole("button", { name: /Review/ }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /audit-fixture/i })
+    .click();
+  expect(decisions).toEqual([]);
+  await batch.getByRole("button", { name: "Start all" }).click();
+  await expect.element(batch).not.toBeInTheDocument();
+  expect(decisions).toEqual([
+    {
+      id: batchId,
+      threadId: main.id,
+      action: "choose",
+      batch: [{ id: batchId }, { id: second, selection: alternate }],
+    },
+  ]);
+});
+
 it("a late Cancel sends the clicked proposal ID once and leaves its sibling and running task alone", async () => {
   const main = threadWithHistory("cancel-dispatch-root", 1);
   using _environment = installFakeEnvironment([main], {

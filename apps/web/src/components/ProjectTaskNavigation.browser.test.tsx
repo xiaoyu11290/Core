@@ -1051,8 +1051,9 @@ it.each(["en", "zh-CN"] as const)(
     };
     const members = [delivered, failed, done, absent];
     const task: CoreProjectTask = {
-      id: "task-revision",
+      id: "task:revision",
       title: "Review the revised work",
+      fileReview: { checked: 1, changes: [{ path: "release/keynotes.md", state: "changed" }] },
       number: 1,
       revision: failed.id,
       updatedAt: later,
@@ -1067,6 +1068,28 @@ it.each(["en", "zh-CN"] as const)(
       number: 1,
       members,
       total: 25,
+      usage: [
+        {
+          role: "boss",
+          memberId: null,
+          model: "writer",
+          shared: true,
+          inputTokens: 220,
+          outputTokens: 20,
+          turns: 1,
+          incomplete: 0,
+        },
+        {
+          role: "worker",
+          memberId: failed.id,
+          model: "builder",
+          shared: false,
+          inputTokens: 450,
+          outputTokens: 11,
+          turns: 1,
+          incomplete: 0,
+        },
+      ],
       destinations: { delivery: 0, failed: 24, stopped: null },
       entries: [
         { id: "old-delivery", kind: "delivery", at, memberId: delivered.id, text: oldDelivery },
@@ -1218,6 +1241,21 @@ it.each(["en", "zh-CN"] as const)(
     const article = journal.getByText(oldDelivery, { exact: true }).element().closest("article");
     expect(document.activeElement).toBe(article);
     expect(router.state.location.pathname).toBe(hostRoute);
+    const usage = journal.getByText("461 tokens", { exact: true });
+    await usage.click();
+    await expect.element(journal.getByRole("cell", { name: "450", exact: true })).toBeVisible();
+    await expect.element(journal.getByText("release/keynotes.md", { exact: true })).toBeVisible();
+    const editor = screen.getByRole("textbox");
+    await editor.click();
+    await userEvent.keyboard("Keep this draft.");
+    await journal.getByRole("button", { name: zh ? "起草续办请求" : "Draft continuation" }).click();
+    await vi.waitFor(() => {
+      const draft = editor.element().textContent ?? "";
+      expect(draft).toContain("Keep this draft.");
+      expect(draft).toContain('projectTaskThreadId="revision"');
+      expect(draft).toContain("release/keynotes.md");
+      expect(draft.indexOf("Keep this draft.")).toBeLessThan(draft.indexOf("projectTaskThreadId"));
+    });
     expect(dispatchedCommands().filter((command) => command.type !== "thread.visit")).toEqual([]);
   },
 );

@@ -109,11 +109,19 @@ const makeServerConfig = (
   projectRoots: Readonly<Record<string, ThreadId>> = {},
   projectOrganization = false,
   coreProjectTasks = false,
+  coreProjectMemory = false,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, projectOrganization, coreProjectTasks },
+      capabilities: {
+        ...descriptor.capabilities,
+        projectOrganization,
+        coreProjectTasks,
+        ...(coreProjectMemory
+          ? { coreProjectMemory: true, coreProjectMemoryControls: true, coreDecisionReview: true }
+          : {}),
+      },
     },
     auth,
     cwd: "/workspace/render",
@@ -629,6 +637,7 @@ export function installFakeEnvironment(
     readonly acceptCommands?: boolean;
     readonly projectOrganization?: boolean;
     readonly coreProjectTasks?: boolean;
+    readonly coreProjectMemory?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<
       Pick<OrchestrationProjectShell, "id" | "title" | "pinnedAt" | "projectIcon" | "faviconPath">
@@ -647,6 +656,7 @@ export function installFakeEnvironment(
       options?.projectRoots,
       options?.projectOrganization,
       options?.coreProjectTasks,
+      options?.coreProjectMemory,
     ),
     ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,

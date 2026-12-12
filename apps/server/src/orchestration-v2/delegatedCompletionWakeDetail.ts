@@ -1,3 +1,4 @@
+import { reviewFilePaths } from "./CoreReviewFiles.ts";
 import type { OrchestrationV2Subagent, ProjectCoordinator } from "@t3tools/contracts";
 import {
   isDirectProjectDiscussion,
@@ -85,9 +86,14 @@ export function delegatedCompletionWakeDetail(
         if (Buffer.byteLength(task.result) <= remainingBytes) {
           if (source) {
             const revision = reportRevision({ id: entryId, source, text: task.result });
-            header += ` sourceThreadId=${source} entryId=${entryId} revision=${revision}`;
-            const review = project?.reportReviews?.[entryId];
-            if (review?.revision === revision) header += ` [${review.outcome}: ${review.note}]`;
+            header += ` sourceThreadId=${source} entryId=${entryId}`;
+            if (reviewFilePaths(task.result).length) {
+              header += ". Read t3_project_memory for the current file revision before review";
+            } else {
+              header += ` revision=${revision}`;
+              const review = project?.reportReviews?.[entryId];
+              if (review?.revision === revision) header += ` [${review.outcome}: ${review.note}]`;
+            }
           }
           const detail = `${header}:\n${task.result}${showPage}`;
           const bytes = Buffer.byteLength(detail);

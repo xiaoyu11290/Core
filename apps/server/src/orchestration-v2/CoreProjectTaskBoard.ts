@@ -4,6 +4,7 @@ import {
   isOrchestrationV2WorkActive,
   RunId,
   type CoreProjectTask,
+  type CoreFileReview,
   type CoreTaskBoard,
   type CoreTaskBoardInput,
   type CoreTaskMember,
@@ -18,6 +19,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { VerifiedFileRevisions } from "./CoreReviewFiles.ts";
 import { readTaskActivity } from "./CoreTaskActivity.ts";
 
 type BossRunRow = {
@@ -244,6 +246,7 @@ export const goalDeliveriesAccepted = Effect.fn("CoreProjects.goalDeliveriesAcce
       AND (COALESCE(json_extract(s.payload_json,'$.createdBy'),'')!='user' OR
         (json_type(s.payload_json,'$.followupToAssignmentId') IS NOT 'text' AND json_type(s.payload_json,'$.quote') IS NOT 'object'))
     ORDER BY s.started_at,s.rowid`;
+  const verified = yield* VerifiedFileRevisions;
   const cards = new Set(rows.filter((row) => row.inGoal).map((row) => row.card));
   const stages = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
@@ -258,7 +261,8 @@ export const goalDeliveriesAccepted = Effect.fn("CoreProjects.goalDeliveriesAcce
       return (
         row.status === "completed" &&
         review?.outcome === "accepted" &&
-        review.revision === row.revision
+        review.revision === row.revision &&
+        (!review.fileRevision || verified.get(projectReportId(row.id)) === review.fileRevision)
       );
     })
   );
@@ -267,6 +271,7 @@ export const goalDeliveriesAccepted = Effect.fn("CoreProjects.goalDeliveriesAcce
 export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(function* (
   input: CoreTaskBoardInput,
   config: ProjectCoordinator,
+  checks: ReadonlyMap<string, { fileRevision: string; fileReview: CoreFileReview }>,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const historicalRoots = yield* sql<{ id: ThreadId }>`
@@ -350,7 +355,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                  child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
         COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
-        COALESCE(json_extract(s.payload_json,'$.providerInstanceId'),s.provider) AS instanceId,
+        COALESCE(json_extract(s.payload_json,'$.providerInstanceId'),json_extract(s.payload_json,'$.modelSelection.instanceId'),s.provider) AS instanceId,
         COALESCE(json_extract(s.payload_json,'$.executedModel'),
                  json_extract(s.payload_json,'$.modelSelection.model'),
                  json_extract(s.payload_json,'$.model')) AS model,
@@ -502,7 +507,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
               COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                        child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
               COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
-              COALESCE(json_extract(s.payload_json,'$.providerInstanceId'),s.provider) AS instanceId,
+              COALESCE(json_extract(s.payload_json,'$.providerInstanceId'),json_extract(s.payload_json,'$.modelSelection.instanceId'),s.provider) AS instanceId,
               COALESCE(json_extract(s.payload_json,'$.executedModel'),
                        json_extract(s.payload_json,'$.modelSelection.model'),
                        json_extract(s.payload_json,'$.model')) AS model,
@@ -755,13 +760,26 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   let nextWakeAt: number | null = null;
   const counts: Record<string, number> = {};
 
+  const filesByTask = new Map<string, CoreFileReview>();
   const verdicts = new Map<string, "accepted" | "needs_work">();
   if (config.reportReviews) {
     for (const group of groups.values()) {
       for (const stage of group.reviewStages.values()) {
         if (stage.status !== "completed" || !stage.reportRevision) continue;
-        const review = config.reportReviews[projectReportId(stage.id)];
-        if (review?.revision === stage.reportRevision) verdicts.set(stage.id, review.outcome);
+        const entryId = projectReportId(stage.id);
+        const review = config.reportReviews[entryId];
+        if (review?.revision !== stage.reportRevision) continue;
+        if (review.fileRevision && review.outcome === "accepted") {
+          const result = checks.get(entryId);
+          if (!result || result.fileRevision !== review.fileRevision) continue;
+          const previous = filesByTask.get(group.id);
+          filesByTask.set(group.id, {
+            checked: (previous?.checked ?? 0) + result.fileReview.checked,
+            changes: [...(previous?.changes ?? []), ...result.fileReview.changes],
+          });
+          if (result.fileReview.changes.length) continue;
+        }
+        verdicts.set(stage.id, review.outcome);
       }
     }
   }
@@ -779,7 +797,9 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       state === "completed" || state === "closed" || state === "stopped" ? closed : open;
     const workers = [...group.workers.values()];
     const members = [...group.members.values()];
+    const fileReview = filesByTask.get(group.id);
     bucket.push({
+      ...(fileReview ? { fileReview } : {}),
       id: group.id,
       rootThreadId: group.rootThreadId,
       revision: group.revision,
@@ -918,6 +938,21 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         workers: [...selected.workers.values()],
         runIds: [...selected.bossRunIds].filter((id) => !rolledBack.has(id)),
         unsuccessfulWakes: selected.unsuccessfulWakes,
+        sharedUsageRuns: [...selected.bossRunIds].filter((id) => sharedBossRuns.has(id)),
+        resolveSourceTask: (id) => {
+          const source = assignmentById.get(id);
+          if (!source || source.displacedChild || source.rootThreadId !== selected.rootThreadId)
+            return;
+          const group = groups.get(taskIdOf(source));
+          if (
+            !group ||
+            group.id === selected.id ||
+            !group.allRootSubagents.some((member) => member.id === id) ||
+            config.taskDispositions?.[group.revision] === "deleted"
+          )
+            return;
+          return { id: group.id, number: group.number, title: group.title };
+        },
         sharedDispatchRuns: [...selected.bossRunIds].filter(
           (id) => sharedBossRuns.has(id) && (!selected.isThreeTier || !runById.get(id)?.receipt),
         ),

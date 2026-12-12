@@ -196,6 +196,8 @@ type McpToolUseCall = typeof McpToolUseCall.Type;
 const McpToolUseExpect = Schema.Struct({
   /** Each entry needs one matching call. */
   calls: Schema.optional(Schema.Array(McpToolUseCall)),
+  assignments: Schema.optional(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
+  maxAssignments: Schema.optional(Schema.Number),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
   /** No call may match any entry. */
@@ -1903,6 +1905,25 @@ export const gradeSample = (
     among.some((call) => tool.split("|").includes(call.tool) && matches(args, call.input));
   const label = ({ tool, args }: McpToolUseCall) => (args ? `${tool} ${valueText(args)}` : tool);
   for (const call of expect.calls ?? []) add(`calls ${label(call)}`, found(call));
+  if (expect.assignments !== undefined || expect.maxAssignments !== undefined) {
+    const assignments = calls.flatMap(({ tool, input, failed }) => {
+      if (tool !== "delegate_task" || failed || !isRecord(input)) return [];
+      const parallel = Array.isArray(input.parallel) ? input.parallel.filter(isRecord) : [];
+      return [parallel.length ? { ...input, continueDispatch: true } : input, ...parallel].map(
+        (assignment) => ({
+          request: withOptionsObject(assignment),
+          brief: "",
+        }),
+      );
+    });
+    if (expect.assignments !== undefined)
+      add("assignments", matchesDistinct(expect.assignments.map(withOptionsObject), assignments));
+    if (expect.maxAssignments !== undefined)
+      add(
+        `maxAssignments <= ${expect.maxAssignments}`,
+        assignments.length <= expect.maxAssignments,
+      );
+  }
   if (expect.distinctCalls !== undefined) {
     const expected = expect.distinctCalls.map(({ tool, args }) => ({ tool, input: args ?? {} }));
     add(

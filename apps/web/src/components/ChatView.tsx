@@ -2157,6 +2157,10 @@ export default function ChatView(props: ChatViewProps) {
     }
     scheduleComposerFocusStable();
   });
+  const draftTask = useStableCallback((prompt: string) => {
+    const current = composerRef.current?.getSendContext().prompt.trimEnd() ?? "";
+    appendComposerPrompt(current.endsWith(prompt) ? null : current ? "\n\n" + prompt : prompt);
+  });
   const insertArtifactTemplateStable = useStableCallback((template: CodexArtifactTemplate) => {
     const currentDraft = composerRef.current?.getSendContext().prompt ?? "";
     appendComposerPrompt(codexArtifactTemplatePromptToAppend(currentDraft, template));
@@ -3598,6 +3602,8 @@ export default function ChatView(props: ChatViewProps) {
         projectFilesAvailable && mainConversationId
           ? {
               rootId: mainConversationId,
+              onDraftTask:
+                isMainConversation && canOperateThread && !isWorking ? draftTask : undefined,
               onReplyToTask:
                 isMainConversation && canOperateThread && !isWorking
                   ? replyToResponseStable

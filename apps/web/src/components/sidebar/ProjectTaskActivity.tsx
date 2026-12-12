@@ -50,6 +50,7 @@ import {
   taskWorkerThreads,
 } from "./projectTaskActivityParticipants";
 import { DispatchBranches } from "./DispatchBranches";
+import { ProjectTaskSummary } from "./ProjectTaskSummary";
 import "./projectTaskActivity.css";
 
 type Member = CoreTaskActivity["members"][number];
@@ -775,6 +776,8 @@ function revealActivityEntry(target: HTMLElement | null) {
 export function ProjectTaskActivityView({
   state,
   activity,
+  fileReview,
+  onDraft,
   host,
   projectId,
   offset,
@@ -785,6 +788,8 @@ export function ProjectTaskActivityView({
 }: {
   state?: CoreProjectTask["state"] | "awaitingReview" | "needs_work" | "accepted" | undefined;
   activity: CoreTaskActivity | null;
+  fileReview?: CoreProjectTask["fileReview"];
+  onDraft?: ((prompt: string) => void) | undefined;
   host: ScopedThreadRef;
   projectId: ProjectId;
   offset: number;
@@ -1000,6 +1005,14 @@ export function ProjectTaskActivityView({
                   <span>{t("projectActivity.noWorkerThreads")}</span>
                 )}
               </div>
+              <ProjectTaskSummary
+                activity={activity}
+                host={host}
+                fileReview={fileReview}
+                onDraft={onDraft}
+                interrupted={state === "attention" || state === "stopped"}
+                reviewOnly={state === "needs_work"}
+              />
             </header>
             <div className="mb-1 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <h4 className="text-xs font-semibold text-foreground">

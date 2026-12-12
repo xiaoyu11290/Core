@@ -452,10 +452,10 @@ export function projectTurnText(
             ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。各执行者职责互不重叠。"
             : "正常分派每轮最多四位。按独立产物或验证职责分工。",
         "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。同卡加人用 delegate_task，independentWork.reason 选 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。原负责人修订用 t3_thread_send，并明确传原任务键。复用子对话做新交付时，用 t3_thread_send 加 newProjectTaskTitle。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
-        "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，每项用独立稳定的 clientRequestId。前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用派单说明：或 Dispatch:，含一个 [[worker]]；详情另起一行。生图任务原样传描述和参考图。",
+        "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，同卡可同时执行的分工合成一次确认，第一项填 task、title、target，其余写进 parallel 数组，每项包含 task、title、target、independentWork。整组共用一个稳定的 clientRequestId 和权限。不能独立开工的留到依赖完成。跨卡分次派单时前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用派单说明：或 Dispatch:，含一个 [[worker]]；详情另起一行。生图任务原样传描述和参考图。",
         "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，逐项写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
         (config.workerPolicy ?? defaultPolicy) !== "inherit"
-          ? "用户指定的模型优先。否则按验收要求和 usageNote 选专业匹配的执行者，用 orchestrator_capabilities 核对接入和型号。比较能达标者的消耗、额度与重置时间；共享额度只计一次，缺读数为未知。通常省略 target.options 的思考强度以继承设置。"
+          ? "用户指定的模型优先。否则按验收要求和 usageNote 选专业匹配的执行者，用 orchestrator_capabilities 核对接入和型号。同类分工可参考 projectHistory，查看完成与失败、验收与退回次数、典型用时，样本少时以任务要求为准。比较能达标者的消耗、额度与重置时间；共享额度只计一次，缺读数为未知。通常省略 target.options 的思考强度以继承设置。"
           : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
       ].join("\n"),
     "子对话提问用 t3_pending_request read；有项目依据就 respond，需要用户选择就携原 threadId 和 requestId 用 ask。主对话自己的决定用 action=ask、questions 列出互斥选项、影响和有依据的推荐。提交问题后等待。",

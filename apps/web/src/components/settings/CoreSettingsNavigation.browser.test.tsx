@@ -1,5 +1,21 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  WS_METHODS,
+  MessageId,
+  type CoreMemoryLookup,
+  type CoreMemorySearch,
+  type ProjectCoordinator,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import {
+  projectMemoryEntries,
+  projectDecisionDetails,
+  searchProjectMemoryPage,
+} from "@t3tools/shared/coreProjectMemory";
+import * as Effect from "effect/Effect";
+import { useThreadFindStore } from "../chat/threadFindStore";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -13,6 +29,8 @@ import { getRouter } from "~/router";
 import {
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -151,5 +169,111 @@ it("edits conversations and notifications directly and retains the environment a
   await vi.waitFor(() => {
     expect(screen.container.querySelector("#hide-whitespace-changes")).not.toBeNull();
     expect(screen.container.querySelector("#source-control-defaults")).toBeNull();
+  });
+});
+
+it("resolves a conflict across filters, restores the paused choice, and locates a quoted decision in its original message", async () => {
+  const main = threadWithHistory("decision-review", 1);
+  using _environment = installFakeEnvironment([main], {
+    projectOrganization: true,
+    coreProjectMemory: true,
+    projectRoots: { [PROJECT_ID]: main.id },
+  });
+  const sourceMessageId = MessageId.make("decision-source");
+  const initial: ProjectCoordinator = {
+    enabled: true,
+    rootThreadId: main.id,
+    decisions: {
+      a: { text: "导出格式 = PDF", sourceThreadId: main.id, sourceMessageId },
+      b: { text: "导出格式 = DOCX", sourceThreadId: main.id, manual: true },
+      c: { text: "复核后交付", sourceThreadId: main.id, manual: true },
+    },
+  };
+  let settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+    projectCoordinators: { [PROJECT_ID]: initial },
+  });
+  const entries = () =>
+    projectMemoryEntries(settings.projectCoordinators[PROJECT_ID]!, [], {
+      includeInactiveDecisions: true,
+    });
+  using _page = answerRpc(WS_METHODS.coreMemorySearch, (input: CoreMemorySearch) =>
+    Effect.succeed(
+      searchProjectMemoryPage(
+        entries(),
+        input.query,
+        input.filter,
+        input.offset,
+        input.decisionFilter,
+      ),
+    ),
+  );
+  using _lookup = answerRpc(WS_METHODS.coreMemoryLookup, (input: CoreMemoryLookup) =>
+    Effect.sync(() => {
+      const item = entries().find((e) => e.id === input.id)!;
+      return {
+        text: item.text,
+        files: [],
+        decision: projectDecisionDetails(item, entries()),
+        decisionKey: item.decisionKey,
+        sourceAvailable: true,
+        worktreePath: null,
+        ...(item.sourceMessageId
+          ? { sourceKind: "quote", sourceMessageId }
+          : { sourceKind: "manual" }),
+      };
+    }),
+  );
+  using _patch = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    ({ patch }: { patch: ServerSettingsPatch }) =>
+      Effect.sync(() => {
+        settings = applyServerSettingsPatch(settings, patch);
+        return settings;
+      }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "zh",
+    appLocale: "zh-CN",
+    panelAnimationDurationMs: 0,
+    onboardingCompletedAt: "2026-01-01T00:00:00Z",
+  });
+  startI18n();
+  await whenLocaleReady();
+  setTheme("light");
+  await page.viewport(960, 820);
+  const search = new URLSearchParams({
+    machine: ENVIRONMENT_ID,
+    project: ENVIRONMENT_ID + ":/workspace/render",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: ["/settings/memory?" + search.toString()] }),
+  );
+  await router.load();
+  // AppRoot provides the real settings router.
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const button = (name: RegExp) => screen.getByRole("button", { name });
+  await expect.element(button(/^待核对 · 2/)).toBeVisible();
+  await button(/^待核对 · 2/).click();
+  await expect.element(button(/复核后交付/)).not.toBeInTheDocument();
+  await button(/导出格式 = PDF/).click();
+  await button(/^只用当前决定$/).click();
+  await vi.waitFor(() =>
+    expect(entries().find((item) => item.decisionKey === "b")?.decision?.state).toBe("paused"),
+  );
+  await button(/^刷新项目记忆$/).click();
+  await button(/^已停用 · 1/).click();
+  await button(/导出格式 = DOCX/).click();
+  await button(/^重新启用$/).click();
+  await vi.waitFor(() =>
+    expect(entries().find((item) => item.decisionKey === "a")?.decision?.state).toBe("conflict"),
+  );
+  await button(/^刷新项目记忆$/).click();
+  await button(/^待核对 · 2/).click();
+  await button(/导出格式 = PDF/).click();
+  await button(/^定位原消息$/).click();
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).toBe("/" + ENVIRONMENT_ID + "/" + main.id);
+    expect(useThreadFindStore.getState().start?.entryId).toBe(sourceMessageId);
   });
 });

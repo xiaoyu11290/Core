@@ -28,7 +28,7 @@ import {
 } from "./runtime.ts";
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createFileMetadataAtoms } from "./fileMetadata.ts";
+import { createFileMetadataAtoms, reviewFileChangeAtom } from "./fileMetadata.ts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 
 export type {
@@ -245,6 +245,10 @@ export function createProjectEnvironmentAtoms<R, E>(
     modifyFolder: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:modify-folder",
       tag: WS_METHODS.projectsModifyFolder,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() =>
+          registry.update(reviewFileChangeAtom(environmentId), (version) => version + 1),
+        ),
       scheduler: fileScheduler,
       concurrency: {
         mode: "serial",
@@ -257,14 +261,24 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: fileScheduler,
       concurrency: {
         mode: "serial",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd, input.relativePath]),
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.cwd, input.relativePath]),
       },
-      execute: (input) => requestGuarded(WS_METHODS.projectsWriteOfficeFile, input).pipe(
-        Effect.tap(() => fileMetadata.invalidate(resolveWorkspaceFilePath(input.relativePath, input.cwd))),
-      ),
-      onSuccess: ({ environmentId, input }, registry) => Effect.sync(() =>
-        fileMetadata.refreshPath(environmentId, resolveWorkspaceFilePath(input.relativePath, input.cwd), registry),
-      ),
+      execute: (input) =>
+        requestGuarded(WS_METHODS.projectsWriteOfficeFile, input).pipe(
+          Effect.tap(() =>
+            fileMetadata.invalidate(resolveWorkspaceFilePath(input.relativePath, input.cwd)),
+          ),
+        ),
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          fileMetadata.refreshPath(
+            environmentId,
+            resolveWorkspaceFilePath(input.relativePath, input.cwd),
+            registry,
+          );
+          registry.update(reviewFileChangeAtom(environmentId), (version) => version + 1);
+        }),
     }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
@@ -285,6 +299,7 @@ export function createProjectEnvironmentAtoms<R, E>(
         Effect.sync(() => {
           for (const path of writtenFilePaths(input, result))
             fileMetadata.refreshPath(environmentId, path, registry);
+          registry.update(reviewFileChangeAtom(environmentId), (version) => version + 1);
         }),
     }),
   };

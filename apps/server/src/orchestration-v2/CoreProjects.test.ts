@@ -242,6 +242,184 @@ it.effect("does not reread a waiting dispatch when other cards change in either 
   }).pipe(Effect.provide(testLayer(dispatched)));
 });
 
+it.effect.each(["cancel", "choose", "deadline"] as const)(
+  "decides only the whole displayed batch once (%s)",
+  (action) => {
+    const dispatched: ModelSelection[] = [];
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects;
+      const first = command("batch");
+      const second = { ...command("partner"), title: "Review entry point" };
+      const request = gate.requestBatch(projectId, [
+        { cmd: first, choices },
+        { cmd: second, choices },
+      ]);
+      const work = yield* request.pipe(Effect.result, Effect.forkScoped);
+      const items = Option.getOrThrow(yield* waiting(gate));
+      assert.lengthOf(items, 2);
+      assert.equal(items[0]?.deadline, items[1]?.deadline);
+      const base = { threadId, id: first.commandId };
+      const batch = [{ id: first.commandId }, { id: second.commandId, selection: alternate }];
+      assert.isTrue(
+        yield* Effect.isFailure(
+          gate.decide({ ...base, action: "accept", batch: batch.slice(0, 1) }),
+        ),
+      );
+      assert.isTrue(
+        yield* Effect.isFailure(
+          gate.decide({
+            ...base,
+            action: "choose",
+            batch: [
+              batch[0]!,
+              { id: second.commandId, selection: { ...alternate, model: "forged" } },
+            ],
+          }),
+        ),
+      );
+      assert.isEmpty(dispatched);
+      if (action === "deadline") {
+        yield* gate.restore;
+      } else yield* gate.decide({ ...base, action, batch });
+      yield* TestClock.adjust(10000);
+      const response = yield* Fiber.join(work);
+      assert.equal(response._tag, action === "cancel" ? "Failure" : "Success");
+      assert.deepStrictEqual(yield* Effect.result(request), response);
+      assert.deepStrictEqual(
+        dispatched,
+        action === "cancel"
+          ? []
+          : [recommendation, action === "choose" ? alternate : recommendation],
+      );
+    }).pipe(Effect.provide(testLayer(dispatched)));
+  },
+);
+
+it.effect("reports only measured, current-project outcomes to the worker picker", () =>
+  Effect.gen(function* () {
+    const gate = yield* CoreProjects;
+    const sql = yield* SqlClient.SqlClient;
+    const settings = yield* ServerSettingsService;
+    const started = "2026-01-01T00:00:00.000Z";
+    const child = ThreadId.make("child");
+    yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES (${threadId},${projectId},'main','codex','auto','default',${started},${started},'{}'),
+        (${child},${projectId},'worker','codex','auto','default',${started},${started},'{}')`;
+    for (const [id, seconds, status] of [
+      ["old", 1, "completed"],
+      ["reviewed", 7, "completed"],
+      ["returned", 40, "completed"],
+      ["failed", 3, "failed"],
+      ["skip", 9, "cancelled"],
+      ["other", 5, "completed"],
+      ["comment", 99, "completed"],
+    ] as const) {
+      const ended = DateTime.formatIso(DateTime.makeUnsafe(Date.parse(started) + seconds * 1000));
+      const payload = {
+        modelSelection: alternate,
+        executedModel: recommendation.model,
+        ...(id === "comment" ? { createdBy: "user", quote: {} } : {}),
+      };
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json,report_revision)
+        VALUES (${id},${id === "other" ? "other" : threadId},'node','codex',${child},'app_owned',${status},${started},${ended},${ended},${JSON.stringify(payload)},'version')`;
+    }
+    yield* settings.updateSettings({
+      projectCoordinators: {
+        [projectId]: {
+          enabled: true,
+          rootThreadId: threadId,
+          reportReviews: {
+            [projectReportId("reviewed")]: { revision: "version", outcome: "accepted", note: "ok" },
+            [projectReportId("returned")]: {
+              revision: "version",
+              outcome: "needs_work",
+              note: "retry",
+            },
+            [projectReportId("old")]: {
+              revision: "superseded",
+              outcome: "accepted",
+              note: "stale",
+            },
+          },
+        },
+      },
+    });
+    const pending = yield* gate
+      .request(projectId, command("with-history"), choices)
+      .pipe(Effect.forkScoped);
+    const proposal = Option.getOrThrow(yield* waiting(gate))[0]!;
+    assert.deepEqual(proposal.history, [
+      {
+        ...recommendation,
+        completedCount: 3,
+        failedCount: 1,
+        returnedCount: 1,
+        acceptedCount: 1,
+        sampleCount: 3,
+        medianDurationMs: 7000,
+      },
+    ]);
+    yield* gate.decide({ threadId, id: proposal.id, action: "accept" });
+    yield* Fiber.join(pending);
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+      VALUES ('active',${threadId},'node','codex',${child},'app_owned','running',${started},${started},
+        '{"projectTaskThreadId":"active-card","model":"standard"}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES ('waiting',${child},1,'codex','waiting',${started},'{"delegatedTaskId":"active"}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_nodes
+      (node_id,thread_id,run_id,root_node_id,kind,status,payload_json)
+      VALUES ('input',${child},'waiting','input','root_turn','waiting','{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
+      (runtime_request_id,thread_id,node_id,kind,status,created_at,payload_json)
+      VALUES ('ask',${child},'input','user_input','pending',${started},'{}')`;
+    const board = gate.taskBoard({
+      projectId,
+      rootThreadId: threadId,
+      closedOffset: 0,
+      activityTaskId: "task:active-card",
+    });
+    assert.equal((yield* board).activity?.members[0]?.waitingFor, "answer");
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved' WHERE runtime_request_id='ask'`;
+    const active = (yield* board).activity!.members[0]!;
+    assert.isUndefined(active.waitingFor);
+    assert.deepEqual(active.estimate, { sampleCount: 3, medianDurationMs: 7000 });
+  }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect("recovers an interrupted group and does not create an owner for a failed card", () => {
+  const dispatched: ModelSelection[] = [];
+  return Effect.gen(function* () {
+    const gate = yield* CoreProjects;
+    const sql = yield* SqlClient.SqlClient;
+    const first = command("failed-card");
+    const second = { ...command("waiting-partner"), title: "Check evidence" };
+    const request = gate.requestBatch(projectId, [
+      { cmd: first, choices },
+      { cmd: second, choices },
+    ]);
+    const work = yield* request.pipe(Effect.result, Effect.forkScoped);
+    yield* waiting(gate);
+    yield* sql`UPDATE core_dispatch SET state='accepted',picked_json=${JSON.stringify(recommendation)} WHERE batch_id=${first.commandId}`;
+    yield* sql`UPDATE core_dispatch SET picked_json='{}' WHERE id=${first.commandId}`;
+    yield* gate.restore;
+    assert.equal((yield* Fiber.join(work))._tag, "Failure");
+    yield* gate.restore;
+    yield* TestClock.adjust(10000);
+    assert.isEmpty(dispatched);
+    const rows = yield* sql<{
+      state: string;
+    }>`SELECT state FROM core_dispatch WHERE batch_id=${first.commandId}`;
+    assert.deepEqual(
+      rows.map((row) => row.state),
+      ["failed", "failed"],
+    );
+  }).pipe(Effect.provide(testLayer(dispatched)));
+});
+
 it.effect("shares a durable result across retries when another waiter disconnects", () => {
   const dispatched: ModelSelection[] = [];
   return Effect.gen(function* () {
@@ -599,6 +777,44 @@ it.effect("remembers only exact project decisions from the latest human message,
       Object.keys((yield* current.getSettings).projectCoordinators[projectId]!.decisions!).length,
       1,
     );
+    const decision = Object.values(
+      (yield* current.getSettings).projectCoordinators[projectId]!.decisions!,
+    )[0]!;
+    assert.equal(decision.sourceMessageId, "recent");
+    yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES('mobile',${threadId},'user',0,${t},${t},${JSON.stringify({ text: "移动端也要追踪出处", createdBy: "user", creationSource: "mobile" })})`;
+    yield* gate.remember(projectId, threadId, "移动端也要追踪出处");
+    const decisions = Object.values(
+      (yield* current.getSettings).projectCoordinators[projectId]!.decisions!,
+    );
+    assert.equal(decisions[1]?.sourceMessageId, "mobile");
+    yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES('auto',${threadId},'user',0,${t},${t},${JSON.stringify({ text: "自动任务说明", createdBy: "user", creationSource: "server", scheduledTaskId: "auto" })})`;
+    assert.isTrue(yield* Effect.isFailure(gate.remember(projectId, threadId, "自动任务说明")));
+    const target = { projectId, rootThreadId: threadId };
+    const listed = yield* gate.searchMemory({
+      ...target,
+      filter: "decision",
+      query: "移动端",
+      offset: 0,
+    });
+    assert.equal(listed.total, 1);
+    const lookup = { ...target, source: threadId, id: listed.entries[0]!.id };
+    const quote = yield* gate.lookupMemory(lookup);
+    assert.equal(quote?.sourceMessageId, "mobile");
+    assert.equal(quote?.sourceKind, "quote");
+    yield* current.updateSettings({
+      projectCoordinators: { [projectId]: { decisionReviews: { [lookup.id]: { paused: true } } } },
+    });
+    assert.isTrue(
+      yield* Effect.isFailure(gate.remember(projectId, threadId, "移动端也要追踪出处")),
+    );
+    assert.equal((yield* gate.lookupMemory(lookup))?.decision?.state, "paused");
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.text','已修改') WHERE message_id='mobile'`;
+    const replaced = yield* gate.lookupMemory(lookup);
+    assert.equal(replaced?.sourceKind, "missing");
+    assert.isUndefined(replaced?.sourceMessageId);
+    assert.equal(replaced?.text, "移动端也要追踪出处");
     for (const q of ["旧要求", "worker-only text", "推测出来的要求"])
       assert.isTrue(yield* Effect.isFailure(gate.remember(projectId, threadId, q)));
     assert.isTrue(
@@ -606,7 +822,15 @@ it.effect("remembers only exact project decisions from the latest human message,
         gate.remember(ProjectId.make("unrelated"), threadId, "导出文件一律使用 PDF"),
       ),
     );
-  }).pipe(Effect.provide(testLayer([]))),
+  }).pipe(
+    Effect.provide(
+      testLayer([], 10, undefined, {
+        project: { id: projectId, archivedAt: null },
+        root: { id: threadId, projectId, deletedAt: null, archivedAt: null },
+        restores: [],
+      }),
+    ),
+  ),
 );
 
 it.effect("keeps a new task open until the current results of all its workers are accepted", () =>
@@ -742,6 +966,43 @@ it.effect("keeps workers, result wakes and retries on their original project tas
       (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
       VALUES ('wake-check',${threadId},'wake','root',1,'assistant_message','completed',${at},
         '{"phase":"commentary","text":"Reviewing the returned result"}')`;
+    yield* recordUsage(threadId, "first", [35, "missing"]);
+    yield* recordUsage(threadId, "wake", [10, "partial"]);
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.afterTaskId','a')
+      WHERE subagent_id='b'`;
+    const detail = (yield* core.taskBoard({ ...input, activityTaskId: "task:first" })).activity!;
+    assert.deepInclude(
+      detail.members.find((m) => m.id === "b"),
+      { afterTaskId: NodeId.make("a"), startedAt: at },
+    );
+    assert.deepEqual(detail.dispatches!.find((round) => round.memberId === "b")?.sources, [
+      {
+        memberId: NodeId.make("a"),
+        files: [],
+      },
+    ]);
+    assert.deepInclude(detail.usage![0], {
+      role: "boss",
+      memberId: null,
+      model: "actual",
+      shared: false,
+      inputTokens: 56,
+      outputTokens: 2,
+      turns: 4,
+      incomplete: 2,
+    });
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET run_id='first' WHERE subagent_id='c'`;
+    const shared = (yield* core.taskBoard({ ...input, activityTaskId: "task:first" })).activity!
+      .usage!;
+    assert.deepInclude(
+      shared.find((row) => row.shared),
+      { inputTokens: 35, outputTokens: 1, turns: 2, incomplete: 1 },
+    );
+    assert.deepInclude(
+      shared.find((row) => !row.shared),
+      { inputTokens: 21, outputTokens: 1, turns: 2, incomplete: 1 },
+    );
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET run_id='other' WHERE subagent_id='c'`;
     const stageUpdate = (yield* core.taskBoard({
       ...input,
       activityTaskId: "task:first",
@@ -858,6 +1119,37 @@ it.effect("keeps workers, result wakes and retries on their original project tas
   }).pipe(Effect.provide(testLayer([]))),
 );
 
+const recordUsage = Effect.fn("test.recordUsage")(function* (
+  thread: string,
+  run: string,
+  turns: readonly (number | "missing" | "partial" | "local")[],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const attempt = "attempt:" + run;
+  yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+    (attempt_id,thread_id,run_id,attempt_ordinal,root_node_id,provider,provider_thread_id,status,payload_json)
+    VALUES (${attempt},${thread},${run},1,'node','codex',${run},'completed','{}')`;
+  for (const [index, count] of turns.entries()) {
+    const turnTokenUsage =
+      count === "missing"
+        ? undefined
+        : {
+            usageScope: "main_agent",
+            usageStatus: count === "partial" ? "partial" : "complete",
+            hasSubagents: false,
+            localCommand: count === "local",
+            inputTokens: typeof count === "number" ? count : 11,
+            outputTokens: count === "partial" ? undefined : 1,
+            cachedInputTokens: 1,
+            reasoningTokens: 1,
+          };
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id,thread_id,provider_thread_id,node_id,run_attempt_id,ordinal,status,payload_json)
+      VALUES (${attempt + ":" + index},${thread},${run},'node',${attempt},${index + 1},'completed',
+        ${JSON.stringify({ model: "actual", turnTokenUsage, tokenUsage: { usedTokens: 99999 } })})`;
+  }
+});
+
 it.effect.each(["direct", "managed"] as const)(
   "does not give a reused worker's unowned runs to its original task or stage (%s)",
   (tier) =>
@@ -905,6 +1197,11 @@ it.effect.each(["direct", "managed"] as const)(
         yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
         VALUES (${run},'shared-worker',${ordinal},'codex','completed',${time(at)},${time(at)},${JSON.stringify(payload)})`;
+        yield* recordUsage(
+          "shared-worker",
+          run,
+          ordinal === 1 ? [ordinal, 10, "local"] : [ordinal],
+        );
         yield* sql`INSERT INTO orchestration_v2_projection_turn_items
         (turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json)
         VALUES (${"question:" + ordinal},'shared-worker',${run},'node',${ordinal},'user_input_request','waiting',${time(at)},
@@ -935,7 +1232,35 @@ it.effect.each(["direct", "managed"] as const)(
         ["Explicit revised stage", "revision"],
       ];
       assert.deepEqual(questions(activityBoard.activity!), expected);
+      const usage = activityBoard.activity!.usage!;
+      assert.deepInclude(
+        usage.find((row) => row.memberId === "original"),
+        {
+          role: "worker",
+          model: "actual",
+          inputTokens: 13,
+          outputTokens: 3,
+          turns: 3,
+          incomplete: 0,
+        },
+      );
+      assert.deepInclude(
+        usage.find((row) => row.memberId === "revision"),
+        { inputTokens: 7, outputTokens: 1 },
+      );
+      assert.equal(
+        usage.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0),
+        tier === "direct" ? 26 : 24,
+      );
       if (tier === "direct") {
+        assert.deepInclude(
+          usage.find((row) => row.memberId === null),
+          { role: "worker", inputTokens: 6 },
+        );
+        assert.deepInclude((yield* board("task:paper")).activity!.usage![0], {
+          memberId: NodeId.make("other"),
+          inputTokens: 4,
+        });
         assert.deepEqual(questions((yield* board("task:paper")).activity!), [
           ["Paper run", "other"],
         ]);
@@ -946,6 +1271,7 @@ it.effect.each(["direct", "managed"] as const)(
       const moved = yield* board(selected);
       assert.isNotNull(moved.activity, "the parent project still owns its task");
       assert.deepEqual(questions(moved.activity!), []);
+      assert.deepEqual(moved.activity!.usage, []);
       if (tier === "direct") {
         const card = [...moved.open, ...moved.closed].find((task) => task.id === selected)!;
         assert.isTrue(

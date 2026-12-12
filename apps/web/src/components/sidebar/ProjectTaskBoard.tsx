@@ -103,7 +103,7 @@ function TaskRow({
   change: (id: string, disposition: Disposition) => Promise<unknown>;
   onActivity: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [saving, setSaving] = useState(false);
   const [Icon, tone] = stateIcon[task.state];
   const closed = task.state === "closed" || task.state === "completed" || task.state === "stopped";
@@ -137,6 +137,11 @@ function TaskRow({
             </span>
           )}
           <span className="min-w-0 truncate">{label}</span>
+          {!!task.fileReview?.changes.length && (
+            <span className="shrink-0 text-2xs text-warning">
+              {locale === "zh-CN" ? "需复验" : "Review files"}
+            </span>
+          )}
           {task.members.length > 1 && (
             <span
               className="shrink-0 text-2xs text-muted-foreground"
@@ -218,8 +223,10 @@ export default function ProjectTaskBoard({
   host,
   projectId,
   onReply,
+  onDraft,
 }: {
   onReply?: Reply;
+  onDraft?: ((prompt: string) => void) | undefined;
   root: ScopedThreadRef;
   host: ScopedThreadRef;
   projectId: ProjectId;
@@ -330,6 +337,14 @@ export default function ProjectTaskBoard({
         key={`${boardScopeKey}:${selected.id}`}
         state={selectedTask && displayTaskState(selectedTask)}
         activity={board.activity?.taskId === selected.id ? board.activity : null}
+        fileReview={selectedTask?.fileReview}
+        onDraft={
+          selectedTask &&
+          !selectedTask.executing &&
+          (!selectedTask.rootThreadId || selectedTask.rootThreadId === root.threadId)
+            ? onDraft
+            : undefined
+        }
         host={host}
         projectId={projectId}
         offset={query.data ? selected.offset : (retainedBoard?.activityOffset ?? 0)}

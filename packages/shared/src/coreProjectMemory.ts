@@ -1,7 +1,10 @@
 import * as DateTime from "effect/DateTime";
 import { sha256 } from "@noble/hashes/sha2";
 import type {
+  CoreFileReview,
   CoreMemoryFilter,
+  CoreMemoryBody,
+  CoreMemorySearch,
   CoreMemorySummary,
   OrchestrationV2Subagent,
   ProjectCoordinator,
@@ -11,6 +14,10 @@ import type {
 export interface MemoryEntry {
   id: string;
   decisionKey?: string;
+  nextDecisionCheck?: number;
+  decision?: NonNullable<CoreMemoryBody["decision"]>;
+  sourceMessageId?: NonNullable<CoreMemoryBody["sourceMessageId"]>;
+  manual?: boolean;
   title: string;
   source: ThreadId;
   projectTaskThreadId?: ThreadId;
@@ -18,6 +25,8 @@ export interface MemoryEntry {
   date: string;
   text: string;
   files: string[];
+  fileReview?: CoreFileReview;
+  currentRevision?: string;
   review?: NonNullable<ProjectCoordinator["reportReviews"]>[string];
 }
 
@@ -79,6 +88,7 @@ export function reportRevision(entry: Pick<MemoryEntry, "id" | "source" | "text"
 }
 
 function memoryStatus(entry: MemoryEntry): CoreMemorySummary["status"] {
+  if (entry.fileReview?.changes.length) return "pending";
   return entry.decisionKey !== undefined ? "decision" : (entry.review?.outcome ?? "pending");
 }
 
@@ -88,6 +98,7 @@ export function searchProjectMemoryPage(
   query: string,
   filter: CoreMemoryFilter,
   offset: number,
+  decisionFilter?: CoreMemorySearch["decisionFilter"],
 ) {
   const filtered =
     filter === "all"
@@ -97,18 +108,46 @@ export function searchProjectMemoryPage(
             ? memoryStatus(entry) !== "decision"
             : memoryStatus(entry) === filter,
         );
-  const matches = searchProjectMemory(filtered, query);
+  const found = searchProjectMemory(filtered, query);
+  const attention = (entry: MemoryEntry) =>
+    entry.decision?.state === "conflict" ||
+    entry.decision?.state === "expired" ||
+    entry.decision?.reviewDue === true;
+  const paused = (entry: MemoryEntry) => entry.decision?.state === "paused";
+  const matches =
+    filter === "decision" && decisionFilter
+      ? found.filter(decisionFilter === "attention" ? attention : paused)
+      : found;
   const lastPage = Math.floor(Math.max(0, matches.length - 1) / CORE_MEMORY_PAGE_SIZE);
   const start =
     Math.min(Math.floor(offset / CORE_MEMORY_PAGE_SIZE), lastPage) * CORE_MEMORY_PAGE_SIZE;
   const next = start + CORE_MEMORY_PAGE_SIZE;
+  const nextDecisionCheck =
+    filter === "decision"
+      ? filtered.reduce(
+          (time, entry) => Math.min(time, entry.nextDecisionCheck ?? Infinity),
+          Infinity,
+        )
+      : Infinity;
   return {
+    ...(Number.isFinite(nextDecisionCheck) ? { nextDecisionCheck } : {}),
+    ...(filter === "decision"
+      ? {
+          decisionCounts: {
+            attention: found.filter(attention).length,
+            paused: found.filter(paused).length,
+            all: found.length,
+          },
+        }
+      : {}),
     entries: matches.slice(start, next).map((entry) => ({
+      ...(entry.decision ? { decision: decisionSummary(entry.decision) } : {}),
       id: entry.id,
       title: entry.title,
       date: entry.date,
       source: entry.source,
       status: memoryStatus(entry),
+      ...(entry.fileReview ? { fileReview: entry.fileReview } : {}),
     })),
     total: matches.length,
     offset: start,
@@ -118,6 +157,8 @@ export function searchProjectMemoryPage(
 
 function memoryLabel(entry: MemoryEntry) {
   if (entry.id.startsWith("d/")) return "决定";
+  if (entry.fileReview?.changes.length) return "成果 · 文件变动，需重新验收";
+  if (entry.review?.fileRevision && !entry.fileReview) return "成果 · 请查验当前文件版本";
   if (entry.review?.outcome === "accepted") return "成果 · 已验收";
   if (entry.review?.outcome === "needs_work") return "成果 · 待补充";
   return "成果 · 待验收";
@@ -164,23 +205,139 @@ export function isProjectReport(
   );
 }
 
-export function projectMemoryEntries(
-  config: ProjectCoordinator,
-  tasks: ReadonlyArray<OrchestrationV2Subagent>,
-): MemoryEntry[] {
+function decisionSummary({
+  state,
+  reviewDue,
+  expiresAt,
+  reviewedAt,
+}: NonNullable<MemoryEntry["decision"]>) {
+  return {
+    state,
+    ...(reviewDue ? { reviewDue } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(reviewedAt !== undefined ? { reviewedAt } : {}),
+  };
+}
+
+export function projectDecisionId(key: string) {
+  return entryId("d", key);
+}
+
+// Only compare single explicit settings, or positive/negative rules with the same subject.
+function comparison(text: string) {
+  const rule = text
+    .normalize("NFKC")
+    .trim()
+    .replace(/[。.!！]+$/u, "")
+    .replace(/[ \t]+/gu, " ")
+    .toLowerCase();
+  if (!rule || /[\n\r。;；，,!?！？]|:\/\//u.test(rule)) return;
+  const policy =
+    /^(.{0,32}?)(禁止|不允许|不要|无需|不需要|不可以|请勿|允许|可以|必须|需要)(.{2,64})$/u.exec(
+      rule,
+    );
+  if (policy)
+    return {
+      topic: "policy/" + policy[1]!.trim() + "/" + policy[3]!.trim(),
+      value: /^(?:允许|可以|必须|需要)$/u.test(policy[2]!) ? "yes" : "no",
+    };
+  const parts =
+    /^([^=:]{2,48}?)\s*(?:[:=]|(?:一律|统一|默认|都)?(?:采用|使用|选择|改用|选用|设为|定为|设置为))\s*([^=:\n]{1,60})$/u.exec(
+      rule,
+    );
+  if (!parts) return;
+  const topic = parts[1]!.trim();
+  if (topic.length < 2 || /^(?:备注|说明|注意|任务|建议|要求|note|notes)$/u.test(topic)) return;
+  return { topic: "setting/" + topic, value: parts[2]!.trim() };
+}
+
+function decisionEntries(config: ProjectCoordinator, now: number, includeInactive: boolean) {
   const entries: MemoryEntry[] = [];
+  const groups = new Map<string, { entry: MemoryEntry; value: string }[]>();
   for (const [key, decision] of Object.entries(config.decisions ?? {})) {
     if (!decision) continue;
-    entries.push({
-      id: entryId("d", key),
+    const id = projectDecisionId(key);
+    const review = config.decisionReviews?.[id];
+    const date = key.match(/^\d{4}-\d\d-\d\dT[\d:.]+Z/u)?.[0] ?? "";
+    const reviewedAt = review?.reviewedAt;
+    const expiresAt = review?.expiresAt;
+    const state = review?.paused
+      ? "paused"
+      : expiresAt != null && expiresAt <= now
+        ? "expired"
+        : "active";
+    const nextCheck = expiresAt ?? (reviewedAt ?? Date.parse(date)) + 90 * 86400000;
+    const reviewDue = state === "active" && expiresAt == null && nextCheck <= now;
+    const entry: MemoryEntry = {
+      id,
       decisionKey: key,
+      ...(includeInactive && state === "active" && nextCheck > now
+        ? { nextDecisionCheck: nextCheck }
+        : {}),
       title: oneLine(decision.text, 62),
-      date: key.match(/^\d{4}-\d\d-\d\dT[\d:.]+Z/u)?.[0] ?? "",
+      date,
       source: decision.sourceThreadId,
       text: decision.text,
       files: reportedFiles(decision.text),
-    });
+      ...(decision.sourceMessageId ? { sourceMessageId: decision.sourceMessageId } : {}),
+      ...(decision.manual ? { manual: true } : {}),
+      decision: {
+        state,
+        ...(reviewDue ? { reviewDue } : {}),
+        ...(expiresAt != null ? { expiresAt } : {}),
+        ...(reviewedAt !== undefined ? { reviewedAt } : {}),
+      },
+    };
+    entries.push(entry);
+    if (state !== "active") continue;
+    const compared = comparison(entry.text);
+    if (!compared) continue;
+    const group = groups.get(compared.topic) ?? [];
+    group.push({ entry, value: compared.value });
+    groups.set(compared.topic, group);
   }
+  for (const group of groups.values()) {
+    if (group.length < 2 || group.every((item) => item.value === group[0]!.value)) continue;
+    const conflictRevision = digest(
+      JSON.stringify(group.map(({ entry }) => reportRevision(entry)).sort()),
+    );
+    if (
+      group.every(({ entry }) => config.decisionReviews?.[entry.id]?.coexist === conflictRevision)
+    )
+      continue;
+    for (const { entry } of group)
+      entry.decision = {
+        ...entry.decision,
+        state: "conflict",
+        reviewDue: false,
+        conflictRevision,
+      };
+  }
+  return includeInactive ? entries : entries.filter((entry) => entry.decision?.state === "active");
+}
+
+export function projectDecisionDetails(entry: MemoryEntry, entries: readonly MemoryEntry[]) {
+  const decision = entry.decision;
+  if (!decision?.conflictRevision) return decision;
+  const conflicts = entries
+    .filter(
+      (peer) =>
+        peer.id !== entry.id && peer.decision?.conflictRevision === decision.conflictRevision,
+    )
+    .map(({ id, text, date }) => ({ id, text, date }));
+  return { ...decision, conflicts };
+}
+
+export function projectMemoryEntries(
+  config: ProjectCoordinator,
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  options: { now?: number; includeInactiveDecisions?: boolean } = {},
+): MemoryEntry[] {
+  const entries = decisionEntries(
+    config,
+    options.now ?? DateTime.toEpochMillis(DateTime.nowUnsafe()),
+    options.includeInactiveDecisions === true,
+  );
   for (const task of tasks) {
     if (!isProjectReport(task, config.rootThreadId)) continue;
     const entry: MemoryEntry = {
@@ -245,9 +402,21 @@ export function readProjectMemory(entries: MemoryEntry[], input: ProjectMemoryQu
     if (!entry) return undefined;
     const text = [
       indexLine(entry),
-      ...(entry.id.startsWith("r/") ? ["revision " + reportRevision(entry)] : []),
+      ...(entry.id.startsWith("r/")
+        ? ["revision " + (entry.currentRevision ?? reportRevision(entry))]
+        : []),
       ...(entry.projectTaskThreadId ? ["projectTaskThreadId " + entry.projectTaskThreadId] : []),
-      ...(entry.review ? ["验收说明 " + entry.review.note] : []),
+      ...(entry.fileReview?.changes.map(
+        (file) =>
+          (file.state === "changed"
+            ? "内容已变更 "
+            : file.state === "missing"
+              ? "文件已缺失 "
+              : "文件无法核对 ") + file.path,
+      ) ?? []),
+      ...(entry.review
+        ? [(entry.fileReview?.changes.length ? "上次验收说明 " : "验收说明 ") + entry.review.note]
+        : []),
       "来源对话 " + entry.source,
       ...entry.files.slice(0, 8),
       entry.text,

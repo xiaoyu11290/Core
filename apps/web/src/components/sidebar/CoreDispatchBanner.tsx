@@ -80,13 +80,21 @@ function ProposalCountdown({
 function Proposal({
   environmentId,
   proposal,
+  group,
 }: {
   environmentId: EnvironmentId;
   proposal: CoreProposal;
+  group?: {
+    selected?: ModelSelection | undefined;
+    disabled: boolean;
+    onSelect: (selection: ModelSelection) => void;
+  };
 }) {
   const gt = useGT();
   const { t, locale } = useI18n();
+  const canDecide = useAtomValue(serverEnvironment.coreDecision.permissionAtom(environmentId));
   const decide = useAtomCommand(serverEnvironment.coreDecision, { reportFailure: true });
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const pickerHelpId = useId();
@@ -128,13 +136,15 @@ function Proposal({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document visibility tells the server when to start a proposal countdown
   useEffect(() => {
     const shown = () => {
-      if (deadline === null && !document.hidden) notifyShown(environmentId, id, threadId);
+      if (canDecide && deadline === null && !document.hidden)
+        notifyShown(environmentId, id, threadId);
     };
     shown();
     document.addEventListener("visibilitychange", shown);
     return () => document.removeEventListener("visibilitychange", shown);
-  }, [id, threadId, deadline, environmentId]);
+  }, [id, threadId, deadline, environmentId, canDecide]);
   async function answer(action: "accept" | "cancel" | "choose", selection?: ModelSelection) {
+    if (!canDecide) return;
     setPending(true);
     const result = await decide({
       environmentId,
@@ -186,6 +196,147 @@ function Proposal({
         ? t("coreDispatch.managerToWorker", { manager: proposal.dispatcherTitle })
         : t("coreDispatch.managerToWorkerUnnamed")
       : gt("New worker chat");
+  function history(selection: ModelSelection) {
+    const h = proposal.history?.find(
+      (v) => v.instanceId === selection.instanceId && v.model === selection.model,
+    );
+    if (!h) return null;
+    const count = h.completedCount + h.failedCount;
+    const seconds =
+      h.sampleCount >= 3 && h.medianDurationMs !== null
+        ? Math.round(h.medianDurationMs / 1000)
+        : null;
+    const elapsed =
+      seconds !== null
+        ? seconds < 60
+          ? `${seconds}s`
+          : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+        : null;
+    return locale === "zh-CN"
+      ? [
+          `本项目完成 ${h.completedCount}/${count}`,
+          h.acceptedCount + h.returnedCount
+            ? `验收 ${h.acceptedCount} · 退回 ${h.returnedCount}`
+            : null,
+          elapsed ? `中位用时 ${elapsed}` : "耗时样本不足",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : [
+          `Completed ${h.completedCount}/${count} in this project`,
+          h.acceptedCount + h.returnedCount
+            ? `${h.acceptedCount} accepted · ${h.returnedCount} returned`
+            : null,
+          elapsed ? `Median ${elapsed}` : "Limited timing data",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+  }
+  const record = history(group?.selected ?? proposal.recommendation);
+  const picker = (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={pending || group?.disabled || !canDecide}
+            aria-label={
+              group
+                ? `${proposal.title} · ${label(group.selected ?? proposal.recommendation)}`
+                : undefined
+            }
+          />
+        }
+      >
+        {group ? (
+          <span className="max-w-60 truncate">
+            {label(group.selected ?? proposal.recommendation)}{" "}
+            {markers.get((group.selected ?? proposal.recommendation).instanceId)} ▾
+          </span>
+        ) : (
+          gt("Choose a model and start")
+        )}
+      </PopoverTrigger>
+      <PopoverPopup width="md" padding="compact">
+        <p id={pickerHelpId} className="mb-2 text-xs text-muted-foreground">
+          {group ? (
+            locale === "zh-CN" ? (
+              "更改后请在倒计时结束前点「全部开始」。"
+            ) : (
+              "Select Start all to confirm changes before the countdown ends."
+            )
+          ) : deadline === null ? (
+            gt("Choosing a model starts this task immediately.")
+          ) : (
+            <ProposalCountdown picker deadline={deadline} environmentId={environmentId} />
+          )}
+        </p>
+        <input
+          aria-describedby={pickerHelpId}
+          aria-label={gt("Search models or reasoning levels")}
+          placeholder={gt("Search models or reasoning levels")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="mb-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+        />
+        <div className="max-h-64 overflow-y-auto">
+          {available.length === 0 && (
+            <p role="status" className="px-2 py-3 text-sm text-muted-foreground">
+              {gt("No matching models or reasoning levels")}
+            </p>
+          )}
+          {available.map((c, index) => (
+            <div key={JSON.stringify([c.instanceId, c.model, c.options])}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="flex w-full justify-start"
+                disabled={pending || !canDecide}
+                onClick={() => {
+                  if (group) {
+                    group.onSelect(c);
+                    setOpen(false);
+                    setQuery("");
+                  } else void answer("choose", c);
+                }}
+              >
+                <span className="min-w-0 truncate">{label(c)}</span>
+                <span className="ml-auto flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground">
+                  <span className="truncate">{accountNames.get(c.instanceId)}</span>
+                  {markers.has(c.instanceId) && (
+                    <span className="shrink-0 font-mono">{markers.get(c.instanceId)}</span>
+                  )}
+                </span>
+              </Button>
+              {(available[index + 1]?.model !== c.model ||
+                available[index + 1]?.instanceId !== c.instanceId) &&
+                history(c) && (
+                  <div className="mb-1 px-2 pb-1 text-xs leading-snug text-muted-foreground">
+                    {history(c)}
+                  </div>
+                )}
+            </div>
+          ))}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+  if (group)
+    return (
+      <div className="flex flex-wrap items-start justify-between gap-2 py-2">
+        <details className="min-w-0 flex-1 basis-40">
+          <summary className="cursor-pointer text-sm font-medium wrap-anywhere">
+            {proposal.title}
+          </summary>
+          <div className="mt-1 text-xs leading-relaxed whitespace-pre-line text-muted-foreground wrap-anywhere">
+            {proposal.brief}
+          </div>
+        </details>
+        {picker}
+        {record && <div className="w-full text-xs text-muted-foreground">{record}</div>}
+      </div>
+    );
   return (
     <section
       aria-label={gt("Confirm the worker model")}
@@ -217,60 +368,105 @@ function Proposal({
           </>
         )}
       </div>
+      {record && <div className="mt-1 text-xs text-muted-foreground">{record}</div>}
       <div className="mt-2 flex flex-wrap items-center gap-1">
-        <Button size="xs" disabled={pending} onClick={() => void answer("accept")}>
+        <Button size="xs" disabled={pending || !canDecide} onClick={() => void answer("accept")}>
           {gt("Start now")}
         </Button>
-        <Popover>
-          <PopoverTrigger render={<Button size="xs" variant="outline" disabled={pending} />}>
-            {gt("Choose a model and start")}
-          </PopoverTrigger>
-          <PopoverPopup width="md" padding="compact">
-            <p id={pickerHelpId} className="mb-2 text-xs text-muted-foreground">
-              {deadline === null ? (
-                gt("Choosing a model starts this task immediately.")
-              ) : (
-                <ProposalCountdown picker deadline={deadline} environmentId={environmentId} />
-              )}
-            </p>
-            <input
-              aria-describedby={pickerHelpId}
-              aria-label={gt("Search models or reasoning levels")}
-              placeholder={gt("Search models or reasoning levels")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="mb-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-            <div className="max-h-64 overflow-y-auto">
-              {available.length === 0 && (
-                <p role="status" className="px-2 py-3 text-sm text-muted-foreground">
-                  {gt("No matching models or reasoning levels")}
-                </p>
-              )}
-              {available.map((c) => (
-                <Button
-                  key={JSON.stringify([c.instanceId, c.model, c.options])}
-                  variant="ghost"
-                  size="sm"
-                  className="flex w-full justify-start"
-                  disabled={pending}
-                  onClick={() => void answer("choose", c)}
-                >
-                  <span className="min-w-0 truncate">{label(c)}</span>
-                  <span className="ml-auto flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground">
-                    <span className="truncate">{accountNames.get(c.instanceId)}</span>
-                    {markers.has(c.instanceId) && (
-                      <span className="shrink-0 font-mono">{markers.get(c.instanceId)}</span>
-                    )}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          </PopoverPopup>
-        </Popover>
-        <Button size="xs" variant="ghost" disabled={pending} onClick={() => void answer("cancel")}>
+        {picker}
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={pending || !canDecide}
+          onClick={() => void answer("cancel")}
+        >
           {gt("Cancel")}
         </Button>
+      </div>
+    </section>
+  );
+}
+function ProposalGroup({
+  environmentId,
+  proposals,
+}: {
+  environmentId: EnvironmentId;
+  proposals: CoreProposal[];
+}) {
+  const { locale } = useI18n();
+  const zh = locale === "zh-CN";
+  const first = proposals[0]!;
+  const canDecide = useAtomValue(serverEnvironment.coreDecision.permissionAtom(environmentId));
+  const decide = useAtomCommand(serverEnvironment.coreDecision, { reportFailure: true });
+  const [picks, setPicks] = useState<ReadonlyMap<string, ModelSelection>>(new Map());
+  const [pending, setPending] = useState(false);
+  async function submit(cancel: boolean) {
+    if (pending || !canDecide) return;
+    setPending(true);
+    const batch = proposals.map(({ id }) => {
+      const selection = cancel ? undefined : picks.get(id);
+      return { id, ...(selection ? { selection } : {}) };
+    });
+    await decide({
+      environmentId,
+      input: {
+        threadId: first.threadId,
+        id: first.id,
+        action: cancel ? "cancel" : picks.size ? "choose" : "accept",
+        batch,
+      },
+    }).finally(() => setPending(false));
+  }
+  return (
+    <section
+      aria-label={zh ? "确认整组分工" : "Confirm assignments"}
+      className="mx-auto mb-2 w-full max-w-(--chat-content-max-width) rounded-xl border border-border bg-card px-3 py-2 text-sm shadow-sm"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong className="flex items-center gap-1.5 font-medium">
+          <GitBranchIcon className="size-4 text-icon-muted" />
+          {zh ? `并行分工 · ${proposals.length} 项` : `${proposals.length} parallel assignments`}
+        </strong>
+        {first.deadline !== null && (
+          <span role="timer" className="text-xs tabular-nums text-muted-foreground">
+            <ProposalCountdown deadline={first.deadline} environmentId={environmentId} />
+          </span>
+        )}
+      </div>
+      <div className="my-1 max-h-[min(32dvh,20rem)] divide-y divide-border/60 overflow-y-auto">
+        {proposals.map((proposal) => (
+          <Proposal
+            key={proposal.id}
+            environmentId={environmentId}
+            proposal={proposal}
+            group={{
+              selected: picks.get(proposal.id),
+              disabled: pending,
+              onSelect: (selection) =>
+                setPicks((prev) => new Map(prev).set(proposal.id, selection)),
+            }}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="xs" disabled={pending || !canDecide} onClick={() => void submit(false)}>
+          {zh ? "全部开始" : "Start all"}
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={pending || !canDecide}
+          onClick={() => void submit(true)}
+        >
+          {zh ? "取消整组" : "Cancel all"}
+        </Button>
+        {picks.size > 0 && (
+          <span className="text-xs text-muted-foreground">
+            {zh
+              ? "请在倒计时结束前确认修改，超时按原推荐执行。"
+              : "Confirm changes before the timer ends or the original recommendations apply."}
+          </span>
+        )}
       </div>
     </section>
   );
@@ -285,12 +481,24 @@ export function CoreDispatchBanner({
   const result = useAtomValue(
     serverEnvironment.coreProposals({ environmentId, input: { threadId } }),
   );
+  const groups = new Map<CoreProposal["id"], CoreProposal[]>();
+  if (result._tag === "Success") {
+    for (const proposal of result.value ?? []) {
+      const key = proposal.batchId ?? proposal.id;
+      const existing = groups.get(key);
+      if (existing) existing.push(proposal);
+      else groups.set(key, [proposal]);
+    }
+  }
   return (
     <AnimatedHeight>
-      {result._tag === "Success" &&
-        result.value?.map((p) => (
-          <Proposal key={p.id} environmentId={environmentId} proposal={p} />
-        ))}
+      {Array.from(groups, ([id, items]) =>
+        items[0]?.batchId ? (
+          <ProposalGroup key={id} environmentId={environmentId} proposals={items} />
+        ) : (
+          <Proposal key={id} environmentId={environmentId} proposal={items[0]!} />
+        ),
+      )}
     </AnimatedHeight>
   );
 }
