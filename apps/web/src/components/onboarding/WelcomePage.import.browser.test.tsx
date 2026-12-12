@@ -1217,7 +1217,7 @@ it("stops before reading history when access changes while Core opens the projec
   expect(state.createProject).toHaveBeenCalledOnce();
 });
 
-it("retries saving a custom note without copying built-in guidance into settings", async () => {
+it("starts with no suggested role and retries saving only the custom note", async () => {
   using _now = setup();
   state.sessions.set(
     primaryId,
@@ -1239,7 +1239,7 @@ it("retries saving a custom note without copying built-in guidance into settings
   await click("Models and notes");
   const input = screen.getByLabelText("My note");
   await expect.element(input).toHaveValue("");
-  await expect.element(input).toHaveAccessibleDescription(/frontend forms/i);
+  await expect.element(input).not.toHaveAccessibleDescription(/frontend forms/i);
   await input.fill("Review forms");
   await click("Review projects");
   await expect.element(screen.getByRole("alert")).toBeVisible();
