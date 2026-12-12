@@ -17,11 +17,12 @@ test(
     await app.open("/settings/general");
 
     // Use the real preference control, not browser storage or application internals.
-    const language = screen.getByRole("combobox", /^(App language|应用语言)$/);
+    const language = screen.getByRole("combobox", /^(Language|语言)$/);
     await language.tap();
-    await screen.getByRole("option", "简体中文").tap();
-    await expect(language).toHaveText("简体中文");
+    await screen.getByRole("option", "中文（简体）").tap();
+    await expect(language).toHaveText("中文（简体）");
     await app.open("/");
+    await expect(screen.getByRole("textbox").first()).toBeVisible();
 
     // Sidebar rows expose the literal title, optional status, and project in their name.
     // Chat deliberately collides with an English application label.
@@ -39,6 +40,7 @@ test(
     await expect(renameZh).toBeVisible();
     await expect(screen.getByRole("menuitem", "置顶任务")).toBeVisible();
     await expect(screen.getByRole("menuitem", "归档任务")).toBeVisible();
+    await screen.getByRole("menuitem", "更多操作").hover();
     await expect(copyZh).toBeVisible();
 
     // Opening the submenu does not copy data or execute any thread action.
@@ -51,6 +53,8 @@ test(
     await browser.keyboard.press("Escape");
     await expect(copyMenuZh).toBeHidden();
     await expect(menu).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(copyZh).toBeHidden();
     await browser.keyboard.press("Escape");
     await expect(menu).toBeHidden();
 
@@ -67,28 +71,36 @@ test(
     await screen.getByRole("option", "English").tap();
     await expect(language).toHaveText("English");
     await app.open("/");
+    await expect(screen.getByRole("textbox").first()).toBeVisible();
     await thread.secondaryTap();
     await expect(menu).toBeVisible();
     await app.screenshot("menu-en-open");
     await expect(menu).toHaveAccessibleName("Context menu");
     await expect(screen.getByRole("menuitem", "Rename thread")).toBeVisible();
+    await screen.getByRole("menuitem", "More actions").hover();
     await expect(screen.getByRole("menuitem", "Copy")).toBeVisible();
     await expect(thread).toHaveAccessibleName(fixtureName);
+    await browser.keyboard.press("Escape");
+    await expect(screen.getByRole("menuitem", "Copy")).toBeHidden();
     await browser.keyboard.press("Escape");
     await expect(menu).toBeHidden();
 
     await app.open("/settings/general");
     await language.tap();
-    await screen.getByRole("option", "简体中文").tap();
-    await expect(language).toHaveText("简体中文");
+    await screen.getByRole("option", "中文（简体）").tap();
+    await expect(language).toHaveText("中文（简体）");
     await app.open("/");
+    await expect(screen.getByRole("textbox").first()).toBeVisible();
     await thread.secondaryTap();
     await expect(menu).toBeVisible();
     await app.screenshot("menu-zh-roundtrip");
     await expect(menu).toHaveAccessibleName("上下文菜单");
     await expect(renameZh).toBeVisible();
+    await screen.getByRole("menuitem", "更多操作").hover();
     await expect(copyZh).toBeVisible();
     await expect(thread).toHaveAccessibleName(fixtureName);
+    await browser.keyboard.press("Escape");
+    await expect(copyZh).toBeHidden();
     await browser.keyboard.press("Escape");
     await expect(menu).toBeHidden();
   },
