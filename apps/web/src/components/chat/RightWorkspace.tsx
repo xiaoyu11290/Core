@@ -7,10 +7,17 @@ import {
   PanelsRightBottom,
   Grid2X2,
   ChevronDown,
+  FileDiff,
+  FileText,
+  FolderOpen,
+  Globe,
+  MessagesSquare,
+  Smartphone,
+  TerminalSquare,
   X,
   Check,
 } from "lucide-react";
-import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -22,8 +29,11 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { workspaceLeaves, type RightWorkspaceSplit, type WorkspaceLeaf } from "~/rightWorkspace";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { projectWorkspaceTabs } from "../sidebar/projectWorkspaceTabs";
+import "./rightWorkspace.css";
 import { useSideChatThreadShell } from "./useSideChatThreadShell";
 
 // A child renderer still owns its composer and document callbacks; only its containing pane changes.
@@ -143,6 +153,18 @@ export function RightWorkspaceSplitControl({
   );
 }
 
+const viewIcons = {
+  "side-chat": MessagesSquare,
+  files: FolderOpen,
+  file: FileText,
+  terminal: TerminalSquare,
+  preview: Globe,
+  diff: FileDiff,
+  device: Smartphone,
+  "pull-request": PullRequestGlyph.pullRequest,
+  "pull-requests": PullRequestGlyph.link,
+};
+
 function ViewName({
   tab,
   host,
@@ -157,7 +179,16 @@ function ViewName({
       ? scopeThreadRef(tab.environmentId ?? host.environmentId, tab.threadId)
       : null,
   );
-  return <>{shell?.title || titleOf(tab)}</>;
+  const Icon = tab.kind === "project" ? projectWorkspaceTabs[tab.view].Icon : viewIcons[tab.kind];
+  const title = shell?.title || titleOf(tab);
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <Icon aria-hidden className="size-3.5 shrink-0" data-pane-icon="" />
+      <span data-pane-name="" className="truncate">
+        {title}
+      </span>
+    </span>
+  );
 }
 
 const bounded = (val: number) => Math.min(78, Math.max(22, val));
@@ -195,6 +226,7 @@ export function RightWorkspace(props: {
     previousSource.current = sourcePane;
   }, [dockRequest, host, toolPane, sourcePane, focusedPaneEmpty]);
   const zh = useI18n().locale === "zh-CN";
+  const paneLabelId = useId();
   const frame = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const [columnRatio, setColumnRatio] = useState(50);
@@ -233,8 +265,10 @@ export function RightWorkspace(props: {
       ? "第" + "一二三四"[index] + "面板"
       : ["First", "Second", "Third", "Fourth"][index] + " pane";
   };
+  const displayedTab = (pane: WorkspaceLeaf) =>
+    dock?.toolPane === pane ? dock.surface : tab(pane);
   const title = (pane: WorkspaceLeaf) => {
-    const value = (dock?.toolPane === pane ? dock.surface : null) ?? tab(pane);
+    const value = displayedTab(pane);
     return value ? (
       <ViewName tab={value} host={host} titleOf={props.titleOf} />
     ) : zh ? (
@@ -255,7 +289,7 @@ export function RightWorkspace(props: {
           />
         }
       >
-        <span className="truncate">{title(pane)}</span>
+        {title(pane)}
         <ChevronDown className="size-3 shrink-0" aria-hidden />
       </MenuTrigger>
       <MenuPopup align="start" className="max-h-72 max-w-80 overflow-auto">
@@ -281,22 +315,46 @@ export function RightWorkspace(props: {
     >
       {split && compact && (
         <div
-          role="group"
-          aria-label={zh ? "面板导航" : "Workspace panes"}
-          className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/60 px-1 py-0.5"
+          data-pane-heading=""
+          className="flex h-10 shrink-0 items-center gap-1 border-b border-border/70 bg-muted/20 px-2 [-webkit-app-region:no-drag]"
         >
-          {leaves.map((pane) => (
-            <Button
-              key={pane}
-              aria-label={label(pane)}
-              aria-pressed={pane === split.focused}
-              size="xs"
-              variant={pane === split.focused ? "secondary" : "ghost-muted"}
-              onClick={() => select(pane)}
-            >
-              <span className="max-w-28 truncate">{tab(pane) ? title(pane) : label(pane)}</span>
-            </Button>
-          ))}
+          <div
+            role="group"
+            aria-label={zh ? "面板导航" : "Workspace panes"}
+            data-pane-navigation=""
+            className="isolate grid shrink-0 rounded-lg bg-foreground/5 p-0.5"
+            style={{ gridTemplateColumns: `repeat(${leaves.length}, minmax(0, 2.375rem))` }}
+          >
+            <span
+              aria-hidden
+              data-pane-selection=""
+              className="pointer-events-none col-start-1 row-start-1 rounded-md border border-border/60 bg-background shadow-xs"
+              style={{ translate: `${leaves.indexOf(split.focused) * 100}% 0` }}
+            />
+            {leaves.map((pane, index) => (
+              <button
+                type="button"
+                key={pane}
+                aria-label={label(pane)}
+                aria-describedby={paneLabelId + pane}
+                aria-pressed={pane === split.focused}
+                className="relative row-start-1 flex h-7 min-w-0 gap-1 items-center justify-center rounded-md px-1.5 text-xs font-medium tabular-nums text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:text-foreground"
+                style={{ gridColumnStart: index + 1 }}
+                onClick={() => select(pane)}
+              >
+                <span aria-hidden>{index + 1}</span>
+                <span id={paneLabelId + pane} className="min-w-0 has-[.sr-only]:absolute">
+                  {displayedTab(pane) ? (
+                    title(pane)
+                  ) : (
+                    <span className="sr-only">{zh ? "空面板" : "Empty pane"}</span>
+                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="flex min-w-0 flex-1">{picker(split.focused)}</div>
+          <ClosePane host={host} pane={split.focused} label={label(split.focused)} />
         </div>
       )}
       <div
@@ -362,6 +420,7 @@ export function RightWorkspace(props: {
                 host={host}
                 pane={pane}
                 label={label(pane)}
+                compact={compact}
                 header={split && picker(pane)}
               >
                 {dock?.toolPane === pane && (
@@ -484,6 +543,10 @@ function WorkspaceDivider({
       },
     };
   });
+  const resetHint =
+    useI18n().locale === "zh-CN"
+      ? "双击或按回车均分面板"
+      : "Double-click or press Enter to split evenly";
   return (
     <div
       role="separator"
@@ -492,12 +555,14 @@ function WorkspaceDivider({
       aria-valuemin={22}
       aria-valuemax={78}
       aria-valuenow={Math.round(ratio)}
+      aria-valuetext={Math.round(ratio) + "%"}
+      aria-description={resetHint}
+      onDoubleClick={() => setRatio(50)}
       tabIndex={0}
+      data-workspace-divider={axis}
       className={
-        "z-1 touch-none from-transparent via-border/80 to-transparent hover:bg-ring/40 focus-visible:outline-2 focus-visible:outline-ring " +
-        (axis === "columns"
-          ? "cursor-col-resize bg-linear-to-r"
-          : "cursor-row-resize bg-linear-to-b")
+        "relative z-1 touch-none focus-visible:outline-2 focus-visible:outline-ring " +
+        (axis === "columns" ? "cursor-col-resize" : "cursor-row-resize")
       }
       style={
         axis === "columns"
@@ -539,37 +604,65 @@ function PaneContent({
   host,
   pane,
   label,
+  compact,
   header,
   children,
 }: {
   host: ScopedThreadRef;
   pane: WorkspaceLeaf;
   label: string;
+  compact: boolean;
   header: ReactNode;
   children: ReactNode;
 }) {
   const [backTarget, setBackTarget] = useState<HTMLDivElement | null>(null);
-  const zh = useI18n().locale === "zh-CN";
   return (
     <>
-      {header && (
-        <div className="@container/pane flex h-8 [-webkit-app-region:no-drag] shrink-0 items-center gap-1 border-b border-border/60 bg-muted/15 px-1.5 transition-colors group-data-[focused=true]/workspace-pane:border-ring/60 group-data-[focused=true]/workspace-pane:bg-muted/40">
-          <div className="contents" ref={setBackTarget} />
-          <div className="min-w-0 flex-1">{header}</div>
-          <Button
-            variant="ghost-muted"
-            size="icon-xs"
-            title={zh ? "收起此面板（保留标签）" : "Close pane (keep tabs)"}
-            aria-label={(zh ? "收起" : "Close ") + label}
-            onClick={() => useRightPanelStore.getState().closeWorkspacePane(host, pane)}
+      {header &&
+        (compact ? (
+          <div
+            ref={setBackTarget}
+            data-pane-return=""
+            className="@container/pane flex shrink-0 items-center px-2 py-1 empty:hidden"
+          />
+        ) : (
+          <div
+            data-pane-heading=""
+            className="@container/pane relative flex h-9 [-webkit-app-region:no-drag] shrink-0 items-center gap-1 border-b border-border/70 bg-muted/20 px-2 group-data-[focused=true]/workspace-pane:bg-muted/50"
           >
-            <X aria-hidden />
-          </Button>
-        </div>
-      )}
+            <div className="contents" ref={setBackTarget} />
+            <div data-pane-title="" className="relative flex min-w-0 flex-1 items-center">
+              {header}
+            </div>
+            <ClosePane host={host} pane={pane} label={label} />
+          </div>
+        ))}
       <ExplicitWorkspaceLeaf value={header ? { host, pane, backTarget } : null}>
         {children}
       </ExplicitWorkspaceLeaf>
     </>
+  );
+}
+
+function ClosePane({
+  host,
+  pane,
+  label,
+}: {
+  host: ScopedThreadRef;
+  pane: WorkspaceLeaf;
+  label: string;
+}) {
+  const zh = useI18n().locale === "zh-CN";
+  return (
+    <Button
+      variant="ghost-muted"
+      size="icon-xs"
+      title={zh ? "收起此面板（保留标签）" : "Close pane (keep tabs)"}
+      aria-label={(zh ? "收起" : "Close ") + label}
+      onClick={() => useRightPanelStore.getState().closeWorkspacePane(host, pane)}
+    >
+      <X aria-hidden />
+    </Button>
   );
 }

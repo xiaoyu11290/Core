@@ -758,20 +758,38 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-visible-thread-shell-list"));
 
-  // Lists that arrange threads read this, so a running thread's streaming
-  // ticks reach only what reads its live shell.
-  let previousQuietThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  // A directory subscribes to one list. Point subscriptions are reserved for open threads.
+  let lastVisible: ReadonlyArray<EnvironmentThreadShell> = EMPTY_THREAD_SHELLS;
+  let quiet: ReadonlyArray<EnvironmentThreadShell> = EMPTY_THREAD_SHELLS;
   const quietThreadShellsAtom = Atom.make((get) => {
-    const next: EnvironmentThreadShell[] = [];
-    const hidden = get(hiddenThreadKeysAtom);
-    for (const ref of get(threadRefsAtom)) {
-      if (hidden.has(threadKey(ref))) continue;
-      const shell = get(quietThreadShellAtomFamily(threadKey(ref)));
-      if (shell !== null) next.push(shell);
+    const visible = get(visibleThreadShellsAtom);
+    let changed: EnvironmentThreadShell[] | undefined;
+    let byKey: Map<string, EnvironmentThreadShell> | undefined;
+    const keyOf = (thread: EnvironmentThreadShell) =>
+      threadKey({ environmentId: thread.environmentId, threadId: thread.id });
+    for (let index = 0; index < visible.length; index++) {
+      const current = visible[index]!;
+      if (lastVisible[index] === current) continue;
+      let before = quiet[index];
+      if (
+        quiet.length &&
+        (!before || before.id !== current.id || before.environmentId !== current.environmentId)
+      ) {
+        byKey ??= new Map(quiet.map((thread) => [keyOf(thread), thread]));
+        before = byKey.get(keyOf(current));
+      }
+      const value =
+        before && (before === current || sameApartFromStreaming(before, current))
+          ? before
+          : current;
+      if (value === quiet[index]) continue;
+      changed ??= quiet.slice(0, visible.length);
+      changed[index] = value;
     }
-    if (arrayElementsEqual(previousQuietThreadShells, next)) return previousQuietThreadShells;
-    previousQuietThreadShells = next;
-    return next;
+    lastVisible = visible;
+    if (changed) quiet = changed;
+    else if (visible.length !== quiet.length) quiet = quiet.slice(0, visible.length);
+    return quiet;
   }).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
   let previousDelegatedUnderParent: ReadonlySet<string> = new Set();

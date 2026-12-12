@@ -208,6 +208,9 @@ it("splits only the right workspace, retains real views, and restores drafts on 
     expect(slot("first").getBoundingClientRect()[axis]).toBeCloseTo(initial + 21, 0);
   };
   await dragWhileHeld("width");
+  await userEvent.dblClick(separator);
+  await expect.element(separator).toHaveAttribute("aria-valuenow", "50");
+  expect(slot("first").getBoundingClientRect().width).toBeCloseTo(width, 0);
   await selectAxis("Split top and bottom");
   await vi.waitFor(() =>
     expect(slot("second").getBoundingClientRect().y).toBeGreaterThan(
@@ -390,6 +393,9 @@ it("uses vacant panes for documents and retains discussions across grid changes"
   expect(slot("third").getBoundingClientRect().x).toEqual(slot("first").getBoundingClientRect().x);
   expect(slot("fourth").getBoundingClientRect().y).toEqual(slot("third").getBoundingClientRect().y);
   await page.viewport(360, 760);
+  const panes = page.getByRole("group", { name: "Workspace panes" });
+  await expect.element(panes).toBeVisible();
+  expect(panes.element().scrollWidth).toBeLessThanOrEqual(panes.element().clientWidth);
   await page.getByRole("button", { name: "Second pane", exact: true }).click();
   await vi.waitFor(() => expect(shown(keptEditor!)).toBe(true));
   expect(shown(slot("fourth"))).toBe(false);

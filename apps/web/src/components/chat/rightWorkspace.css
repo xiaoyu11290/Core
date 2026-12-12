@@ -1,0 +1,89 @@
+[data-pane-navigation] [data-pane-name] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+[data-pane-title]::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  inset-inline-start: 0.375rem;
+  width: 1.75rem;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ring);
+  opacity: 0;
+  transform: scaleX(0.35);
+  transform-origin: left;
+}
+[data-focused="true"] > [data-pane-heading] [data-pane-title]::after {
+  opacity: 1;
+  transform: none;
+}
+[data-focused="true"] > [data-pane-heading] [data-pane-icon],
+[data-pane-navigation] [aria-pressed="true"] [data-pane-icon] {
+  color: var(--ring);
+}
+[data-workspace-divider]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--border);
+}
+[data-workspace-divider="columns"]::after {
+  inset-inline: 2px;
+}
+[data-workspace-divider="rows"]::after {
+  inset-block: 2px;
+}
+[data-workspace-divider]:is(:hover, :active, :focus-visible)::after {
+  background-color: var(--ring);
+  border-radius: 2px;
+  transform: var(--handle-grow);
+}
+[data-workspace-divider="columns"] {
+  --handle-grow: scaleX(2);
+}
+[data-workspace-divider="rows"] {
+  --handle-grow: scaleY(2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-panel-animations="true"] [data-right-workspace] {
+    --pane-motion: min(190ms, var(--panel-animation-duration)) var(--sidebar-ease);
+    & [data-pane-selection] {
+      transition: translate var(--pane-motion);
+    }
+    & [data-pane-heading],
+    & [data-pane-icon],
+    & [data-workspace-divider]::after,
+    & [data-pane-title]::after {
+      transition:
+        color var(--pane-motion),
+        background-color var(--pane-motion),
+        opacity var(--pane-motion),
+        transform var(--pane-motion);
+    }
+    & [data-right-workspace-pane]:not([hidden]) {
+      transition: opacity var(--pane-motion);
+      @starting-style {
+        opacity: 0.72;
+      }
+    }
+    & [data-pane-title] {
+      transition: translate var(--pane-motion);
+      @starting-style {
+        translate: 0 -4px;
+      }
+    }
+  }
+}
+@media (forced-colors: active) {
+  [data-pane-title]::after,
+  [data-workspace-divider]::after {
+    background: Highlight;
+  }
+  [data-pane-navigation] [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}

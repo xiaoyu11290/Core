@@ -89,6 +89,7 @@ import {
   firstTurnAtOrAfter,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStripWidth,
+  minimapStripIndex,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
@@ -488,7 +489,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
-  const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  const [minimapStripMap] = useState(() => new Map<number, HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
@@ -1026,8 +1027,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           )
         )
           continue;
-        const strip = minimapStripMap.get(item.id);
-        if (!strip) continue;
+        const strip = minimapStripMap.get(minimapStripIndex(i, minimapItems.length));
+        if (!strip || nextVisible.has(strip)) continue;
         nextVisible.add(strip);
         if (!visibleStrips.current.has(strip)) strip.dataset.inView = "true";
       }

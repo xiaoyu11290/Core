@@ -113,7 +113,7 @@ export function ComposerHeightHandle() {
     >
       <span
         aria-hidden="true"
-        className="h-1.5 w-16 rounded-full border border-(--chat-composer-outline) bg-(--chat-composer-glass-surface) transition-colors group-hover/resize:border-muted-foreground/60 group-focus-visible/resize:ring-2 group-focus-visible/resize:ring-inset group-focus-visible/resize:ring-ring group-active/resize:bg-muted"
+        className="h-1 w-10 scale-x-75 rounded-full bg-foreground/15 group-hover/resize:scale-x-100 group-hover/resize:bg-foreground/35 group-focus-visible/resize:scale-x-100 group-focus-visible/resize:bg-ring group-active/resize:bg-ring motion-safe:in-data-[panel-animations=true]:transition-[scale,background-color]"
       />
     </div>
   );

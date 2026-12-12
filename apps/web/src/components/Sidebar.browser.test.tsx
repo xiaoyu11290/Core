@@ -1,4 +1,5 @@
 import "../index.css";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
@@ -15,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -646,6 +647,26 @@ it("reorders conversations within a project without opening the dropped conversa
   expect(rows()).toHaveLength(3);
   await drag(target, "drop", bounds.bottom - 1);
   expect(heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  const selected = useThreadSelectionStore.getState();
+  stack.defer(() => useThreadSelectionStore.setState(selected));
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  const selectRange = async () => {
+    const visible = rows();
+    await userEvent.keyboard(`{${modifier}>}`);
+    await userEvent.click(page.elementLocator(visible[0]!));
+    await userEvent.keyboard(`{/${modifier}}{Shift>}`);
+    await userEvent.click(page.elementLocator(visible[2]!));
+    await userEvent.keyboard("{/Shift}");
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(3);
+    await act(() => selected.clearSelection());
+  };
+  await selectRange();
+  const firstVisible = rows()[0] as HTMLElement;
+  firstVisible.focus();
+  await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+  expect(rows()[1]).toBe(firstVisible);
+  await selectRange();
 
   const pinned = from!.textContent!.includes(first.title) ? first : second;
   vi.mocked(useQuietThreadShells).mockReturnValue(

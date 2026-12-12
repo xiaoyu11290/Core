@@ -9,7 +9,8 @@ test(
     const thread = await t3.thread({ project, title: "Notes", messages: ["Start"] });
     await t3.open(thread);
     const button = (name: string) => screen.getByRole("button", name, { exact: true });
-    await button("Toggle right panel").tap();
+    const panel = button("Toggle right panel");
+    if ((await panel.getAttribute("aria-pressed")) !== "true") await panel.tap();
     await button("Files F").tap();
     await screen.getByRole("treeitem", "notes.txt").waitFor();
     await button("Split workspace").tap();

@@ -667,10 +667,11 @@ describe("v2 thread shell lists", () => {
       let prevLive = registry.get(live),
         liveChanges = 0,
         liveRows = 0;
+      const initialWorker = worker;
       for (let i = 1; i <= 80; i++) {
         const at = DateTime.add(v2Now, { seconds: i });
         worker = {
-          ...worker,
+          ...initialWorker,
           updatedAt: at,
           latestVisibleMessage: { ...message, text: "Starting" + ".".repeat(i), updatedAt: at },
         };
@@ -817,6 +818,20 @@ describe("v2 thread shell lists", () => {
       setThread({ ...running, title: "Renamed" }, 3);
       expect(harness.registry.get(listAtom)).not.toBe(first);
       expect(harness.registry.get(listAtom)[0]?.title).toBe("Renamed");
+
+      const before = harness.registry.getNodes().size;
+      const more = Array.from({ length: 100 }, (_, index) => ({
+        ...v2ThreadShell,
+        id: ThreadId.make("other-" + index),
+      }));
+      const shown = harness.registry.get(listAtom)[0];
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: 4,
+        threads: [...more, { ...running, title: "Renamed", itemCount: 5 }],
+      });
+      expect(harness.registry.get(listAtom).at(-1)).toBe(shown);
+      expect(harness.registry.getNodes().size).toBe(before);
     } finally {
       dispose();
       harness.registry.dispose();

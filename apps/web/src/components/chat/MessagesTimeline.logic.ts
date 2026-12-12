@@ -346,6 +346,16 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
   return contentLength - scroll - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
 }
 
+// Bucket only the painted ticks. Pointer, preview and keyboard navigation keep full resolution.
+export function minimapStripCount(turns: number) {
+  return Math.min(turns, 41);
+}
+
+export function minimapStripIndex(index: number, turns: number) {
+  const count = minimapStripCount(turns);
+  return turns === count ? index : Math.round((index * (count - 1)) / (turns - 1));
+}
+
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {
   const naturalHeight = Math.max(1, (itemCount - 1) * TIMELINE_MINIMAP_ITEM_SPACING);
   return `min(${naturalHeight}px, ${TIMELINE_MINIMAP_MAX_HEIGHT_CSS})`;

@@ -12,11 +12,11 @@
   content: "";
   position: absolute;
   inset-inline-start: 0;
-  inset-block: 0.65rem;
+  inset-block: 0.58rem;
   width: 2px;
   border-radius: 1rem;
   pointer-events: none;
-  background: var(--sidebar-foreground);
+  background: var(--ring);
 }
 @media (pointer: coarse) {
   [data-project-heading] > button,
@@ -95,8 +95,32 @@
     transition: rotate var(--panel-animation-duration) var(--sidebar-ease);
   }
   [data-panel-animations="true"] [data-project-actions] {
-    transition: opacity var(--motion-surface) var(--motion-ease-enter);
+    transition:
+      opacity min(115ms, var(--panel-animation-duration)) var(--sidebar-ease),
+      translate min(170ms, var(--panel-animation-duration)) var(--sidebar-ease);
   }
+  @media (hover: hover) and (pointer: fine) {
+    [data-panel-animations="true"]
+      [data-project-heading]:not(:hover, :focus-within)
+      [data-project-actions][data-reveal] {
+      translate: 3px 0;
+    }
+  }
+  [data-panel-animations="true"] [data-project-heading] [data-slot="project-monogram"],
+  [data-panel-animations="true"] [data-project-children]::before {
+    transition:
+      color var(--motion-surface) var(--sidebar-ease),
+      background-color var(--motion-surface) var(--sidebar-ease);
+  }
+}
+[data-project-heading]:is(:hover, :focus-within) [data-slot="project-monogram"] {
+  color: var(--foreground);
+}
+[data-project-heading][data-current] [data-slot="project-monogram"] {
+  color: var(--ring);
+}
+[data-project-chat-directory]:is(:hover, :focus-within) [data-project-children]::before {
+  background: color-mix(in srgb, var(--sidebar-foreground) 27%, transparent);
 }
 @media (forced-colors: active) {
   [data-project-children]::before {
@@ -107,6 +131,12 @@
   }
 }
 
+@media (hover: hover) and (pointer: fine) {
+  [data-project-heading]:not(:hover, :focus-within) [data-project-actions][data-reveal] {
+    position: absolute;
+    inset-inline-end: 0.25rem;
+  }
+}
 [data-project-grip] {
   display: none;
 }

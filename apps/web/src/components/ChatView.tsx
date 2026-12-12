@@ -665,12 +665,6 @@ export default function ChatView(props: ChatViewProps) {
   const composerModelSelectionExplicit = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.modelSelectionExplicit === true,
   );
-  const composerSelectedModelSelection = useComposerDraftStore((store) => {
-    const draft = store.getComposerDraft(composerDraftTarget);
-    return draft?.activeProvider
-      ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
-      : null;
-  });
   const composerHasAttachments = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
@@ -2759,18 +2753,20 @@ export default function ChatView(props: ChatViewProps) {
     hasMoreHistory: serverThreadHistory.hasMoreHistory,
     latestUserMessageAt: serverThread?.latestUserMessageAt ?? null,
   });
-  const pendingHandoffSelection =
-    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
-    activeThread?.modelSelection;
   const hasConversationAvatar =
     isMainConversation ||
     embedded ||
     isProjectTask ||
     projectRole === "branch" ||
     Boolean(activeThread?.lineage.parentThreadId);
-  const avatars = hasConversationAvatar
-    ? mainChatAvatars(pendingHandoffSelection, serverProjection?.runs, providerStatuses)
-    : null;
+  const { composerSelectedModelSelection, pendingHandoffSelection, avatars } = useConversationModel(
+    composerDraftTarget,
+    composerModelSelectionApplies,
+    activeThread?.modelSelection,
+    hasConversationAvatar,
+    serverProjection?.runs,
+    providerStatuses,
+  );
   const pendingHandoffSelectionUsable = providerInstanceEntries.some(
     (entry) =>
       entry.instanceId === pendingHandoffSelection?.instanceId &&
@@ -4775,6 +4771,29 @@ export default function ChatView(props: ChatViewProps) {
       </PluginCatalogContext>
     </FileMetadataThreadProvider>
   );
+}
+
+function useConversationModel(
+  composerDraftTarget: ScopedThreadRef | DraftId,
+  applyDraft: boolean,
+  current: ModelSelection | null | undefined,
+  showAvatar: boolean,
+  runs: Parameters<typeof mainChatAvatars>[1],
+  providers: Parameters<typeof mainChatAvatars>[2],
+) {
+  const composerSelectedModelSelection = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft?.activeProvider
+      ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
+      : null;
+  });
+  const pendingHandoffSelection = (applyDraft ? composerSelectedModelSelection : null) ?? current;
+  const instanceId = pendingHandoffSelection?.instanceId;
+  const model = pendingHandoffSelection?.model;
+  const avatars = showAvatar
+    ? mainChatAvatars(instanceId && model ? { instanceId, model } : null, runs, providers)
+    : null;
+  return { composerSelectedModelSelection, pendingHandoffSelection, avatars };
 }
 
 // Chromium on Linux pastes PRIMARY into the focused editable unless the middle mouseup is cancelled.

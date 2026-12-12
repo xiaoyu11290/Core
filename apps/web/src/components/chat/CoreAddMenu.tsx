@@ -157,7 +157,7 @@ export function CoreAddMenu({
                 render={
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     size="icon-sm"
                     aria-label={t("corePlugins.add")}
                   />

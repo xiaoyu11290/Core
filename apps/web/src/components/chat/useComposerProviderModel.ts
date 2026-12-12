@@ -1,3 +1,5 @@
+import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
+import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import {
   type DraftId,
   deriveEffectiveComposerModelState,
@@ -7,6 +9,7 @@ import { draftModelSelectionApplies } from "../../lib/chatThreadActions";
 import {
   type ModelSelection,
   type ProjectId,
+  type ProviderInstanceId,
   ProviderDriverKind,
   type ScopedThreadRef,
   type ServerProvider,
@@ -94,6 +97,31 @@ export function useComposerProviderModel(
     promptInjectionState,
     modelOptions: modelState.modelOptions?.[selectedInstanceId],
   });
+  const selectedModel = modelState.selectedModel;
+  const selectedModelSelection: ModelSelection = createModelSelection(
+    selectedInstanceId,
+    selectedModel,
+    composerProviderState.modelOptionsForDispatch,
+  );
+  const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
+  for (const entry of providerInstanceEntries) {
+    modelOptionsByInstance.set(
+      entry.instanceId,
+      getAppModelOptionsForInstance(
+        settings,
+        entry,
+        entry.instanceId === selectedInstanceId ? selectedModel : null,
+      ),
+    );
+  }
+
+  const selectedModelForPickerWithCustomFallback = (() => {
+    const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
+    return currentOptions.some((option) => option.slug === selectedModel)
+      ? selectedModel
+      : (normalizeModelSlug(selectedModel, selectedProvider) ?? selectedModel);
+  })();
+
   return {
     providerInstanceEntries,
     ...selection,
@@ -101,7 +129,10 @@ export function useComposerProviderModel(
     selectedProvider,
     selectedProviderModels,
     composerModelOptions: modelState.modelOptions,
-    selectedModel: modelState.selectedModel,
+    selectedModel,
+    selectedModelSelection,
+    modelOptionsByInstance,
+    selectedModelForPickerWithCustomFallback,
     composerProviderState,
   };
 }

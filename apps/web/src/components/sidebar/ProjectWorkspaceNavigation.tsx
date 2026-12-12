@@ -124,7 +124,7 @@ export function ProjectWorkspaceNavigation({
   const hasChildren = conversations.length > 0 || hasDraft || unloaded > 0;
   if (!canRead) return null;
   const Folder = expanded && hasChildren ? FolderOpenIcon : FolderIcon;
-  const folderIcon = <Folder className="size-4" strokeWidth={1.6} />;
+  const folderIcon = <Folder className="size-4" strokeWidth={1.65} />;
   return (
     <Collapsible
       render={
@@ -208,7 +208,7 @@ export function ProjectWorkspaceNavigation({
               className={cn(
                 "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-start text-sm font-medium focus-visible:outline-ring",
                 !hasChildren && "ps-6",
-                active ? "text-sidebar-foreground" : "text-sidebar-foreground/85",
+                active ? "text-foreground" : "text-sidebar-foreground",
               )}
               onClick={() => {
                 closeCard();
@@ -253,6 +253,7 @@ export function ProjectWorkspaceNavigation({
           )}
           <div
             data-project-actions=""
+            data-reveal={!project.isScratch && card === null ? "" : undefined}
             className={cn(
               "flex shrink-0 items-center",
               !project.isScratch &&

@@ -12,32 +12,51 @@ export function ContextUsageTrack({
   percent: number | null;
   fullWidth?: boolean;
 }) {
+  const fill = Math.min(100, percent ?? 0);
+  const color =
+    fill >= 85 ? "text-destructive" : fill >= 60 ? "text-warning" : "text-muted-foreground";
+  if (!fullWidth) {
+    return (
+      <svg
+        aria-hidden="true"
+        className={cn("size-3.5 shrink-0", color)}
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+      >
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          opacity="0.28"
+          strokeDasharray={percent === null ? "2 2" : undefined}
+        />
+        {fill > 0 && (
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            pathLength="100"
+            strokeDasharray={String(fill) + " 100"}
+            strokeLinecap="round"
+            transform="rotate(-90 8 8)"
+          />
+        )}
+      </svg>
+    );
+  }
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "relative block h-1.5 shrink-0 overflow-hidden rounded-xs border border-foreground/20 text-muted-foreground/35",
-        fullWidth ? "w-full" : "w-12",
-        percent === null && "border-dashed",
-      )}
-      style={
-        percent !== null
-          ? {
-              backgroundImage:
-                "repeating-linear-gradient(120deg, transparent 0 3px, currentColor 3px 4px)",
-            }
-          : undefined
-      }
+      className="block h-1.5 w-full overflow-hidden rounded-full bg-foreground/10"
     >
-      {percent !== null && (
-        <span
-          className={cn(
-            "absolute inset-y-0 start-0",
-            percent >= 85 ? "bg-destructive" : percent >= 60 ? "bg-warning" : "bg-success",
-          )}
-          style={{ width: Math.min(100, percent) + "%" }}
-        />
-      )}
+      <span
+        className={cn("block h-full rounded-full bg-current", fill >= 60 ? color : "text-primary")}
+        style={{ width: String(fill) + "%" }}
+      />
     </span>
   );
 }

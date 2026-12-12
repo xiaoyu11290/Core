@@ -1078,6 +1078,25 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(atEnd));
   });
 
+  it("keeps long minimaps legible while keyboard navigation can still reach every turn", async () => {
+    setup();
+    const entries = Array.from({ length: 500 }, (_, index) =>
+      message(`Question ${index}`, {}, `user-${index}`),
+    );
+    await using screen = await renderTimeline(entries, baseProps());
+    const rail = screen.container.querySelector<HTMLButtonElement>(
+      "[data-testid=timeline-minimap] button:has([data-minimap-strip])",
+    )!;
+    const strips = rail.querySelectorAll<HTMLElement>("[data-minimap-strip]");
+    await vi.waitFor(() => expect(strips[strips.length - 1]?.dataset.inView).toBe("true"));
+    expect(strips.length).toBeLessThanOrEqual(41);
+    rail.focus();
+    await userEvent.keyboard("{End}{ArrowUp}");
+    await vi.waitFor(() => expect(rail.getAttribute("aria-label")).toContain("Question 498"));
+    await userEvent.keyboard("{Home}{ArrowDown}");
+    await vi.waitFor(() => expect(rail.getAttribute("aria-label")).toContain("Question 1"));
+  });
+
   it("disables the minimap's next turn button at the bottom of the thread", async () => {
     setup();
     const props = baseProps();

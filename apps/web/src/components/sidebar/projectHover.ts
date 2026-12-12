@@ -4,8 +4,13 @@ export function attachProjectHoverIndicator(indicator: HTMLSpanElement | null) {
   if (!indicator || !directory) return;
   let anchor: HTMLElement | null = null;
   let travel: Animation | undefined;
+  let pending: HTMLElement | null = null;
+  let frame = 0;
 
   const hide = () => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    pending = null;
     travel?.cancel();
     indicator.removeAttribute("data-visible");
   };
@@ -23,29 +28,37 @@ export function attachProjectHoverIndicator(indicator: HTMLSpanElement | null) {
       target.getAttribute("aria-current") === "page"
     )
       return hide();
+    if (target === anchor && !pending && indicator.hasAttribute("data-visible")) return;
+    pending = target;
+    if (!frame) frame = requestAnimationFrame(move);
+  };
+  const move = () => {
+    frame = 0;
+    const target = pending;
+    pending = null;
+    if (!target || !directory.contains(target) || !indicator.getClientRects().length) return;
     if (target === anchor) {
       indicator.setAttribute("data-visible", "");
       return;
     }
-    if (!indicator.getClientRects().length) return;
+    // Read the interrupted position and destination together, before updating either CSS anchor.
     const previous =
       anchor?.isConnected && indicator.hasAttribute("data-visible")
         ? indicator.getBoundingClientRect()
         : null;
+    const { top, left, width, height } = target.getBoundingClientRect();
+    const style = getComputedStyle(indicator);
+    const duration = parseFloat(style.getPropertyValue("--panel-animation-duration"));
+    const easing = style.transitionTimingFunction;
     travel?.cancel();
     anchor?.removeAttribute("data-project-hover-anchor");
     anchor = target;
     anchor.setAttribute("data-project-hover-anchor", "");
     indicator.setAttribute("data-visible", "");
-    if (!previous) return;
-    const { top, left, width, height } = target.getBoundingClientRect();
-    if (!width || !height) return;
+    if (!previous || !width || !height || !(duration > 0)) return;
     const y = Math.max(-2 * height, Math.min(2 * height, previous.top - top));
     const x = previous.left - left;
     if (Math.abs(y) < 1 && Math.abs(x) < 1) return;
-    const style = getComputedStyle(indicator);
-    const duration = parseFloat(style.getPropertyValue("--panel-animation-duration"));
-    if (!(duration > 0)) return;
     travel = indicator.animate(
       [
         {
@@ -54,8 +67,8 @@ export function attachProjectHoverIndicator(indicator: HTMLSpanElement | null) {
         { transform: "none" },
       ],
       {
-        duration: Math.min(210, duration),
-        easing: style.transitionTimingFunction,
+        duration: Math.min(125 + (32 * Math.abs(y)) / height, duration),
+        easing,
       },
     );
   };
@@ -67,6 +80,6 @@ export function attachProjectHoverIndicator(indicator: HTMLSpanElement | null) {
     directory.removeEventListener("pointerleave", hide);
     directory.removeEventListener("dragstart", hide);
     anchor?.removeAttribute("data-project-hover-anchor");
-    travel?.cancel();
+    hide();
   };
 }

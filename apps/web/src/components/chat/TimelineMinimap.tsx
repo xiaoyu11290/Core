@@ -5,6 +5,8 @@ import { useRef, useState, type MouseEvent } from "react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
+  minimapStripCount,
+  minimapStripIndex,
   resolveTimelineMinimapHeightStyle,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapNavigationInteractive,
@@ -46,7 +48,7 @@ export function TimelineMinimap({
   currentIndex: number | null;
   atEnd: boolean;
   items: ReadonlyArray<TimelineMinimapItem>;
-  stripMap: Map<string, HTMLSpanElement>;
+  stripMap: Map<number, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
@@ -74,6 +76,9 @@ export function TimelineMinimap({
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
   const resolvedCurrentIndex =
     currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
+  const stripCount = minimapStripCount(items.length);
+  const activeStrip =
+    resolvedActiveIndex === null ? null : minimapStripIndex(resolvedActiveIndex, items.length);
   const previousItem =
     resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
   const nextItem =
@@ -136,7 +141,7 @@ export function TimelineMinimap({
             onMouseButtonsReleased(() => setPassThrough(false));
           }}
           style={{
-            height: resolveTimelineMinimapHeightStyle(items.length),
+            height: resolveTimelineMinimapHeightStyle(stripCount),
             width: hitStripWidth,
           }}
         >
@@ -191,43 +196,15 @@ export function TimelineMinimap({
             onMouseDown={(event) => event.preventDefault()}
             type="button"
           >
-            <div className="absolute top-0 left-3 h-full w-px bg-border/15" />
-            {items.map((item, index) => {
-              const top = `${resolveTimelineMinimapTopPercent(index, items.length)}%`;
-              const activeDistance =
-                resolvedActiveIndex === null ? null : Math.abs(index - resolvedActiveIndex);
-              return (
-                // Compositor-friendly on purpose: in-view state and the hover
-                // fisheye animate constantly (every scroll tick and streaming
-                // update flips a band of strips), so the strip animates only
-                // transform and opacity.
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100 motion-reduce:transition-none motion-reduce:after:transition-none",
-                    activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
-                    activeDistance === 0
-                      ? "scale-x-100"
-                      : activeDistance === 1
-                        ? "scale-x-[0.667]"
-                        : activeDistance === 2
-                          ? "scale-x-[0.417]"
-                          : "scale-x-[0.333]",
-                  )}
-                  data-in-view="false"
-                  data-minimap-strip
-                  key={item.id}
-                  ref={(node) => {
-                    if (node) {
-                      stripMap.set(item.id, node);
-                    } else {
-                      stripMap.delete(item.id);
-                    }
-                  }}
-                  style={{ top }}
-                />
-              );
-            })}
+            {Array.from({ length: stripCount }, (_, strip) => (
+              <MinimapTick
+                key={strip}
+                strip={strip}
+                stripMap={stripMap}
+                top={resolveTimelineMinimapTopPercent(strip, stripCount)}
+                distance={activeStrip === null ? 3 : Math.min(3, Math.abs(strip - activeStrip))}
+              />
+            ))}
             {activeItem ? (
               // Display-only: it overlaps the message column, and the strip keeps tracking beneath it.
               <span
@@ -310,5 +287,44 @@ function TimelineMinimapNavigationButton({
       </TooltipTrigger>
       <TooltipPopup side={previous ? "top" : "bottom"}>{label}</TooltipPopup>
     </Tooltip>
+  );
+}
+
+function MinimapTick({
+  strip,
+  stripMap,
+  top,
+  distance,
+}: {
+  strip: number;
+  stripMap: Map<number, HTMLSpanElement>;
+  top: number;
+  distance: number;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute left-0 h-0.5 w-5 origin-left -translate-y-1/2 rounded-full bg-foreground/15 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 data-[in-view=true]:after:opacity-100",
+        "motion-safe:in-data-[panel-animations=true]:transition-transform motion-safe:in-data-[panel-animations=true]:after:transition-opacity",
+        distance === 0
+          ? "scale-x-100 bg-ring after:hidden"
+          : distance === 1
+            ? "scale-x-70"
+            : distance === 2
+              ? "scale-x-50"
+              : "scale-x-35",
+      )}
+      data-in-view="false"
+      data-minimap-strip=""
+      ref={(node) => {
+        if (!node) return;
+        stripMap.set(strip, node);
+        return () => {
+          stripMap.delete(strip);
+        };
+      }}
+      style={{ top: String(top) + "%" }}
+    />
   );
 }

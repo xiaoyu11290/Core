@@ -140,12 +140,15 @@ export function projectActivityLabel(
   let childQuestion = main?.pendingSubagentRequest === "user_input";
   let needsInput = mainState?.group === "user" && !childQuestion;
   let childWorking = false;
+  let parents: Map<ThreadId, EnvironmentThreadShell> | undefined;
   for (const thread of projectThreads) {
     if (thread.deletedAt || thread.archivedAt || thread.lineage.sideChat || thread.id === rootId)
       continue;
     const { group } = projectTaskState(thread);
     if (group !== "approval" && group !== "user" && (group !== "working" || childWorking)) continue;
     const lineage = thread.lineage;
+    if (lineage.relationshipToParent === "fork" && lineage.rootThreadId === rootId)
+      parents ??= new Map(projectThreads.map((entry) => [entry.id, entry]));
     const belongs =
       isProjectWorker(rootId, thread) ||
       (lineage.rootThreadId === rootId &&
@@ -154,7 +157,7 @@ export function projectActivityLabel(
             isProjectTaskBranch(
               rootId,
               lineage,
-              projectThreads.find((parent) => parent.id === lineage.parentThreadId),
+              lineage.parentThreadId ? parents?.get(lineage.parentThreadId) : undefined,
             ))));
     if (!belongs) continue;
     if (group === "approval") return "sidebar.status.approval";

@@ -91,4 +91,30 @@ it("suppresses quietChildReceipt bubbles for direct child discussions and user c
   const direct = projectBriefItems(rows, null, envId, "zh-CN", undefined, new Set([subagentId]));
   expect(direct.some((row) => row.item.type === "subagent")).toBe(false);
   expect(visible.some((row) => row.item.type === "subagent")).toBe(true);
+
+  const local = { environmentId: envId, threadId: childThreadId };
+  const remote = { environmentId: EnvironmentId.make("other"), threadId: childThreadId };
+  const report = {
+    source: { kind: "delegated_task" as const, taskIds: [subagentId], childThreadId },
+    targets: [
+      { ref: local, title: "Review" },
+      { ref: remote, title: "Remote" },
+    ],
+  };
+  const untitled = rows.map(({ item }) => ({
+    item:
+      item.type === "subagent"
+        ? { ...item, title: null }
+        : item.type === "assistant_message"
+          ? { ...item, text: "Summary" }
+          : item,
+  }));
+  const reply = projectBriefItems(untitled, null, envId, "en", new Map([[runId, report]])).at(
+    -1,
+  )?.item;
+  expect(reply?.type).toBe("assistant_message");
+  if (reply?.type === "assistant_message") {
+    expect(reply.text.match(/Review/g)).toHaveLength(1);
+    expect(reply.text.match(/Remote/g)).toHaveLength(1);
+  }
 });

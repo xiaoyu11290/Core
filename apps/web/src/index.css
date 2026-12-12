@@ -2137,8 +2137,7 @@ html[data-theme-id="core-forest"] {
     --surface-grain: none;
 
     --chat-link-foreground: #0169cc;
-    --core-composer-rim: #f4f5f6;
-    --core-composer-shadow: 0 3px 12px rgb(26 28 31 / 6%);
+    --core-composer-shadow: 0 1px 3px rgb(24 32 45 / 6%), 0 6px 22px -8px rgb(24 32 45 / 10%);
 
     &[data-user-message-background="subtle"] {
       --user-message-tint: 42%;
@@ -2171,7 +2170,6 @@ body {
 
 html.dark:not([data-theme-id]) {
   --surface-grain: none;
-  --core-composer-rim: #0d0d11;
   --core-composer-shadow: var(--shadow-composer-dark);
 
   & .chat-markdown.assistant-reply :not(pre) > code {
@@ -2203,10 +2201,6 @@ html.dark:not([data-theme-id]) {
     --chat-composer-highlight: rgb(255 255 255 / 4%);
   }
 
-  & [data-slot="composer-shell"]:focus-within {
-    --chat-composer-outline: #484850;
-  }
-
   @media (min-width: 768px) {
     & [data-chat-frame],
     & [data-slot="sidebar-inset"][data-workspace-area="home"] {
@@ -2224,13 +2218,23 @@ html.dark:not([data-theme-id]) {
     [data-slot="composer-shell"]:has([data-composer-banner-surface="attached"])
     [data-chat-composer-main-surface] {
     background-color: var(--chat-composer-glass-surface);
-    box-shadow:
-      0 0 0 5px var(--core-composer-rim),
-      var(--core-composer-shadow);
+    box-shadow: var(--core-composer-shadow);
   }
 
-  & [data-slot="composer-shell"]:has(:focus-visible) {
-    --chat-composer-outline: var(--ring);
+  & [data-slot="composer-shell"]:focus-within {
+    --chat-composer-outline: color-mix(in srgb, var(--foreground) 31%, transparent);
+  }
+
+  & [data-slot="composer-shell"]:has([contenteditable="true"]:focus-visible) {
+    --chat-composer-outline: color-mix(in srgb, var(--ring) 56%, var(--border));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &
+      [data-panel-animations="true"]
+      :is([data-slot="composer-host"], [data-chat-composer-main-surface])::after {
+      transition: border-color var(--motion-surface) var(--sidebar-ease);
+    }
   }
 }
 

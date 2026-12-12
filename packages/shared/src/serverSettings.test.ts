@@ -1,4 +1,5 @@
 import {
+  CORE_WORK_PROFILES,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
@@ -962,17 +963,7 @@ describe("synchronized model preferences", () => {
       },
     });
     expect(settings.coreWorkProfile).toBeUndefined();
-    for (const profile of [
-      "research",
-      "engineering",
-      "product",
-      "general",
-      "design",
-      "writing",
-      "business",
-      "education",
-      "data",
-    ] as const) {
+    for (const profile of CORE_WORK_PROFILES) {
       const saved = applyServerSettingsPatch(
         settings,
         decodeServerSettingsPatch({ coreWorkProfile: profile }),

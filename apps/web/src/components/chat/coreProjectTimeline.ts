@@ -444,7 +444,6 @@ function completionReply(
   useLegacyFormat: boolean,
 ) {
   if (!targets.length) return text;
-  targets = [...new Map(targets.map((target) => [scopedThreadKey(target.ref), target])).values()];
   const linked = new Set(threadLinkRefs(text, environmentId).map(scopedThreadKey));
   let body = text;
   if (
@@ -603,21 +602,21 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
             }))
         )
           return [];
-        const targets = receipt.taskIds.flatMap((id) => {
+        const targets = new Map<string, ProjectReportTarget>();
+        for (const id of receipt.taskIds) {
           const task = tasks.get(id);
           const ref = task && workerTarget(task, environmentId);
-          return ref ? [{ ref, title: task?.title ?? undefined }] : [];
-        });
-        for (const target of report?.targets ?? []) {
-          if (!targets.some(({ ref }) => scopedThreadKey(ref) === scopedThreadKey(target.ref)))
-            targets.push({ ref: target.ref, title: target.title });
+          if (ref) targets.set(scopedThreadKey(ref), { ref, title: task?.title ?? undefined });
         }
-        if (!targets.length && receipt.childThreadId)
-          targets.push({
-            ref: { environmentId, threadId: receipt.childThreadId },
-            title: undefined,
-          });
-        if (!targets.length) return [row];
+        for (const target of report?.targets ?? []) {
+          const key = scopedThreadKey(target.ref);
+          if (!targets.get(key)?.title) targets.set(key, target);
+        }
+        if (!targets.size && receipt.childThreadId) {
+          const ref = { environmentId, threadId: receipt.childThreadId };
+          targets.set(scopedThreadKey(ref), { ref });
+        }
+        if (!targets.size) return [row];
         const body =
           item.text.trim() === quietChildReceipt
             ? locale === "zh-CN"
@@ -633,7 +632,13 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           : body;
         const text = report?.taskCards?.length
           ? summary
-          : completionReply(summary, targets, environmentId, locale, report === undefined);
+          : completionReply(
+              summary,
+              [...targets.values()],
+              environmentId,
+              locale,
+              report === undefined,
+            );
         return text === item.text && !attachedPreview
           ? [row]
           : [

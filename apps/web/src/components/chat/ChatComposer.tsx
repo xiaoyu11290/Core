@@ -70,7 +70,6 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { requiresResumeMessage } from "@t3tools/shared/manualContinuation";
-import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   memo,
@@ -263,7 +262,6 @@ import { assistantCitationNavigation } from "../../lib/assistantCitationNavigati
 import { Button } from "../ui/button";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
-import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
 import { type ComposerPromptHistoryPosition } from "./composerPromptHistory";
@@ -903,6 +901,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerModelOptions,
     selectedModel,
     composerProviderState,
+    selectedModelSelection,
+    selectedModelForPickerWithCustomFallback,
+    modelOptionsByInstance,
   } = useComposerProviderModel({
     providerStatuses,
     settings,
@@ -1027,36 +1028,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const selectedPromptEffort = composerProviderState.promptEffort;
-  const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
-  const selectedModelSelection: ModelSelection = createModelSelection(
-    selectedInstanceId,
-    selectedModel,
-    selectedModelOptionsForDispatch,
+  const editorValue = activePendingProgress?.customAnswer ?? prompt;
+  const [requestedCursor, setComposerCursor] = useState(() =>
+    collapseExpandedComposerCursor(editorValue, editorValue.length, isLiteralPendingAnswer),
   );
-  const selectedModelForPicker = selectedModel;
-  const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
-  for (const entry of providerInstanceEntries) {
-    modelOptionsByInstance.set(
-      entry.instanceId,
-      getAppModelOptionsForInstance(
-        settings,
-        entry,
-        entry.instanceId === selectedInstanceId ? selectedModelForPicker : null,
-      ),
-    );
-  }
-
-  const selectedModelForPickerWithCustomFallback = (() => {
-    const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
-    return currentOptions.some((option) => option.slug === selectedModelForPicker)
-      ? selectedModelForPicker
-      : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
-  })();
-
-  const [requestedCursor, setComposerCursor] = useState(() => {
-    const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
-    return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
-  });
   const {
     trigger: composerTrigger,
     setTrigger: setComposerTrigger,
@@ -1512,7 +1487,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, [isLiteralPendingAnswer, prompt, promptRef]);
   const composerCursor = isLiteralPendingAnswer
     ? requestedCursor
-    : clampCollapsedComposerCursor(prompt, requestedCursor);
+    : clampCollapsedComposerCursor(editorValue, requestedCursor);
 
   if (composerSubmissionError !== null) {
     const nextError = getComposerPromptLengthValidationMessage(prompt, releaseLocale);
@@ -3663,6 +3638,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   const addMenuAvailable = canOperateThread && !activePendingProgress && !pendingUserInputs.length;
   const pluginPickerAvailable = codexPluginPicker && addMenuAvailable;
+  const canEnterCommand = !prompt.trim();
+  const goalMode = composerDraft.goalMode;
   const composerAttachButton =
     showComposerAttachAction || addMenuAvailable ? (
       <ComposerAttachButton
@@ -3679,7 +3656,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       )
                     : [],
                 skill: (name) =>
-                  insertComposerText("$" + name + " ", "cursor", { ensureLeadingBoundary: true }),
+                  insertComposerTextStable("$" + name + " ", "cursor", {
+                    ensureLeadingBoundary: true,
+                  }),
                 commands:
                   multipleModelSelections === null
                     ? selectedProviderSlashCommands.filter(
@@ -3702,7 +3681,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   else
                     editPromptFromTraitsStable((text) => (text.trim() ? text : "/" + name + " "));
                 },
-                canEnterCommand: !prompt.trim(),
+                canEnterCommand,
                 model: () => setIsComposerModelPickerOpen(true),
                 permissions: (
                   <ComposerPermissionsSection
@@ -3724,7 +3703,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 goal: childMode
                   ? undefined
                   : () => {
-                      const start = !composerDraft.goalMode;
+                      const start = !goalMode;
                       const text = start
                         ? promptRef.current.replace(/^\/goal(?:\s+|$)/u, "")
                         : promptRef.current;
@@ -3774,7 +3753,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     (entry) => entry.id === plugin.id,
                   )
                 ) {
-                  insertComposerText(formatCodexPluginMention(plugin) + " ", "cursor", {
+                  insertComposerTextStable(formatCodexPluginMention(plugin) + " ", "cursor", {
                     ensureLeadingBoundary: true,
                   });
                 }
@@ -4133,7 +4112,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
-                    value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
+                    value={editorValue}
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
@@ -4366,16 +4345,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           cancelShortcutLabel="Esc"
                           level={speechInput.level}
                           disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                          onStop={() => void speechInput.stop()}
-                          onCancel={() => speechInput.cancel()}
-                          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                          onStart={speechInput.start}
+                          onStop={speechInput.stop}
+                          onCancel={speechInput.cancel}
+                          onSkipPostProcessing={speechInput.skipPostProcessing}
                         />
                         <ComposerSpeechButton
                           state={speechInput.state}
                           shortcutLabel={dictationShortcutLabel}
                           disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
+                          onStart={speechInput.start}
                         />
                       </>
                     ) : null}
@@ -4390,9 +4369,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       error={speechInput.setup.error}
                       onOpenChange={speechInput.setup.setOpen}
                       onRetryCatalog={speechInput.setup.retryCatalog}
-                      onDownload={() => void speechInput.setup.download()}
-                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                      onStartRecording={() => void speechInput.setup.startRecording()}
+                      onDownload={speechInput.setup.download}
+                      onCancelDownload={speechInput.setup.cancelDownload}
+                      onStartRecording={speechInput.setup.startRecording}
                     />
                   </ComposerFooterPrimaryActions>
                 </div>
