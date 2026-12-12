@@ -1,13 +1,15 @@
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
-import { useRef, useState, type MouseEvent } from "react";
+import { memo, useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from "react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
   minimapStripCount,
   minimapStripIndex,
   resolveTimelineMinimapHeightStyle,
+  resolveTimelineMinimapHasPersistentGutter,
+  resolveTimelineMinimapHitStripWidth,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapNavigationInteractive,
   resolveTimelineMinimapTopPercent,
@@ -33,26 +35,45 @@ function onMouseButtonsReleased(onRelease: () => void): () => void {
   return stop;
 }
 
+export interface TimelineMinimapHandle {
+  measure: (viewportWidth: number, contentWidth: number) => void;
+  position: (currentIndex: number | null, atEnd: boolean) => void;
+}
+
 export function TimelineMinimap({
-  hasPersistentGutter,
-  hitStripWidth,
-  currentIndex,
-  atEnd,
+  ref,
   items,
   stripMap,
   onWheel,
   onSelect,
 }: {
-  hasPersistentGutter: boolean;
-  hitStripWidth: number;
-  currentIndex: number | null;
-  atEnd: boolean;
+  ref: Ref<TimelineMinimapHandle>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<number, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const { t, locale } = useI18n();
+  const [hasPersistentGutter, setHasPersistentGutter] = useState(false);
+  const [hitStripWidth, setHitStripWidth] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState<number | null>(null);
+  const [atEnd, setAtEnd] = useState(false);
+  useImperativeHandle(
+    ref,
+    () => ({
+      measure(viewportWidth, contentWidth) {
+        setHasPersistentGutter(
+          resolveTimelineMinimapHasPersistentGutter(viewportWidth, contentWidth),
+        );
+        setHitStripWidth(resolveTimelineMinimapHitStripWidth(viewportWidth, contentWidth));
+      },
+      position(index, end) {
+        setCurrentIndex(index);
+        setAtEnd(end);
+      },
+    }),
+    [],
+  );
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;
@@ -290,7 +311,7 @@ function TimelineMinimapNavigationButton({
   );
 }
 
-function MinimapTick({
+const MinimapTick = memo(function MinimapTick({
   strip,
   stripMap,
   top,
@@ -327,4 +348,4 @@ function MinimapTick({
       style={{ top: String(top) + "%" }}
     />
   );
-}
+});
