@@ -491,6 +491,7 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/threads", "ghq-clone-layout")).toBe("/settings/projects");
     expect(movedSettingsPath("/settings/threads", "new-projects")).toBe("/settings/projects");
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
+    expect(movedSettingsPath("/settings/core", "core-model-notes")).toBe("/settings/models");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
   });

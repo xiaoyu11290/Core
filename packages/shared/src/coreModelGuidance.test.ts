@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   coreAssignmentTopics,
+  coreGuidanceMatches,
   coreModelAssignment,
   coreModelGuidance,
   coreWorkerReasoning,
 } from "./coreModelGuidance.ts";
 
-describe("work-specific model guidance", () => {
+describe("model assignment guidance", () => {
   const accountPro = JSON.stringify(["deepseek-account", "deepseek-v4-pro"]);
   const apiPro = JSON.stringify(["deepseek-official", "deepseek-v4-pro"]);
 
@@ -28,40 +29,32 @@ describe("work-specific model guidance", () => {
         ],
       },
     };
-    expect(coreWorkerReasoning(model, "general", "retired")).toEqual({
+    expect(coreWorkerReasoning(model, "retired")).toEqual({
       id: "thought_level",
       value: "enabled",
     });
-    expect(coreWorkerReasoning(model, "general", "off", "max")?.value).toBe("off");
+    expect(coreWorkerReasoning(model, "off", "max")?.value).toBe("off");
   });
 
   it.each([
-    ["codex", "gpt-6.2-sol"],
-    ["claudeAgent", "claude-opus-5-5"],
-    ["antigravity", "gemini-4-neon"],
-    ["opencode", "MiniMaxAI/MiniMax-M3"],
-    ["opencode", "minimax/minimax-m3.1-flash"],
-    ["opencode", "minimax/minimax-m4"],
-    ["opencode", "opencode-go/kimi-k3.1-pro"],
-    ["acpRegistry", "glm-5v-turbo"],
-    ["opencode", "moonshotai/kimi-k3"],
-    ["opencode", "deepseek/deepseek-v4-pro"],
-    ["opencode", "qwen/qwen4-35b-a3b"],
-    ["opencode", "anthropic/claude-sonnet-4.6"],
-  ])(
-    "keeps frontend work discoverable when %s / %s is the only available model",
-    (driver, slug) => {
-      const general = coreModelGuidance(driver, { slug }, false);
-      expect(general).toContain("前端");
-      expect(coreModelGuidance(driver, { slug }, false, "design")).not.toBe(general);
-      expect(coreModelGuidance(driver, { slug }, false, "design", (en) => en)).toMatch(
-        /front[ -]?end/i,
-      );
-      expect(coreModelGuidance(driver, { slug: "private/" + slug }, false)).toBeUndefined();
-    },
-  );
+    ["codex", "gpt-6.3-astra", "3d"],
+    ["codex", "gpt-6.3-astra", "ablation"],
+    ["codex", "gpt-6.2-sol", "backend"],
+    ["codex", "gpt-6.2-astra", "ablation"],
+    ["codex", "gpt-6-luna", "extract"],
+    ["codex", "gpt-6.1-terra", "chart"],
+    ["claudeAgent", "claude-opus-5-5", "frontend"],
+    ["antigravity", "gemini-4-neon", "slides"],
+    ["opencode", "deepseek/deepseek-v4-pro", "math"],
+  ])("finds %s / %s by the same specialty in either language", (driver, slug, term) => {
+    const zh = coreModelGuidance(driver, { slug }, false);
+    const en = coreModelGuidance(driver, { slug }, false, (english) => english);
+    expect(coreGuidanceMatches(zh ?? "", term)).toBe(true);
+    expect(coreGuidanceMatches(en ?? "", term)).toBe(true);
+    expect(coreModelGuidance(driver, { slug: "private/" + slug }, false)).toBeUndefined();
+  });
 
-  it("selects supported reasoning for the model and work without overriding user choices", () => {
+  it("selects supported reasoning for the model without overriding user choices", () => {
     const capabilities = {
       optionDescriptors: [
         {
@@ -73,42 +66,20 @@ describe("work-specific model guidance", () => {
         },
       ],
     };
-    const pick = (slug: string, profile: "general" | "research", preferred?: string) =>
-      coreWorkerReasoning({ slug, capabilities }, profile, preferred)?.value;
-    expect(pick("gpt-6.2-sol", "general")).toBe("medium");
-    expect(pick("gpt-6.2-sol", "research")).toBe("high");
-    expect(pick("gpt-6.2-sol", "research", "low")).toBe("low");
-    expect(pick("openai/gpt-6-luna", "general")).toBe("low");
-    expect(pick("claude-opus-5.5", "general")).toBe("medium");
-    expect(pick(accountPro, "general")).toBe("high");
-    expect(pick("gemini-4-hydrogen", "general")).toBe("low");
-    expect(pick("gemini-4-carbon", "general")).toBe("high");
-    expect(pick("qwen4-35b-a3b", "general")).toBe("high");
-    expect(pick("MiniMax/MiniMax-M3.1-Flash", "general")).toBe("medium");
+    const pick = (slug: string, preferred?: string) =>
+      coreWorkerReasoning({ slug, capabilities }, preferred)?.value;
+    expect(pick("gpt-6.2-sol")).toBe("medium");
+    expect(pick("gpt-6.2-sol", "low")).toBe("low");
+    expect(pick("openai/gpt-6-luna")).toBe("low");
+    expect(pick("claude-opus-5.5")).toBe("medium");
+    expect(pick(accountPro)).toBe("high");
+    expect(pick("gemini-4-hydrogen")).toBe("low");
+    expect(pick("gemini-4-carbon")).toBe("high");
+    expect(pick("qwen4-35b-a3b")).toBe("high");
+    expect(pick("MiniMax/MiniMax-M3.1-Flash")).toBe("medium");
   });
 
-  it.each([
-    ["codex", "gpt-6.2-astra"],
-    ["codex", "gpt-6.2-sol"],
-    ["claudeAgent", "claude-opus-5-5"],
-    ["claudeAgent", "claude-sonnet-5-5"],
-    ["antigravity", "gemini-4-neon"],
-    ["antigravity", "gemini-4-hydrogen"],
-    ["acpRegistry", accountPro],
-  ])("provides distinct assignments on the advertised %s route %s", (driver, slug) => {
-    const notes = (["general", "research", "engineering", "product"] as const).map((profile) =>
-      coreModelGuidance(driver, { slug }, driver === "acpRegistry", profile),
-    );
-    expect(notes.every(Boolean)).toBe(true);
-    expect(new Set(notes).size).toBe(4);
-  });
-
-  it("keeps the same model strengths across advertised provider routes and work profiles", () => {
-    for (const profile of ["general", "research", "engineering", "product"] as const) {
-      expect(coreModelGuidance("antigravity", { slug: "gemini-4-neon" }, false, profile)).toContain(
-        "润色",
-      );
-    }
+  it("keeps the same model strengths across advertised provider routes", () => {
     const flash = coreModelGuidance("acpRegistry", { slug: "deepseek-v4.1-flash" }, false);
     expect(flash).toBeTruthy();
     expect(
@@ -175,6 +146,23 @@ describe("work-specific model guidance", () => {
     expect(
       coreModelGuidance("opencode", { slug: "openai/claude-opus-5.5" }, false),
     ).toBeUndefined();
+    expect(coreModelAssignment("opencode/gpt-6.2-sol")).toBe("delivery");
+  });
+
+  it("recognizes specialties without treating excluded work as a positive match", () => {
+    expect(coreGuidanceMatches("前后端联调", "frontend")).toBe(true);
+    expect(coreGuidanceMatches("核对图表，不做版式设计", "design")).toBe(false);
+    expect(coreGuidanceMatches("素材收集，不适合建模", "建模")).toBe(false);
+    expect(coreGuidanceMatches("Review charts, not for layout", "设计")).toBe(false);
+    expect(coreGuidanceMatches("Review charts, not for layout", "图表")).toBe(true);
+    expect(coreAssignmentTopics("诊断")).toEqual(coreAssignmentTopics("debugging"));
+    expect(coreAssignmentTopics("批量提取字段").length).toBeGreaterThan(0);
+    expect(coreGuidanceMatches("跨服务故障", "跨服务诊断")).toBe(true);
+    expect(coreAssignmentTopics("排除部署问题后查跨服务超时")).toContainEqual(
+      expect.arrayContaining(["跨服务"]),
+    );
+    expect(coreAssignmentTopics("把 CSV 转成 JSON")).toEqual(coreAssignmentTopics("格式转换"));
+    expect(coreAssignmentTopics("查看 JSON")).toEqual([]);
     expect(coreAssignmentTopics("rapid interaction")).toEqual([]);
     expect(coreAssignmentTopics("实验设计")).toEqual(coreAssignmentTopics("research"));
     expect(coreAssignmentTopics("review an experimental design")).toEqual(
@@ -185,19 +173,14 @@ describe("work-specific model guidance", () => {
     expect(coreAssignmentTopics("API design")).toEqual(coreAssignmentTopics("后端接口"));
     expect(coreAssignmentTopics("系统设计")).not.toEqual(coreAssignmentTopics("画布"));
     expect(coreAssignmentTopics("请写React组件并接API")).toHaveLength(2);
-    expect(coreModelAssignment("opencode/gpt-6.2-sol")).toBe("delivery");
   });
 
   it("requires the native DeepSeek harness and a known route", () => {
     const note = (slug: string, native: boolean) =>
-      coreModelGuidance("acpRegistry", { slug }, native, "research");
+      coreModelGuidance("acpRegistry", { slug }, native);
     expect(note(accountPro, true)).toBe(note(apiPro, true));
     expect(note(accountPro, false)).toBeUndefined();
     expect(note(JSON.stringify(["unknown", "deepseek-v4-pro"]), true)).toBeUndefined();
-    expect(
-      coreModelGuidance("codex", { slug: "claude-opus-5-5" }, false, "research"),
-    ).toBeUndefined();
-    const luna = { slug: "gpt-6-luna" };
-    expect(coreModelGuidance("codex", luna, false, "product")).toContain("分拣反馈");
+    expect(coreModelGuidance("codex", { slug: "claude-opus-5-5" }, false)).toBeUndefined();
   });
 });

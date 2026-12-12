@@ -8,7 +8,9 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import {
-  oppositeLeaf,
+  arrangeWorkspace,
+  isWorkspaceLeaf,
+  workspaceLeaves,
   placeInWorkspace,
   validateWorkspaceSplit,
   type RightWorkspaceSplit,
@@ -137,7 +139,7 @@ function keepsDiscussionPair(surface: RightPanelSurface | null | undefined) {
 export interface ThreadRightPanelState {
   workspaceSplit?: RightWorkspaceSplit;
   /** Keep the surviving pane mounted when its sibling is dismissed. */
-  workspaceSinglePane?: "second";
+  workspaceSinglePane?: WorkspaceLeaf;
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
@@ -157,10 +159,15 @@ export interface ThreadPanelVisibility {
 }
 
 interface RightPanelStoreState {
-  splitWorkspace: (ref: ScopedThreadRef, axis: WorkspaceAxis) => void;
+  splitWorkspace: (
+    ref: ScopedThreadRef,
+    axis: WorkspaceAxis,
+    count?: 2 | 3 | 4,
+    maximized?: boolean,
+  ) => void;
   focusWorkspacePane: (ref: ScopedThreadRef, pane: WorkspaceLeaf) => void;
   placeWorkspaceSurface: (ref: ScopedThreadRef, pane: WorkspaceLeaf, id: string) => void;
-  closeWorkspacePane: (ref: ScopedThreadRef, pane: WorkspaceLeaf) => void;
+  closeWorkspacePane: (ref: ScopedThreadRef, pane: WorkspaceLeaf, keepOnly?: boolean) => void;
   byThreadKey: Record<string, ThreadRightPanelState>;
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
@@ -406,6 +413,9 @@ const pinnedProjectTabs = (current: ThreadRightPanelState): ThreadRightPanelStat
 const filesSurface = (current: ThreadRightPanelState) =>
   current.projectTabsInitialized ? projectWorkspaceSurface("context") : singletonSurface("files");
 
+const explorerInAnotherPane = ({ workspaceSplit: split }: ThreadRightPanelState) =>
+  split && workspaceLeaves(split).some((pane) => pane !== split.focused && split[pane] === "files");
+
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
   threadKey: string,
@@ -432,7 +442,11 @@ const updateThreadStateMap = (
         workspaceSplit:
           activeChanged && !lost ? placeInWorkspace(valid, valid.focused, activeChanged) : valid,
       };
-      if (lost) next.activeSurfaceId = valid[oppositeLeaf(valid.focused)];
+      if (lost)
+        next.activeSurfaceId =
+          workspaceLeaves(valid)
+            .map((p) => valid[p])
+            .find(Boolean) ?? null;
     }
   }
   if (current.activeSurfaceId !== next.activeSurfaceId || current.surfaces !== next.surfaces) {
@@ -600,21 +614,12 @@ const selectTool = (
 ) => {
   const next = userAction(state, threadKey, (current) => {
     let updated = updater(current);
-    if (
-      updated.workspaceSplit &&
-      updated.activeSurfaceId &&
-      current.activeSurfaceId === updated.activeSurfaceId &&
-      updated.workspaceSplit[oppositeLeaf(updated.workspaceSplit.focused)] ===
-        updated.activeSurfaceId
-    ) {
-      updated = {
-        ...updated,
-        workspaceSplit: placeInWorkspace(
-          updated.workspaceSplit,
-          updated.workspaceSplit.focused,
-          updated.activeSurfaceId,
-        ),
-      };
+    const { workspaceSplit: split, activeSurfaceId: id } = updated;
+    if (split && id && split[split.focused] !== id) {
+      // A file can replace its explorer in one action. Place it before pruning the old tab.
+      const placed = placeInWorkspace(split, split.focused, id);
+      const workspaceSplit = validateWorkspaceSplit(placed, updated.surfaces);
+      if (workspaceSplit) updated = { ...updated, workspaceSplit };
     }
     if (updated === current || updated.pairedDiscussionReveal === undefined) return updated;
     const { pairedDiscussionReveal: _reveal, ...rest } = updated;
@@ -798,8 +803,8 @@ export function migratePersistedRightPanelState(
               );
               const restored: ThreadRightPanelState = {
                 ...(workspaceSplit ? { workspaceSplit } : {}),
-                ...(validThreadState?.workspaceSinglePane === "second"
-                  ? { workspaceSinglePane: "second" as const }
+                ...(isWorkspaceLeaf(validThreadState?.workspaceSinglePane)
+                  ? { workspaceSinglePane: validThreadState.workspaceSinglePane }
                   : {}),
                 isOpen,
                 surfaces,
@@ -892,25 +897,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
       byThreadKey: {},
-      splitWorkspace: (ref, axis) =>
+      splitWorkspace: (ref, axis, count = 2, maximized) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (!current.activeSurfaceId) return current;
-            if (current.workspaceSplit)
-              return current.workspaceSplit.axis === axis
-                ? current
-                : { ...current, workspaceSplit: { ...current.workspaceSplit, axis } };
-            const first = current.workspaceSinglePane ?? "first";
+            const split = arrangeWorkspace(
+              current.workspaceSplit,
+              current.workspaceSinglePane ?? "first",
+              current.activeSurfaceId,
+              axis,
+              count,
+            );
+            // A file can be maximized by its own layout controller before it joins the split.
+            const { maximized: storedMaximized, ...rest } = current;
             return {
-              ...current,
+              ...rest,
+              ...((maximized ?? storedMaximized) && { maximized: true as const }),
               isOpen: true,
-              workspaceSplit: {
-                axis,
-                first: null,
-                second: null,
-                [first]: current.activeSurfaceId,
-                focused: oppositeLeaf(first),
-              },
+              activeSurfaceId: split[split.focused] ?? current.activeSurfaceId,
+              workspaceSplit: split,
             };
           }),
         ),
@@ -918,7 +923,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const split = current.workspaceSplit;
-            if (!split || split.focused === pane) return current;
+            if (!split || split[pane] === undefined || split.focused === pane) return current;
             return {
               ...current,
               activeSurfaceId: split[pane] ?? current.activeSurfaceId,
@@ -929,7 +934,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       placeWorkspaceSurface: (ref, pane, id) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            if (!current.workspaceSplit || !current.surfaces.some((tab) => tab.id === id))
+            if (
+              current.workspaceSplit?.[pane] === undefined ||
+              !current.surfaces.some((tab) => tab.id === id)
+            )
               return current;
             return {
               ...current,
@@ -939,19 +947,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
-      closeWorkspacePane: (ref, pane) =>
+      closeWorkspacePane: (ref, pane, keepOnly = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const split = current.workspaceSplit;
-            if (!split) return current;
-            const other = oppositeLeaf(pane);
-            const survivor = split[other] ? other : pane;
-            const { workspaceSplit: _split, workspaceSinglePane: _single, ...rest } = current;
-            return {
-              ...rest,
-              activeSurfaceId: split[survivor] ?? current.activeSurfaceId,
-              ...(survivor === "second" ? { workspaceSinglePane: "second" as const } : {}),
-            };
+            if (!split || split[pane] === undefined) return current;
+            const remaining = workspaceLeaves(split).filter((p) =>
+              keepOnly ? p === pane : p !== pane,
+            );
+            const focused =
+              remaining.includes(split.focused) && split[split.focused]
+                ? split.focused
+                : (remaining.find((p) => split[p]) ?? pane);
+            const activeSurfaceId = split[focused] ?? current.activeSurfaceId;
+            if (remaining.length > 1 && focused !== pane) {
+              const next = { ...split, focused };
+              delete next[pane];
+              return { ...current, activeSurfaceId, workspaceSplit: next };
+            }
+            const { workspaceSplit: _split, ...rest } = current;
+            return { ...rest, activeSurfaceId, workspaceSinglePane: focused };
           }),
         ),
       pendingMaximizeThreadKey: null,
@@ -1095,8 +1110,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   ? pinnedProjectTabs(current)
                   : current;
               const next = upsertSurface(base, surface);
-              if (projectRootId) delete next.maximized;
-              if (isWorkspaceDocument(getActiveRightPanelSurface(current))) {
+              if (projectRootId && !current.workspaceSplit) delete next.maximized;
+              if (
+                !current.workspaceSplit &&
+                isWorkspaceDocument(getActiveRightPanelSurface(current))
+              ) {
                 next.activeSurfaceId = current.activeSurfaceId;
                 next.pairedDiscussionId = surface.id;
               }
@@ -1261,11 +1279,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
               ? requestedPath
               : requestedPath.replace(/\/+$/, "") || requestedPath;
-            const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
+            const remainingSurfaces = current.surfaces.filter(
+              (surface) => surface.kind !== "files" || explorerInAnotherPane(current),
             );
             const surfaceId = `file:${relativePath}` as const;
-            const existing = withoutStandaloneExplorer.find(
+            const existing = remainingSurfaces.find(
               (surface): surface is Extract<RightPanelSurface, { kind: "file" }> =>
                 surface.id === surfaceId && surface.kind === "file",
             );
@@ -1279,10 +1297,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               isOpen: true,
               activeSurfaceId: surface.id,
               surfaces: existing
-                ? withoutStandaloneExplorer.map((entry) =>
-                    entry.id === surface.id ? surface : entry,
-                  )
-                : [...withoutStandaloneExplorer, surface],
+                ? remainingSurfaces.map((entry) => (entry.id === surface.id ? surface : entry))
+                : [...remainingSurfaces, surface],
             };
           }),
         ),
@@ -1305,7 +1321,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 const kept = keepSource ? [source] : [];
                 return existing ? kept : [...kept, target];
               }
-              return !existing && target.kind === "file" && surface.kind === "files"
+              return !existing &&
+                target.kind === "file" &&
+                surface.kind === "files" &&
+                !explorerInAnotherPane(current)
                 ? []
                 : [surface];
             });
@@ -1315,11 +1334,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openAttachment: (ref, attachment) =>
         set((state) =>
           selectTool(state, scopedThreadKey(ref), (current) => {
-            const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
+            const remainingSurfaces = current.surfaces.filter(
+              (surface) => surface.kind !== "files" || explorerInAnotherPane(current),
             );
             return upsertSurface(
-              { ...current, surfaces: withoutStandaloneExplorer },
+              { ...current, surfaces: remainingSurfaces },
               attachmentSurface(attachment),
             );
           }),

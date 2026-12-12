@@ -39,11 +39,11 @@ Project memory keeps decisions you’ve confirmed, completed task reports, and t
 >
 > For example, give your preferred design model the note “Build page layouts, typography, and motion.” For a model you trust with testing, try “Check mobile layouts and keyboard navigation. Include steps to reproduce any issues.”
 
-On first launch, choose **Customize setup**. In the **Models** step, select the model you want to annotate and enter a task in **My note**.
+On first launch, choose **Models and notes**. Each recognized model has a suggested role. Override it in **My note**, or leave the field blank to keep the suggestion.
 
 <p align="center"><img src="assets/core/model-notes-en.png" width="520" alt="Core’s Models setup page with a note assigning keyboard navigation and mobile layout checks to Claude Sonnet 4.6."></p>
 
-You can edit these notes later in **Settings → Project coordination** or name a model directly in a particular request.
+You can edit these notes later in **Settings → Available models** or name a model directly in a particular request.
 
 Keep preferences you use everywhere as defaults. Override them for an individual project when needed. You can also set a preferred reasoning effort for a model.
 
@@ -51,7 +51,7 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 
 1. Open the [latest Core release](https://github.com/xiaoyu11290/Core/releases/latest). Under **Assets**, download `-arm64.dmg` for Apple Silicon Mac or `-x64.exe` for Windows x64.
 2. On Mac, open the DMG and drag **Core** into **Applications**. On Windows, run the EXE installer. Before opening Core, install and sign in to at least one supported coding agent, such as Codex or Claude Code.
-3. Choose **Review projects** to select the local projects and conversations to import. Choose **Customize setup** to add model notes first. You can manage connections later in **Settings → Agent connections**.
+3. Choose **Review projects** to select the local projects and conversations to import. Choose **Models and notes** to add your preferences first. You can manage connections later in **Settings → Agent connections**.
 4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a type tester. Update the preview as I type and keep the navigation usable at 375 px.”
 
 ## Beta and feedback

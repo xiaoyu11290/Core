@@ -33,6 +33,12 @@ function workspaceArea(element: Element): HTMLElement | null {
   return root instanceof ShadowRoot ? workspaceArea(root.host) : null;
 }
 
+function selectedPane(area: HTMLElement) {
+  return area.dataset.workspaceArea === "panel"
+    ? area.querySelector<HTMLElement>('[data-right-workspace-pane][data-focused="true"]')
+    : null;
+}
+
 function isWorkspaceElementVisible(element: HTMLElement): boolean {
   if (
     !element.isConnected ||
@@ -140,6 +146,9 @@ export function createWorkspaceFocusController(doc: Document) {
 
   const focusArea = (area: HTMLElement, restore = true, nested = true) => {
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
+    // Focusing a different pane also redirects the next Add action to it.
+    const pane = selectedPane(area);
+    const scope = pane ?? area;
     const previous = restore ? lastFocused.get(key) : undefined;
     const usable = (element: HTMLElement) =>
       isWorkspaceElementVisible(element) && !element.matches(":disabled");
@@ -148,20 +157,20 @@ export function createWorkspaceFocusController(doc: Document) {
     // panel focuses it, but F6 visits that area on its own, so it moves past it here.
     // A nested timeline stands in only for its own area, never ahead of that input.
     const preferred = Array.from(
-      area.querySelectorAll<HTMLElement>(
+      scope.querySelectorAll<HTMLElement>(
         '[data-workspace-focus-default], [data-sidebar-row][aria-current="page"], [data-settings-section][aria-current="page"], .xterm-helper-textarea, [contenteditable="true"]',
       ),
     ).find((element) =>
       nested && !standsInFor(element, area) ? usable(element) : belongs(element),
     );
-    const fallback = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+    const fallback = Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
       (element) => element.tabIndex >= 0 && belongs(element),
     );
     // Panel surfaces may unmount when hidden. Recover the same named control when
     // it mounts again, without sharing focus history between different surface tabs.
     const restored =
       previous && !previous.isConnected
-        ? Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+        ? Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
             (element) =>
               belongs(element) &&
               element.tagName === previous.tagName &&
@@ -173,7 +182,7 @@ export function createWorkspaceFocusController(doc: Document) {
                   element.textContent === previous.textContent)),
           )
         : undefined;
-    const surface = area.querySelector<HTMLElement>("[data-right-panel-surface-content]");
+    const surface = pane ?? area.querySelector<HTMLElement>("[data-right-panel-surface-content]");
     const surfaceControl = surface
       ? Array.from(surface.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
           (element) => belongs(element) && element.tabIndex >= 0,
@@ -186,6 +195,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const targets = new Set([
       previous &&
       previous !== area &&
+      (!pane || pane.contains(previous)) &&
       belongs(previous) &&
       (!isConversation || isInScrollView(previous))
         ? previous
@@ -225,7 +235,7 @@ export function createWorkspaceFocusController(doc: Document) {
           areas.find((element) => element.dataset.workspaceArea === "panel"))
         : areas.find((element) => element.dataset.workspaceArea === name);
     if (!area) return false;
-    const surface = area.querySelector("[data-right-panel-surface-content]");
+    const surface = selectedPane(area) ?? area.querySelector("[data-right-panel-surface-content]");
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
     // of claiming focus on the tab strip before the useful controls mount.
     if (surface && !surface.hasChildNodes()) return false;

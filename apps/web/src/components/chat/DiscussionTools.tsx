@@ -29,6 +29,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
+import { ExplicitWorkspaceLeaf } from "./RightWorkspace";
 import { DiscussionAddTarget, DiscussionToolbarTarget } from "./WorkspacePanelNavigation";
 
 export function DiscussionTools(props: {
@@ -47,8 +48,11 @@ export function DiscussionTools(props: {
   onActivate: (surface: RightPanelSurface) => void;
   onClose: (surface: RightPanelSurface) => void;
   onBack: (() => void) | undefined;
+  docked?: boolean;
   discussionActions: ReactNode;
 }) {
+  const pane = use(ExplicitWorkspaceLeaf);
+  const local = pane && !props.docked;
   const toolbarSlot = use(DiscussionToolbarTarget);
   const addSlot = use(DiscussionAddTarget);
   const target = toolbarSlot?.threadKey === props.threadKey ? toolbarSlot.element : null;
@@ -58,11 +62,28 @@ export function DiscussionTools(props: {
   const trigger = useRef<HTMLButtonElement>(null);
   const [addOpen, setAddOpen] = useState(false);
   if (!addTarget && addOpen) setAddOpen(false);
-  if (!target && !addTarget) return null;
+  if (!target && !addTarget && !(local && props.active && props.onBack)) return null;
   const zh = locale === "zh-CN";
   const label = zh ? "子对话工具" : "Discussion tools";
   const back = zh ? "返回子对话" : "Back to discussion";
   const active = props.active;
+  const returnButton = active && props.onBack && (
+    <Button
+      size="xs"
+      variant={local ? "secondary" : "ghost-muted"}
+      aria-label={back}
+      title={back}
+      onClick={() => {
+        props.onBack?.();
+        if (!local) trigger.current?.focus({ preventScroll: true });
+      }}
+    >
+      <ArrowLeft />
+      <span className={local ? "@max-[19rem]/pane:hidden" : undefined}>{back}</span>
+      {local && <span className="@min-[19rem]/pane:hidden">{zh ? "返回" : "Back"}</span>}
+    </Button>
+  );
+
   const title = active ? props.titleOf(active) : label;
   const document = active?.kind === "file" || active?.kind === "preview" ? active : null;
   const closeDocumentLabel =
@@ -174,6 +195,7 @@ export function DiscussionTools(props: {
     );
   return (
     <>
+      {local && pane.backTarget && returnButton && createPortal(returnButton, pane.backTarget)}
       {addMenu}
       {target &&
         createPortal(
@@ -181,21 +203,7 @@ export function DiscussionTools(props: {
             data-discussion-tool-controls
             className="flex shrink-0 items-center [-webkit-app-region:no-drag]"
           >
-            {active && props.onBack && (
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                aria-label={back}
-                title={back}
-                onClick={() => {
-                  props.onBack?.();
-                  trigger.current?.focus({ preventScroll: true });
-                }}
-              >
-                <ArrowLeft />
-                <span>{back}</span>
-              </Button>
-            )}
+            {!local && returnButton}
             <Menu>
               <MenuTrigger
                 ref={trigger}

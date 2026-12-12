@@ -1427,12 +1427,7 @@ export const layer: Layer.Layer<
             const note = project?.[slug]?.trim() || shared?.[slug]?.trim();
             if (note) return [[slug, note] as const];
             if (!topics.length || isLegacy) return [];
-            const hint = coreModelGuidance(
-              driver,
-              { slug },
-              harness,
-              configuration.success.coreWorkProfile,
-            );
+            const hint = coreModelGuidance(driver, { slug }, harness);
             if (hint && coreAssignmentTopics(hint).some((group) => topics.includes(group)))
               suggested.push([slug, hint]);
             return [];

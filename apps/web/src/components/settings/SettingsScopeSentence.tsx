@@ -75,7 +75,7 @@ export function SettingsScopeSentence() {
   const { view } = useSearch({ strict: false });
   const machineOnly =
     (pathname === "/settings/memory" && view === "documents") ||
-    ["/settings/import", "/settings/models", "/settings/providers"].includes(pathname);
+    ["/settings/import", "/settings/providers"].includes(pathname);
   const { environments } = useEnvironments();
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {
@@ -90,7 +90,7 @@ export function SettingsScopeSentence() {
     onChange: scope.selectScope,
   };
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5 pb-1 text-sm text-muted-foreground">
+    <div className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
       <span className="me-1 text-xs font-medium">
         {locale === "zh-CN" ? "应用范围" : "Applies to"}
       </span>

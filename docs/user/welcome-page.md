@@ -41,15 +41,13 @@ The setup terminal uses the home directory and environment configured for the
 provider instance. Sensitive values remain redacted in Settings and
 terminal metadata while the terminal process can use them.
 
-Choose **Next** to open **Models and notes**. Choose the main chat model and its reasoning effort, set worker preferences, or leave the defaults. **Review projects** saves your preferences and opens the import list. Confirm the projects you want, or continue with an empty workspace. Effort choices come from the connected agent. Project-specific effort takes precedence over the shared preference. Automatic uses the model and your type of work to suggest an effort the connected agent offers. If the agent has no such control, it keeps its own behavior. Reopen setup from **Settings → About**.
+Choose **Next** to open **Models and notes**. Choose the main chat model and its reasoning effort, set worker preferences, or leave the defaults. **Review projects** saves your preferences and opens the import list. Confirm the projects you want, or continue with an empty workspace. Effort choices come from the connected agent. Project-specific effort takes precedence over the shared preference. Automatic uses the suggested effort for that model when available. Reopen setup from **Settings → About**.
 
-## Model notes for your work
+## Model notes
 
-Choose **Type of work** during setup or in settings. A designer can search for “frontend” to find several workers for a layout, while a researcher can look for “chart” or “math” to check an analysis. The same model can be useful in several roles. Changing your work type updates the examples and automatic suggestions while keeping your own notes and effort choices.
+Core suggests a role for each recognized model. Leave **My note** blank to follow the suggestion or describe when you want to use the model. For example, “Check charts against the spreadsheet and list any differences.” Put the files and acceptance criteria in the task itself.
 
-Give each worker a short instruction that names the work, the boundary and a way to check the result. For instance, “Build the dashboard with our existing components. Check keyboard navigation and a narrow viewport.” Project notes take priority over shared notes. The main chat gets a short selection of relevant notes and can look up other eligible models by name or specialty. A note cannot enable a model excluded from the project.
-
-The suggestions draw on published model capabilities and comparisons such as [WebDev Arena](https://arena.ai/leaderboard/code/webdev/frontend), [Terminal-Bench](https://www.vals.ai/benchmarks/terminal-bench-4-1) and [spreadsheet tasks](https://www.vals.ai/benchmarks/emb-v1-1). Use them as starting points. Check a representative task with your own tools, budget and files.
+In **Settings → Available models**, edit a shared note or restore the built-in role. A note in project settings takes priority over the shared note. Clearing a project note restores the shared note if present, then the built-in role. The main chat and task managers can search eligible models by specialty. A note cannot enable an excluded model or grant tools.
 
 ## Projects
 

@@ -474,7 +474,6 @@ function projectWorkerReasoning(
   const requestedEffort = requested?.find((option) => option.id === effortId)?.value;
   return coreWorkerReasoning(
     model,
-    settings.coreWorkProfile,
     ...preferences,
     typeof requestedEffort === "string" ? requestedEffort : undefined,
   );
@@ -3091,22 +3090,13 @@ const make = Effect.gen(function* () {
           const environmentNotes = settings.coreModelUsageNotes?.[provider.instanceId];
           const savedNote = (slug: string) =>
             parent && coordinatesTasks
-              ? projectNotes?.[slug]?.trim() || environmentNotes?.[slug]
+              ? projectNotes?.[slug]?.trim() || environmentNotes?.[slug]?.trim()
               : undefined;
           const usageNote = (model: ServerProviderModel) => {
             if (!parent || !coordinatesTasks) return undefined;
-            const projectNote = projectNotes?.[model.slug]?.trim();
-            if (projectNote) return projectNote;
-            const defaults = coreModelGuidance(
-              provider.driver,
-              model,
-              nativeHarness,
-              settings.coreWorkProfile,
+            return (
+              savedNote(model.slug) || coreModelGuidance(provider.driver, model, nativeHarness)
             );
-            const custom = savedNote(model.slug);
-            if (custom && defaults && !custom.includes(defaults))
-              return `${custom}（内置能力参考，优先遵守用户备注：${defaults}）`;
-            return custom || defaults;
           };
           const { listed, omitted } = listCapabilityModels({
             usageNote,

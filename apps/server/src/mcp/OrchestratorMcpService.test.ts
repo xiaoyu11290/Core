@@ -2273,13 +2273,12 @@ describe("OrchestratorMcpService provider resolution", () => {
           const p = catalog[0]!;
           const models = [{ ...p.models[0]!, slug: "gpt-6.2-sol", name: "gpt-6.2-sol" }];
           const providers = [{ ...p, models }];
-          const lead = yield* capabilitiesWith("补测试", true, providers);
+          const lead = yield* capabilitiesWith("项目首选开发者", true, providers);
           const item = lead.providers[0]?.models[0];
-          assert.include(item?.usageNote ?? "", "实现功能并补测试");
-          assert.include(item?.usageNote ?? "", "项目首选开发者");
+          assert.equal(item?.usageNote, "项目首选开发者");
           assert.equal(item?.assignmentFit, "delivery");
-          const research = yield* capabilitiesWith("数据处理", true, providers, "research");
-          assert.equal(research.providers[0]?.models[0]?.id, "gpt-6.2-sol");
+          const overridden = yield* capabilitiesWith("frontend", true, providers, "research");
+          assert.deepEqual(overridden.providers[0]?.models, []);
           assert.deepEqual(item?.recommendedReasoning, { id: "effort", value: "low" });
           const custom = [{ ...p, models: [{ ...p.models[0]!, slug: "sol-fast" }] }];
           const fallback = yield* capabilitiesWith("sol-fast", true, custom);

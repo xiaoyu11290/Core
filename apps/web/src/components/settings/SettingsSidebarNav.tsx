@@ -19,6 +19,7 @@ import {
   createLucideIcon,
   CalendarClockIcon,
   GitBranchIcon,
+  WorkflowIcon,
   GlobeIcon,
   InfoIcon,
   MessagesSquareIcon,
@@ -99,7 +100,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/import": ImportIcon,
   "/settings/models": BoxesIcon,
   "/settings/memory": BookOpenIcon,
-  "/settings/core": GitBranchIcon,
+  "/settings/core": WorkflowIcon,
   "/settings/general": Settings2Icon,
   "/settings/diagnostics": WrenchIcon,
   "/settings/voice": MicIcon,
@@ -299,18 +300,18 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
       {...navArea}
       role="navigation"
       className={cn(
-        "flex h-full min-h-0 w-56 flex-col text-sidebar-foreground max-md:w-14 xl:w-64",
+        "flex h-full min-h-0 w-56 flex-col text-sidebar-foreground max-md:w-14 xl:w-60 2xl:w-64",
         compactSearchOpen &&
           "max-md:fixed max-md:inset-0 max-md:z-10 max-md:w-full max-md:bg-sidebar max-md:pt-(--settings-native-inset)",
       )}
     >
       <div
         className={cn(
-          "flex shrink-0 flex-col gap-1 px-3 pb-3",
+          "flex shrink-0 flex-col gap-2 px-3 pb-4",
           !compactSearchOpen && "max-md:items-center max-md:gap-2 max-md:px-2",
         )}
       >
-        <div className="mt-2 mb-2 max-md:flex max-md:justify-center md:mt-[var(--workspace-topbar-height)]">
+        <div className="mt-2 mb-1 max-md:flex max-md:justify-center md:mt-[max(var(--workspace-topbar-height),2rem)]">
           <Button
             aria-label={t("settings.backToApp")}
             title={t("settings.backToApp")}
@@ -324,7 +325,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
         </div>
         <div
           className={cn(
-            "flex min-h-9 items-center gap-2 rounded-full border border-sidebar-border bg-sidebar px-2.5 text-sm text-sidebar-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/30",
+            "flex min-h-9 items-center gap-2 rounded-xl border border-sidebar-border/80 bg-background/70 px-3 text-sm text-sidebar-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/30",
             !compactSearchOpen && "max-md:hidden",
           )}
         >
@@ -457,7 +458,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
               ))}
             </SidebarMenu>
           ) : (
-            <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-5">
+            <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
               {SETTINGS_NAV_GROUPS.map((group, index) => (
                 <div
                   key={group.heading}
@@ -470,7 +471,7 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                   <h3
                     id={`settings-nav-group-${index}`}
                     className={cn(
-                      "px-2 py-0.5 text-2xs font-semibold text-sidebar-muted-foreground/85",
+                      "px-3 py-1 text-xs font-medium text-sidebar-muted-foreground",
                       !compactSearchOpen && "max-md:sr-only",
                     )}
                   >
@@ -495,14 +496,14 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
                               pathname === to ? "page" : isActive ? "location" : undefined
                             }
                             className={cn(
-                              "flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2 text-start text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                              "flex h-8 w-full items-center gap-3 rounded-lg px-3 text-start text-sm text-sidebar-foreground/90 transition-colors hover:bg-sidebar-foreground/5 hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                               isActive &&
-                                "bg-sidebar-foreground/10 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/10",
+                                "bg-sidebar-foreground/9 font-medium text-sidebar-foreground hover:bg-sidebar-foreground/9",
                               !compactSearchOpen && "max-md:h-9 max-md:justify-center max-md:px-0",
                             )}
                             onClick={() => handleSectionClick(to)}
                           >
-                            <Icon aria-hidden className="size-3.5 shrink-0" />
+                            <Icon aria-hidden className="size-4 shrink-0" />
                             <span
                               className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
                             >

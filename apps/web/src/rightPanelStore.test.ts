@@ -1124,6 +1124,26 @@ describe("rightPanelStore", () => {
     );
   });
 
+  it("keeps a replacement file in its pane when the explorer or folder goes away", () => {
+    const store = useRightPanelStore.getState();
+    const split = () =>
+      useRightPanelStore.getState().byThreadKey[scopedThreadKey(refA)]?.workspaceSplit;
+    store.open(refA, "files");
+    store.splitWorkspace(refA, "columns");
+    store.open(refA, "diff");
+    store.focusWorkspacePane(refA, "first");
+    store.openFile(refA, "src");
+    expect(split()).toMatchObject({ first: "file:src", second: "diff", focused: "first" });
+    store.navigateFolder(refA, "file:src", "src/web", "src/web");
+    expect(split()).toMatchObject({ first: "file:src/web", second: "diff", focused: "first" });
+    store.closeSurface(refA, "file:src/web");
+    expect(split()).toMatchObject({ first: null, second: "diff" });
+    store.open(refA, "files");
+    store.focusWorkspacePane(refA, "second");
+    store.openFile(refA, "peer.md");
+    expect(split()).toMatchObject({ first: "files", second: "file:peer.md" });
+  });
+
   it("replaces the standalone explorer with peer file surfaces", () => {
     useRightPanelStore.getState().open(refA, "files");
     useRightPanelStore.getState().openFile(refA, "src/index.ts");

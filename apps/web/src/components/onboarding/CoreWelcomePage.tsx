@@ -6,7 +6,6 @@ import {
   AuthSettingsWriteScope,
   AuthOrchestrationOperateScope,
   type ProjectId,
-  type CoreWorkProfile,
   type ScopedProjectRef,
   type SelectProviderOptionDescriptor,
   type EnvironmentId,
@@ -36,7 +35,6 @@ import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { CoreWorkProfileSelect } from "../CoreWorkProfileSelect";
 import { CoreMark } from "../CoreMark";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
@@ -144,7 +142,6 @@ export function CoreWelcomePage({
   const [isImporting, setIsImporting] = useState(false);
   const [importWarning, setImportWarning] = useState("");
   const holdPageRef = useWelcomeNavigationGuard();
-  const [chosenProfile, setChosenProfile] = useState<CoreWorkProfile | null>(null);
   const [mainModelKey, setMainModelKey] = useState("");
   const [mainEfforts, setMainEfforts] = useState<Record<string, string>>({});
   const [workerEfforts, setWorkerEfforts] = useState<Record<string, string>>({});
@@ -197,7 +194,6 @@ export function CoreWelcomePage({
   const canStartProject = canOperate && Boolean(projectsRoot || ownProjects.length);
   const chosenExisting = ownProjects.find((project) => project.id === existing);
   const projectBusy = saving || isImporting || busyCreating;
-  const profile = chosenProfile ?? settings?.coreWorkProfile ?? "general";
   const groups = (providers ?? [])
     .filter((p) => welcomeAgentState(p, settings) === "ready")
     .map((p) => {
@@ -214,15 +210,13 @@ export function CoreWelcomePage({
           instanceId: p.instanceId,
           slug: model.slug,
           effort: coreReasoningDescriptor(model),
-          suggested: coreWorkerReasoning(model, profile)?.value,
+          suggested: coreWorkerReasoning(model)?.value,
           label:
             model.slug === "default"
               ? `${agentName(p)} · ${gt("Default model")}`
               : projectModelName(model.slug, model.name),
-          saved:
-            configured?.[model.slug]?.trim() ||
-            coreModelGuidance(p.driver, model, harness, profile, zh ? undefined : gt) ||
-            "",
+          saved: configured?.[model.slug]?.trim() ?? "",
+          guidance: coreModelGuidance(p.driver, model, harness, zh ? undefined : gt),
         })),
       };
     })
@@ -248,8 +242,6 @@ export function CoreWelcomePage({
       : undefined;
 
   async function saveModelPreferences() {
-    const changedProfile =
-      chosenProfile !== null && chosenProfile !== (settings?.coreWorkProfile ?? "general");
     const mainDraft = mainModel && mainEfforts[mainModel.key];
     const mainDescriptor = mainModel?.effort;
     const changedMainEffort =
@@ -283,7 +275,7 @@ export function CoreWelcomePage({
       reasoning[choice.instanceId] = instance;
     }
     const changedWorkers = Object.keys(reasoning).length > 0;
-    if (!writable || (!changedProfile && !selectedMain && !changedWorkers && !count)) return true;
+    if (!writable || (!selectedMain && !changedWorkers && !count)) return true;
     setSaving(true);
     setError(false);
     holdPageRef.current = true;
@@ -298,7 +290,6 @@ export function CoreWelcomePage({
       input: {
         patch: {
           ...(changedWorkers ? { coreModelReasoning: reasoning } : {}),
-          ...(changedProfile ? { coreWorkProfile: profile } : {}),
           ...(count ? { coreModelUsageNotes: notes } : {}),
           ...(selectedMain
             ? {
@@ -538,13 +529,6 @@ export function CoreWelcomePage({
                   onImportSourceEnabled={() => scan?.refresh()}
                   label={environmentLabel ?? gt("this computer")}
                 />
-                <div className="grid gap-1.5">
-                  <CoreWorkProfileSelect
-                    value={profile}
-                    onChange={setChosenProfile}
-                    disabled={!writable || saving || isImporting}
-                  />
-                </div>
               </div>
             ) : step === 4 ? (
               <form
@@ -759,15 +743,31 @@ export function CoreWelcomePage({
                   <label htmlFor="core-setup-note" className="text-sm font-medium">
                     {gt("My note")}
                   </label>
+                  {current.guidance && (
+                    <p
+                      id="core-setup-guidance"
+                      className="text-xs leading-relaxed text-muted-foreground"
+                    >
+                      {zh ? "内置分工 · " : "Built-in guidance · "}
+                      {current.guidance}
+                    </p>
+                  )}
                   <Textarea
+                    aria-describedby={current.guidance ? "core-setup-guidance" : undefined}
                     id="core-setup-note"
                     rows={3}
                     maxLength={240}
                     disabled={!writable || saving}
                     value={edits[current.key]?.text ?? current.saved}
-                    placeholder={gt(
-                      "For example, polish research abstracts while keeping terminology and numbers intact",
-                    )}
+                    placeholder={
+                      current.guidance
+                        ? zh
+                          ? "留空时使用内置分工"
+                          : "Leave blank to use the built-in role"
+                        : zh
+                          ? "写下希望这个模型负责的工作"
+                          : "Describe the work to give this model"
+                    }
                     onChange={(e) => {
                       const text = e.target.value;
                       setSelected(current.key);

@@ -3,6 +3,7 @@ import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import {
   coreAssignmentTopics,
   coreModelAssignment,
+  coreNoteSpecialties,
   coreRoutingText,
 } from "@t3tools/shared/coreModelGuidance";
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
@@ -263,7 +264,7 @@ export function workerNoteDirectory(
     // Bound the hot top-k list even for projects with thousands of saved notes.
     // Oversized IDs are never split or emitted partially.
     if (instanceId.length + model.length + note.length > WORKER_DIRECTORY_BYTES) continue;
-    const body = coreRoutingText(note.toLowerCase());
+    const body = coreRoutingText(coreNoteSpecialties(note).toLowerCase());
     const matched = topics.length
       ? coreAssignmentTopics(body).filter((group) => topics.includes(group)).length
       : 0;

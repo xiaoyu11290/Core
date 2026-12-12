@@ -973,8 +973,16 @@ it("leaves keyboard focus elsewhere when saving finishes during Core setup", asy
     await save.promise;
     return AsyncResult.success({});
   });
+  state.providers = Atom.make([
+    {
+      ...readyClaude,
+      models: [{ slug: "claude-sonnet-4-6", name: "Sonnet", isCustom: false, capabilities: null }],
+    },
+  ]).pipe(Atom.keepAlive);
   await using screen = await mountWelcome(CoreWelcomePage);
-  await screen.getByLabelText("Type of work").selectOptions("research");
+  await click("Models and notes");
+  await screen.getByLabelText("My note").fill("Review forms");
+
   const start = screen.getByRole("button", { name: "Start with a project" });
   (start.element() as HTMLButtonElement).focus();
   await userEvent.keyboard("{Enter}");
@@ -1150,7 +1158,6 @@ it("saves the chosen main model before importing history during normal Core setu
       <CoreWelcomePage environmentId={primaryId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
-  await screen.getByLabelText("Type of work").selectOptions("research");
   await click("Models and notes");
   await screen
     .getByLabelText("Default main chat model")
@@ -1167,7 +1174,6 @@ it("saves the chosen main model before importing history during normal Core setu
     environmentId: primaryId,
     input: {
       patch: {
-        coreWorkProfile: "research",
         defaultModelSelection: {
           instanceId: readyClaude.instanceId,
           model: "logic",
@@ -1211,7 +1217,7 @@ it("stops before reading history when access changes while Core opens the projec
   expect(state.createProject).toHaveBeenCalledOnce();
 });
 
-it("retries a quick setup profile save before importing and leaves manual settings intact", async () => {
+it("retries saving a custom note without copying built-in guidance into settings", async () => {
   using _now = setup();
   state.sessions.set(
     primaryId,
@@ -1222,10 +1228,19 @@ it("retries a quick setup profile save before importing and leaves manual settin
   state.candidates = Atom.make([{ ...candidate("/saved"), verifiedProject: true }]).pipe(
     Atom.keepAlive,
   );
+  state.providers = Atom.make([
+    {
+      ...readyClaude,
+      models: [{ slug: "claude-sonnet-4-6", name: "Sonnet", isCustom: false, capabilities: null }],
+    },
+  ]).pipe(Atom.keepAlive);
   state.updateSettings.mockRejectedValueOnce(new Error("Offline"));
   await using screen = await mountWelcome(CoreWelcomePage);
-  const input = screen.getByLabelText("Type of work");
-  await input.selectOptions("product");
+  await click("Models and notes");
+  const input = screen.getByLabelText("My note");
+  await expect.element(input).toHaveValue("");
+  await expect.element(input).toHaveAccessibleDescription(/frontend forms/i);
+  await input.fill("Review forms");
   await click("Review projects");
   await expect.element(screen.getByRole("alert")).toBeVisible();
   expect(state.createProject).not.toHaveBeenCalled();
@@ -1236,7 +1251,9 @@ it("retries a quick setup profile save before importing and leaves manual settin
   expect(state.updateSettings).toHaveBeenCalledTimes(2);
   expect(state.updateSettings).toHaveBeenLastCalledWith({
     environmentId: primaryId,
-    input: { patch: { coreWorkProfile: "product" } },
+    input: {
+      patch: { coreModelUsageNotes: { claudeAgent: { "claude-sonnet-4-6": "Review forms" } } },
+    },
   });
   expect(state.importThreads).toHaveBeenCalledOnce();
 });

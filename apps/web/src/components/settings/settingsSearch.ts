@@ -130,8 +130,8 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 };
 
 const CORE_SECTION_LABELS_ZH: Partial<Record<SettingsPath, string>> = {
-  "/settings/providers": "Agent 接入",
-  "/settings/models": "可用模型",
+  "/settings/providers": "Agent 与账号",
+  "/settings/models": "模型与分工",
   "/settings/core": "主对话与任务",
   "/settings/general": "常规",
   "/settings/attention": "通知",
@@ -178,10 +178,10 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     heading: msg("Agents & collaboration"),
     zh: "Agent 与协作",
     paths: [
-      "/settings/core",
-      "/settings/scheduled-tasks",
       "/settings/providers",
       "/settings/models",
+      "/settings/core",
+      "/settings/scheduled-tasks",
     ],
   },
   {
@@ -307,7 +307,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   { id: "section-import", title: "Data import", to: "/settings/import" },
-  { id: "section-models", title: "Models", to: "/settings/models" },
+  {
+    id: "section-models",
+    title: "Models",
+    to: "/settings/models",
+    targetId: "core-enabled-models",
+  },
   { id: "section-memory", title: "Memory", to: "/settings/memory" },
   {
     id: "section-workspace-index",
@@ -336,21 +341,24 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "core-default-model-notes",
+    scope: "environment",
     title: "Default model notes",
     to: "/settings/models",
-    searchTerms: ["default notes shared model guidance 默认模型备注 全局备注 通用模型备注"],
+    searchTerms: [
+      "default notes shared model guidance general collaboration 默认模型备注 全局备注 通用模型备注 分工偏好 通用协作 推理强度",
+    ],
   },
   {
     id: "core-enabled-models",
     title: "Available models",
     to: "/settings/models",
-    searchTerms: ["enable model 可用模型 启用模型 模型选择"],
+    searchTerms: ["enable model 可用模型 启用模型 模型选择 模型分工 推理强度 排除模型 已调整"],
   },
   {
     id: "core-model-notes",
     title: "Project model notes",
     scope: "project",
-    to: "/settings/core",
+    to: "/settings/models",
     searchTerms: [
       "Model notes enabled agents project models visibility default 项目启用 Agent 可用模型 模型选择 默认模型 项目备注 通用备注 模型建议",
     ],
@@ -1147,7 +1155,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Agent connections",
     to: "/settings/providers",
     searchTerms: [
-      "服务提供方 提供商 接入模型 智能体 反重力 渠道 CodeBuddy WorkBuddy DeepSeek providers agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
+      "Agent 接入 账号 切换登录 服务提供方 提供商 接入模型 智能体 反重力 渠道 CodeBuddy WorkBuddy DeepSeek providers agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
     ],
   },
   {
@@ -1606,7 +1614,7 @@ export function translateSettingsSearchTitle(
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/attention": null,
   "/settings/import": "environment",
-  "/settings/models": "environment",
+  "/settings/models": null,
   "/settings/memory": null,
   "/settings/core": null,
   "/settings/diagnostics": "environment",
@@ -1651,6 +1659,7 @@ const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
   "/settings/beta": "/settings/labs",
 };
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
+  "/settings/core",
   "/settings/threads",
   "/settings/general",
   "/settings/appearance",

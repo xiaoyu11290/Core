@@ -134,6 +134,10 @@ describe("settings scope navigation", () => {
       SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-default-model-notes"),
     ).toMatchObject({ to: "/settings/models" });
     expect(getSettingsSearchTargetScope("core-default-model-notes")?.scope).toBe("environment");
+    expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-model-notes")).toMatchObject({
+      to: "/settings/models",
+      scope: "project",
+    });
     expect(SETTINGS_SEARCH_ITEMS.find((item) => item.id === "core-worker-policy")).toMatchObject({
       to: "/settings/core",
     });

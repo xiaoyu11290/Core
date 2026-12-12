@@ -1,3 +1,4 @@
+import "~/index.css";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
@@ -147,8 +148,8 @@ it("reveals only shared assignment controls when landing from settings search", 
   await using screen = await render(<CoreSettings modelsOnly />, {
     router: "/#core-default-model-notes",
   });
-  const preferences = screen.getByRole("button", { name: "Assignment preferences" });
-  await expect.element(preferences).toHaveAttribute("aria-expanded", "true");
+  const preferences = screen.getByRole("switch", { name: "Show model notes" });
+  await expect.element(preferences).toBeChecked();
   await expect
     .element(screen.getByRole("button", { name: "Default note for Sol", exact: true }))
     .toBeVisible();
@@ -156,7 +157,7 @@ it("reveals only shared assignment controls when landing from settings search", 
     .element(screen.getByRole("button", { name: "Project note for Sol", exact: true }))
     .not.toBeInTheDocument();
   await preferences.click();
-  await expect.element(preferences).toHaveAttribute("aria-expanded", "false");
+  await expect.element(preferences).not.toBeChecked();
 });
 
 it("saves advertised reasoning levels at the selected scope", async () => {
@@ -166,7 +167,7 @@ it("saves advertised reasoning levels at the selected scope", async () => {
   await expect.element(screen.getByRole("checkbox", { name: "Enable model Sol" })).toBeVisible();
   await screen.getByRole("button", { name: "Default note for Sol", exact: true }).click();
   await expect.element(screen.getByRole("textbox", { name: /Sol/ })).toHaveValue("");
-  await expect.element(screen.getByText(/Built-in guidance · .*Interactive 3D/)).toBeVisible();
+  await expect.element(screen.getByText(/Built-in guidance · .*backend APIs/)).toBeVisible();
   const effort = screen.getByRole("combobox", { name: /Sol suggested effort/i });
   await expect
     .element(screen.getByRole("combobox", { name: /Simple suggested effort/ }))
@@ -178,7 +179,7 @@ it("saves advertised reasoning levels at the selected scope", async () => {
     input: { patch: { coreModelReasoning: { codex: { "gpt-6.2-sol": "low" } } } },
   });
   projectScope.mockReturnValue(true);
-  await screen.rerender(<CoreSettings />);
+  await screen.rerender(<CoreSettings modelsOnly />);
   await screen.getByRole("button", { name: "Project note for Sol", exact: true }).click();
   await effort.click();
   await screen.getByRole("option", { name: "High", exact: true }).click();
@@ -256,7 +257,22 @@ it("finds an effective routing note without opening editors and restores inherit
       return { _tag: "Success" };
     });
   projectScope.mockReturnValue(true);
-  await using screen = await render(<CoreSettings />);
+  await using screen = await render(<CoreSettings modelsOnly />);
+  const studio = screen.getByRole("region", { name: "Studio Codex", exact: true });
+  await expect
+    .element(studio.getByRole("checkbox", { name: "Enable model Sol" }))
+    .not.toBeChecked();
+  const enabled = screen.getByRole("button", { name: "Enabled only" });
+  await enabled.click();
+  await expect.element(studio).not.toBeInTheDocument();
+  await enabled.click();
+  const changed = screen.getByRole("button", { name: "Customized", exact: true });
+  await changed.click();
+  await expect
+    .element(screen.getByRole("region", { name: "Studio Codex", exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();
+  await changed.click();
   const search = screen.getByRole("textbox", { name: /Find models/i });
   await search.fill("前端");
   await expect
@@ -302,7 +318,7 @@ it("finds an effective routing note without opening editors and restores inherit
       },
     },
   });
-  await screen.rerender(<CoreSettings />);
+  await screen.rerender(<CoreSettings modelsOnly />);
   await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
   await search.fill("receipts");
   await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();
@@ -315,8 +331,19 @@ it("searches only environment notes in default notes and never exposes notes in 
   using _noteFixture = vi.spyOn(noteSettings, "read").mockReturnValue(routingFixture());
   projectScope.mockReturnValue(false);
   await using screen = await render(<CoreSettings modelsOnly />);
-  const preferences = screen.getByRole("button", { name: "Assignment preferences" });
+  const preferences = screen.getByRole("switch", { name: "Show model notes" });
   const search = screen.getByRole("textbox", { name: /Find models/i });
+  update.mockReset().mockResolvedValue({ _tag: "Success" });
+  const edit = screen
+    .getByRole("region", { name: "Codex", exact: true })
+    .getByRole("button", { name: "Default note for Sol", exact: true });
+  await edit.click();
+  await screen.getByRole("button", { name: "Restore built-in role" }).click();
+  expect(update).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "local",
+    input: { patch: { coreModelUsageNotes: { codex: { "gpt-6.2-sol": null } } } },
+  });
+  await edit.click();
   await search.fill("receipts");
   await expect.element(screen.getByRole("region", { name: "Codex", exact: true })).toBeVisible();
   await expect
@@ -330,8 +357,10 @@ it("searches only environment notes in default notes and never exposes notes in 
   await specialty.click();
   await expect.element(search).toHaveValue("");
   await search.fill("frontend");
+  await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
+  await search.fill("receipts");
   await expect
-    .element(screen.getByRole("button", { name: "Default note for Sol", exact: true }).first())
+    .element(screen.getByRole("button", { name: "Default note for Sol", exact: true }))
     .toBeVisible();
   await preferences.click();
   await expect
@@ -356,14 +385,14 @@ it("keeps same-name account tags stable through filtering and reordering and edi
       settings = applyServerSettingsPatch(settings, input.patch);
       return { _tag: "Success" };
     });
-  await using screen = await render(<CoreSettings />);
+  await using screen = await render(<CoreSettings modelsOnly />);
   const first = screen.getByRole("region", { name: "Review desk #N3VO", exact: true });
   const second = screen.getByRole("region", { name: "Review desk #WPVL", exact: true });
   await expect.element(first.getByRole("heading", { name: "Review desk #N3VO" })).toBeVisible();
   await expect.element(second.getByRole("heading", { name: "Review desk #WPVL" })).toBeVisible();
   const search = screen.getByRole("textbox", { name: /Find models/i });
   order.mockReturnValue("reversed");
-  await screen.rerender(<CoreSettings />);
+  await screen.rerender(<CoreSettings modelsOnly />);
   expect(
     screen.container.querySelector("section[data-collaboration-agent]")?.getAttribute("aria-label"),
   ).toBe("Review desk #WPVL");
@@ -386,7 +415,7 @@ it("keeps same-name account tags stable through filtering and reordering and edi
       },
     },
   });
-  await screen.rerender(<CoreSettings />);
+  await screen.rerender(<CoreSettings modelsOnly />);
   await second.getByRole("button", { name: "Project note for Sol", exact: true }).click();
   await expect
     .element(second.getByText("Review footnotes for print", { exact: true }))

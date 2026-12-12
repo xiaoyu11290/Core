@@ -164,16 +164,14 @@ function SettingsContentLayout() {
         {...contentArea}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background md:border-s md:border-border/55"
       >
-        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-12 lg:pt-16">
-          <div className="flex min-h-[var(--workspace-topbar-height)] flex-wrap items-center gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
+        <header className="settings-page-frame relative shrink-0 pt-2 max-md:mt-(--settings-native-inset) md:pt-10 lg:pt-13">
+          <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]">
             <SettingsPageHeading pathname={location.pathname} />
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {location.pathname === "/settings/maintenance" ? (
-                <RestoreDeviceDefaultsButton
-                  onRestored={() => setRestoreSignal((value) => value + 1)}
-                />
-              ) : null}
-            </div>
+            {location.pathname === "/settings/maintenance" ? (
+              <RestoreDeviceDefaultsButton
+                onRestored={() => setRestoreSignal((value) => value + 1)}
+              />
+            ) : null}
           </div>
           <SettingsScopeSentence />
           <SettingsSectionTabs pathname={location.pathname} />
@@ -198,8 +196,7 @@ function SettingsRouteLayout() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { view } = useSearch({ strict: false });
   const viewingMemoryFiles = pathname === "/settings/memory" && view === "documents";
-  const environmentWide =
-    viewingMemoryFiles || pathname === "/settings/models" || pathname === "/settings/providers";
+  const environmentWide = viewingMemoryFiles || pathname === "/settings/providers";
   return (
     <SettingsScopeProvider
       search={rawSearch}

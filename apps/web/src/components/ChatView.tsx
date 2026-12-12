@@ -3695,6 +3695,23 @@ export default function ChatView(props: ChatViewProps) {
     addFolders: addDroppedFoldersToComposer,
   });
 
+  const backToDiscussion = () => {
+    if (!embedded || !activeThreadRef) return;
+    if (dockTarget && inheritedDock) {
+      useRightPanelStore
+        .getState()
+        .focusWorkspacePane(inheritedDock.host, inheritedDock.dock.sourcePane);
+    } else {
+      useRightPanelStore.getState().close(activeThreadRef);
+    }
+    if (!isCoarsePointer && composerRef.current) scheduleComposerFocusStable();
+    else
+      requestAnimationFrame(() =>
+        workspaceLayoutElement
+          ?.querySelector<HTMLElement>('[data-workspace-area="conversation"]')
+          ?.focus({ preventScroll: true }),
+      );
+  };
   const showProjectStart =
     isMainConversation &&
     activeProject &&
@@ -3706,6 +3723,29 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       data-chat-workspace={embedded ? "embedded" : "main"}
       data-discussion-tool-open={embedded ? rightPanelOpen && panelShown : undefined}
+      onKeyDown={
+        embedded &&
+        !fileLayout &&
+        rightPanelOpen &&
+        (activeRightPanelKind === "files" || activeRightPanelKind === "project")
+          ? (event) => {
+              if (
+                event.key !== "Escape" ||
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                !(event.target instanceof HTMLElement) ||
+                !event.currentTarget.contains(event.target) ||
+                event.target.closest(
+                  'input,textarea,[contenteditable="true"],[role="dialog"],[role="menu"]',
+                )
+              )
+                return;
+              event.preventDefault();
+              event.stopPropagation();
+              backToDiscussion();
+            }
+          : undefined
+      }
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       <DeviceSetupDialogHost
@@ -3738,22 +3778,8 @@ export default function ChatView(props: ChatViewProps) {
           }
           onActivate={activateRightPanelSurfaceStable}
           onClose={closeRightPanelSurfaceStable}
-          onBack={
-            fileLayout
-              ? undefined
-              : dockTarget && inheritedDock
-                ? () => {
-                    useRightPanelStore
-                      .getState()
-                      .focusWorkspacePane(inheritedDock.host, inheritedDock.dock.sourcePane);
-                    requestAnimationFrame(() =>
-                      workspaceLayoutElement
-                        ?.querySelector<HTMLElement>('[data-workspace-area="conversation"]')
-                        ?.focus({ preventScroll: true }),
-                    );
-                  }
-                : () => useRightPanelStore.getState().close(activeThreadRef)
-          }
+          onBack={fileLayout ? undefined : backToDiscussion}
+          docked={Boolean(dockTarget)}
           onFiles={activeProject && canReadProject ? addFilesSurfaceStable : undefined}
           onBrowser={browserAvailable && canOperatePreview ? createBrowserSurfaceStable : undefined}
           onAddBrowserInProfile={createBrowserSurfaceStable}
@@ -4626,6 +4652,7 @@ export default function ChatView(props: ChatViewProps) {
               <RightWorkspaceSplitControl
                 threadRef={activeThreadRef}
                 split={rightPanelState.workspaceSplit}
+                maximized={maximizeControlPressed}
                 onOpenDiscussionAsMain={fullWidthWorker ? openWorkerFullWidth : undefined}
               />
             }

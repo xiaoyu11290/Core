@@ -255,7 +255,7 @@ export function SettingsSection({
           className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1"
         >
           <div className="flex min-w-0 items-center gap-1">
-            <h2 className="flex min-h-7 items-center gap-2 text-sm font-semibold text-foreground [&>svg]:size-4 [&>svg]:text-muted-foreground">
+            <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground [&>svg]:size-4 [&>svg]:text-muted-foreground">
               {icon}
               {renderedTitle}
             </h2>
@@ -547,12 +547,12 @@ export function SettingsRow({
       data-slot="settings-row"
       className={cn(
         "group/settings-row @container/settings-row min-w-0 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
-        children ? "pt-4 pb-2" : "py-4",
+        children ? "pt-3.5 pb-2" : "py-3.5",
         className,
       )}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
-        <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-6">
+        <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-5 min-w-0 items-center gap-1.5">
             <h3 className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
               {renderedTitle}
@@ -677,7 +677,7 @@ export function SettingsPageContainer({
         <div className="settings-page-frame" data-settings-content-width={width}>
           <div
             className={cn(
-              "workspace-content-enter flex w-full flex-col gap-7 pt-5 pb-16 sm:gap-9 sm:pt-7",
+              "workspace-content-enter flex w-full flex-col gap-7 pt-5 pb-16 sm:gap-8 sm:pt-8",
               width === "readable" && "max-w-[52rem]",
               width === "wide" && "max-w-5xl",
               className,

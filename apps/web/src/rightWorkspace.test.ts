@@ -74,3 +74,33 @@ it("retains only valid local tab ids across reload and actual tab closes", () =>
     ),
   ).toBeUndefined();
 });
+
+it("keeps focused views unique across a grid, reload, expanding and removing panes", () => {
+  s().openFile(a, "one.md");
+  s().setMaximized(a, true);
+  s().splitWorkspace(a, "columns", 3);
+  expect(panel().workspaceSplit?.third).toBeNull();
+  s().focusWorkspacePane(a, "second");
+  s().openSideChat(a, b.threadId, a.threadId);
+  expect(panel().workspaceSplit?.second).toBe("side-chat:b");
+  expect(panel().maximized).toBe(true);
+  s().focusWorkspacePane(a, "third");
+  s().openFile(a, "three.md");
+  s().splitWorkspace(a, "columns", 4);
+  s().openFile(a, "four.md");
+  expect(panel().workspaceSplit?.fourth).toBe("file:four.md");
+  s().placeWorkspaceSurface(a, "fourth", "side-chat:b");
+  expect(panel().workspaceSplit?.focused).toBe("second");
+  s().closeWorkspacePane(a, "first");
+  expect(panel().workspaceSplit?.fourth).toBe("file:four.md");
+  const restored = migratePersistedRightPanelState({ byThreadKey: s().byThreadKey });
+  expect(restored.byThreadKey[scopedThreadKey(a)]?.workspaceSplit).toEqual(panel().workspaceSplit);
+  s().closeWorkspacePane(a, "second");
+  expect(panel().workspaceSplit?.focused).toBe("third");
+  s().closeWorkspacePane(a, "fourth");
+  expect(panel().workspaceSplit).toBeUndefined();
+  expect(panel().activeSurfaceId).toBe("file:three.md");
+  s().splitWorkspace(a, "rows");
+  expect(panel().workspaceSplit?.third).toBe("file:three.md");
+  expect(panel().surfaces.map((t) => t.id)).toContain("file:four.md");
+});

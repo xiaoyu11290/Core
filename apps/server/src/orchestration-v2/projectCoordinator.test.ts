@@ -126,6 +126,17 @@ describe("native project coordination", () => {
       pool: { interface: "网页界面" },
     });
     expect(interfaceTask.split("\n")[0]).toContain("interface");
+    const excluded = workerNoteDirectory(
+      { pool: { verify: "只核对图表，不做版式设计" } },
+      {},
+      "版式设计",
+      true,
+      {
+        pool: { design: "版式设计" },
+      },
+    );
+    expect(excluded.split("\n")[0]).toContain('"design"');
+    expect(excluded).toContain("不做版式设计");
     const offline = workerNoteDirectory(notes, {}, request, false);
     expect(offline).toContain(entries[31]![1]);
     expect(offline).not.toContain("orchestrator_capabilities");

@@ -1,3 +1,4 @@
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebExtraSource } from "~/i18n/webExtraMessages";
 import { managedUpdatesDenial, managedUpdatesMessage } from "../../i18n/managedPolicyMessages";
@@ -894,7 +895,11 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="display" title={translateWebExtraSource(locale, "Language & time")}>
         <SettingsRow
           {...setting("language")}
-          description={<T>System default follows your browser or OS language.</T>}
+          description={
+            languageValue === SYSTEM_LANGUAGE ? (
+              <T>System default follows your browser or OS language.</T>
+            ) : undefined
+          }
           resetAction={
             resolveClientLanguage(settings) !== resolveClientLanguage(DEFAULT_UNIFIED_SETTINGS) ? (
               <SettingResetButton
@@ -938,7 +943,11 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("time-format")}
-          description={<T>System default follows your browser or OS clock preference.</T>}
+          description={
+            settings.timestampFormat === "locale" ? (
+              <T>System default follows your browser or OS clock preference.</T>
+            ) : undefined
+          }
           resetAction={
             settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat ? (
               <SettingResetButton
@@ -982,7 +991,10 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
-      <SettingsSection id="confirmations" title={gt("Confirmations")}>
+      <SettingsSection
+        id="confirmations"
+        title={locale === "zh-CN" ? "操作确认" : gt("Confirmations")}
+      >
         <SettingsRow
           title={locale === "zh-CN" ? "执行前确认" : "Ask before taking action"}
           description={
@@ -1105,10 +1117,18 @@ function ConversationPreferences() {
       <SettingsRow
         {...searchableSetting("send-shortcut")}
         title={translateWebExtraSource(translationLocale, "Send shortcut")}
-        description={translateWebExtraSource(
-          translationLocale,
-          "Choose when Enter sends a prompt or inserts a new line",
-        )}
+        description={
+          translationLocale === "zh-CN"
+            ? settings.sendShortcut === "enter"
+              ? "按 Enter 发送，Shift + Enter 换行。"
+              : settings.sendShortcut === "mod-enter"
+                ? `按 ${modifierLabel} + Enter 发送，Enter 换行。`
+                : `单行按 Enter 发送，多行按 ${modifierLabel} + Enter 发送。`
+            : translateWebExtraSource(
+                translationLocale,
+                "Choose when Enter sends a prompt or inserts a new line",
+              )
+        }
         resetAction={
           settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? (
             <SettingResetButton
@@ -1156,15 +1176,24 @@ function ConversationPreferences() {
       />
       <SettingsRow
         {...searchableSetting("follow-up-behavior")}
+        title={
+          translationLocale === "zh-CN"
+            ? "运行中追加消息"
+            : translateWebSource(translationLocale, "Follow-up behavior")
+        }
         description={
-          settings.sendShortcut === "mod-enter-multiline"
-            ? t("settings.followUps.multilineDescription", {
-                singleShortcut: `${modifierLabel} + Enter`,
-                multilineShortcut: `${modifierLabel} + Shift + Enter`,
-              })
-            : t("settings.followUps.description", {
-                shortcut: `${modifierLabel}${settings.sendShortcut === "mod-enter" ? " + Shift" : ""} + Enter`,
-              })
+          translationLocale === "zh-CN" && settings.sendShortcut !== "mod-enter-multiline"
+            ? settings.followUpBehavior === "queue"
+              ? `等本轮结束再发送。按 ${modifierLabel}${settings.sendShortcut === "mod-enter" ? " + Shift" : ""} + Enter 可立即补充。`
+              : `立即补充给当前任务。按 ${modifierLabel}${settings.sendShortcut === "mod-enter" ? " + Shift" : ""} + Enter 可排队。`
+            : settings.sendShortcut === "mod-enter-multiline"
+              ? t("settings.followUps.multilineDescription", {
+                  singleShortcut: `${modifierLabel} + Enter`,
+                  multilineShortcut: `${modifierLabel} + Shift + Enter`,
+                })
+              : t("settings.followUps.description", {
+                  shortcut: `${modifierLabel}${settings.sendShortcut === "mod-enter" ? " + Shift" : ""} + Enter`,
+                })
         }
         resetAction={
           settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior ? (
@@ -1179,35 +1208,24 @@ function ConversationPreferences() {
           ) : null
         }
         control={
-          <Select
-            value={settings.followUpBehavior}
-            onValueChange={(value) => {
-              if (value === "queue" || value === "steer") {
-                updateSettings({ followUpBehavior: value });
-              }
+          <ToggleGroup
+            aria-label={translateWebSource(translationLocale, "Follow-up behavior")}
+            value={[settings.followUpBehavior]}
+            onValueChange={([next]) => {
+              if (next === "queue" || next === "steer") updateSettings({ followUpBehavior: next });
             }}
           >
-            <SelectTrigger
-              size="sm"
-              className="w-auto min-w-0"
-              aria-label={translateWebSource(translationLocale, "Follow-up behavior")}
-            >
-              <SelectValue>
-                {translateWebSource(
-                  translationLocale,
-                  settings.followUpBehavior === "queue" ? "Queue" : "Steer",
-                )}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              <SelectItem value="queue">
-                {translateWebSource(translationLocale, "Queue")}
-              </SelectItem>
-              <SelectItem value="steer">
-                {translateWebSource(translationLocale, "Steer")}
-              </SelectItem>
-            </SelectPopup>
-          </Select>
+            <Toggle value="steer">
+              {translationLocale === "zh-CN"
+                ? "立即补充"
+                : translateWebSource(translationLocale, "Steer")}
+            </Toggle>
+            <Toggle value="queue">
+              {translationLocale === "zh-CN"
+                ? "排队等待"
+                : translateWebSource(translationLocale, "Queue")}
+            </Toggle>
+          </ToggleGroup>
         }
       />
       <SettingsRow
@@ -1241,7 +1259,11 @@ function ConversationPreferences() {
       />
       <SettingsRow
         {...searchableSetting("skills-in-slash-menu")}
-        description="Also include skills in the / command menu. Skills always appear when you type $."
+        description={
+          translationLocale === "zh-CN"
+            ? "关闭后仍可输入 $ 查找技能。"
+            : "Also include skills in the / command menu. Skills always appear when you type $."
+        }
         resetAction={
           settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu ? (
             <SettingResetButton

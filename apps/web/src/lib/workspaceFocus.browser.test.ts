@@ -331,6 +331,17 @@ describe("workspace area focus", () => {
     // F6 from the message input moves on to the panel's own controls.
     expect(fixture.controller.move(1)).toBe(true);
     expect(document.activeElement).toBe(bringBack);
+
+    // Maximizing a split must not reactivate the first editor when the selected pane is empty.
+    const second = document.createElement("section");
+    second.dataset.rightWorkspacePane = "second";
+    second.dataset.focused = "true";
+    const picker = document.createElement("button");
+    picker.textContent = "Choose a view";
+    second.append(picker);
+    content.append(second);
+    expect(fixture.controller.focus("panel")).toBe(true);
+    expect(document.activeElement).toBe(picker);
   });
 
   it("waits for a requested area to mount", async () => {

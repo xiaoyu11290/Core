@@ -420,7 +420,7 @@ describe("project organization", () => {
     setup();
     await using screen = await mountPanel({ machine: remoteId }, "en");
     await expect
-      .element(screen.getByRole("button", { name: "Project management", exact: true }))
+      .element(screen.getByRole("heading", { name: "Organization", exact: true }))
       .toBeVisible();
     await expect
       .element(screen.getByRole("link", { name: "Skills", exact: true }))

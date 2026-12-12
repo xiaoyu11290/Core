@@ -1,15 +1,17 @@
-// A workspace leaf points at a real tab in this thread. It never owns or copies the tab's data.
-export type WorkspaceLeaf = "first" | "second";
+// A missing key means no pane, null is an empty pane. Keys stay stable when a neighbor closes.
+const paneKeys = ["first", "second", "third", "fourth"] as const;
+export type WorkspaceLeaf = (typeof paneKeys)[number];
 export type WorkspaceAxis = "columns" | "rows";
 export type RightWorkspaceSplit = {
   axis: WorkspaceAxis;
-  first: string | null;
-  second: string | null;
   focused: WorkspaceLeaf;
-};
+} & Partial<Record<WorkspaceLeaf, string | null>>;
 
-export const oppositeLeaf = (leaf: WorkspaceLeaf): WorkspaceLeaf =>
-  leaf === "first" ? "second" : "first";
+export const isWorkspaceLeaf = (key: unknown): key is WorkspaceLeaf =>
+  paneKeys.some((pane) => pane === key);
+
+export const workspaceLeaves = (split: RightWorkspaceSplit) =>
+  paneKeys.filter((pane) => Object.hasOwn(split, pane));
 
 export function validateWorkspaceSplit(
   candidate: unknown,
@@ -19,15 +21,51 @@ export function validateWorkspaceSplit(
   const raw = candidate as Partial<RightWorkspaceSplit>;
   if (
     (raw.axis !== "columns" && raw.axis !== "rows") ||
-    (raw.focused !== "first" && raw.focused !== "second")
+    !isWorkspaceLeaf(raw.focused) ||
+    !Object.hasOwn(raw, raw.focused)
   )
     return undefined;
-  const valid = (id: unknown) =>
-    typeof id === "string" && tabs.some((tab) => tab.id === id) ? id : null;
-  const first = valid(raw.first);
-  const second = raw.second !== first ? valid(raw.second) : null;
-  if (!first && !second) return undefined;
-  return { axis: raw.axis, first, second, focused: raw.focused };
+  const result: RightWorkspaceSplit = { axis: raw.axis, focused: raw.focused };
+  const seen = new Set<string>();
+  for (const pane of paneKeys) {
+    if (!Object.hasOwn(raw, pane)) continue;
+    const id = raw[pane];
+    if (typeof id === "string" && !seen.has(id) && tabs.some((tab) => tab.id === id)) {
+      result[pane] = id;
+      seen.add(id);
+    } else result[pane] = null;
+  }
+  return seen.size && workspaceLeaves(result).length >= 2 ? result : undefined;
+}
+
+export function arrangeWorkspace(
+  current: RightWorkspaceSplit | undefined,
+  single: WorkspaceLeaf,
+  active: string,
+  axis: WorkspaceAxis,
+  count: 2 | 3 | 4,
+): RightWorkspaceSplit {
+  const split: RightWorkspaceSplit = current
+    ? { ...current, axis }
+    : { axis, focused: single, [single]: active };
+  const existing = workspaceLeaves(split);
+  if (existing.length > count) {
+    const occupied = existing.filter((pane) => split[pane]);
+    if (!split[split.focused] && occupied[0]) split.focused = occupied[0];
+    const priority = [
+      split.focused,
+      ...occupied.filter((pane) => pane !== split.focused),
+      ...existing.filter((pane) => pane !== split.focused && !split[pane]),
+    ];
+    for (const pane of priority.slice(count)) delete split[pane];
+  } else {
+    const added = paneKeys
+      .filter((pane) => !existing.includes(pane))
+      .slice(0, count - existing.length);
+    for (const pane of added) split[pane] = null;
+    split.focused = added[0] ?? split.focused;
+  }
+  return split;
 }
 
 export function placeInWorkspace(
@@ -35,8 +73,6 @@ export function placeInWorkspace(
   pane: WorkspaceLeaf,
   id: string,
 ): RightWorkspaceSplit {
-  const other = oppositeLeaf(pane);
-  return split[other] === id
-    ? { ...split, focused: other }
-    : { ...split, [pane]: id, focused: pane };
+  const other = workspaceLeaves(split).find((p) => split[p] === id);
+  return other ? { ...split, focused: other } : { ...split, [pane]: id, focused: pane };
 }

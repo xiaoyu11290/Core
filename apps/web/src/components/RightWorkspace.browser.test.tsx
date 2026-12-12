@@ -1,7 +1,7 @@
 import "~/index.css";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
-import type { ProjectReadFileInput } from "@t3tools/contracts";
+import type { ProjectListEntriesInput, ProjectReadFileInput } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -31,7 +31,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (o
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("splits only the right workspace, retains real views, and restores drafts on wide and compact screens", async () => {
+async function renderWorkspace(prefix: string) {
+  await using stack = new AsyncDisposableStack();
   await page.viewport(1880, 950);
   const withFile = (id: string, path: string) => {
     const thread = threadWithHistory(id, 1);
@@ -44,24 +45,47 @@ it("splits only the right workspace, retains real views, and restores drafts on 
       ),
     };
   };
-  const main = withFile("workspace-split-main", "main-notes.txt");
-  const child = { ...withFile("workspace-split-discussion", "notes.txt"), workerOf: main.id };
-  using _env = installFakeEnvironment([main, child], {
-    acceptCommands: true,
-    projectOrganization: true,
-    coreProjectTasks: true,
-    projectRoots: { [PROJECT_ID]: main.id },
-  });
+  const main = withFile(prefix + "-main", "main-notes.txt");
+  const child = { ...withFile(prefix + "-discussion", "notes.txt"), workerOf: main.id };
+  const sibling = { ...withFile(prefix + "-other", "other.txt"), workerOf: main.id };
+  stack.use(
+    installFakeEnvironment([main, child, sibling], {
+      acceptCommands: true,
+      projectOrganization: true,
+      coreProjectTasks: true,
+      projectRoots: { [PROJECT_ID]: main.id },
+    }),
+  );
+  stack.use(
+    answerRpc("projects.listEntries", ({ directoryPath }: ProjectListEntriesInput) =>
+      Effect.succeed({
+        entries:
+          directoryPath === "artifacts"
+            ? [{ path: "artifacts/summary.md", kind: "file" }]
+            : directoryPath
+              ? []
+              : [
+                  { path: "drafts", kind: "directory" },
+                  { path: "figures", kind: "directory" },
+                  { path: "article.md", kind: "file" },
+                  { path: "notes.txt", kind: "file" },
+                ],
+        truncated: false,
+      }),
+    ),
+  );
   const reads: string[] = [];
-  using _read = answerRpc("projects.readFile", ({ relativePath }: ProjectReadFileInput) => {
-    reads.push(relativePath);
-    return Effect.succeed({
-      relativePath,
-      contents: relativePath,
-      byteLength: relativePath.length,
-      truncated: false,
-    });
-  });
+  stack.use(
+    answerRpc("projects.readFile", ({ relativePath }: ProjectReadFileInput) => {
+      reads.push(relativePath);
+      return Effect.succeed({
+        relativePath,
+        contents: relativePath,
+        byteLength: relativePath.length,
+        truncated: false,
+      });
+    }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     appLocale: "en",
@@ -71,7 +95,7 @@ it("splits only the right workspace, retains real views, and restores drafts on 
   const path = `/${ENVIRONMENT_ID}/${main.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
-  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
   const mainRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
   const panel = useRightPanelStore.getState();
   panel.openSideChat(mainRef, child.id, main.id);
@@ -103,6 +127,44 @@ it("splits only the right workspace, retains real views, and restores drafts on 
     expect(shown(slot("second"))).toBe(true);
   });
   expect(state().workspaceSplit?.focused).toBe("second");
+  const resources = stack.move();
+  return {
+    screen,
+    main,
+    child,
+    sibling,
+    mainRef,
+    panel,
+    mainCol,
+    childCol,
+    editable,
+    selectAxis,
+    slot,
+    shown,
+    state,
+    reads,
+    router,
+    path,
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  };
+}
+
+it("splits only the right workspace, retains real views, and restores drafts on wide and compact screens", async () => {
+  await using workspace = await renderWorkspace("workspace-split");
+  const {
+    screen,
+    child,
+    mainCol,
+    childCol,
+    editable,
+    selectAxis,
+    slot,
+    shown,
+    state,
+    reads,
+    router,
+    path,
+  } = workspace;
   await page
     .elementLocator(mainCol().querySelector<HTMLAnchorElement>(".chat-markdown-file-link")!)
     .click();
@@ -233,4 +295,113 @@ it("splits only the right workspace, retains real views, and restores drafts on 
   });
   expect(editable(childCol()).textContent).toContain("Discussion scratch");
   expect(router.state.location.pathname).toBe(path);
+});
+
+async function openSecondDiscussion(workspace: Awaited<ReturnType<typeof renderWorkspace>>) {
+  const { main, sibling, mainRef, panel, slot } = workspace;
+  await page.viewport(1740, 980);
+  panel.openSideChat(mainRef, sibling.id, main.id);
+  panel.setMaximized(mainRef, true);
+  const siblingEditor = () =>
+    slot("second")?.querySelector<HTMLElement>('[contenteditable="true"]');
+  await vi.waitFor(() => expect(siblingEditor()).toBeTruthy());
+  await page.elementLocator(siblingEditor()!).fill("Other draft");
+  return siblingEditor;
+}
+
+it("returns to the right discussion from the file tree and its documents even after switching panes", async () => {
+  await using workspace = await renderWorkspace("return");
+  const { childCol, editable, slot, shown } = workspace;
+  const siblingEditor = await openSecondDiscussion(workspace);
+  const openFiles = async () => {
+    await page.getByRole("button", { name: "Add discussion tool", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Files/ }).click();
+    await expect.element(page.getByRole("region", { name: "Source files" })).toBeVisible();
+  };
+  await openFiles();
+  await page.elementLocator(editable(childCol())).click();
+  const back = slot("second").querySelector<HTMLElement>('[aria-label="Back to discussion"]');
+  expect(back).toBeTruthy();
+  await page.elementLocator(back!).click();
+  await vi.waitFor(() => {
+    expect(shown(siblingEditor()!)).toBe(true);
+    expect(siblingEditor()!.textContent).toContain("Other draft");
+    expect(slot("first").textContent).toContain("Discussion scratch");
+    expect(slot("second").contains(document.activeElement)).toBe(true);
+  });
+  const keptEditor = siblingEditor();
+  await openFiles();
+  await page.getByRole("button", { name: "article.md", exact: true }).click();
+  await expect.poll(() => workspace.reads.includes("article.md")).toBe(true);
+  await page.elementLocator(editable(childCol())).click();
+  await page
+    .elementLocator(slot("second").querySelector<HTMLElement>('[aria-label="Back to discussion"]')!)
+    .click();
+  await vi.waitFor(() => expect(shown(keptEditor!)).toBe(true));
+  await openFiles();
+  const directory = page.getByRole("button", { name: "drafts", exact: true });
+  await directory.click();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(shown(keptEditor!)).toBe(true));
+  expect(keptEditor!.textContent).toContain("Other draft");
+});
+
+it("uses vacant panes for documents and retains discussions across grid changes", async () => {
+  await using workspace = await renderWorkspace("grid");
+  const { screen, mainRef, sibling, panel, childCol, editable, selectAxis, slot, shown, state } =
+    workspace;
+  const siblingEditor = await openSecondDiscussion(workspace);
+  const keptEditor = siblingEditor();
+  const siblingRef = scopeThreadRef(ENVIRONMENT_ID, sibling.id);
+  panel.openFile(siblingRef, "article.md");
+  panel.close(siblingRef);
+  await selectAxis("Three panes");
+  await vi.waitFor(() => expect(shown(slot("third"))).toBe(true));
+  // A document fits in a vacant third pane without obscuring either discussion.
+  await page
+    .elementLocator(slot("second").querySelector<HTMLAnchorElement>(".chat-markdown-file-link")!)
+    .click();
+  await vi.waitFor(() => {
+    expect(slot("third").querySelector("[data-docked-discussion-view]")?.textContent).toContain(
+      "other.txt",
+    );
+    expect(shown(keptEditor!)).toBe(true);
+  });
+  await page.getByRole("button", { name: "Close file", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(slot("third").querySelector("[data-docked-discussion-view]")?.textContent).toContain(
+      "article.md",
+    ),
+  );
+  await page.getByRole("button", { name: "Back to discussion", exact: true }).click();
+  await vi.waitFor(() => expect(state().workspaceSplit?.focused).toBe("second"));
+  expect(shown(keptEditor!)).toBe(true);
+  panel.close(siblingRef);
+  panel.focusWorkspacePane(mainRef, "third");
+  panel.openFile(mainRef, "grid.txt");
+  await vi.waitFor(() => expect(slot("third").textContent).toContain("grid.txt"));
+  expect(slot("first").clientHeight).toBeGreaterThan(slot("third").clientHeight);
+  await selectAxis("Four panes");
+  panel.open(mainRef, "files");
+  await vi.waitFor(() =>
+    expect(slot("fourth")?.querySelector('[aria-label="Source files"]')).toBeTruthy(),
+  );
+  expect(siblingEditor()).toBe(keptEditor);
+  expect(slot("third").getBoundingClientRect().x).toEqual(slot("first").getBoundingClientRect().x);
+  expect(slot("fourth").getBoundingClientRect().y).toEqual(slot("third").getBoundingClientRect().y);
+  await page.viewport(360, 760);
+  await page.getByRole("button", { name: "Second pane", exact: true }).click();
+  await vi.waitFor(() => expect(shown(keptEditor!)).toBe(true));
+  expect(shown(slot("fourth"))).toBe(false);
+  await page.getByRole("button", { name: "Fourth pane", exact: true }).click();
+  await expect.element(page.getByRole("region", { name: "Source files" })).toBeVisible();
+  await page.viewport(1740, 980);
+  await screen.getByRole("button", { name: "Close First pane", exact: true }).click();
+  await vi.waitFor(() => expect(slot("first")).toBeNull());
+  expect(siblingEditor()).toBe(keptEditor);
+  await page.elementLocator(keptEditor!).click();
+  await selectAxis("Keep current pane");
+  expect(state().workspaceSplit).toBeUndefined();
+  expect(state().activeSurfaceId).toBe("side-chat:" + sibling.id);
+  expect(editable(childCol()).textContent).toContain("Other draft");
 });

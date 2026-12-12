@@ -1,6 +1,6 @@
 import { DefaultRuntimeModeSetting } from "./ProjectDefaultsSettings";
 import { Link } from "@tanstack/react-router";
-import { BoxesIcon, NotebookPenIcon, PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
+import { PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useGT } from "gt-react";
 import {
@@ -47,15 +47,8 @@ import { toastManager } from "../ui/toast";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { CoreWorkProfileSelect } from "../CoreWorkProfileSelect";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
-import {
-  SettingsPageContainer,
-  SettingsRow,
-  SettingsSection,
-  useSettingsSearchTarget,
-  useSettingsSearchTargetId,
-} from "./settingsLayout";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 
 function Choice({
@@ -162,16 +155,8 @@ function CollaborationSettings({
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ProviderInstanceId | null>(null);
-  const [guidanceOpen, setGuidanceOpen] = useState(true);
-  const targetId = useSettingsSearchTargetId();
-  const guidanceRef = useSettingsSearchTarget<HTMLElement>("core-default-model-notes");
-  const revealGuidance = modelsOnly && targetId === "core-default-model-notes";
-  const [lastReveal, setLastReveal] = useState(false);
-  if (lastReveal !== revealGuidance) {
-    setLastReveal(revealGuidance);
-    if (revealGuidance) setGuidanceOpen(true);
-  }
-  const showNotes = !modelsOnly || guidanceOpen;
+  const [displayNotes, setDisplayNotes] = useState(true);
+  const showNotes = editingProjectNotes || displayNotes;
   const capabilities = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities,
@@ -181,18 +166,36 @@ function CollaborationSettings({
   const managedPolicy = useManagedPolicy(environmentId);
   const { locale } = useI18n();
   const [search, setSearch] = useState("");
-  const [enabledOnly, setEnabledOnly] = useState(false);
+  const [filter, setFilter] = useState<"all" | "enabled" | "customized">("all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const disabled = !writable || saving;
+  const zh = locale === "zh-CN";
   const detailOptions = [
-    { value: "simple", label: locale === "zh-CN" ? "简单" : "Simple" },
-    { value: "normal", label: locale === "zh-CN" ? "正常" : "Normal" },
-    { value: "detailed", label: locale === "zh-CN" ? "仔细" : "Detailed" },
+    {
+      value: "simple",
+      label: zh ? "简单" : "Simple",
+      hint: zh
+        ? "尽量交给一个子对话。只有工作相互独立时才开第二个。"
+        : "Keep work in one discussion. Add a second only for independent work.",
+    },
+    {
+      value: "normal",
+      label: zh ? "正常" : "Normal",
+      hint: zh
+        ? "按交付物分工。通常用一至三个子对话，每轮最多四个。"
+        : "Split by deliverable. Use one to three discussions, at most four per round.",
+    },
+    {
+      value: "detailed",
+      label: zh ? "仔细" : "Detailed",
+      hint: zh
+        ? "复杂任务按阶段验收，逐项说明产物、依赖和检查方法。"
+        : "Plan complex work in stages with outputs, dependencies and checks for each.",
+    },
   ] as const;
   const defaultDetail = settings.coreDispatchDetail ?? "normal";
-  const detail = project?.dispatchDetail ?? defaultDetail;
   const defaultPolicy = settings.coreDefaultWorkerPolicy ?? "mixed";
   const defaultSeconds = settings.coreConfirmationSeconds ?? 10;
   async function save(patch: ServerSettingsPatch) {
@@ -209,7 +212,6 @@ function CollaborationSettings({
   function forProject(patch: ProjectCoordinator) {
     return projectId !== null && save({ projectCoordinators: { [projectId]: patch } });
   }
-  const zh = locale === "zh-CN";
   const needle = search.trim().toLowerCase();
   function routingNote(instanceId: ProviderInstanceId, model: string) {
     const shared = settings.coreModelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
@@ -228,7 +230,7 @@ function CollaborationSettings({
     }));
   // Filtering a note or model must not remove the identity hint from a surviving row.
   const accountMarkers = duplicateAccountMarkers(accounts);
-  const matches = accounts
+  const matches = (modelsOnly ? accounts : [])
     .flatMap(({ provider, displayName }) => {
       const marker = accountMarkers.get(provider.instanceId);
       const name = marker ? `${displayName} ${marker}` : displayName;
@@ -244,38 +246,45 @@ function CollaborationSettings({
         allowed && resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
       const checked = (model: (typeof provider.models)[number]) =>
         coreModelVisible(model, hidden) && !excluded.includes(model.slug);
+      const id = provider.instanceId;
+      const override = projectId ? settings.projectSettingsOverrides[projectId] : undefined;
+      const preferred = projectId
+        ? override?.defaultModelSelection
+        : settings.defaultModelSelection;
       const models = provider.models.filter((model) => {
-        if (showNotes && enabledOnly && (!enabled || !checked(model))) return false;
+        if (filter === "enabled" && (!enabled || !checked(model))) return false;
+        if (filter === "customized") {
+          const presetChanged = projectId
+            ? project?.modelUsageNotes?.[id]?.[model.slug] ||
+              project?.modelReasoning?.[id]?.[model.slug] ||
+              excluded.includes(model.slug) ||
+              override?.providerInstances?.[id]?.enabled !== undefined
+            : settings.coreModelUsageNotes?.[id]?.[model.slug] ||
+              settings.coreModelReasoning?.[id]?.[model.slug] ||
+              hidden.includes(model.slug) ||
+              model.isCustom;
+          if (!presetChanged && !(preferred?.instanceId === id && preferred.model === model.slug))
+            return false;
+        }
         if (editingProjectNotes && !coreModelVisible(model, hidden)) return false;
         if ([name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle))
           return true;
         if (!showNotes) return false;
         const note = routingNote(provider.instanceId, model.slug);
         if (coreGuidanceMatches(note.effective, needle)) return true;
-        if (note.own) return false;
-        const guidance = coreModelGuidance(
-          provider.driver,
-          model,
-          nativeHarness,
-          settings.coreWorkProfile,
-        );
+        if (note.effective) return false;
+        const guidance = coreModelGuidance(provider.driver, model, nativeHarness);
         return (
           !!guidance &&
           (coreGuidanceMatches(guidance, needle) ||
             (!zh &&
               coreGuidanceMatches(
-                coreModelGuidance(
-                  provider.driver,
-                  model,
-                  nativeHarness,
-                  settings.coreWorkProfile,
-                  gt,
-                ) ?? "",
+                coreModelGuidance(provider.driver, model, nativeHarness, gt) ?? "",
                 needle,
               )))
         );
       });
-      return models.length || ((!showNotes || !enabledOnly) && name.toLowerCase().includes(needle))
+      return models.length || (filter === "all" && name.toLowerCase().includes(needle))
         ? [
             {
               provider,
@@ -329,7 +338,7 @@ function CollaborationSettings({
       });
     else void save({ defaultModelSelection: next });
   }
-  if (catalog)
+  if (catalog && !editingProjectNotes)
     return (
       <>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -356,76 +365,79 @@ function CollaborationSettings({
   return (
     <>
       {!modelsOnly && (
-        <SettingsSection id="core-main-chat" title={zh ? "主对话" : "Main chat"}>
-          <SettingsRow
-            id="core-dispatch-detail"
-            title={zh ? "任务拆分" : "Task breakdown"}
-            description={
-              detail === "simple"
-                ? zh
-                  ? "优先一人完成，每轮最多分给两位负责人。"
-                  : "Keep work with one owner when possible. Use at most two per round."
-                : detail === "detailed"
-                  ? zh
-                    ? "复杂交付按阶段拆细，明确依赖、产物和验收方式。"
-                    : "Break complex work into stages with clear dependencies, outputs and checks."
-                  : zh
-                    ? "按独立交付分工，通常一至三人，每轮最多四人。"
-                    : "Split by deliverable. Usually one to three owners, at most four per round."
-            }
-            control={
-              <fieldset
-                aria-label={zh ? "任务拆分" : "Task breakdown"}
-                disabled={disabled}
-                className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1 disabled:opacity-60"
-              >
-                {(projectId === null
-                  ? detailOptions
-                  : [
-                      {
-                        value: "default" as const,
-                        label:
-                          (zh ? "跟随环境 · " : "Environment · ") +
-                          detailOptions.find((o) => o.value === defaultDetail)!.label,
-                      },
-                      ...detailOptions,
-                    ]
-                ).map((option) => (
-                  <label
-                    key={option.value}
-                    className="relative cursor-pointer rounded-md px-3 py-1 text-sm text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:outline-2 has-focus-visible:outline-ring has-disabled:cursor-default"
-                  >
-                    <input
-                      type="radio"
-                      className="absolute inset-0 size-full cursor-[inherit] opacity-0"
-                      name={`dispatch-detail-${environmentId}-${projectId ?? "environment"}`}
-                      checked={
-                        option.value ===
-                        (projectId === null
-                          ? defaultDetail
-                          : (project?.dispatchDetail ?? "default"))
-                      }
-                      onChange={() => {
-                        if (projectId !== null)
-                          void forProject({
-                            dispatchDetail: option.value === "default" ? null : option.value,
-                          });
-                        else if (option.value !== "default")
-                          void save({ coreDispatchDetail: option.value });
-                      }}
-                    />
-                    {option.label}
-                  </label>
-                ))}
-              </fieldset>
-            }
-          />
+        <SettingsSection id="core-main-chat" title={zh ? "任务分配" : "Task assignment"}>
+          <SettingsRow id="core-dispatch-detail" title={zh ? "任务拆分" : "Task breakdown"}>
+            <fieldset
+              aria-label={zh ? "任务拆分" : "Task breakdown"}
+              disabled={disabled}
+              className={
+                projectId
+                  ? "mt-3 grid gap-2 disabled:opacity-60 @md/settings-row:grid-cols-2 @2xl/settings-row:grid-cols-4"
+                  : "mt-3 grid gap-2 disabled:opacity-60 @lg/settings-row:grid-cols-3"
+              }
+            >
+              {(projectId === null
+                ? detailOptions
+                : [
+                    {
+                      value: "default" as const,
+                      label:
+                        (zh ? "跟随环境 · " : "Environment · ") +
+                        detailOptions.find((o) => o.value === defaultDetail)!.label,
+                      hint: zh
+                        ? "环境默认值变化时，这个项目也会跟着调整。"
+                        : "Follow changes to this environment’s default.",
+                    },
+                    ...detailOptions,
+                  ]
+              ).map((option) => (
+                <label
+                  key={option.value}
+                  className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/80 px-3 py-3 hover:bg-muted/50 has-checked:border-ring/60 has-checked:bg-muted/45 has-focus-visible:outline-2 has-focus-visible:outline-ring has-disabled:cursor-default"
+                >
+                  <input
+                    type="radio"
+                    className="mt-1 size-3.5 shrink-0 cursor-[inherit] accent-primary"
+                    name={`dispatch-detail-${environmentId}-${projectId ?? "environment"}`}
+                    aria-label={option.label}
+                    aria-description={option.hint}
+                    checked={
+                      option.value ===
+                      (projectId === null ? defaultDetail : (project?.dispatchDetail ?? "default"))
+                    }
+                    onChange={() => {
+                      if (projectId !== null)
+                        void forProject({
+                          dispatchDetail: option.value === "default" ? null : option.value,
+                        });
+                      else if (option.value !== "default")
+                        void save({ coreDispatchDetail: option.value });
+                    }}
+                  />
+                  <span className="min-w-0 text-sm">
+                    <span className="block font-medium">{option.label}</span>
+                    <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                      {option.hint}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          </SettingsRow>
           <SettingsRow
             id="core-worker-policy"
             title={gt("Worker model selection")}
-            description={gt(
-              "The main chat assigns work based on the task, model strengths and remaining quota.",
-            )}
+            description={
+              (project?.workerPolicy ?? defaultPolicy) === "inherit"
+                ? zh
+                  ? "优先沿用主对话的模型。"
+                  : "Prefer the model used by the main chat."
+                : zh
+                  ? "主对话会结合任务、模型备注和剩余额度选择负责人。"
+                  : gt(
+                      "The main chat assigns work based on the task, model strengths and remaining quota.",
+                    )
+            }
             control={
               <Choice
                 label={gt("Worker model selection")}
@@ -453,9 +465,13 @@ function CollaborationSettings({
           <SettingsRow
             id="core-confirmation"
             title={gt("Model confirmation time")}
-            description={gt(
-              "Before the timer ends, you can change the model, cancel or start immediately.",
-            )}
+            description={
+              zh
+                ? "倒计时结束后自动开始。等待期间可以换模型、取消或立即开始。"
+                : gt(
+                    "Before the timer ends, you can change the model, cancel or start immediately.",
+                  )
+            }
             control={
               <Choice
                 label={gt("Model confirmation time")}
@@ -488,65 +504,61 @@ function CollaborationSettings({
           />
         </SettingsSection>
       )}
-      {(modelsOnly || editingProjectNotes) && (
+      {modelsOnly && !editingProjectNotes && (
         <SettingsSection
-          id={modelsOnly ? "core-enabled-models" : "core-model-notes"}
+          id="core-default-model-notes"
+          title={zh ? "通用协作" : "General collaboration"}
+          localizeTitle={false}
+        >
+          <SettingsRow
+            title={zh ? "显示分工备注" : "Show model notes"}
+            description={
+              zh
+                ? "每个模型有自己的推荐分工。项目备注优先，其次是我的备注。隐藏备注不影响派工。"
+                : "Each model has a suggested role. Project notes override your shared notes. Hiding notes here does not affect assignments."
+            }
+            control={
+              <Switch
+                aria-label={zh ? "显示分工备注" : "Show model notes"}
+                checked={displayNotes}
+                onCheckedChange={(value) => {
+                  setDisplayNotes(value);
+                  setEditing(null);
+                }}
+              />
+            }
+          />
+        </SettingsSection>
+      )}
+      {modelsOnly && (
+        <SettingsSection
+          id={editingProjectNotes ? "core-model-notes" : "core-enabled-models"}
           title={title}
-          icon={modelsOnly ? <BoxesIcon /> : <NotebookPenIcon />}
+          localizeTitle={false}
           headerAction={
-            modelsOnly && <RefreshModelList key={environmentId} environmentId={environmentId} />
+            !editingProjectNotes && (
+              <RefreshModelList key={environmentId} environmentId={environmentId} />
+            )
           }
         >
-          <div className="space-y-3 px-4 py-3">
-            {modelsOnly && (
-              <section id="core-default-model-notes" ref={guidanceRef} tabIndex={-1}>
-                <Button
-                  size="sm"
-                  variant="ghost-muted"
-                  aria-expanded={guidanceOpen}
-                  aria-controls="default-assignment-options"
-                  onClick={() => {
-                    setGuidanceOpen(!guidanceOpen);
-                    setEditing(null);
-                  }}
-                >
-                  <NotebookPenIcon aria-hidden />
-                  {zh ? "分工偏好" : "Assignment preferences"}
-                </Button>
-                {guidanceOpen && (
-                  <div id="default-assignment-options" className="mt-2 max-w-sm">
-                    <CoreWorkProfileSelect
-                      value={settings.coreWorkProfile ?? "general"}
-                      disabled={disabled}
-                      onChange={(coreWorkProfile) => void save({ coreWorkProfile })}
-                    />
-                  </div>
-                )}
-              </section>
+          <div className="space-y-3 pt-3">
+            {editingProjectNotes && (
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {zh
+                  ? "勾选项目可用的模型，点星标设为默认。这里的备注和推理强度只影响当前项目。"
+                  : "Select allowed models and star a default. Notes and reasoning effort here apply only to this project."}
+              </p>
             )}
-            <p className="text-sm text-muted-foreground">
-              {editingProjectNotes
-                ? zh
-                  ? "勾选项目可用的模型，星标设为默认。模型的项目分工优先于通用分工。"
-                  : "Choose models for this project and star a default. Project notes override shared notes."
-                : guidanceOpen
-                  ? zh
-                    ? "按专长搜索，例如「前端」或「表格」。点铅笔自定义分工和推理强度，项目设置优先。"
-                    : "Find a specialty such as frontend or spreadsheets. Edit a note or effort with the pencil. Project preferences take priority."
-                  : zh
-                    ? "勾选要在对话中使用的模型。"
-                    : "Choose which models appear in chat."}
-            </p>
             <Input
               aria-label={
-                modelsOnly
+                !editingProjectNotes
                   ? gt("Find models")
                   : zh
                     ? "搜索模型或分工备注"
                     : "Find models or routing notes"
               }
               placeholder={
-                modelsOnly
+                !showNotes
                   ? gt("Find a model or provider")
                   : zh
                     ? "搜索模型、接入或备注中的专长"
@@ -555,34 +567,43 @@ function CollaborationSettings({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
-            {showNotes && accounts.some(({ provider }) => provider.models.length > 0) && (
+            {accounts.some(({ provider }) => provider.models.length > 0) && (
               <div className="flex flex-wrap items-center gap-1">
-                <Button
-                  size="xs"
-                  variant={enabledOnly ? "secondary" : "ghost-muted"}
-                  aria-pressed={enabledOnly}
-                  onClick={() => setEnabledOnly(!enabledOnly)}
-                >
-                  {zh ? "仅已启用" : "Enabled only"}
-                </Button>
-                <span className="mx-1 h-3 border-l" />
-                {(zh
-                  ? ["前端", "后端", "表格", "论文", "PPT", "3D", "调试"]
-                  : ["Frontend", "Backend", "Spreadsheets", "Research", "Slides", "3D", "Debug"]
-                ).map((s) => {
-                  const selected = needle === s.toLowerCase();
-                  return (
-                    <Button
-                      key={s}
-                      size="xs"
-                      variant={selected ? "secondary" : "ghost-muted"}
-                      aria-pressed={selected}
-                      onClick={() => setSearch(selected ? "" : s)}
-                    >
-                      {s}
-                    </Button>
-                  );
-                })}
+                {(
+                  [
+                    ["enabled", zh ? "仅已启用" : "Enabled only"],
+                    ["customized", zh ? "已调整" : "Customized"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <Button
+                    key={id}
+                    size="xs"
+                    variant={filter === id ? "secondary" : "ghost-muted"}
+                    aria-pressed={filter === id}
+                    onClick={() => setFilter(filter === id ? "all" : id)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+                {showNotes && <span className="mx-1 h-3 border-l" />}
+                {showNotes &&
+                  (zh
+                    ? ["前端", "后端", "表格", "论文", "PPT", "3D", "调试"]
+                    : ["Frontend", "Backend", "Spreadsheets", "Research", "Slides", "3D", "Debug"]
+                  ).map((s) => {
+                    const selected = needle === s.toLowerCase();
+                    return (
+                      <Button
+                        key={s}
+                        size="xs"
+                        variant={selected ? "secondary" : "ghost-muted"}
+                        aria-pressed={selected}
+                        onClick={() => setSearch(selected ? "" : s)}
+                      >
+                        {s}
+                      </Button>
+                    );
+                  })}
               </div>
             )}
             {!matches.length && (
@@ -590,14 +611,14 @@ function CollaborationSettings({
                 role="status"
                 className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground"
               >
-                {search.trim() || (showNotes && enabledOnly)
+                {search.trim() || filter !== "all"
                   ? locale === "zh-CN"
                     ? "没有匹配的模型。"
                     : "No matching models."
                   : locale === "zh-CN"
                     ? "此环境还没有可用的 Agent。"
                     : "No agents are available in this environment."}
-                {!search.trim() && !(showNotes && enabledOnly) && (
+                {!search.trim() && filter === "all" && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -612,7 +633,7 @@ function CollaborationSettings({
                       />
                     }
                   >
-                    {locale === "zh-CN" ? "查看 Agent 接入" : "View agent connections"}
+                    {locale === "zh-CN" ? "查看 Agent 与账号" : "View agent connections"}
                   </Button>
                 )}
               </div>
@@ -643,7 +664,6 @@ function CollaborationSettings({
                   provider.driver,
                   model,
                   nativeHarness,
-                  settings.coreWorkProfile,
                   zh ? undefined : gt,
                 );
                 const descriptor = coreReasoningDescriptor(model);
@@ -657,8 +677,7 @@ function CollaborationSettings({
                 );
                 const effort = editingProjectNotes ? ownEffort : sharedEffort;
                 const inherited =
-                  (editingProjectNotes && sharedEffort) ||
-                  coreWorkerReasoning(model, settings.coreWorkProfile);
+                  (editingProjectNotes && sharedEffort) || coreWorkerReasoning(model);
                 const levels =
                   descriptor?.type === "select"
                     ? descriptor.options.map((option) => ({
@@ -744,13 +763,14 @@ function CollaborationSettings({
                       {editingProjectNotes && own ? (
                         <p className="text-xs leading-relaxed text-muted-foreground">
                           {zh
-                            ? "此项目按这条备注分工。清空后恢复通用备注和内置建议。"
-                            : "This project uses your note for assignments. Clear it to restore shared notes and built-in guidance."}
+                            ? "此项目只使用这条备注。清空后沿用环境备注，未设置时使用内置分工。"
+                            : "This project uses your note. Clear it to use the shared note or, if empty, the built-in role."}
                         </p>
                       ) : (
+                        !(editingProjectNotes && shared) &&
                         guidance && (
                           <p className="text-xs leading-relaxed text-muted-foreground">
-                            {zh ? "内置能力参考 · " : "Built-in guidance · "}
+                            {zh ? "内置分工 · " : "Built-in guidance · "}
                             {guidance}
                           </p>
                         )
@@ -761,12 +781,12 @@ function CollaborationSettings({
                       >
                         <span className="block">
                           {zh
-                            ? "有权限的项目主对话和任务经理可参考这条备注派单。它不会自动附给执行者。不要填密码或 API 密钥。"
+                            ? "主对话和任务经理用它选人，执行者不会自动收到。请勿填写密码或密钥。"
                             : "Authorized project leads and task managers can use this note to assign work. It isn’t automatically sent to workers. Don’t include passwords or API keys."}
                         </span>
                         <span className="block">
                           {zh
-                            ? "例如：核对图表数值，返回差异清单；版式另派。具体输入写在任务里。"
+                            ? "写明希望它负责的工作。具体要求留在任务里。"
                             : "Example: audit chart values and list discrepancies; leave layout to another agent. Put this run’s inputs in the task."}
                         </span>
                       </p>
@@ -783,8 +803,8 @@ function CollaborationSettings({
                               ? "留空时沿用默认备注"
                               : "Leave empty to inherit the default note"
                             : zh
-                              ? "例如：核验图表数据时选它，交付差异清单；不做版式设计。"
-                              : "Example: audit chart values and return a discrepancy list; not for layout."
+                              ? "例如，核对图表中的数值并列出差异"
+                              : "For example, audit chart values and list discrepancies."
                         }
                         onChange={(event) =>
                           setNoteDrafts({ ...noteDrafts, [key]: event.target.value })
@@ -799,14 +819,22 @@ function CollaborationSettings({
                         >
                           {gt("Save")}
                         </Button>
-                        {editingProjectNotes && own && (
+                        {saved && (
                           <Button
                             size="sm"
                             variant="ghost"
                             disabled={disabled}
                             onClick={() => void saveNote("")}
                           >
-                            {gt("Restore shared setting")}
+                            {editingProjectNotes
+                              ? gt("Restore shared setting")
+                              : guidance
+                                ? zh
+                                  ? "恢复内置分工"
+                                  : "Restore built-in role"
+                                : zh
+                                  ? "清除备注"
+                                  : "Clear note"}
                           </Button>
                         )}
                       </div>
@@ -819,9 +847,9 @@ function CollaborationSettings({
                   key={id}
                   data-collaboration-agent={id}
                   aria-label={name}
-                  className="overflow-hidden rounded-xl border border-border/70"
+                  className="border-b border-border/60"
                 >
-                  <div className="flex min-h-11 items-center gap-2.5 bg-muted/30 px-3 sm:px-4">
+                  <div className="flex min-h-11 items-center gap-2.5 rounded-lg bg-muted/50 px-3">
                     <ProviderInstanceIcon
                       driverKind={provider.driver}
                       instanceId={id}
@@ -836,6 +864,11 @@ function CollaborationSettings({
                       className="flex min-w-0 flex-1 items-baseline gap-1.5 text-sm font-medium"
                     >
                       <span className="truncate">{displayName}</span>
+                      {!enabled && allowed && (
+                        <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                          {zh ? "未启用" : "Disabled"}
+                        </span>
+                      )}
                       {marker && (
                         <span className="shrink-0 font-mono text-xs text-muted-foreground">
                           {marker}
@@ -890,7 +923,6 @@ function CollaborationSettings({
                               provider.driver,
                               model,
                               nativeHarness,
-                              settings.coreWorkProfile,
                               zh ? undefined : gt,
                             )
                           : undefined;
@@ -899,7 +931,6 @@ function CollaborationSettings({
                         descriptor &&
                         coreWorkerReasoning(
                           model,
-                          settings.coreWorkProfile,
                           project?.modelReasoning?.[id]?.[model.slug],
                           settings.coreModelReasoning?.[id]?.[model.slug],
                         );
@@ -907,7 +938,7 @@ function CollaborationSettings({
                         descriptor && descriptor.type === "select" && choice
                           ? descriptor.options.find((option) => option.id === choice.value)
                           : undefined;
-                      const checked = isChecked(model);
+                      const checked = enabled && isChecked(model);
                       const isDefault =
                         settings.defaultModelSelection?.instanceId === id &&
                         settings.defaultModelSelection.model === model.slug;
@@ -956,7 +987,7 @@ function CollaborationSettings({
                                 </p>
                               )}
                               {note?.effective && (
-                                <p className="truncate text-xs text-muted-foreground">
+                                <p className="mt-0.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                                   <span>
                                     {editingProjectNotes
                                       ? note.own
@@ -965,7 +996,7 @@ function CollaborationSettings({
                                           ? "继承默认备注"
                                           : "Inherited default"
                                       : zh
-                                        ? "环境默认备注"
+                                        ? "我的备注"
                                         : "Environment default"}
                                   </span>
                                   {" · "}
@@ -1000,7 +1031,7 @@ function CollaborationSettings({
                                       type="button"
                                       aria-label={preferredLabel}
                                       aria-pressed={isDefault}
-                                      disabled={disabled || !enabled || !checked}
+                                      disabled={disabled || !checked}
                                       onClick={() => chooseDefault(id, model.slug)}
                                       className="inline-grid size-7 shrink-0 place-content-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-ring disabled:opacity-30"
                                     />
@@ -1061,18 +1092,16 @@ export function CoreSettings({
 }) {
   const gt = useGT();
   const { locale } = useI18n();
-  const { targets, scope, environment } = useSettingsScope();
-  const selectedTarget = targets[0];
-  const target =
-    modelsOnly && selectedTarget?.projectId
-      ? environment?.serverConfig
-        ? { ...selectedTarget, projectId: null, settings: environment.serverConfig.settings }
-        : undefined
-      : selectedTarget;
+  const { targets, scope } = useSettingsScope();
+  const target = targets[0];
   const selected = scope.kind === "checkout" || scope.kind === "project" ? scope.group : null;
   return (
-    <SettingsPageContainer>
-      {!modelsOnly && scope.kind === "project" && scope.members.length > 1 ? (
+    <SettingsPageContainer
+      searchTargetFallbacks={{
+        "core-enabled-models": target?.projectId ? "core-model-notes" : undefined,
+      }}
+    >
+      {scope.kind === "project" && scope.members.length > 1 ? (
         <SettingsScopeNotice inline target="checkout">
           {gt("Choose a project directory.")}
         </SettingsScopeNotice>
@@ -1088,13 +1117,13 @@ export function CoreSettings({
             modelsOnly={modelsOnly}
             initialProvider={initialProvider}
             title={
-              selected && !modelsOnly
+              selected && modelsOnly
                 ? locale === "zh-CN"
                   ? `${selected.displayName}的 Agent 与模型`
                   : `Agents and models for ${selected.displayName}`
                 : locale === "zh-CN"
-                  ? "可用模型"
-                  : "Available models"
+                  ? "模型列表"
+                  : "Model list"
             }
             target={target}
           />

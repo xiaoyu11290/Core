@@ -65,10 +65,13 @@ export function DefaultRuntimeModeSetting() {
       settingKeys={["defaultRuntimeMode"]}
       mixed={mixedPermissions}
       {...searchableSetting("default-permissions")}
+      title={locale === "zh-CN" ? "新对话的默认权限" : translate("Default permissions")}
       description={
-        isProjectScope
-          ? "Permissions for new threads in this project."
-          : "Default permissions for new threads. Projects can override them."
+        !mixedPermissions
+          ? translate(runtimeModeConfig[settings.defaultRuntimeMode].description)
+          : isProjectScope
+            ? "Permissions for new threads in this project."
+            : "Default permissions for new threads. Projects can override them."
       }
       resetAction={
         settings.defaultRuntimeMode !== DEFAULT_SERVER_SETTINGS.defaultRuntimeMode ? (

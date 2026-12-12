@@ -80,6 +80,8 @@ it("edits conversations and notifications directly and retains the environment a
   await vi.waitFor(() =>
     expect(screen.container.querySelector("#default-permissions [role=combobox]")).not.toBeNull(),
   );
+  await screen.getByRole("button", { name: "模型与分工", exact: true }).click();
+  await expect.element(screen.getByRole("switch", { name: "显示分工备注" })).toBeVisible();
   await router.navigate({ to: "/settings/code-safety", search: { machine: ENVIRONMENT_ID } });
   await expect.poll(() => router.state.location.pathname).toBe("/settings/core");
   await router.navigate({
@@ -141,7 +143,7 @@ it("edits conversations and notifications directly and retains the environment a
   await page.viewport(720, 880);
   await screen.getByRole("button", { name: "常规", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/general");
-  await screen.getByRole("button", { name: "可用模型" }).click();
+  await screen.getByRole("button", { name: "模型与分工" }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/models");
 
   await router.navigate({ to: "/settings/diffs", search: { machine: "offline-fixture" } });
