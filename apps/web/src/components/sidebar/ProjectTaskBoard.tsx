@@ -158,7 +158,14 @@ function TaskRow({
                 </span>
                 <span className="truncate">
                   {task.latestDiscussion?.at === task.updatedAt
-                    ? task.latestDiscussion.reply || task.latestDiscussion.question
+                    ? [
+                        task.currentStage,
+                        locale === "zh-CN"
+                          ? `讨论 ${task.discussionCount} 轮`
+                          : `${task.discussionCount} discussion turns`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
                     : task.currentStage}
                 </span>
               </span>

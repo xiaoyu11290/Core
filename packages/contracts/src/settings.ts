@@ -1426,7 +1426,12 @@ export const StorageCleanupReasonMessage = Schema.Union([
     changes: StorageCleanupLocalChangesMessage,
   }),
   Schema.Struct({
-    code: Schema.Literals(["shared-worktree", "removed-browser-artifacts", "removed-logs"]),
+    code: Schema.Literals([
+      "shared-worktree",
+      "removed-browser-artifacts",
+      "removed-logs",
+      "removed-temporary-files",
+    ]),
     count: Schema.Int,
   }),
   Schema.Struct({ code: Schema.Literals(["inactive-days", "settled-days"]), days: Schema.Int }),
@@ -1443,7 +1448,7 @@ export const StorageCleanupReasonMessage = Schema.Union([
 export type StorageCleanupReasonMessage = typeof StorageCleanupReasonMessage.Type;
 
 export const StorageCleanupReportEntry = Schema.Struct({
-  kind: Schema.Literals(["worktree", "browser-artifacts", "logs"]),
+  kind: Schema.Literals(["worktree", "browser-artifacts", "logs", "temporary-files"]),
   outcome: Schema.Literals(["removed", "kept", "failed"]),
   reason: Schema.String,
   reasonMessage: ForwardCompatibleOptional(StorageCleanupReasonMessage),
@@ -1480,6 +1485,7 @@ export const StorageCleanupSettings = Schema.Struct({
   browserArtifactsAfterDays: StorageRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  temporaryFilesAfterDays: Schema.optionalKey(StorageRetentionDays),
   logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
@@ -2159,6 +2165,7 @@ export const ServerSettingsPatch = Schema.Struct({
       worktreeOnDelete: Schema.optionalKey(Schema.Boolean),
       worktreeUnchanged: Schema.optionalKey(Schema.Boolean),
       browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      temporaryFilesAfterDays: Schema.optionalKey(StorageRetentionDays),
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),
   ),

@@ -90,6 +90,7 @@ describe("ACP Registry probe", () => {
     expect(result).toEqual({
       instanceId,
       ready: true,
+      supportsImagePrompts: false,
       icon: null,
       authMethods: [
         { id: "chatgpt", name: "ChatGPT", description: null, type: "agent" },

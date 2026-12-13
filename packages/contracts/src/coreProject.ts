@@ -248,6 +248,14 @@ const CoreTaskActivityMember = Schema.Struct({
   model: Schema.NullOr(Schema.String),
 });
 const CoreTaskDiscussion = Schema.Struct({
+  digest: Schema.optionalKey(
+    Schema.Struct({
+      rounds: NonNegativeInt,
+      topic: Schema.String,
+      constraint: Schema.String,
+      outcome: Schema.String,
+    }),
+  ),
   memberId: NodeId,
   threadId: ThreadId,
   environmentId: Schema.NullOr(EnvironmentId),

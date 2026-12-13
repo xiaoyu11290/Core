@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { VerifiedFileRevisions } from "./CoreReviewFiles.ts";
+import { discussionMilestones } from "./CoreDiscussionDigest.ts";
 import { readTaskActivity } from "./CoreTaskActivity.ts";
 
 type BossRunRow = {
@@ -44,6 +45,7 @@ type BossRunRow = {
 };
 
 type RootSubagentRow = CoreTaskMember & {
+  discussionSource: string | null;
   stageTitle: string | null;
   reportRevision: string | null;
   rootThreadId: ThreadId;
@@ -65,6 +67,7 @@ type RootSubagentRow = CoreTaskMember & {
 };
 
 type WorkerSubagentRow = CoreTaskMember & {
+  discussionSource: string | null;
   directDiscussion: number;
   question: string;
   childTitle: string | null;
@@ -369,6 +372,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         json_extract(s.payload_json,'$.projectTaskTitle') AS projectTaskTitle,
         json_extract(s.payload_json,'$.quote.delegatedTaskId') AS quotedAssignmentId,
         CASE WHEN json_extract(s.payload_json,'$.createdBy')='user' THEN substr(json_extract(s.payload_json,'$.prompt'),1,360) ELSE '' END AS question,
+        COALESCE(json_extract(s.payload_json,'$.quote.delegatedTaskId'),json_extract(s.payload_json,'$.followupToAssignmentId')) AS discussionSource,
         (json_extract(s.payload_json,'$.createdBy') IS 'user' AND
          (json_type(s.payload_json,'$.followupToAssignmentId') IS 'text' OR json_type(s.payload_json,'$.quote') IS 'object')) AS directDiscussion,
         COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
@@ -525,7 +529,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
               ${activeAssignmentRun} AS activeRunId,
               child.title AS childTitle, s.report_revision AS reportRevision,
               json_extract(s.payload_json,'$.stageTitle') AS stageTitle,
-              (json_extract(s.payload_json,'$.createdBy') IS 'user' AND
+              COALESCE(json_extract(s.payload_json,'$.quote.delegatedTaskId'),json_extract(s.payload_json,'$.followupToAssignmentId')) AS discussionSource,
+        (json_extract(s.payload_json,'$.createdBy') IS 'user' AND
                (json_type(s.payload_json,'$.followupToAssignmentId') IS 'text' OR json_type(s.payload_json,'$.quote') IS 'object')) AS directDiscussion,
               CASE WHEN json_extract(s.payload_json,'$.createdBy')='user' THEN substr(json_extract(s.payload_json,'$.prompt'),1,360) ELSE '' END AS question,
               COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
@@ -574,6 +579,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const groups = new Map<string, TaskGroup>();
   const soleTaskByChild = new Map<ThreadId, string | null>();
   let creationCounter = 0;
+  const discussionSources = new Map<string, { source: string | null; stage: string | null }>();
   const trackDiscussion = (group: TaskGroup, row: RootSubagentRow | WorkerSubagentRow) => {
     if (!input.includeDiscussions || !row.threadId) return;
     const at = row.completedAt ?? row.updatedAt;
@@ -604,6 +610,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
       revision,
       ...(submitted ? { review: "pending" as const } : {}),
     };
+    if (input.activityTaskId === group.id)
+      discussionSources.set(row.id, { source: row.discussionSource, stage: row.stageTitle });
     group.discussions.set(row.id, discussion);
     if (!group.latestDiscussion || group.latestDiscussion.at <= at)
       group.latestDiscussion = discussion;
@@ -1092,7 +1100,9 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         summaryId: selectedReply?.isSummary ? selectedReply.itemId : null,
         offset: input.activityOffset ?? 0,
         progressOnly: input.includeDiscussions || (input.activityProgressOnly ?? false),
-        discussions: input.includeDiscussions ? selected.discussions : undefined,
+        discussions: input.includeDiscussions
+          ? discussionMilestones(selected.discussions, discussionSources)
+          : undefined,
       })
     : null;
 

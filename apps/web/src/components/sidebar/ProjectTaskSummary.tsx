@@ -97,7 +97,20 @@ function AssignmentProgress({
             {done.length}/{latest.length}
           </span>
         </span>
-        <span>{status.join(" · ")}</span>
+        <span
+          role="progressbar"
+          aria-label={zh ? "分工进度" : "Assignments"}
+          aria-valuemin={0}
+          aria-valuemax={latest.length}
+          aria-valuenow={done.length}
+          className="h-1.5 min-w-14 flex-1 overflow-hidden rounded-full bg-muted"
+        >
+          <span
+            className={`block h-full rounded-full ${done.length === latest.length ? "bg-success" : "bg-primary"}`}
+            style={{ width: `${(100 * done.length) / latest.length}%` }}
+          />
+        </span>
+        {status.length > 0 && <span>{status.join(" · ")}</span>}
       </summary>
       <ul className="my-1 max-h-56 overflow-y-auto rounded-lg bg-muted/40 px-2.5 divide-y divide-border/50">
         {latest.map((m) => {
@@ -183,6 +196,7 @@ function TaskUsageBreakdown({ activity }: { activity: CoreTaskActivity }) {
     manager: t("projectActivity.taskManager"),
     native: zh ? "模型内子任务" : "Native agent",
   };
+  const compact = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
   const sharedLabel = zh ? "跨卡共用" : "Shared";
   return (
     <details className="group/usage min-w-0">
@@ -193,17 +207,28 @@ function TaskUsageBreakdown({ activity }: { activity: CoreTaskActivity }) {
         />
         <span className="text-foreground">{zh ? "本卡用量" : "Task usage"}</span>
         <span className="tabular-nums">
-          {total === null ? (zh ? "暂无计数" : "Unreported") : `${format(total)} tokens`}
+          {total === null
+            ? zh
+              ? "暂无计数"
+              : "Unreported"
+            : `${total >= 10000 ? compact.format(total) : format(total)} tokens`}
         </span>
         {shared !== null && (
           <span>
             {sharedLabel} {format(shared)}
           </span>
         )}
-        {incomplete > 0 && <span>{zh ? "部分缺失" : "Incomplete"}</span>}
+        {incomplete > 0 && (
+          <span className="rounded bg-muted px-1.5 text-2xs">{zh ? "部分缺失" : "Incomplete"}</span>
+        )}
       </summary>
       {rows.length > 0 && (
         <div className="my-1 max-h-56 overflow-auto rounded-lg bg-muted/40 px-2.5">
+          {total !== null && total >= 10000 && (
+            <div className="pt-2 text-xs font-medium tabular-nums">
+              {zh ? "已统计" : "Reported"} · {format(total)} tokens
+            </div>
+          )}
           <table className="w-full border-collapse text-start tabular-nums">
             <thead>
               <tr className="text-muted-foreground">
@@ -217,6 +242,10 @@ function TaskUsageBreakdown({ activity }: { activity: CoreTaskActivity }) {
             <tbody>
               {rows.map((r) => {
                 const member = r.memberId ? members.get(r.memberId) : null;
+                const share =
+                  total && !r.shared && (r.inputTokens !== null || r.outputTokens !== null)
+                    ? ((r.inputTokens ?? 0) + (r.outputTokens ?? 0)) / total
+                    : null;
                 return (
                   <tr
                     key={JSON.stringify([r.role, r.memberId, r.shared, r.model])}
@@ -226,6 +255,17 @@ function TaskUsageBreakdown({ activity }: { activity: CoreTaskActivity }) {
                       {r.shared ? `${sharedLabel} · ` : ""}
                       {role[r.role]}
                       {r.model && ` · ${projectModelName(r.model)}`}
+                      {share !== null && (
+                        <div className="my-1 flex items-center gap-2 text-2xs text-muted-foreground">
+                          <span className="h-1 flex-1 overflow-hidden rounded-full bg-border/60">
+                            <span
+                              className="block h-full rounded-full bg-primary/65"
+                              style={{ width: `${share * 100}%` }}
+                            />
+                          </span>
+                          {Math.round(share * 100)}%
+                        </div>
+                      )}
                       <div className="text-muted-foreground">
                         {member?.stageTitle && `${member.stageTitle} · `}
                         {zh ? `${r.turns} 轮` : `${r.turns} turns`}
@@ -280,7 +320,7 @@ export function ProjectTaskSummary({
       zh ? "、" : ", ",
     );
   return (
-    <div className="mt-2 min-w-0 text-xs">
+    <div className="mt-1.5 min-w-0 text-xs">
       {[
         ...new Map(
           activity.members.flatMap((member) =>

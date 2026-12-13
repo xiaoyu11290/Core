@@ -174,7 +174,7 @@ function makeAcpRegistryRuntime(
     ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
   > =>
     Effect.gen(function* () {
-      const { processEnvironment, ...runtimeInput } = input;
+      const { processEnvironment, initialModelId, ...runtimeInput } = input;
       const resolved = yield* catalog
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -187,7 +187,12 @@ function makeAcpRegistryRuntime(
           ),
         );
       const args = harnessFs
-        ? yield* harnessLaunchArgs(harnessFs, input.runtimePolicy, resolved.spawn.args)
+        ? yield* harnessLaunchArgs(
+            harnessFs,
+            input.runtimePolicy,
+            resolved.spawn.args,
+            initialModelId,
+          )
         : resolved.spawn.args;
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
@@ -272,6 +277,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
   const harnessFs = isHarnessConfig(options.settings) ? yield* FileSystem.FileSystem : undefined;
   const flavor: AcpAdapterV2Flavor = {
+    modelScopedImagePrompts: harnessFs !== undefined,
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
     capabilities: isCopilot

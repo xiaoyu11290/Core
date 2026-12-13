@@ -362,9 +362,7 @@ export function projectMemoryEntries(
   return entries.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
 }
 
-export function searchProjectMemory(entries: MemoryEntry[], query: string) {
-  const needle = query.toLowerCase().trim();
-  if (!needle) return entries;
+export function projectSearchTerms(needle: string) {
   const terms = new Set<string>();
   for (const match of needle.matchAll(/[\p{Script=Han}]+|[\p{L}\d_.-]+/gu)) {
     const token = match[0];
@@ -372,6 +370,13 @@ export function searchProjectMemory(entries: MemoryEntry[], query: string) {
       for (let i = 0; i + 1 < token.length; i++) terms.add(token.slice(i, i + 2));
     } else terms.add(token);
   }
+  return terms;
+}
+
+export function searchProjectMemory(entries: MemoryEntry[], query: string) {
+  const needle = query.toLowerCase().trim();
+  if (!needle) return entries;
+  const terms = projectSearchTerms(needle);
   return entries
     .map((entry) => {
       const title = [entry.title, entry.workerTitle, ...entry.files]

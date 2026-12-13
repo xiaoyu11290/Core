@@ -3777,6 +3777,52 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live(
+    "only removes abandoned recording staging files, including when other policies are off",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, fs, config, setSettings } = yield* cleanupFixture();
+          const dir = config.attachmentsDir;
+          yield* fs.makeDirectory(dir, { recursive: true });
+          const name = "pending-1461f7a7-bf9a-4c65-b289-bcfdd6437d56-webm.webm";
+          const staging = name + ".partial";
+          const keep = [
+            name,
+            "draft.md.partial",
+            "manuscript.tmp",
+            "pending-other.webm.partial",
+            staging.replaceAll("webm", "mp4"),
+          ];
+          for (const file of [staging, ...keep]) {
+            yield* fs.writeFileString(dir + "/" + file, "copy");
+            if (!file.includes("mp4")) yield* fs.utimes(dir + "/" + file, 1, 1);
+          }
+          const link = dir + "/" + staging.replace("1461", "2461");
+          yield* fs.symlink(dir + "/" + name, link);
+          yield* service.runNow;
+          expect(yield* fs.exists(dir + "/" + staging)).toBe(true);
+          setSettings({
+            storageCleanup: {
+              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              temporaryFilesAfterDays: 7,
+            },
+          });
+          const report = reportFromWire(yield* service.runNow);
+          expect(report.entries).toContainEqual(
+            expect.objectContaining({
+              kind: "temporary-files",
+              outcome: "removed",
+              bytes: 4,
+              files: 1,
+            }),
+          );
+          expect(yield* fs.exists(dir + "/" + staging)).toBe(false);
+          for (const file of keep) expect(yield* fs.exists(dir + "/" + file)).toBe(true);
+          expect(yield* fs.exists(link)).toBe(true);
+        }),
+      ),
+  );
   it.live("aggregates expired artifacts and rotated logs while retaining current logs", () =>
     runCleanupTest(
       Effect.gen(function* () {

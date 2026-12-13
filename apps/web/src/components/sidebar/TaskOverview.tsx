@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useState, type Ref } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
+import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -44,6 +45,7 @@ export function taskProgressLabel(task: CoreProjectTask, zh: boolean, unread = f
   if (task.state === "stopped") return zh ? "已中断" : "Stopped";
   if (task.reviewStatus === "pending") return zh ? "待验收" : "Awaiting review";
   if (unread) return zh ? "有新回复" : "New reply";
+  if (task.state === "completed") return zh ? "已交付" : "Delivered";
   return zh ? "待继续" : "To continue";
 }
 function reviewDraft(task: CoreProjectTask, d: CoreTaskDiscussion, zh: boolean) {
@@ -106,7 +108,13 @@ export function TaskDiscussion({
       >
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <MessagesSquareIcon className="size-3.5" />
-          {zh ? "子对话" : "Discussion"}
+          {d.digest
+            ? zh
+              ? `讨论摘要 · ${d.digest.rounds} 轮`
+              : `Discussion summary · ${d.digest.rounds} turns`
+            : zh
+              ? "子对话"
+              : "Discussion"}
           <ProjectWorkerLink
             target={scopeThreadRef(d.environmentId ?? host.environmentId, d.threadId)}
             host={host}
@@ -124,35 +132,53 @@ export function TaskDiscussion({
             })}
           </time>
         </div>
-        <p
-          className={
-            expanded
-              ? "whitespace-pre-wrap font-medium [overflow-wrap:anywhere]"
-              : "line-clamp-3 whitespace-pre-wrap font-medium [overflow-wrap:anywhere]"
-          }
-        >
-          {d.question || (zh ? "继续讨论" : "Follow-up")}
-        </p>
-        <div className="border-s-2 border-primary/35 ps-2.5">
-          <p
-            className={`whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-3"}`}
-          >
-            {ongoing
-              ? zh
-                ? "正在回复…"
-                : "Replying…"
-              : d.reply ||
-                (d.status === "completed"
+        {d.digest && (
+          <div className="space-y-1.5 [overflow-wrap:anywhere]">
+            {d.digest.topic && <p className="font-medium">{d.digest.topic}</p>}
+            <p className="leading-relaxed">
+              {d.digest.outcome || (zh ? "在原对话中查看讨论" : "See discussion in chat")}
+            </p>
+            {d.digest.constraint && (
+              <p className="border-s-2 border-primary/45 ps-2 text-xs leading-relaxed text-muted-foreground">
+                {zh ? "讨论要点" : "Key point"} · {d.digest.constraint}
+              </p>
+            )}
+          </div>
+        )}
+        {(!d.digest || expanded) && (
+          <>
+            <p
+              className={
+                expanded
+                  ? "whitespace-pre-wrap font-medium [overflow-wrap:anywhere]"
+                  : "line-clamp-3 whitespace-pre-wrap font-medium [overflow-wrap:anywhere]"
+              }
+            >
+              {d.question || (zh ? "继续讨论" : "Follow-up")}
+            </p>
+            <div className="border-s-2 border-primary/35 ps-2.5">
+              <p
+                className={`whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-3"}`}
+              >
+                {ongoing
                   ? zh
-                    ? "已回复，打开对话查看"
-                    : "Open the conversation to see the reply"
-                  : zh
-                    ? "本轮已中断或失败"
-                    : "Stopped or failed")}
-          </p>
-        </div>
+                    ? "正在回复…"
+                    : "Replying…"
+                  : (expanded ? d.reply : markdownPlainText(d.reply.slice(0, 500))) ||
+                    (d.status === "completed"
+                      ? zh
+                        ? "已回复，打开对话查看"
+                        : "Open the conversation to see the reply"
+                      : zh
+                        ? "本轮已中断或失败"
+                        : "Stopped or failed")}
+              </p>
+            </div>
+          </>
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
-          {(d.question.length > 80 ||
+          {(d.digest ||
+            d.question.length > 80 ||
             d.question.includes("\n") ||
             d.reply.length > 80 ||
             d.reply.includes("\n")) && (
@@ -162,7 +188,17 @@ export function TaskDiscussion({
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
             >
-              {expanded ? (zh ? "收起" : "Collapse") : zh ? "展开回复" : "Show reply"}
+              {expanded
+                ? zh
+                  ? "收起"
+                  : "Collapse"
+                : d.digest
+                  ? zh
+                    ? "最近一轮"
+                    : "Latest exchange"
+                  : zh
+                    ? "展开回复"
+                    : "Show reply"}
             </Button>
           )}
           {d.review && (
@@ -238,34 +274,30 @@ export function TaskOverview({
   const closed = task.state === "closed";
   const discussion = task.latestDiscussion;
   const delivery = task.latestDelivery;
-  const next = closed
+  const next = task.executing
     ? zh
-      ? "已结项，可随时重新打开。"
-      : "Reopen to resume this task."
-    : task.executing
+      ? "等待执行对话回报。"
+      : "Waiting for an update."
+    : task.reviewStatus === "needs_work"
       ? zh
-        ? "等待执行对话回报。"
-        : "Waiting for an update."
-      : task.reviewStatus === "needs_work"
+        ? "根据验收意见继续修改。"
+        : "Revise using the review feedback."
+      : task.reviewStatus === "pending"
         ? zh
-          ? "根据验收意见继续修改。"
-          : "Revise using the review feedback."
-        : task.reviewStatus === "pending"
-          ? zh
-            ? "核对本轮交付，完成验收。"
-            : "Review the latest delivery."
-          : saved?.next ||
-            (task.state === "attention" || task.state === "stopped"
+          ? "核对本轮交付，完成验收。"
+          : "Review the latest delivery."
+        : saved?.next ||
+          (task.state === "attention" || task.state === "stopped"
+            ? zh
+              ? "查看中断原因，决定如何继续。"
+              : "Check the last attempt before continuing."
+            : discussion && discussion.at >= task.updatedAt
               ? zh
-                ? "查看中断原因，决定如何继续。"
-                : "Check the last attempt before continuing."
-              : discussion && discussion.at >= task.updatedAt
-                ? zh
-                  ? "继续讨论，或提交这轮修订供验收。"
-                  : "Continue the discussion or submit this revision."
-                : zh
-                  ? "继续推进下一阶段，或确认结项。"
-                  : "Continue to the next stage or close this task.");
+                ? "继续讨论，或提交这轮修订供验收。"
+                : "Continue the discussion or submit this revision."
+              : zh
+                ? "继续推进下一阶段，或确认结项。"
+                : "Continue to the next stage or close this task.");
   const background = coordinator?.instructions?.trim();
   const confirm = async () => {
     if (!onSave || busy) return;
@@ -292,7 +324,7 @@ export function TaskOverview({
   const searches = records.reduce((n, r) => n + r.searches, 0);
   const files = [...new Set(records.flatMap((r) => r.files))];
   return (
-    <div className="mt-3 min-w-0 space-y-2.5 border-y border-border/65 py-3 text-sm [overflow-wrap:anywhere]">
+    <div className="mt-2 min-w-0 space-y-1.5 rounded-lg bg-muted/45 px-2.5 py-2 text-sm [overflow-wrap:anywhere]">
       {editing ? (
         <div className="space-y-2">
           <label className="block text-xs">
@@ -353,7 +385,7 @@ export function TaskOverview({
         <>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground">
-              {zh ? "当前阶段" : "Current stage"}
+              {closed ? (zh ? "最后阶段" : "Last stage") : zh ? "当前阶段" : "Current stage"}
             </span>
             <span className="min-w-0 flex-1 truncate font-medium">
               {stage || (zh ? "未指定" : "Not set")}
@@ -396,21 +428,18 @@ export function TaskOverview({
               {zh ? "本轮交付已验收" : "This delivery has been accepted"}
             </div>
           )}
-          {goal !== task.title && (
-            <div className="flex gap-2">
-              <span className="shrink-0 text-xs leading-5 text-muted-foreground">
-                {zh ? "目标" : "Goal"}
-              </span>
-              <span className="whitespace-pre-wrap">{goal}</span>
-            </div>
-          )}
           {delivery && (
-            <div className="flex gap-2">
-              <span className="shrink-0 text-xs leading-5 text-muted-foreground">
-                {zh ? "最近交付" : "Last delivery"}
-              </span>
-              <span className="line-clamp-2">{delivery.text}</span>
-            </div>
+            <details className="group/result min-w-0">
+              <summary className="flex cursor-pointer list-none items-baseline gap-2 text-start text-xs leading-5 [&::-webkit-details-marker]:hidden">
+                <span className="shrink-0 font-medium text-muted-foreground">
+                  {zh ? "最近交付" : "Last delivery"}
+                </span>
+                <span className="min-w-0 flex-1 line-clamp-2 group-open/result:line-clamp-none">
+                  {markdownPlainText(delivery.text)}
+                </span>
+                <ChevronDownIcon className="size-3 shrink-0 self-center text-muted-foreground group-open/result:rotate-180" />
+              </summary>
+            </details>
           )}
           {discussion && (
             <button
@@ -422,7 +451,13 @@ export function TaskOverview({
               <MessagesSquareIcon className="size-3.5 shrink-0 text-primary" />
               <span className="shrink-0 font-medium">{zh ? "最近讨论" : "Latest discussion"}</span>
               <span className="min-w-0 flex-1 truncate">
-                {discussion.reply || discussion.question}
+                {isOrchestrationV2WorkActive(discussion.status)
+                  ? zh
+                    ? "正在回复…"
+                    : "Replying…"
+                  : zh
+                    ? `共 ${task.discussionCount} 轮 · 查看进展`
+                    : `${task.discussionCount} turns · View progress`}
               </span>
               <time
                 dateTime={discussion.at}
@@ -439,19 +474,23 @@ export function TaskOverview({
               <ArrowUpRightIcon className="size-3 shrink-0" />
             </button>
           )}
-          <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-xs font-medium text-primary">{zh ? "下一步" : "Next step"}</span>
-            <span className="min-w-32 flex-1 whitespace-pre-wrap">{next}</span>
-            {task.pendingSubmission && onDraft && (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => onDraft(reviewDraft(task, task.pendingSubmission!, zh))}
-              >
-                {zh ? "起草验收请求" : "Draft review request"}
-              </Button>
-            )}
-          </div>
+          {!closed && (
+            <div className="flex flex-wrap items-baseline gap-2 text-xs">
+              <span className="text-xs font-medium text-primary">
+                {zh ? "下一步" : "Next step"}
+              </span>
+              <span className="min-w-32 flex-1 whitespace-pre-wrap">{next}</span>
+              {task.pendingSubmission && onDraft && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => onDraft(reviewDraft(task, task.pendingSubmission!, zh))}
+                >
+                  {zh ? "起草验收请求" : "Draft review request"}
+                </Button>
+              )}
+            </div>
+          )}
         </>
       )}
       <details className="group/brief text-xs text-muted-foreground">
@@ -460,6 +499,14 @@ export function TaskOverview({
           {zh ? "任务背景与执行记录" : "Brief and execution history"}
         </summary>
         <div className="mt-2 space-y-2 ps-4 leading-relaxed">
+          <div className="whitespace-pre-wrap text-foreground">
+            {zh ? "目标" : "Goal"} · {goal}
+          </div>
+          {closed && saved?.next && (
+            <div>
+              {zh ? "下一步" : "Next step"} · {saved.next}
+            </div>
+          )}
           <div className="whitespace-pre-wrap">
             {background ||
               (zh
