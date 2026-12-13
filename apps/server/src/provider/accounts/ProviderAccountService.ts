@@ -803,7 +803,12 @@ const make = Effect.gen(function* () {
           createdAt: now,
           updatedAt: now,
         };
-        if (signedIn) {
+        let verifiedQuota: ProviderAccountQuotaSnapshot | undefined;
+        const harnessProfile =
+          account.driverKind === "acpRegistry" &&
+          account.providerKind === "deepseek" &&
+          input.authMethod === "profile-dir";
+        if (signedIn || harnessProfile) {
           const validate = provideAdapterServices(
             validateProviderAccount({
               account,
@@ -830,13 +835,14 @@ const make = Effect.gen(function* () {
               detail: "The provider could not verify this account.",
             });
           }
+          verifiedQuota = verified.value.quota;
           account = {
             ...account,
             status: "active",
             accountIdentity: verified.value.identity ?? null,
           };
 
-          if (managedCodexOAuth(account)) {
+          if (signedIn && managedCodexOAuth(account)) {
             const candidates = accounts.filter(managedCodexOAuth);
             const reconnect = signedIn.reconnect;
             const target = reconnect
@@ -947,7 +953,7 @@ const make = Effect.gen(function* () {
                 yield* rebuildAndRefreshInstance(resolved.instanceId);
               return { account: restored, route: currentRoute };
             }
-          } else if (signedIn.reconnect) {
+          } else if (signedIn?.reconnect) {
             return yield* new ProviderAccountError({
               code: "invalid-input",
               detail: "This sign-in cannot restore a managed Codex OAuth account.",
@@ -972,6 +978,7 @@ const make = Effect.gen(function* () {
           store
             .upsertAccount(account)
             .pipe(
+              Effect.andThen(verifiedQuota ? store.upsertQuota(verifiedQuota) : Effect.void),
               Effect.andThen(store.upsertRoute(nextRoute)),
               Effect.andThen(store.finishRemoval(accountId)),
             ),
@@ -1014,7 +1021,7 @@ const make = Effect.gen(function* () {
     const updated: ProviderAccount = {
       ...account,
       status:
-        outcome.status === "unknown" || account.status === "paused"
+        (outcome.status === "unknown" && !outcome.quota) || account.status === "paused"
           ? account.status
           : outcome.status,
       accountIdentity: outcome.identity
@@ -1025,6 +1032,7 @@ const make = Effect.gen(function* () {
     yield* store.transaction(
       Effect.gen(function* () {
         yield* store.upsertAccount(updated);
+        if (outcome.quota) yield* store.upsertQuota(outcome.quota);
         if (managedCodexOAuth(account) && outcome.valid && outcome.status === "active") {
           const oldQuota = yield* store.getQuotaForRevision(account.id, account.credentialRevision);
           if (Option.isSome(oldQuota) && oldQuota.value.state === "stale-token") {
@@ -1470,7 +1478,9 @@ const make = Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* store.upsertAccount({
           ...account,
-          ...(result.statusHint ? { status: result.statusHint } : {}),
+          ...(result.statusHint && account.status !== "paused"
+            ? { status: result.statusHint }
+            : {}),
           ...(result.identityUpdate
             ? {
                 accountIdentity: {

@@ -9,6 +9,8 @@ import {
 import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import {
   indexLine,
+  projectDeliveryRevision,
+  projectReportId,
   isDirectProjectDiscussion,
   memoryEntryVersion,
   projectMemoryEntries,
@@ -292,6 +294,56 @@ export function workerNoteDirectory(
   }
   if (total > rows.length) rows.push(more);
   return rows.join("\n");
+}
+
+export function projectTaskBrief(
+  config: ProjectCoordinator,
+  task: ThreadId | undefined | null,
+  assignment?: OrchestrationV2Subagent,
+  reports: readonly OrchestrationV2Subagent[] = [],
+) {
+  if (!task || config.memoryAutoRecall === false) return "";
+  const brief = config.taskBriefs?.["task:" + task];
+  const current = assignment?.projectTaskThreadId === task ? assignment : undefined;
+  const goal = brief?.goal.trim() || current?.projectTaskTitle?.trim();
+  const stage = brief?.stage.trim() || current?.stageTitle?.trim();
+  const accepted = reports
+    .flatMap((report) => {
+      if (
+        report.threadId !== config.rootThreadId ||
+        report.projectTaskThreadId !== task ||
+        report.status !== "completed" ||
+        !report.childThreadId
+      )
+        return [];
+      const key = projectReportId(report.id);
+      const review = config.reportReviews?.[key];
+      if (
+        review?.outcome !== "accepted" ||
+        !review.note.trim() ||
+        review.revision !== projectDeliveryRevision(report.id, report.childThreadId, report.result)
+      )
+        return [];
+      return [
+        {
+          at: report.updatedAt.epochMilliseconds,
+          title: report.stageTitle || report.title,
+          note: review.note.slice(0, 240),
+        },
+      ];
+    })
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 3);
+  return [
+    goal && "任务目标：" + goal.slice(0, 600),
+    stage && "当前阶段：" + stage.slice(0, 120),
+    brief?.next.trim() && "下一步：" + brief.next.trim(),
+    accepted.length &&
+      "同一任务的历史验收摘要（仅作参考，文件状态需重新核实）" +
+        JSON.stringify(accepted.map(({ title, note }) => [title?.slice(0, 80), note])),
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** Reused worker threads are not task identities. Never silently recall another card. */

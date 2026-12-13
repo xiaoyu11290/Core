@@ -231,6 +231,8 @@ thread** from its long-press menu on mobile.
 **Limited** means the provider stopped on a usage or rate limit. The conversation
 keeps the provider's explanation. Retry after the limit resets, or switch to
 another provider instance.
+To revise an interrupted message, choose **Edit and resend** beside it. Core adds the message to your draft and waits for you to send it. This leaves earlier messages and files in place.
+
 Press **Resume** in an empty composer to continue a limited or interrupted turn
 manually when the provider supports native continuation, or send a message to continue.
 Do this when the provider reports no reset time, because nothing continues the turn on its own.

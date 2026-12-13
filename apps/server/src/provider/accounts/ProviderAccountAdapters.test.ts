@@ -654,6 +654,65 @@ describe("ProviderAccountAdapters across all 6 providers", () => {
         assert.include(hEnv.DSH_HOME!, "dsh-home");
         assert.isUndefined(hEnv.DEEPSEEK_API_KEY);
 
+        const native = {
+          ...hProfileAcc,
+          profilePath: null,
+          isDefaultMigrated: true,
+          status: "needs-reauth" as const,
+        };
+        const nativeInput = { account: native, instanceConfig: hConfig };
+        const hooks = ProviderAccountProbeHooks.of({
+          probeDeepSeekHarness: ({ env, instanceConfig }) => {
+            assert.deepStrictEqual(instanceConfig, hConfig);
+            assert.isUndefined(env.DEEPSEEK_API_KEY);
+            return Effect.succeed({
+              balances: [{ currency: "CNY", amount: env.DSH_HOME ? 0 : 9.29 }],
+            });
+          },
+        });
+        const validated = yield* validateProviderAccount(nativeInput).pipe(
+          Effect.provideService(ProviderAccountProbeHooks, hooks),
+        );
+        assert.strictEqual(validated.status, "active");
+        const wallet = yield* probeProviderAccountQuota(nativeInput).pipe(
+          Effect.provideService(ProviderAccountProbeHooks, hooks),
+        );
+        assert.strictEqual(wallet.statusHint, "active");
+        assert.deepStrictEqual(wallet.quota.balances, [{ currency: "CNY", amount: 9.29 }]);
+        const empty = yield* probeProviderAccountQuota({
+          account: hProfileAcc,
+          instanceConfig: hConfig,
+        }).pipe(Effect.provideService(ProviderAccountProbeHooks, hooks));
+        assert.strictEqual(empty.quota.state, "rate-limited");
+        assert.strictEqual(empty.statusHint, "active");
+        const unavailable = yield* validateProviderAccount(nativeInput);
+        assert.strictEqual(unavailable.status, "unknown");
+        assert.isFalse(unavailable.valid);
+        const denied = yield* validateProviderAccount(nativeInput).pipe(
+          Effect.provideService(ProviderAccountProbeHooks, {
+            probeDeepSeekHarness: () => Effect.succeed({ unauthorized: true }),
+          }),
+        );
+        assert.strictEqual(denied.status, "needs-reauth");
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped();
+        yield* fs.writeFileString(path.join(profile, ".credentials.yaml"), "version: 1");
+        const bound = yield* prepareManagedAccountSlot({
+          stateDir: config.stateDir,
+          driverKind: hDriver,
+          providerKind: "deepseek",
+          instanceConfig: hConfig,
+          accountId: hProfileId,
+          authMethod: "profile-dir",
+          sourceProfilePath: profile,
+        });
+        const direct = yield* buildAccountRuntimeInjection({
+          account: { ...hProfileAcc, authMethod: "profile-dir", profilePath: bound.profilePath },
+          instanceConfig: hConfig,
+        });
+        assert.strictEqual(applyAccountInjectionToEnv({}, direct).DSH_HOME, profile);
+        assert.isFalse(yield* fs.exists(path.join(profile, "dsh-home")));
         const hExpiredId = ProviderAccountId.make("ds-harness-expired");
         const hExpiredSecretRef = yield* writeAccountSecret({
           driverKind: hDriver,

@@ -209,6 +209,69 @@ function resetAccountMocks() {
 }
 
 describe("ProviderAccountsSection", () => {
+  it("can add a separate Harness login without supplying an API key and switch back to key entry", async () => {
+    resetAccountMocks();
+    const fixture = makeCodexSummary();
+    const instanceId = ProviderInstanceId.make("deepseek-harness");
+    const driverKind = ProviderDriverKind.make("acpRegistry");
+    const summary: ProviderAccountsInstanceSummary = {
+      ...fixture,
+      instanceId,
+      driverKind,
+      providerKind: "deepseek",
+      route: {
+        ...fixture.route,
+        providerInstanceId: instanceId,
+        driverKind,
+        activeAccountId: null,
+        orderAccountIds: [],
+        pausedAccountIds: [],
+      },
+      capabilities: {
+        ...fixture.capabilities,
+        canLoginOAuth: false,
+        canLoginDeviceCode: false,
+        isolationMode: "hybrid",
+      },
+      accounts: [],
+    };
+    mocks.addAccount.mockResolvedValue(AsyncResult.success({}));
+    await using screen = await render(
+      wrapI18n(
+        "zh-CN",
+        <ProviderAccountsSection
+          environmentId={ENV_ID}
+          instanceId={instanceId}
+          driverKind={driverKind}
+          providerKind="deepseek"
+          instanceDisplayName="DeepSeek Harness"
+          readOnly={false}
+          initialSummary={summary}
+          nowOverride={NOW}
+        />,
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "添加账号", exact: true }));
+    const dialog = screen.getByRole("dialog");
+    const profile = dialog.getByRole("textbox", { name: /DSH_HOME/ });
+    await expect.element(profile).toBeVisible();
+    await dialog.getByRole("radio", { name: "API Key / Token" }).click();
+    await expect.element(dialog.getByLabelText("API Key / 访问令牌")).toBeVisible();
+    await dialog.getByRole("radio", { name: "已有 Harness 账号" }).click();
+    await dialog.getByRole("textbox", { name: "账号名称" }).fill("Team");
+    await profile.fill("/opt/team");
+    await dialog.getByRole("button", { name: "添加账号", exact: true }).click();
+    await vi.waitFor(() =>
+      expect(mocks.addAccount).toHaveBeenCalledWith({
+        instanceId,
+        label: "Team",
+        authMethod: "profile-dir",
+        sourceProfilePath: "/opt/team",
+      }),
+    );
+    expect(mocks.beginSignIn).not.toHaveBeenCalled();
+  });
+
   it("renders accounts, switches active & paused accounts, reorders, and pauses", async () => {
     resetAccountMocks();
     const fixture = makeCodexSummary();

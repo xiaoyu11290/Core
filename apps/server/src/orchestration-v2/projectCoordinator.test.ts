@@ -1,6 +1,7 @@
 import { requestsInlineVisual } from "@t3tools/shared/chatChart";
 import {
   projectMemoryEntries,
+  projectReportId,
   projectDecisionDetails,
   readProjectMemory,
   reportRevision,
@@ -29,6 +30,7 @@ import {
   WORKER_DIRECTORY_BYTES,
   workerNoteDirectory,
   workerReportInScope,
+  projectTaskBrief,
   projectTurnText,
   requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
@@ -148,6 +150,21 @@ describe("native project coordination", () => {
     ).toBe(false);
     expect(workerReportInScope({ ...old, childThreadId: root }, child, run)).toBe(false);
     expect(workerReportInScope(old, child, {})).toBe(false);
+    const settings = {
+      ...config,
+      taskBriefs: {
+        "task:card-A": { goal: "Verify the model", stage: "Evaluation", next: "Inspect ablations" },
+        "task:card-B": { goal: "Unrelated", stage: "", next: "" },
+      },
+    };
+    const text = projectTaskBrief(settings, run.projectTaskThreadId);
+    expect(text).toContain("Verify the model");
+    expect(text).toContain("Inspect ablations");
+    expect(text).not.toContain("Unrelated");
+    expect(projectTaskBrief(settings, undefined)).toBe("");
+    expect(
+      projectTaskBrief({ ...settings, memoryAutoRecall: false }, run.projectTaskThreadId),
+    ).toBe("");
   });
   it("recognizes the writing assignment on existing slides using only the user's effective notes", () => {
     const shared = {
@@ -492,6 +509,48 @@ describe("native project coordination", () => {
       completedAt: DateTime.makeUnsafe(2),
       updatedAt: DateTime.makeUnsafe(2),
     };
+    const key = ThreadId.make("project-task:v2:card");
+    const revision = reportRevision({
+      id: projectReportId(completed.id),
+      source: child,
+      text: completed.result!,
+    });
+    const work = {
+      ...completed,
+      projectTaskThreadId: key,
+      stageTitle: "Outline",
+      projectTaskTitle: "Make the deck",
+    };
+    const related = {
+      ...config,
+      reportReviews: {
+        [projectReportId(completed.id)]: {
+          revision,
+          outcome: "accepted" as const,
+          note: "Checked eight charts",
+        },
+      },
+    };
+    const context = projectTaskBrief(related, key, work, [work]);
+    expect(context).toContain("Make the deck");
+    expect(context).toContain("Checked eight charts");
+    expect(context).not.toContain("Private transcript");
+    expect(projectTaskBrief(related, key, work, [{ ...work, result: "different" }])).not.toContain(
+      "Checked eight charts",
+    );
+    expect(projectTaskBrief(related, ThreadId.make("other"), work, [work])).toBe("");
+    const discussion = {
+      ...work,
+      createdBy: "user" as const,
+      followupToAssignmentId: NodeId.make("original"),
+    };
+    expect(projectMemoryEntries(related, [discussion])).toHaveLength(0);
+    expect(
+      projectMemoryEntries(
+        { ...related, taskSubmissions: { [projectReportId(work.id)]: revision } },
+        [discussion],
+      ),
+    ).toHaveLength(1);
     const busy = ThreadId.make("busy");
     const tasks = [
       { ...completed, title: "旧题目", updatedAt: DateTime.makeUnsafe(1) },

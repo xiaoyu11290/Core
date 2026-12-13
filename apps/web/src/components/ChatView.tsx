@@ -2770,6 +2770,7 @@ export default function ChatView(props: ChatViewProps) {
     hasConversationAvatar,
     serverProjection?.runs,
     providerStatuses,
+    serverProjection?.thread.forkedFrom?.type === "run" ? serverVisibleTurnItems : undefined,
   );
   const pendingHandoffSelectionUsable = providerInstanceEntries.some(
     (entry) =>
@@ -3154,27 +3155,31 @@ export default function ChatView(props: ChatViewProps) {
                   : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const sendSideChatStable = useStableCallback((prompt: string) => sideChat.open(prompt));
-  const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
-    useTimelineRewind({
-      projectTaskRoot: isProjectTask ? mainConversationId : undefined,
-      environmentId,
-      routeThreadRef,
-      routeThreadKey,
-      currentRouteThreadKeyRef,
-      serverProjection,
-      activeThread,
-      timelineMessages,
-      phase,
-      isSendBusy,
-      isRevertingCheckpoint,
-      supportsConversationRollback,
-      activeEnvironmentUnavailable,
-      activeEnvironmentUnavailableLabel,
-      promptRef,
-      composerRef,
-      composerDraftTarget,
-      setThreadError,
-    });
+  const {
+    onConfirmRevertStable,
+    onForkFromRunStable,
+    onRevertTimelineTurnStable,
+    interruptedEdit,
+  } = useTimelineRewind({
+    projectTaskRoot: isProjectTask ? mainConversationId : undefined,
+    environmentId,
+    routeThreadRef,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    serverProjection,
+    activeThread,
+    timelineMessages,
+    phase,
+    isSendBusy,
+    isRevertingCheckpoint,
+    supportsConversationRollback,
+    activeEnvironmentUnavailable,
+    activeEnvironmentUnavailableLabel,
+    promptRef,
+    composerRef,
+    composerDraftTarget,
+    setThreadError,
+  });
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", "Failed to compact context.");
@@ -4044,6 +4049,9 @@ export default function ChatView(props: ChatViewProps) {
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
+                  interruptedEdit={
+                    canOperateThread && !isProviderSubagent ? interruptedEdit : undefined
+                  }
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}
@@ -4786,6 +4794,7 @@ function useConversationModel(
   showAvatar: boolean,
   runs: Parameters<typeof mainChatAvatars>[1],
   providers: Parameters<typeof mainChatAvatars>[2],
+  inherited: Parameters<typeof mainChatAvatars>[3],
 ) {
   const composerSelectedModelSelection = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
@@ -4797,7 +4806,12 @@ function useConversationModel(
   const instanceId = pendingHandoffSelection?.instanceId;
   const model = pendingHandoffSelection?.model;
   const avatars = showAvatar
-    ? mainChatAvatars(instanceId && model ? { instanceId, model } : null, runs, providers)
+    ? mainChatAvatars(
+        instanceId && model ? { instanceId, model } : null,
+        runs,
+        providers,
+        inherited,
+      )
     : null;
   return { composerSelectedModelSelection, pendingHandoffSelection, avatars };
 }

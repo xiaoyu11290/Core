@@ -484,6 +484,8 @@ export function acpRegistryProbeResult(
         : started.initializeResult.authMethods,
       spawn,
     ),
+    supportsImagePrompts:
+      started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
     sessionManagement: {
       canList: started.initializeResult.agentCapabilities?.sessionCapabilities?.list != null,
       canLoad: started.initializeResult.agentCapabilities?.loadSession === true,

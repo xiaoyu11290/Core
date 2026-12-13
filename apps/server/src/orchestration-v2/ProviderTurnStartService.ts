@@ -11,6 +11,7 @@ import {
   prepareProjectIndex,
   workerNoteDirectory,
   workerReportInScope,
+  projectTaskBrief,
   projectTurnText,
   type ProjectMemoryReceipt,
 } from "./projectCoordinator.ts";
@@ -1319,7 +1320,11 @@ export const layer: Layer.Layer<
         (showIndex || showTaskHistory) && rootId
           ? (yield* projectionStore.getThreadRecords(rootId, ["subagents"], {
               completedAppOwnedReportsOnly: true,
-              ...(coreProjectMain ? {} : { subagentChildThreadIds: [owner] }),
+              ...(coreProjectMain
+                ? {}
+                : run.projectTaskThreadId && coordinator?.reportReviews
+                  ? { reportTaskThreadId: run.projectTaskThreadId }
+                  : { subagentChildThreadIds: [owner] }),
             })).subagents
           : [];
       const memory = coreProjectMain
@@ -1348,16 +1353,33 @@ export const layer: Layer.Layer<
                 .map((thread) => thread.id),
             )
           : undefined;
-      const discussion =
+      const assignment =
         projectWorker &&
         lineage.parentThreadId &&
         run.delegatedTaskId &&
-        providerMessage.createdBy === "user" &&
+        (showIndex || providerMessage.createdBy === "user") &&
         !providerMessage.notification
           ? (yield* projectionStore.getThreadRecords(lineage.parentThreadId, ["subagents"], {
               subagentIds: [run.delegatedTaskId],
-            })).subagents.find(isDirectProjectDiscussion)
+            })).subagents.find(
+              (candidate) =>
+                candidate.id === run.delegatedTaskId &&
+                candidate.childThreadId === projection.thread.id,
+            )
           : undefined;
+      const discussion =
+        assignment && providerMessage.createdBy === "user" && isDirectProjectDiscussion(assignment)
+          ? assignment
+          : undefined;
+      const taskContext =
+        coordinator && projectWorker && !coreProjectMain && showIndex
+          ? projectTaskBrief(
+              coordinator,
+              run.projectTaskThreadId ?? assignment?.projectTaskThreadId,
+              assignment,
+              reports,
+            )
+          : "";
       const routingBrief =
         coreProjectMain && showIndex
           ? coreTaskRoutingBrief(
@@ -1459,7 +1481,7 @@ export const layer: Layer.Layer<
             workerBranch,
             showIndex,
             {
-              text: [routingBrief, index?.text].filter(Boolean).join("\n"),
+              text: [routingBrief, index?.text, taskContext].filter(Boolean).join("\n"),
               referencedOwner: index?.referencedOwner,
             },
             reusableChildThreads,

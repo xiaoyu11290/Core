@@ -904,6 +904,41 @@ it.effect("keeps a new task open until the current results of all its workers ar
       state: "completed",
       reviewStatus: "accepted",
     });
+    const ongoing = {
+      ...input,
+      includeDiscussions: true,
+      activityProgressOnly: true,
+      activityTaskId: "task:" + key,
+    };
+    const accepted = (yield* core.taskBoard(ongoing)).open[0]!;
+    assert.deepInclude(accepted, { state: "open", reviewStatus: "accepted" });
+    const revise = "revision";
+    const revision = projectDeliveryRevision(revise, ThreadId.make("design"), delivery + revise)!;
+    yield* add(revise, "design", "Layout");
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET
+      payload_json=json_set(payload_json,'$.createdBy','user','$.followupToAssignmentId','design','$.prompt','One more question')
+      WHERE subagent_id=${revise}`;
+    const followup = (yield* core.taskBoard(ongoing)).open[0]!;
+    assert.equal(followup.revision, accepted.revision);
+    assert.equal(followup.members.length, 2);
+    assert.equal(followup.reviewStatus, "accepted");
+    const submission = projectReportId(revise);
+    yield* settings.updateSettings({
+      projectCoordinators: { [projectId]: { taskSubmissions: { [submission]: revision } } },
+    });
+    assert.equal((yield* core.taskBoard(ongoing)).open[0]?.reviewStatus, "pending");
+    yield* review(revise, "accepted", "design");
+    const checked = (yield* core.taskBoard(ongoing)).open[0]!;
+    assert.equal(checked.reviewStatus, "accepted");
+    assert.equal(checked.members.length, 2);
+    yield* settings.updateSettings({
+      projectCoordinators: { [projectId]: { taskDispositions: { [checked.revision]: "closed" } } },
+    });
+    assert.equal((yield* core.taskBoard(ongoing)).closed[0]?.state, "closed");
+    yield* settings.updateSettings({
+      projectCoordinators: { [projectId]: { taskDispositions: { [checked.revision]: "open" } } },
+    });
+    assert.equal((yield* core.taskBoard(ongoing)).open[0]?.state, "open");
     yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
       VALUES ('review-goal',${threadId},1,'codex','completed',${at},'{"projectGoalAtStart":"Publish"}')`;
@@ -1633,6 +1668,14 @@ it.effect(
         (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
         VALUES ('ppt-discussion',${threadId},'origin','root','codex','child-B','app_owned','running',${time(24)},${time(24)},
           '{"createdBy":"user","projectTaskThreadId":"child-B","followupToAssignmentId":"B","prompt":"Which slides contain the evidence?"}')`;
+      const tracking = { ...input, activityProgressOnly: true, includeDiscussions: true };
+      const live = yield* core.taskBoard(tracking);
+      const trackingCard = live.open.find((task) => task.id === input.activityTaskId);
+      assert.strictEqual(trackingCard?.state, "active");
+      assert.isTrue(trackingCard?.executing);
+      assert.strictEqual(trackingCard?.latestDiscussion?.memberId, "ppt-discussion");
+      assert.strictEqual(trackingCard?.updatedAt, time(24));
+      assert.isFalse(live.activity!.members.some((item) => item.id === "ppt-discussion"));
       const discussion = yield* core.taskBoard({ ...input, activityTaskId: "task:child-B" });
       assert.equal(
         discussion.closed.find((task) => task.id === "task:child-B")?.state,
@@ -1677,6 +1720,18 @@ it.effect(
         SET completed_at=${time(26)},status='completed',
           payload_json=json_set(payload_json,'$.followupToAssignmentId','comment-ppt','$.result','Updated evidence slides')
         WHERE subagent_id='ppt-discussion'`;
+      const tracked = (yield* core.taskBoard(tracking)).activity!;
+      assert.equal(currentDelivery(tracked)?.text, "B report");
+      const answer = tracked.entries.find(
+        (entry) => entry.discussion?.memberId === "ppt-discussion",
+      );
+      assert.equal(answer?.at, time(26));
+      assert.equal(answer?.discussion?.reply, "Updated evidence slides");
+      assert.equal(answer?.discussion?.threadId, "child-B");
+      assert.equal(
+        tracked.entries.filter((entry) => entry.discussion?.memberId === "ppt-discussion").length,
+        1,
+      );
       const revisedActivity = () => core.taskBoard({ ...input, activityProgressOnly: true });
       const revised = (yield* revisedActivity()).activity!;
       assert.equal(currentDelivery(revised)?.text, "Updated evidence slides");

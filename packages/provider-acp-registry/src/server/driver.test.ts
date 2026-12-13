@@ -154,6 +154,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       initializeResult: {
         protocolVersion: 1,
         agentInfo: { name: "Example agent", version: "1.5.9" },
+        agentCapabilities: { promptCapabilities: { image: true } },
       },
       sessionSetupResult: {},
       modelConfigId: undefined,
@@ -166,12 +167,15 @@ describe("acpRegistrySnapshotReadiness", () => {
       probe: { probe, slashCommands: [], skills: [] },
     });
     expect(snapshot.version).toBe("1.5.9");
+    expect(snapshot.supportsImagePrompts).toBe(true);
+    expect(probe.supportsImagePrompts).toBe(true);
     const withoutVersion = acpRegistryProbeResult(identity.instanceId, {
       sessionId: "test-session",
       initializeResult: { protocolVersion: 1 },
       sessionSetupResult: {},
       modelConfigId: undefined,
     });
+    expect(withoutVersion.supportsImagePrompts).toBe(false);
     expect(
       buildCheckedAcpRegistrySnapshot({
         ...identity,

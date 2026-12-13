@@ -36,6 +36,10 @@ Under **Show more**, choose **MiMo Code**, **CodeBuddy CLI**, **DeepSeek Harness
 
 Complete the offered sign-in method, then select **Check connection** if you signed in outside Core. During first-run setup, continue to **Models and notes**, where you can add a note for each model, then **Review projects** to choose which available conversations to import.
 
+**DeepSeek Harness** uses the login on the selected machine by default. After changing that login in Harness, select **Refresh quota** in Core. To add another login, choose **Add account → Existing Harness account** and enter the absolute path of its separate, signed-in `DSH_HOME`. Choose **API Key / Token** only for a key-based account.
+
+Image support depends on the ACP connection. When the agent reports that it cannot accept images, Core keeps the draft so you can remove the images or switch providers.
+
 For **MiMo Code**, select **Sign in via CLI**, press Enter in the setup terminal, then choose **MiMo** and complete the authorization in your browser. Select **Check connection** after the CLI finishes.
 
 **DeepSeek API** and **Doubao · Ark Coding Plan** use Claude Code on the selected host. Enter the provider key in the authentication step. For Doubao, use a [Volcengine Ark Coding Plan key](https://console.volcengine.com/ark/region%3Acn-beijing/docs/coding-plan-personal-ai-claude-code).

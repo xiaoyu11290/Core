@@ -15,6 +15,7 @@ import {
 } from "@t3tools/shared/coreModelGuidance";
 import {
   isProjectReport,
+  isDirectProjectDiscussion,
   projectMemoryEntries,
   projectReportId,
   readProjectMemory,
@@ -2893,7 +2894,10 @@ const make = Effect.gen(function* () {
         const assignment = records.subagents.find(
           (task) => projectReportId(task.id) === input.entryId,
         );
-        if (!assignment || !isProjectReport(assignment, config.rootThreadId))
+        if (
+          !assignment ||
+          !isProjectReport(assignment, config.rootThreadId, config.taskSubmissions)
+        )
           return yield* failure("invalid_request", "成果已更新或不属于本项目。请重新读取该条目。");
         const latest = latestCoreTaskForOwner(
           records.subagents.filter((task) =>
@@ -2909,7 +2913,13 @@ const make = Effect.gen(function* () {
           ),
           assignment.childThreadId,
         );
-        if (latest && latest.id !== assignment.id)
+        if (
+          latest &&
+          latest.id !== assignment.id &&
+          (!isDirectProjectDiscussion(assignment) ||
+            (latest.startedAt ?? latest.updatedAt).epochMilliseconds >
+              (assignment.startedAt ?? assignment.updatedAt).epochMilliseconds)
+        )
           return yield* failure(
             "invalid_request",
             "该负责人在此任务中有更新的派单。请按最新要求验收。",

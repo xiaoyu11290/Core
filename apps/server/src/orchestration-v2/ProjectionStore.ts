@@ -379,6 +379,7 @@ export interface ProjectionRecordFilter {
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
   readonly completedAppOwnedReportsOnly?: true;
+  readonly reportTaskThreadId?: ThreadId;
   readonly nodeIds?: ReadonlyArray<NodeId>;
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
@@ -1493,15 +1494,15 @@ function localVisibleTurnItems(
   return activeLocalTurnItems(projection);
 }
 
-function inheritedVisibleTurnItemsFromLocalItems(
-  items: ReadonlyArray<OrchestrationV2TurnItem>,
-): Array<Omit<OrchestrationV2ProjectedTurnItem, "position">> {
-  return items.map((item) => ({
-    visibility: "inherited" as const,
-    sourceThreadId: item.threadId,
-    sourceItemId: item.id,
-    item,
-  }));
+// Fork projections only contain local runs. Carry the source identity on messages, without model options or tool payloads.
+function inheritedModelFor(runs: ReadonlyArray<OrchestrationV2Run>) {
+  const byRun = new Map(runs.map((run) => [run.id, run.modelSelection]));
+  return (item: Pick<OrchestrationV2TurnItem, "type" | "runId">) => {
+    if (!item.runId || (item.type !== "assistant_message" && item.type !== "user_message"))
+      return {};
+    const model = byRun.get(item.runId);
+    return model ? { inheritedModel: { instanceId: model.instanceId, model: model.model } } : {};
+  };
 }
 
 function withLocalVisibleTurnItems(
@@ -1628,10 +1629,12 @@ function visibleTurnItemsThroughRun(input: {
       visibility: "inherited" as const,
       sourceThreadId: row.sourceThreadId,
       sourceItemId: row.sourceItemId,
+      ...(row.inheritedModel ? { inheritedModel: row.inheritedModel } : {}),
       item: row.item,
     }));
-  const localPrefix = inheritedVisibleTurnItemsFromLocalItems(
-    input.sourceProjection.turnItems.filter(
+  const modelFor = inheritedModelFor(input.sourceProjection.runs);
+  const localPrefix = input.sourceProjection.turnItems
+    .filter(
       (item) =>
         isVisible(item) &&
         isTurnItemAtOrBeforeRun({
@@ -1640,8 +1643,14 @@ function visibleTurnItemsThroughRun(input: {
           runOrdinalById,
           sourceRunOrdinal: sourceRun.ordinal,
         }),
-    ),
-  );
+    )
+    .map((item) => ({
+      visibility: "inherited" as const,
+      sourceThreadId: item.threadId,
+      sourceItemId: item.id,
+      ...modelFor(item),
+      item,
+    }));
 
   return [...inheritedPrefix, ...localPrefix];
 }
@@ -2353,6 +2362,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       readonly sourceItemId: TurnItemId;
       readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
       readonly item: TimelineIndexItem;
+      readonly inheritedModel?: OrchestrationV2Run["modelSelection"];
       readonly synthetic?: OrchestrationV2TurnItem;
     };
     type TimelineIndex = {
@@ -4096,6 +4106,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             FROM orchestration_v2_projection_subagents AS subagent
             WHERE ${threadColumn(filter?.subagentIds ?? filter?.subagentChildThreadIds)} = ${threadId}
               ${filter?.completedAppOwnedReportsOnly ? sql`AND origin = 'app_owned' AND status = 'completed' AND child_thread_id IS NOT NULL` : sql``}
+              ${
+                filter?.reportTaskThreadId === undefined
+                  ? sql``
+                  : sql`AND json_extract(subagent.payload_json,'$.projectTaskThreadId')=${filter.reportTaskThreadId}
+                AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads child JOIN orchestration_v2_projection_threads root ON root.thread_id=subagent.thread_id
+                  WHERE child.thread_id=subagent.child_thread_id AND child.project_id=root.project_id AND child.deleted_at IS NULL)`
+              }
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
               ${filter?.subagentRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentRunIds)}))`}
@@ -6796,6 +6813,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             attempts: source.records.attempts,
             items: source.local.map((row) => row.item),
           });
+          const modelFor = inheritedModelFor(source.records.runs);
           inherited = [
             ...source.visible.filter(
               (row) => row.item.threadId !== fork.threadId || row.item.type === "fork",
@@ -6810,7 +6828,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   sourceRunOrdinal: sourceRun.ordinal,
                 }),
             ),
-          ].map((row) => ({ ...row, visibility: "inherited" }));
+          ].map((row) => ({ ...row, visibility: "inherited", ...modelFor(row.item) }));
         }
         const marker = makeForkMarkerTurnItem({
           targetProjection: records,
@@ -7527,6 +7545,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     visibility: row.visibility,
                     sourceThreadId: row.sourceThreadId,
                     sourceItemId: row.sourceItemId,
+                    ...(row.inheritedModel ? { inheritedModel: row.inheritedModel } : {}),
                     item: projectTurnItemForWire(
                       row.item.deferredWork === undefined
                         ? item
@@ -7799,6 +7818,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   sourceThreadId: row.sourceThreadId,
                   sourceItemId: row.sourceItemId,
                   visibility: row.visibility,
+                  ...(row.inheritedModel ? { inheritedModel: row.inheritedModel } : {}),
                   item,
                 };
               }),

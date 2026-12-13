@@ -18,6 +18,20 @@ import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 
+export function imageAttachmentBlockReason(
+  images: readonly Pick<ComposerImageAttachment, "mimeType">[],
+  targets: readonly { displayName: string; snapshot: { supportsImagePrompts?: boolean } }[],
+  locale: ResolvedAppLocale,
+) {
+  if (!images.some((image) => isProviderSendTurnSupportedImageMimeType(image.mimeType)))
+    return null;
+  const blocked = targets.find((p) => p.snapshot.supportsImagePrompts === false);
+  if (!blocked) return null;
+  return locale === "zh-CN"
+    ? `${blocked.displayName} 当前接入不支持图片。请移除图片，或切换到支持图片的提供方后再发送。`
+    : `${blocked.displayName} does not support image input on this connection. Remove the images or switch to a provider that accepts images.`;
+}
+
 interface FileAttachmentCapabilityState {
   readonly locale?: ResolvedAppLocale;
   readonly attachmentUploadsCapabilityKnown: boolean;

@@ -13,11 +13,35 @@ import {
   composerFileAttachmentMimeType,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
+  imageAttachmentBlockReason,
   normalizeComposerImageFileMimeType,
   shouldHandleComposerAttachmentPaste,
 } from "./composerAttachmentFiles";
 
 describe("composer attachment files", () => {
+  it("blocks a native image for a known text-only target without blocking other attachments or unknown providers", () => {
+    const image = { mimeType: "image/png" };
+    const harness = { displayName: "DeepSeek Harness", snapshot: { supportsImagePrompts: false } };
+    expect(
+      imageAttachmentBlockReason(
+        [image],
+        [{ snapshot: {}, displayName: "Unknown" }, harness],
+        "zh-CN",
+      ),
+    ).toContain("DeepSeek Harness");
+    expect(imageAttachmentBlockReason([], [harness], "en")).toBeNull();
+    expect(imageAttachmentBlockReason([{ mimeType: "image/svg+xml" }], [harness], "en")).toBeNull();
+    expect(
+      imageAttachmentBlockReason(
+        [image],
+        [
+          { displayName: "Unknown", snapshot: {} },
+          { displayName: "Vision", snapshot: { supportsImagePrompts: true } },
+        ],
+        "en",
+      ),
+    ).toBeNull();
+  });
   it("keeps previewable images providers cannot accept on the file path", () => {
     expect(classifyComposerAttachmentFile({ name: "diagram.svg", type: "image/svg+xml" })).toBe(
       "file",

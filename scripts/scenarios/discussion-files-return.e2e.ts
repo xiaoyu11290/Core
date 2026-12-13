@@ -38,7 +38,9 @@ test(
     await app.screenshot("file-return");
     const back = pane.getByRole("button", "Back to discussion");
     await expect(back).toBeVisible();
-    await expect(first.getByRole("button", "Switch view in First pane")).toHaveText("notes.txt");
+    await expect(
+      browser.locator('[data-right-workspace-pane="first"] [data-pane-title] [data-pane-name]'),
+    ).toHaveText("notes.txt");
     await expect(button("Restore panel size")).toBeVisible();
     await back.tap();
     await expect(editor).toHaveText("Check the sources");

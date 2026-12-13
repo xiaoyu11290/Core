@@ -127,6 +127,7 @@ async function renderWorkspace(prefix: string) {
     expect(shown(slot("second"))).toBe(true);
   });
   expect(state().workspaceSplit?.focused).toBe("second");
+  expect(slot("first").querySelector("[data-pane-title] [aria-haspopup=menu]")).toBeNull();
   const resources = stack.move();
   return {
     screen,

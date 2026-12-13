@@ -107,7 +107,10 @@ it.each(["assignment history", "linked chats"] as const)(
       const { activityTaskId, activityOffset = 0 } = input;
       if (!activityTaskId) boardReads++;
       const task = tasks.find((t) => t.id === activityTaskId);
-      if (task) expect(input.activityProgressOnly).toBe(true);
+      if (task) {
+        expect(input.activityProgressOnly).toBe(true);
+        expect(input.includeDiscussions).toBe(true);
+      }
       const members = (task === tasks[0] ? workers : workers.slice(1, 2)).map((worker) => ({
         id: NodeId.make(`node-${worker.id}`),
         activeRunId:
@@ -850,6 +853,21 @@ it("removes a non-executing task from the board or detail with just a dispositio
     },
     {
       id: "task-done-detail",
+      discussionCount: 1,
+      currentStage: "Methods review",
+      latestDiscussion: {
+        memberId: NodeId.make("discussion-one"),
+        threadId: main.id,
+        environmentId: null,
+        title: "Research assistant",
+        startedAt: "2026-01-01T10:01:10.000Z",
+        at: "2026-01-01T10:02:00.000Z",
+        status: "completed",
+        question: "Check the numbers",
+        reply: "Figures cross checked",
+        entryId: "r/test",
+        revision: "revision-one",
+      },
       revision: "rev-done-detail",
       number: 3,
       title: "Finished detail task",
@@ -897,8 +915,19 @@ it("removes a non-executing task from the board or detail with just a dispositio
                   number: selected.number,
                   members: [],
                   workers: [],
-                  entries: [],
-                  total: 0,
+                  entries: selected.latestDiscussion
+                    ? [
+                        {
+                          id: "comment/discussion-one",
+                          kind: "request",
+                          at: selected.updatedAt,
+                          memberId: selected.latestDiscussion.memberId,
+                          text: "Check the numbers",
+                          discussion: selected.latestDiscussion,
+                        },
+                      ]
+                    : [],
+                  total: selected.latestDiscussion ? 1 : 0,
                   offset: 0,
                 }
               : null,
@@ -951,11 +980,40 @@ it("removes a non-executing task from the board or detail with just a dispositio
   await taskList.getByRole("button", { name: /Finished detail task/ }).click();
   const activity = page.getByRole("region", { name: "Task activity" });
   await expect.element(activity).toBeVisible();
+  const discussion = activity.getByRole("article", { name: "Child discussion" });
+  await vi.waitFor(() =>
+    expect(discussion.element().textContent).toContain("Figures cross checked"),
+  );
+  await discussion.getByRole("button", { name: "Submit revision" }).click();
+  await vi.waitFor(() =>
+    expect(settingsPatches).toContainEqual({
+      projectCoordinators: { [PROJECT_ID]: { taskSubmissions: { "r/test": "revision-one" } } },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(page.getByTestId("composer-editor").first().element().textContent).toContain("r/test"),
+  );
+  await activity.getByRole("button", { name: "Edit task brief" }).click();
+  await activity.getByRole("textbox", { name: "Next step" }).fill("Review new controls");
+  await activity.getByRole("button", { name: "Save brief" }).click();
+  await vi.waitFor(() =>
+    expect(settingsPatches).toContainEqual(
+      expect.objectContaining({
+        projectCoordinators: {
+          [PROJECT_ID]: {
+            taskBriefs: {
+              "task-done-detail": expect.objectContaining({ next: "Review new controls" }),
+            },
+          },
+        },
+      }),
+    ),
+  );
   await activity.getByRole("button", { name: "Remove from task board", exact: true }).click();
   await expect.element(taskList).toBeVisible();
   await expect.element(taskList.getByText("Finished detail task")).not.toBeInTheDocument();
   expect(deletedRevisions.has("rev-done-detail")).toBe(true);
-  expect(settingsPatches).toEqual([removalPatch("rev-done-row"), removalPatch("rev-done-detail")]);
+  expect(settingsPatches.at(-1)).toEqual(removalPatch("rev-done-detail"));
   expect(dispatchedCommands().filter((command) => command.type !== "thread.visit")).toEqual([]);
   await expect.element(taskList).toHaveFocus();
 

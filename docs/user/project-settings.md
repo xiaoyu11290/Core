@@ -62,7 +62,11 @@ Open **Project tasks** in the main chat to see assignments, progress, questions 
 
 Select an execution chat in a task to discuss that task with its worker. Type directly or quote a specific passage. A worker can contribute to several tasks. Opening its chat from a task carries that task into the discussion. When you open the chat on its own, naming the task or quoting an earlier reply can identify the work you mean. A general question can stay in the worker chat.
 
-For new tasks, **Awaiting review** means the workers have handed in their results. **Changes requested** means the main chat requested revisions. Accepted results appear under **Closed**. Older cards retain their recorded completion convention. Ask the main chat to continue the named task for another round of work, or select **Continue this task** on a card with a previous reply. Closing or snoozing a card controls its place on the board.
+An active child discussion updates the card without increasing its assignment count. Use **Latest discussion** to find the exchange, including on an older page. Previous deliveries stay in the timeline. **Submit revision** puts the selected reply up for review and drafts a request in the main chat. Check the draft before sending it. You can withdraw a pending submission.
+
+**Awaiting review** and **Changes requested** describe the current delivery. Once accepted, the task stays under **To continue**. Select **Close task** when the overall goal is met, or **Reopen** to resume. Removing a card from the board leaves the conversations and files in place.
+
+Use **Edit task brief** to set a goal, stage and next step. With automatic recall enabled, the next worker turn includes the saved brief and up to three verified review notes from the same task. The project instructions apply across tasks. Expand **Brief and execution history** to check assignments and recorded activity.
 
 When several agents can start independently, the main chat can send their assignments in one
 group. Expand a title to check the brief. Choose models and select **Start all** to apply any

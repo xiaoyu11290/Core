@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
@@ -105,6 +106,7 @@ const make = Effect.gen(function* () {
   const store = yield* ProviderAccountStore.ProviderAccountStore;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
   const envIdentity = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
 
   const getEnvironmentId = Effect.gen(function* () {
@@ -182,6 +184,7 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
         Effect.provideService(Path.Path, path),
+        Effect.provideService(FileSystem.FileSystem, fs),
       );
       return Option.some({ account, injection });
     });

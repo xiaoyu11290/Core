@@ -28,6 +28,7 @@ export function useProjectTaskBoard(
             projectId,
             rootThreadId: root.threadId,
             closedOffset: offset,
+            includeDiscussions: true,
             ...(selected
               ? {
                   activityTaskId: selected.id,

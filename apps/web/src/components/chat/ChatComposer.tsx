@@ -155,7 +155,10 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
-import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import {
+  findAssistantCitationSourceAnchor,
+  type AssistantCitationSourceAnchor,
+} from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
   type TerminalContextDraft,
@@ -204,8 +207,7 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell, readThreadTurnItems } from "~/state/entities";
-import { responseContextRecord } from "~/lib/composerContextRecords";
+import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
@@ -3342,20 +3344,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return true;
       },
       citeAssistantText: (citation, sourceAnchor) => {
-        if (isTaskChild) {
-          if (pendingUserInputs.length > 0 || citation.threadId !== activeThreadId) return false;
-          const item = readThreadTurnItems(routeThreadRef).find(
-            (row) =>
-              row.item.type === "assistant_message" && row.item.messageId === citation.messageId,
-          );
-          if (!item) return false;
-          setComposerDraftReplyTo(
-            composerDraftTarget,
-            responseContextRecord({ citation, itemId: item.sourceItemId, subagents: [] }),
-          );
-          focusComposer();
-          return true;
-        }
+        if (pendingUserInputs.length > 0 || (isTaskChild && citation.threadId !== activeThreadId))
+          return false;
         return insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
           "cursor",
@@ -3365,6 +3355,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
+        if (
+          isTaskChild &&
+          response.citation.threadId === activeThreadId &&
+          !response.subagents?.length
+        ) {
+          const anchor = findAssistantCitationSourceAnchor(document, response.citation);
+          return insertComposerTextStable(
+            formatAssistantCitationForComposer(response.citation, response.citation.comment),
+            "cursor",
+            { ensureLeadingBoundary: true, ...(anchor ? { citationCommentAnchor: anchor } : {}) },
+          );
+        }
         setComposerDraftReplyTo(composerDraftTarget, response);
         focusComposer();
         return true;
@@ -3556,6 +3558,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertComposerDraftTerminalContext,
       setComposerDraftReplyTo,
       insertComposerTextStable,
+      isTaskChild,
+      activeThreadId,
       insertComposerTextAtEndStable,
       promptRef,
       composerImagesRef,

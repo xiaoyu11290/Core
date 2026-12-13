@@ -101,7 +101,7 @@ const readHarnessBalance = Effect.fn("AcpRegistry.readHarnessBalance")(function*
   cwd: string,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const options = { cwd, env: environment, forceKillAfter: "1 second" } as const;
+  const options = { cwd, env: environment, extendEnv: false, forceKillAfter: "1 second" } as const;
   const versionOutput = yield* spawner
     .spawn(ChildProcess.make(settings.commandPath, ["--version"], options))
     .pipe(

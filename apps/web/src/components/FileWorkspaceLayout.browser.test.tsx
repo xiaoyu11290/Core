@@ -173,7 +173,7 @@ it("keeps both conversations and their active file mounted across focus, restore
   await show([true, false, true]);
   expect(fileHost()).toBe(host);
   await switcher.click();
-  await page.getByRole("menuitem", { name: /Thread layout-discussion/ }).click();
+  await page.getByRole("menuitem", { name: /^Thread layout-discussion/ }).click();
   await show([true, true, false]);
   await open("embedded");
   await show([true, false, true]);

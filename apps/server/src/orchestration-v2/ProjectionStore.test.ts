@@ -10237,6 +10237,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* projectionStore.getThreadProjection(sourceThreadId)).messages,
       );
       const targetAfterRollback = yield* projectionStore.getThreadProjection(targetThreadId);
+      assert.deepEqual(
+        targetAfterRollback.visibleTurnItems
+          .filter((row) => row.item.type === "assistant_message")
+          .map((row) => row.inheritedModel),
+        [modelSelection, modelSelection],
+      );
       const shellSnapshot = yield* projectionStore.getShellSnapshot();
       for (const shell of [
         yield* projectionStore.getThreadShell(sourceThreadId),

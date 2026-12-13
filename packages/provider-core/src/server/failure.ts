@@ -94,6 +94,8 @@ const CODEX_ACCESS_REQUIREMENT_REJECTION =
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
+  image_prompt_unsupported:
+    "This provider connection does not support image input. Remove the images or switch to a provider that accepts images.",
 };
 
 /**
@@ -192,6 +194,9 @@ function curatedCauseMessages(cause: unknown): {
           };
         case "ProviderAdapterProtocolError": {
           const typedReason = (cause as Record<string, unknown>).reason;
+          if (typedReason === "image_prompt_unsupported") {
+            return { known: PROVIDER_FAILURE_REASONS[typedReason], category: categoryMessage() };
+          }
           if (
             category !== undefined &&
             typeof typedReason === "string" &&

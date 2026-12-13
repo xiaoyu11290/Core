@@ -278,6 +278,7 @@ export const AcpRegistryProbeResult = Schema.Struct({
   instanceId: ProviderInstanceId,
   // `ready` requires a disposable ACP session/new probe, not passive auth detection.
   ready: Schema.Literal(true),
+  supportsImagePrompts: Schema.optionalKey(Schema.Boolean),
   icon: Schema.NullOr(AcpRegistryUrl),
   agentVersion: Schema.optionalKey(AcpRegistryProbeText),
   authMethods: Schema.Array(AcpRegistryProbeAuthMethod).check(Schema.isMaxLength(32)),

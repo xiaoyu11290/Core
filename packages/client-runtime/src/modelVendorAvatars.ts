@@ -99,6 +99,10 @@ export function mainChatAvatars(
   current: ModelSelection | null | undefined,
   runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "modelSelection">> | undefined,
   providers: AvatarProviders | undefined,
+  inherited?: readonly {
+    readonly item: { readonly runId: RunId | null };
+    readonly inheritedModel?: ModelSelection;
+  }[],
 ) {
   const byModel = new Map<string, ModelVendorAvatar>();
   function avatarFor(selection: ModelSelection) {
@@ -110,6 +114,10 @@ export function mainChatAvatars(
     return avatar;
   }
   const byRun = new Map<RunId, ModelVendorAvatar>();
+  for (const row of inherited ?? []) {
+    if (row.inheritedModel && row.item.runId)
+      byRun.set(row.item.runId, avatarFor(row.inheritedModel));
+  }
   for (const run of runs ?? []) byRun.set(run.id, avatarFor(run.modelSelection));
   return {
     current: current ? avatarFor(current) : vendors.core,
