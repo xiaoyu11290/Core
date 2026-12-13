@@ -577,7 +577,7 @@ describe("native project coordination", () => {
     expect(brief).toContain("taskId=comparison-task");
     expect(brief).toContain("进行中的续办 · busy");
     expect(brief).not.toMatch(/旧题目|已归档题目|上次的交付|Private transcript/);
-    const recent = Array.from({ length: 5 }, (_, i) => ({
+    const recent = Array.from({ length: 14 }, (_, i) => ({
       ...completed,
       id: NodeId.make("budget-" + i),
       childThreadId: ThreadId.make("budget-owner-" + i),
@@ -598,7 +598,45 @@ describe("native project coordination", () => {
       eligible,
     );
     expect(roster).toContain("算法优势对比 · child");
-    expect(roster.match(/taskId=/g)).toHaveLength(4);
+    expect(roster.match(/taskId=/g)).toHaveLength(8);
+    const old = {
+      ...work,
+      id: NodeId.make("old"),
+      projectTaskTitle: "飞行检测的置信度校准研究",
+      stageTitle: "复核误差",
+      title: "分析实验数据",
+    };
+    const another = {
+      ...old,
+      id: NodeId.make("another"),
+      projectTaskThreadId: ThreadId.make("other-deck"),
+      projectTaskTitle: "校准图表设计",
+    };
+    const deleted = {
+      ...old,
+      id: NodeId.make("removed"),
+      projectTaskThreadId: ThreadId.make("deleted-card"),
+      projectTaskTitle: "校准旧表",
+    };
+    const matches = projectTurnText(
+      {
+        ...config,
+        memoryAutoRecall: false,
+        taskDispositions: { old: "closed", removed: "deleted" },
+      },
+      rootThread,
+      "校准的误差怎么改进",
+      [...history, old, another, deleted],
+      "mixed",
+      false,
+      true,
+      undefined,
+      eligible,
+    );
+    expect(matches).toContain("projectTaskThreadId=project-task:v2:card");
+    expect(matches).toContain("已结项");
+    expect(matches).toContain("projectTaskThreadId=other-deck");
+    expect(matches).not.toMatch(/deleted-card|Private transcript/);
     const report = { ...completed, result: "交付见 `C:\\artifacts\\comparison.pdf#L12-L16`" };
     expect(
       prepareProjectIndex(config, [...recent, report], "修改 comparison.pdf", undefined, eligible)

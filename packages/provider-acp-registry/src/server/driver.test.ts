@@ -544,6 +544,30 @@ describe("acpRegistrySnapshotReadiness", () => {
       checkedAt: "2026-08-13T10:00:00.000Z",
       inspection: { status: "ready", agentId: "local", version: "1", distribution: "npx" },
     });
+    const checked = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({
+        source: "local",
+        commandPath: "/bin/dsh",
+        commandArgs: ["--profile", "acp"],
+      }),
+      checkedAt: snapshot.checkedAt,
+      inspection: { status: "ready", agentId: "local", version: "1", distribution: "local" },
+      probe: {
+        probe: acpRegistryProbeResult(identity.instanceId, {
+          sessionId: "harness-test",
+          initializeResult: {
+            protocolVersion: 1,
+            agentCapabilities: { promptCapabilities: { image: false } },
+          },
+          sessionSetupResult: {},
+          modelConfigId: undefined,
+        }),
+        slashCommands: [],
+        skills: [],
+      },
+    });
+    expect(checked.supportsImagePrompts).toBeUndefined();
     for (const { slug } of harnessModels)
       expect(snapshot.models.find((model) => model.slug === slug)?.isCustom).toBe(false);
     expect(snapshot.models.find((model) => model.slug === "my-model")?.isCustom).toBe(true);

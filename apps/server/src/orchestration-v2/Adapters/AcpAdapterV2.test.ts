@@ -4926,6 +4926,102 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("renegotiates model-specific images on the same ACP session after switching models", () =>
+    Effect.gen(function* () {
+      const launches: AcpAdapterV2RuntimeInput[] = [];
+      const instanceId = ProviderInstanceId.make("acp-test-image-model");
+      const threadId = ThreadId.make("thread-acp-image-model");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const mock = makeMockRuntime({
+        childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+        mockAgentPath: yield* bundledMockAgentPath,
+        wrapRuntime: (runtime, index) => ({
+          ...runtime,
+          start: () =>
+            runtime.start().pipe(
+              Effect.map((started) => ({
+                ...started,
+                initializeResult: {
+                  ...started.initializeResult,
+                  agentCapabilities: {
+                    ...started.initializeResult.agentCapabilities,
+                    loadSession: true,
+                    promptCapabilities: {
+                      image: launches[index - 1]?.initialModelId === "composer-2",
+                    },
+                  },
+                },
+              })),
+            ),
+        }),
+      });
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          modelScopedImagePrompts: true,
+          buildAttachmentPrompt: () =>
+            Effect.succeed([{ type: "image" as const, data: "cG5n", mimeType: "image/png" }]),
+          makeRuntime: (input) => {
+            launches.push(input);
+            return mock(input);
+          },
+        },
+      });
+      const modelSelection = { instanceId, model: "default" };
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session-image-model"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const turn = makeTurnInput({
+        threadId,
+        providerThread,
+        instanceId,
+        modelSelection: { instanceId, model: "composer-2" },
+        runtimePolicy,
+        now: yield* DateTime.now,
+      });
+      yield* runtime.startTurn({
+        ...turn,
+        message: {
+          ...turn.message,
+          attachments: [
+            {
+              type: "image",
+              id: "test-shot",
+              name: "shot.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+            },
+          ],
+        },
+      });
+      const terminal = yield* runtime.events.pipe(
+        Stream.filter((e) => e.type === "turn.terminal"),
+        Stream.runHead,
+      );
+      assert.equal(Option.getOrThrow(terminal).status, "completed");
+      assert.deepEqual(
+        launches.map((x) => x.initialModelId),
+        ["default", "composer-2"],
+      );
+      assert.equal(launches[1]?.resumeSessionId, providerThread.nativeThreadRef?.nativeId);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("replaces an unexpectedly terminated ACP runtime before the next turn", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

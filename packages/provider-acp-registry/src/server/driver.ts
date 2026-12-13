@@ -359,7 +359,8 @@ function baseSnapshot(
     ...(input.probe === undefined
       ? {}
       : {
-          ...(input.probe.probe.supportsImagePrompts !== undefined
+          ...(!isHarnessConfig(input.settings) &&
+          input.probe.probe.supportsImagePrompts !== undefined
             ? { supportsImagePrompts: input.probe.probe.supportsImagePrompts }
             : {}),
           nativeSessions: {
@@ -891,6 +892,7 @@ export const AcpRegistryDriver: ProviderDriver<
       },
       probeAcpRegistryConfiguration,
     ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),

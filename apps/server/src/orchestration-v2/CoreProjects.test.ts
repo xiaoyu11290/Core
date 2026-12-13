@@ -1728,6 +1728,11 @@ it.effect(
       assert.equal(answer?.at, time(26));
       assert.equal(answer?.discussion?.reply, "Updated evidence slides");
       assert.equal(answer?.discussion?.threadId, "child-B");
+      assert.equal(answer?.discussion?.digest?.rounds, 2);
+      assert.equal(answer?.discussion?.digest?.outcome, "Updated evidence slides");
+      assert.isFalse(tracked.entries.some((e) => e.discussion?.memberId === "comment-ppt"));
+      assert.equal(tracked.destinations?.discussion, tracked.entries.indexOf(answer!));
+      assert.isFalse(JSON.stringify(answer?.discussion?.digest).includes("comment-paper"));
       assert.equal(
         tracked.entries.filter((entry) => entry.discussion?.memberId === "ppt-discussion").length,
         1,

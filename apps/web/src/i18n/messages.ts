@@ -136,6 +136,7 @@ const EN_MESSAGES = {
   "audit20.cleanup.settings-changed": "Settings changed since check",
   "audit20.cleanup.no-expired-files": "No expired files",
   "audit20.cleanup.removed-browser-artifacts": "Removed {count} browser artifacts",
+  "audit20.cleanup.removed-temporary-files": "Removed {count} unfinished exports",
   "audit20.cleanup.removed-logs": "Removed {count} rotated logs",
   "audit20.cleanup.git-index-locked":
     "{command}: Git index is locked. Status will resume when the index lock is removed.",
@@ -5250,6 +5251,7 @@ const ZH_CN_MESSAGES = {
   "audit20.cleanup.settings-changed": "检查后设置发生了变化",
   "audit20.cleanup.no-expired-files": "没有过期文件",
   "audit20.cleanup.removed-browser-artifacts": "已移除 {count} 个浏览器产物",
+  "audit20.cleanup.removed-temporary-files": "已移除 {count} 个未完成的导出临时文件",
   "audit20.cleanup.removed-logs": "已移除 {count} 个轮转日志",
   "audit20.cleanup.git-index-locked": "{command}：Git 索引已锁定。移除索引锁后将恢复状态检查。",
   "audit20.cleanup.git-command-failed": "{command}：命令失败",
@@ -12644,6 +12646,10 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Delete old browser artifacts": "删除过期浏览器记录",
   "Delete saved browser captures after this many days. Older capture links will no longer open.":
     "在指定天数后删除已保存的浏览器截图等记录。旧记录链接将无法打开。",
+  "Temporary files": "临时文件",
+  "Delete abandoned temporary files": "删除过期的临时文件",
+  "Checked hourly while Core runs. Only unfinished recording exports expire. Saved files and installation backups are kept.":
+    "Core 运行期间每小时检查一次。仅清理未完成的录屏导出临时文件，保留已保存文件和安装备份。",
   "Delete old rotated logs": "删除过期轮转日志",
   "Delete inactive rotated log files after this many days. Current logs are kept.":
     "在指定天数后删除不再使用的轮转日志文件，保留当前日志。",

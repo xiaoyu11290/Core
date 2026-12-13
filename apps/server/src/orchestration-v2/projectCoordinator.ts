@@ -15,6 +15,7 @@ import {
   memoryEntryVersion,
   projectMemoryEntries,
   searchProjectMemory,
+  projectSearchTerms,
 } from "@t3tools/shared/coreProjectMemory";
 import { collectCodexPluginMentions } from "@t3tools/shared/codexPluginMentions";
 import { coreTaskLabelMentioned } from "./CoreTaskRouting.ts";
@@ -49,6 +50,18 @@ export class ConfirmedProjectDispatch extends Context.Reference<CommandId | null
 // Only directory versions are cached. The project settings and task projections own the records.
 export type ProjectMemoryReceipt = ReadonlyMap<string, string>;
 
+function visibleAssignments(config: ProjectCoordinator, tasks: readonly OrchestrationV2Subagent[]) {
+  if (!config.taskDispositions) return tasks;
+  const deleted = new Set(
+    tasks
+      .filter((task) => config.taskDispositions?.[task.id] === "deleted")
+      .map((task) => task.projectTaskThreadId ?? task.childThreadId),
+  );
+  return deleted.size
+    ? tasks.filter((task) => !deleted.has(task.projectTaskThreadId ?? task.childThreadId))
+    : tasks;
+}
+
 export function prepareProjectIndex(
   config: ProjectCoordinator,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
@@ -56,7 +69,7 @@ export function prepareProjectIndex(
   accepted: ProjectMemoryReceipt = new Map(),
   reusableChildThreads?: ReadonlySet<ThreadId>,
 ) {
-  const entries = projectMemoryEntries(config, tasks);
+  const entries = projectMemoryEntries(config, visibleAssignments(config, tasks));
   const matches = searchProjectMemory(entries, query);
   const selected = matches.length
     ? matches.slice(0, 6)
@@ -462,7 +475,7 @@ export function projectTurnText(
   const directDiscussion =
     discussion &&
     isDirectProjectDiscussion(discussion) &&
-    `这条用户消息经 Core 归到已有任务${discussion.projectTaskTitle ? `「${discussion.projectTaskTitle}」` : ""}${discussion.stageTitle ? `的「${discussion.stageTitle}」阶段` : ""}。${taskRole === "manager" ? "直接答复已确认的事项，新调查交给执行者" : "在子对话直接答疑"}，保留用户补充的具体要求。只讨论选项时不修改；用户明确要求且属于本任务已授权范围的局部修订，由本任务原执行者落实并核验。不扩大文件或权限范围。新交付、跨卡调整、需要批准或冲突的约束，交主对话决定。仅回报结论、产物和需决定事项，不转发整段讨论。`;
+    `这条用户消息经 Core 归到已有任务${discussion.projectTaskTitle ? `「${discussion.projectTaskTitle}」` : ""}${discussion.stageTitle ? `的「${discussion.stageTitle}」阶段` : ""}。${taskRole === "manager" ? "直接答复已确认的事项，新调查交给执行者" : "在子对话直接答疑"}，保留用户补充的具体要求。只讨论选项时不修改；用户明确要求且属于本任务已授权范围的局部修订，由本任务原执行者落实并核验。不扩大文件或权限范围。新交付、跨卡调整、需要批准或冲突的约束，交主对话决定。仅回报结论、产物和需决定事项，不转发整段讨论。用户没有指定纯正文、代码或固定格式时，用自然的第一句话概括本阶段截至目前的有效进展。点明对象、最新约束、已形成的结论或尚待确认的分歧，替换被纠正的旧说法，区分建议、预览、实际修改和验收。不要额外加模板或重复总结。`;
   if (workerBranch) return [...shared, text].join("\n\n");
   if (taskRole === "manager")
     return [
@@ -503,7 +516,7 @@ export function projectTurnText(
           : config.dispatchDetail === "detailed"
             ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。各执行者职责互不重叠。"
             : "正常分派每轮最多四位。按独立产物或验证职责分工。",
-        "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。同卡加人用 delegate_task，independentWork.reason 选 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。原负责人修订用 t3_thread_send，并明确传原任务键。复用子对话做新交付时，用 t3_thread_send 加 newProjectTaskTitle。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
+        "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。先查下方既有分工，优先复用同项目内专长和模型合适的空闲子对话。用 t3_thread_send 指定 threadId。续办已结项任务、补做或让已有执行者加入另一张卡，传目标卡 projectTaskThreadId。独立新交付复用同一人，改传 newProjectTaskTitle，两者互斥。一个子对话可以先后参与多张卡，勿把上次任务当成本次归属。查阅旧结果无需重开。没有合适人选、需要隔离或并行独立复核时才用 delegate_task 新建，同卡加人填 independentWork.reason 为 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
         "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，同卡可同时执行的分工合成一次确认，第一项填 task、title、target，其余写进 parallel 数组，每项包含 task、title、target、independentWork。整组共用一个稳定的 clientRequestId 和权限。不能独立开工的留到依赖完成。跨卡分次派单时前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用派单说明：或 Dispatch:，含一个 [[worker]]；详情另起一行。生图任务原样传描述和参考图。",
         "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，逐项写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
         (config.workerPolicy ?? defaultPolicy) !== "inherit"
@@ -556,37 +569,61 @@ export function projectTurnText(
     .join("\n");
   const completed: string[] = [];
   if (reusableChildThreads) {
-    const mentioned = new Set(
-      previous.filter(
-        (task) =>
-          coreTaskLabelMentioned(text, task.projectTaskTitle) ||
-          coreTaskLabelMentioned(text, task.stageTitle),
-      ),
-    );
-    const assignmentSlot = (task: OrchestrationV2Subagent) =>
-      `${task.childThreadId}\0${task.projectTaskThreadId ?? task.childThreadId}`;
-    const listed = new Set(active.map(assignmentSlot));
-    for (const task of previous.toSorted(
-      (a, b) =>
-        Number(mentioned.has(b)) - Number(mentioned.has(a)) ||
-        Number(b.childThreadId === index?.referencedOwner) -
-          Number(a.childThreadId === index?.referencedOwner) ||
-        b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds,
-    )) {
-      const childId = task.childThreadId;
-      if (
-        task.origin !== "app_owned" ||
-        task.createdBy === "user" ||
-        task.status !== "completed" ||
-        task.remoteChild ||
-        !childId ||
-        !reusableChildThreads.has(childId) ||
-        listed.has(assignmentSlot(task))
-      )
-        continue;
-      listed.add(assignmentSlot(task));
-      completed.push(assignmentRef(task));
-      if (completed.length === 4) break;
+    const busy = new Set(active.map((task) => task.childThreadId));
+    const request = text.slice(0, 2048);
+    const terms = projectSearchTerms(request.normalize("NFKC").toLowerCase());
+    const candidates = visibleAssignments(config, previous)
+      .flatMap((task) => {
+        const childId = task.childThreadId;
+        const disposition = config.taskDispositions?.[task.id];
+        if (
+          task.origin !== "app_owned" ||
+          task.createdBy === "user" ||
+          task.status !== "completed" ||
+          task.remoteChild ||
+          !childId ||
+          busy.has(childId) ||
+          !reusableChildThreads.has(childId) ||
+          typeof disposition === "object"
+        )
+          return [];
+        const key = task.projectTaskThreadId ?? childId;
+        const labels = [task.projectTaskTitle, task.stageTitle, task.title];
+        const exact = labels.some((label) => coreTaskLabelMentioned(request, label));
+        const title = labels.join(" ").normalize("NFKC").toLowerCase();
+        let score = 0;
+        for (const term of terms) if (term.length > 1 && title.includes(term)) score++;
+        return [
+          {
+            task,
+            childId,
+            key,
+            score:
+              Math.min(50, score) +
+              (exact ? 100 : 0) +
+              (childId === index?.referencedOwner ? 75 : 0) +
+              (request.includes(key) ? 200 : 0),
+            closed: disposition === "closed",
+          },
+        ];
+      })
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.task.updatedAt.epochMilliseconds - a.task.updatedAt.epochMilliseconds,
+      );
+    const listed = new Set<string>();
+    const owners = new Set<ThreadId>();
+    // Reserve room for different specialties when one conversation owns many recent cards.
+    for (const fill of [false, true]) {
+      for (const { task, childId, key, closed, score } of candidates) {
+        if (completed.length >= 8) break;
+        const slot = childId + "\0" + key;
+        if (listed.has(slot) || (!fill && !score && owners.has(childId))) continue;
+        listed.add(slot);
+        owners.add(childId);
+        completed.push((closed ? "已结项 · " : "") + assignmentRef(task));
+      }
     }
   }
   return [
@@ -595,7 +632,8 @@ export function projectTurnText(
       "用户在本条消息中点选了 Codex 插件。需要插件的工作交给支持该插件的 Codex 子对话，在给它的任务中原样保留对应的 [@名称](plugin://...) 引用。",
     assignments &&
       `现有分工（共 ${active.length} 项，优先列出等待中的任务；按需查看对应子对话）：\n${assignments}`,
-    completed.length > 0 && "可续办的已有分工（按本轮内容选择）：\n" + completed.join("\n"),
+    completed.length > 0 &&
+      "可复用的子对话和任务（同一人可能列出多张卡，按本轮目标选择）：\n" + completed.join("\n"),
     ...shared,
     reviewingDelivery &&
       `按任务核对每轮回报和证据，所需分工全部验收后再汇总交付。及时说明阻塞、待用户决定的事项。用户评论、引用及 direct/active_exchange 普通讨论或重复回报只返回 ${quietChildReceipt}，不在主对话回复。`,

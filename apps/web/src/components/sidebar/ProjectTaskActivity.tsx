@@ -43,6 +43,7 @@ import { CoreMark } from "../CoreMark";
 import { ProjectWorkerLink, WorkerStatusRing, WorkerLinkTask } from "../chat/ProjectWorkerLink";
 import { dispatchSummary, stripDispatchRole } from "../chat/coreProjectTimeline";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 
 import {
@@ -258,8 +259,19 @@ function dispatchBody(text: string, name: string) {
   return stripDispatchRole(text).replace(/\[\[worker\]\]/giu, () => label);
 }
 
-function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef }) {
-  const { t } = useI18n();
+function TaskWorker({
+  member,
+  host,
+  taskKey,
+  onDraft,
+}: {
+  member: Member;
+  host: ScopedThreadRef;
+  taskKey: string | undefined;
+  onDraft: ((text: string) => void) | undefined;
+}) {
+  const { t, locale } = useI18n();
+  const zh = locale === "zh-CN";
   const env = useEnvironment(member.environmentId);
   const target =
     member.threadId && (!member.environmentId || env)
@@ -305,6 +317,55 @@ function TaskWorker({ member, host }: { member: Member; host: ScopedThreadRef })
         model={member.model ?? undefined}
         managerAvatar={member.role === "manager" ? (target ?? undefined) : undefined}
       />
+      {onDraft &&
+        taskKey &&
+        target &&
+        target.environmentId === host.environmentId &&
+        shell?.lineage.parentThreadId === host.threadId &&
+        !shell.lineage.sideChat &&
+        shell.lineage.relationshipToParent === "subagent" &&
+        !shell.archivedAt &&
+        !shell.source.activeRunId &&
+        member.status === "completed" && (
+          <Menu>
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={zh ? "复用对话" : "Reuse chat"}
+                  className="ms-0.5 inline-flex h-5 items-center gap-0.5 rounded px-1 text-2xs font-medium text-primary hover:bg-accent focus-visible:outline-ring"
+                />
+              }
+            >
+              {zh ? "复用" : "Reuse"}
+              <ChevronDownIcon className="size-3" aria-hidden />
+            </MenuTrigger>
+            <MenuPopup side="bottom" align="end">
+              <MenuItem
+                onClick={() =>
+                  onDraft(
+                    zh
+                      ? `请交给「${name}」继续原任务（threadId=${target.threadId}，projectTaskThreadId=${taskKey}）。本次要求是 `
+                      : `Continue the existing task with “${name}” (threadId=${target.threadId}, projectTaskThreadId=${taskKey}). Follow-up request `,
+                  )
+                }
+              >
+                {zh ? "续办原任务" : "Continue with this chat"}
+              </MenuItem>
+              <MenuItem
+                onClick={() =>
+                  onDraft(
+                    zh
+                      ? `请复用「${name}」（threadId=${target.threadId}），为以下独立交付新建任务卡，保留原卡状态。新任务是 `
+                      : `Reuse “${name}” (threadId=${target.threadId}) on a new card and keep the old card unchanged. New deliverable `,
+                  )
+                }
+              >
+                {zh ? "用此对话做新任务" : "New task with this chat"}
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        )}
       {isOrchestrationV2WorkActive(member.status) && (
         <Button
           size="icon-xs"
@@ -774,8 +835,13 @@ function ExecutionChatLink({ member, host }: { member: Member; host: ScopedThrea
 
 function revealActivityEntry(target: HTMLElement | null) {
   if (!target) return;
-  const stage = target.closest<HTMLDetailsElement>("details[data-round]");
-  if (stage) stage.open = true;
+  for (
+    let node = target.parentElement;
+    node && !node.hasAttribute("data-task-journal");
+    node = node.parentElement
+  ) {
+    if (node instanceof HTMLDetailsElement) node.open = true;
+  }
   target.focus({ preventScroll: true });
   target.scrollIntoView({ block: "nearest" });
 }
@@ -933,7 +999,43 @@ export function ProjectTaskActivityView({
       return dispatch ? [card, link] : [link, card];
     });
   };
-  const taskKey = activity && coreTaskKeyFromCard(activity.taskId);
+  const taskKey = activity ? coreTaskKeyFromCard(activity.taskId) : undefined;
+  const settled =
+    task?.state === "closed" || task?.state === "completed" || task?.reviewStatus === "accepted";
+  const grouped = new Map<number, CoreTaskActivityEntry[]>();
+  const included = new Set<number>();
+  if (
+    task &&
+    !task.executing &&
+    !task.pendingSubmission &&
+    task.state !== "attention" &&
+    task.state !== "stopped"
+  ) {
+    for (let i = 0; i < sections.length; i++) {
+      const first = sections[i]?.entry;
+      if (first?.kind !== "question" || !first.at) continue;
+      const items = [first];
+      for (let j = i + 1; j < sections.length; j++) {
+        const e = sections[j]?.entry;
+        if (
+          !e?.at ||
+          e.discussion ||
+          day.format(new Date(e.at)) !== day.format(new Date(first.at)) ||
+          !(
+            e.kind === "question" ||
+            e.kind === "answer" ||
+            (e.kind === "managerUpdate" && !isUserReply(e))
+          )
+        )
+          break;
+        items.push(e);
+      }
+      if (items.at(-1)?.kind !== "answer") continue;
+      grouped.set(i, items);
+      for (let j = 1; j < items.length; j++) included.add(i + j);
+      i += items.length - 1;
+    }
+  }
   const workers = taskWorkerThreads(activity?.members ?? [], host.environmentId);
   return (
     <section
@@ -970,7 +1072,7 @@ export function ProjectTaskActivityView({
         </div>
         {activity ? (
           <WorkerLinkTask value={taskKey ? { id: taskKey, title: activity.title } : undefined}>
-            <header className="mb-4 mt-3 border-b border-border/65 pb-3">
+            <header className="mb-3 mt-2 border-b border-border/65 pb-2">
               {(activity.number !== null ||
                 (activity.rootThreadId && activity.rootThreadId !== host.threadId)) && (
                 <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -990,42 +1092,46 @@ export function ProjectTaskActivityView({
                   )}
                 </div>
               )}
-              <h3 className="text-base font-semibold leading-snug break-words">
-                {activity.title || t("projectTasks.untitled")}
-              </h3>
-              {state && (
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium">
-                  <span className="inline-flex items-center gap-1">
-                    {state === "attention" && (
-                      <CircleAlertIcon aria-hidden className="size-3.5 text-destructive" />
-                    )}
-                    {state === "stopped" && (
-                      <CircleStopIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                    )}
-                    {t("projectTasks.taskStatus", {
-                      state:
-                        task?.discussionCount !== undefined
-                          ? taskProgressLabel(task, locale === "zh-CN")
-                          : t(`projectTasks.${state}`),
-                    })}
-                  </span>
-                  {issue != null && (
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      onClick={() => jump(issue, issueTarget)}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h3 className="min-w-0 text-base font-semibold leading-snug break-words">
+                  {activity.title || t("projectTasks.untitled")}
+                </h3>
+                {state && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${settled ? "bg-success/10 text-success" : task?.executing ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}
                     >
-                      {t(
-                        state === "attention"
-                          ? "projectActivity.jumpToFailure"
-                          : "projectActivity.jumpToStop",
+                      {state === "attention" && (
+                        <CircleAlertIcon aria-hidden className="size-3.5 text-destructive" />
                       )}
-                      <ArrowRightIcon />
-                    </Button>
-                  )}
-                </div>
-              )}
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                      {state === "stopped" && (
+                        <CircleStopIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                      )}
+                      {t("projectTasks.taskStatus", {
+                        state:
+                          task?.discussionCount !== undefined
+                            ? taskProgressLabel(task, locale === "zh-CN")
+                            : t(`projectTasks.${state}`),
+                      })}
+                    </span>
+                    {issue != null && (
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        onClick={() => jump(issue, issueTarget)}
+                      >
+                        {t(
+                          state === "attention"
+                            ? "projectActivity.jumpToFailure"
+                            : "projectActivity.jumpToStop",
+                        )}
+                        <ArrowRightIcon />
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 {workers.size > 0 ? (
                   <>
                     <span>{t("projectActivity.workerThreads")}</span>
@@ -1034,7 +1140,13 @@ export function ProjectTaskActivityView({
                       className="flex min-w-0 flex-wrap gap-1"
                     >
                       {Array.from(workers, ([key, member]) => (
-                        <TaskWorker key={key} member={member} host={host} />
+                        <TaskWorker
+                          key={key}
+                          member={member}
+                          host={host}
+                          taskKey={taskKey}
+                          onDraft={onDraft}
+                        />
                       ))}
                     </ul>
                   </>
@@ -1091,6 +1203,8 @@ export function ProjectTaskActivityView({
                 className="[&>[data-task-event]>article]:ms-2"
               >
                 {sections.map((section, index) => {
+                  if (included.has(index)) return null;
+                  const exchange = grouped.get(index);
                   const dispatch = section.dispatch;
                   const entry = section.dispatch ? null : section.entry;
                   const at = sectionTime(section);
@@ -1195,6 +1309,22 @@ export function ProjectTaskActivityView({
                                 );
                               })}
                             </ol>
+                          </details>
+                        </ActivityTimelineRow>
+                      ) : exchange ? (
+                        <ActivityTimelineRow>
+                          <details className="group/exchange min-w-0 rounded-lg border border-border/65 bg-card">
+                            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-2 text-xs hover:bg-accent/60 [&::-webkit-details-marker]:hidden">
+                              <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-open/exchange:rotate-90" />
+                              <span className="shrink-0 font-medium">
+                                {locale === "zh-CN" ? "沟通记录" : "Questions and answers"} ·{" "}
+                                {exchange.length}
+                              </span>
+                              <span className="min-w-0 truncate text-muted-foreground">
+                                {exchange[0]?.text}
+                              </span>
+                            </summary>
+                            <ol className="px-2 pb-1">{exchange.map((e) => renderEntry(e))}</ol>
                           </details>
                         </ActivityTimelineRow>
                       ) : entry ? (

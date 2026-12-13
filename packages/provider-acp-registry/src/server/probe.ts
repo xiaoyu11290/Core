@@ -1,4 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import * as FileSystem from "effect/FileSystem";
+import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
+import { harnessProbeArgs } from "./deepSeekCoordinator.ts";
 import * as NodeUtil from "node:util";
 import {
   AcpRegistryListProvidersResult,
@@ -544,6 +547,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
   ): Effect.fn.Return<
     AcpRegistryConfigurationProbeResult,
     AcpRegistryOperationError,
+    | FileSystem.FileSystem
     | AcpRegistrySupport.AcpRegistryCatalog
     | ChildProcessSpawner.ChildProcessSpawner
     | SecureRandom.SecureRandom
@@ -570,7 +574,12 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
-          spawn: resolved.spawn,
+          spawn: isHarnessConfig(input.settings)
+            ? {
+                ...resolved.spawn,
+                args: yield* harnessProbeArgs(yield* FileSystem.FileSystem, resolved.spawn.args),
+              }
+            : resolved.spawn,
           cwd: input.cwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },

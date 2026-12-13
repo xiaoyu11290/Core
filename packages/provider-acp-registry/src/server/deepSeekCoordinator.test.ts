@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { harnessLaunchArgs } from "./deepSeekCoordinator.ts";
+import { harnessLaunchArgs, harnessProbeArgs } from "./deepSeekCoordinator.ts";
 
 const overlay = Schema.Array(
   Schema.Struct({
@@ -28,12 +28,34 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       assert.deepEqual(yield* harnessLaunchArgs(fs, {}, args), args);
+      const temporary = yield* Effect.gen(function* () {
+        const probing = yield* harnessProbeArgs(fs, args);
+        const overlayPath = probing[probing.indexOf("--patch") + 1]!;
+        const [entry] = JSON.parse(yield* fs.readFileString(overlayPath));
+        assert.equal(entry.id, "session-persistence-jsonl");
+        yield* fs.makeDirectory(entry.config.root);
+        yield* fs.writeFileString(entry.config.root + "/blank.jsonl", "probe");
+        return entry.config.root as string;
+      }).pipe(Effect.scoped);
+      assert.isFalse(yield* fs.exists(temporary));
+      const route = JSON.stringify(["local", "Vision 35B"]);
+      const launch = yield* harnessLaunchArgs(fs, {}, [...args, "--", "keep"], route);
+      assert.deepEqual(launch.slice(-2), ["--", "keep"]);
+      assert.include(launch, "--patch");
+      const patch = JSON.parse(yield* fs.readFileString(launch[launch.indexOf("--patch") + 1]!));
+      assert.deepEqual(patch, [{ id: "acp", config: { provider: "local", model: "Vision 35B" } }]);
+      assert.deepEqual(yield* harnessLaunchArgs(fs, {}, args, "not-a-tuple"), args);
       assert.deepEqual(yield* harnessLaunchArgs(fs, { coreTaskRole: "worker" }, args), args);
       for (const policy of [{ coreProjectMain: true }, { coreTaskRole: "manager" }] as const) {
-        const launch = yield* harnessLaunchArgs(fs, policy, args);
+        const launch = yield* harnessLaunchArgs(fs, policy, args, route);
         const flag = launch.indexOf("--patch");
         assert.isAtLeast(flag, 0);
-        const patch = yield* decodeOverlay(yield* fs.readFileString(launch[flag + 1]!));
+        const contents = yield* fs.readFileString(launch[flag + 1]!);
+        assert.deepInclude(JSON.parse(contents), {
+          id: "acp",
+          config: { provider: "local", model: "Vision 35B" },
+        });
+        const patch = yield* decodeOverlay(contents);
         const plugin = patch.flatMap((row) => row.insert ?? [])[0]!;
         let guard!: (exec: { name: string }) => string | undefined;
         let created!: (event: {

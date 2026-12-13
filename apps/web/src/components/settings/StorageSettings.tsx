@@ -304,6 +304,7 @@ function cleanupReasonMessage(t: WebTranslate, message: StorageCleanupReasonMess
       });
     case "shared-worktree":
     case "removed-browser-artifacts":
+    case "removed-temporary-files":
     case "removed-logs":
       return t(`audit20.cleanup.${message.code}`, { count: message.count });
     case "inactive-days":
@@ -352,7 +353,9 @@ function CleanupResults({
               translateWebSource(sourceLocale, "Worktrees"))
             : entry.kind === "logs"
               ? translateWebSource(sourceLocale, "Rotated logs")
-              : translateWebSource(sourceLocale, "Browser artifacts");
+              : entry.kind === "temporary-files"
+                ? translateWebSource(sourceLocale, "Temporary files")
+                : translateWebSource(sourceLocale, "Browser artifacts");
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -470,6 +473,7 @@ function CleanupSection() {
       rules.worktreeUnchanged;
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
+      settings.storageCleanup.temporaryFilesAfterDays != null ||
       settings.storageCleanup.logsAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
@@ -921,6 +925,13 @@ export function StorageCleanupSections() {
         target.settings.storageCleanup.browserArtifactsAfterDays !==
         settings.browserArtifactsAfterDays,
     );
+  const temporaryMixed =
+    targets.length > 1 &&
+    targets.some(
+      (target) =>
+        (target.settings.storageCleanup.temporaryFilesAfterDays ?? null) !==
+        (settings.temporaryFilesAfterDays ?? null),
+    );
   const logsMixed =
     targets.length > 1 &&
     targets.some(
@@ -992,6 +1003,24 @@ export function StorageCleanupSections() {
                 label="Delete old rotated logs"
                 value={settings.logsAfterDays}
                 onChange={(logsAfterDays, onFailed) => update({ logsAfterDays }, { onFailed })}
+              />
+            }
+          />
+        </AnimatedHeight>
+        <AnimatedHeight>
+          <SettingsRow
+            title="Delete abandoned temporary files"
+            status={temporaryMixed ? "Mixed across selected machines" : undefined}
+            managedPaths={["storageCleanup.temporaryFilesAfterDays"]}
+            description="Checked hourly while Core runs. Only unfinished recording exports expire. Saved files and installation backups are kept."
+            serverScoped
+            control={
+              <RetentionControl
+                label="Delete abandoned temporary files"
+                value={settings.temporaryFilesAfterDays ?? null}
+                onChange={(temporaryFilesAfterDays, onFailed) =>
+                  update({ temporaryFilesAfterDays }, { onFailed })
+                }
               />
             }
           />

@@ -812,7 +812,13 @@ it.each(["assignment history", "linked chats"] as const)(
 it("removes a non-executing task from the board or detail with just a disposition update", async () => {
   await page.viewport(1440, 900);
   const main = { ...threadWithHistory("task-delete-main", 1), title: "Task delete main" };
-  using _environment = installFakeEnvironment([main], {
+  const owner = {
+    ...threadWithHistory("original-owner", 1),
+    workerOf: main.id,
+    coreTaskRole: "worker" as const,
+    title: "Review team",
+  };
+  using _environment = installFakeEnvironment([main, owner], {
     acceptCommands: true,
     projectOrganization: true,
     coreProjectTasks: true,
@@ -852,10 +858,22 @@ it("removes a non-executing task from the board or detail with just a dispositio
       reply: null,
     },
     {
-      id: "task-done-detail",
-      discussionCount: 1,
+      id: "task:task-done-detail",
+      latestDelivery: {
+        memberId: NodeId.make("primary"),
+        at: "2026-01-01T10:01:00.000Z",
+        text: "**Results** in `analysis.md` verified.",
+        stage: "Methods review",
+      },
+      discussionCount: 4,
       currentStage: "Methods review",
       latestDiscussion: {
+        digest: {
+          rounds: 4,
+          topic: "Methods review",
+          constraint: "Use the verified report",
+          outcome: "Figures cross checked",
+        },
         memberId: NodeId.make("discussion-one"),
         threadId: main.id,
         environmentId: null,
@@ -913,10 +931,61 @@ it("removes a non-executing task from the board or detail with just a dispositio
                   rootThreadId: main.id,
                   title: selected.title,
                   number: selected.number,
-                  members: [],
+                  members: selected.latestDiscussion
+                    ? [
+                        {
+                          id: NodeId.make("primary"),
+                          title: owner.title,
+                          threadId: owner.id,
+                          environmentId: null,
+                          driver: ProviderDriverKind.make("codex"),
+                          instanceId: ProviderInstanceId.make("codex"),
+                          status: "completed",
+                          detail: "Reviewed",
+                          model: "Research",
+                          stageTitle: "Methods review",
+                        },
+                      ]
+                    : [],
                   workers: [],
+                  usage: [
+                    {
+                      role: "boss",
+                      memberId: null,
+                      model: "Analyst",
+                      shared: false,
+                      inputTokens: 565331,
+                      outputTokens: 8817,
+                      turns: 3,
+                      incomplete: 1,
+                    },
+                    {
+                      role: "worker",
+                      memberId: NodeId.make("primary"),
+                      model: "Research",
+                      shared: false,
+                      inputTokens: 690159,
+                      outputTokens: 6796,
+                      turns: 1,
+                      incomplete: 0,
+                    },
+                  ],
                   entries: selected.latestDiscussion
                     ? [
+                        {
+                          id: "question/one",
+                          kind: "question",
+                          at: "2026-01-01T10:01:01.000Z",
+                          text: "Which sample?",
+                          memberId: null,
+                        },
+                        {
+                          id: "answer/one",
+                          kind: "answer",
+                          at: "2026-01-01T10:01:10.000Z",
+                          text: "Sample A",
+                          memberId: null,
+                        },
                         {
                           id: "comment/discussion-one",
                           kind: "request",
@@ -927,7 +996,7 @@ it("removes a non-executing task from the board or detail with just a dispositio
                         },
                       ]
                     : [],
-                  total: selected.latestDiscussion ? 1 : 0,
+                  total: selected.latestDiscussion ? 3 : 0,
                   offset: 0,
                 }
               : null,
@@ -980,10 +1049,23 @@ it("removes a non-executing task from the board or detail with just a dispositio
   await taskList.getByRole("button", { name: /Finished detail task/ }).click();
   const activity = page.getByRole("region", { name: "Task activity" });
   await expect.element(activity).toBeVisible();
+  await expect
+    .element(activity.getByRole("progressbar", { name: "Assignments" }))
+    .toHaveAttribute("aria-valuenow", "1");
+  await activity.getByText("Questions and answers · 2").click();
+  await expect.element(activity.getByText("Sample A")).toBeVisible();
+  await activity.getByRole("button", { name: "Reuse chat" }).click();
+  await page.getByRole("menuitem", { name: "New task with this chat" }).click();
+  await vi.waitFor(() =>
+    expect(page.getByTestId("composer-editor").first().element().textContent).toContain(owner.id),
+  );
   const discussion = activity.getByRole("article", { name: "Child discussion" });
   await vi.waitFor(() =>
     expect(discussion.element().textContent).toContain("Figures cross checked"),
   );
+  await expect.element(discussion.getByText("Check the numbers")).not.toBeInTheDocument();
+  await discussion.getByRole("button", { name: "Latest exchange" }).click();
+  await expect.element(discussion.getByText("Check the numbers")).toBeVisible();
   await discussion.getByRole("button", { name: "Submit revision" }).click();
   await vi.waitFor(() =>
     expect(settingsPatches).toContainEqual({
@@ -1002,7 +1084,7 @@ it("removes a non-executing task from the board or detail with just a dispositio
         projectCoordinators: {
           [PROJECT_ID]: {
             taskBriefs: {
-              "task-done-detail": expect.objectContaining({ next: "Review new controls" }),
+              "task:task-done-detail": expect.objectContaining({ next: "Review new controls" }),
             },
           },
         },

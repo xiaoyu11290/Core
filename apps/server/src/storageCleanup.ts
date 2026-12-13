@@ -1160,8 +1160,12 @@ const make = Effect.gen(function* () {
     const roots: Array<string> = [];
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
+    const isolatedHome = yield* resolveWorktreeT3Home(config.baseDir);
     const isWorktreeDevHome =
-      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
+      isolatedHome !== undefined &&
+      [isolatedHome, path.join(path.dirname(isolatedHome), ".t3")].includes(
+        path.resolve(config.baseDir),
+      );
     for (const directory of isWorktreeDevHome
       ? [config.worktreesDir]
       : managedWorktreesDirectories(
@@ -1846,7 +1850,7 @@ const make = Effect.gen(function* () {
     root: string,
     days: number | null,
     now: number,
-    rotatedLogs: boolean,
+    kind: "logs" | "browser-artifacts" | "temporary-files",
     removed: { files: number; bytes: number },
   ) {
     if (days === null || !(yield* fs.exists(root))) return removed;
@@ -1858,16 +1862,32 @@ const make = Effect.gen(function* () {
       directory: string,
     ): Effect.fn.Return<void, PlatformError | ServerSettingsError> {
       for (const name of yield* fs.readDirectory(directory)) {
+        if (
+          kind === "temporary-files" &&
+          !/^pending-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}-(mp4|webm)\.\1\.partial$/u.test(
+            name,
+          )
+        )
+          continue;
         const target = path.join(directory, name);
         if ((yield* fs.realPath(target)) !== target || !inside(realRoot, target)) continue;
         const stat = yield* fs.stat(target);
-        if (stat.type === "Directory" && rotatedLogs) {
+        if (stat.type === "Directory" && kind === "logs") {
           yield* visit(target);
-        } else if (stat.type === "File" && (!rotatedLogs || /\.(?:log|ndjson)\.\d+$/.test(name))) {
+        } else if (
+          stat.type === "File" &&
+          (kind !== "logs" || /\.(?:log|ndjson)\.\d+$/.test(name))
+        ) {
           const modified = Option.getOrNull(stat.mtime);
           if (modified !== null && modified.getTime() < now - days * DAY_MS) {
             const current = (yield* settingsService.getSettings).storageCleanup;
-            if ((rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days)
+            if (
+              (kind === "logs"
+                ? current.logsAfterDays
+                : kind === "temporary-files"
+                  ? current.temporaryFilesAfterDays
+                  : current.browserArtifactsAfterDays) !== days
+            )
               return;
             yield* fs.remove(target);
             removed.files++;
@@ -2042,10 +2062,16 @@ const make = Effect.gen(function* () {
         days: settings.logsAfterDays,
         label: "rotated logs",
       },
+      {
+        kind: "temporary-files" as const,
+        root: config.attachmentsDir,
+        days: settings.temporaryFilesAfterDays ?? null,
+        label: "incomplete recording exports",
+      },
     ]) {
       if (category.days === null) continue;
       const removed = { files: 0, bytes: 0 };
-      yield* cleanFiles(category.root, category.days, now, category.kind === "logs", removed).pipe(
+      yield* cleanFiles(category.root, category.days, now, category.kind, removed).pipe(
         Effect.map(({ files, bytes }) =>
           entries.push({
             kind: category.kind,
@@ -2053,7 +2079,12 @@ const make = Effect.gen(function* () {
             ...(files === 0
               ? ownedReason("No expired files", { code: "no-expired-files" })
               : ownedReason(`Removed ${files} ${category.label}`, {
-                  code: category.kind === "logs" ? "removed-logs" : "removed-browser-artifacts",
+                  code:
+                    category.kind === "logs"
+                      ? "removed-logs"
+                      : category.kind === "temporary-files"
+                        ? "removed-temporary-files"
+                        : "removed-browser-artifacts",
                   count: files,
                 })),
             path: null,
