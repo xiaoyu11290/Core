@@ -70,7 +70,7 @@ const append = Effect.fnUntraced(function* (
  SELECT ${n.id},${scope.rootThreadId},${n.card},coalesce((SELECT current_revision FROM core_project_tasks WHERE card_id=${n.card}),1),
  coalesce((SELECT max(seq) FROM core_task_timeline_nodes WHERE card_id=${n.card}),0)+1,${n.kind},${n.parent ?? null},${n.sourceCard ?? null},${n.sourceNode ?? null},${n.assignment ?? null},${n.thread ?? null},${n.message ?? null},${n.run ?? null},${n.turn ?? null},${n.item ?? null},${n.assignment && n.id === "dispatch/" + n.assignment ? projectReportId(n.assignment) : null},substr(${n.title},1,160),substr(${n.text},1,240),${n.state ?? "synced"},${n.status ?? null},${n.at},${n.at}
  WHERE ${n.card} IS NULL OR EXISTS(SELECT 1 FROM core_project_tasks WHERE card_id=${n.card} AND project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId})
- ON CONFLICT(node_id) DO UPDATE SET status=excluded.status,turn_item_id=coalesce(excluded.turn_item_id,turn_item_id),turn_id=coalesce(excluded.turn_id,turn_id),kind=excluded.kind,preview_text=excluded.preview_text,updated_at=excluded.updated_at`;
+ ON CONFLICT(node_id) DO UPDATE SET status=excluded.status,turn_item_id=coalesce(excluded.turn_item_id,turn_item_id),turn_id=coalesce(excluded.turn_id,turn_id),kind=excluded.kind,preview_text=excluded.preview_text,updated_at=excluded.updated_at WHERE core_task_timeline_nodes.root_thread_id=excluded.root_thread_id`;
 });
 const ensureCard = Effect.fnUntraced(function* (scope: Scope, id: string | undefined) {
   const sql = yield* SqlClient.SqlClient;
@@ -81,13 +81,16 @@ const ensureCard = Effect.fnUntraced(function* (scope: Scope, id: string | undef
 });
 
 const toolTypes = "('dynamic_tool','command_execution','file_change','web_search','file_search')";
+// Older runs only have the input message's run_id, without a userMessageId in the run payload.
+const runInputId =
+  "coalesce(json_extract(r.payload_json,'$.userMessageId'),(SELECT old.message_id FROM orchestration_v2_projection_messages old WHERE old.run_id=r.run_id AND old.thread_id=r.thread_id AND old.role='user' AND (coalesce(json_extract(old.payload_json,'$.createdBy'),'user')='user' OR json_type(old.payload_json,'$.delegatedCompletion')='object') ORDER BY old.created_at,old.rowid LIMIT 1))";
 // A resumed director run can be anchored by its input receipt instead of a new user request.
 const rootCause = Effect.fnUntraced(function* (scope: Scope, run: string | null) {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{
     card: string;
     parent: string;
-  }>`WITH input AS (SELECT m.message_id,m.payload_json FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_messages m ON m.message_id=json_extract(r.payload_json,'$.userMessageId') AND m.thread_id=r.thread_id WHERE r.thread_id=${scope.rootThreadId} AND r.run_id=${run}), candidates AS (
+  }>`WITH input AS (SELECT m.message_id,m.payload_json FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_messages m ON m.message_id=${sql.literal(runInputId)} AND m.thread_id=r.thread_id WHERE r.thread_id=${scope.rootThreadId} AND r.run_id=${run}), candidates AS (
  SELECT card_id,node_id FROM core_task_timeline_nodes WHERE root_thread_id=${scope.rootThreadId} AND run_id=${run} AND kind='user_request'
  UNION ALL SELECT n.card_id,n.node_id FROM input JOIN core_task_timeline_nodes n ON n.node_id=substr(input.message_id,11) WHERE input.message_id LIKE 'core:sync:%' AND n.root_thread_id=${scope.rootThreadId}
  UNION ALL SELECT n.card_id,n.node_id FROM input,json_each(input.payload_json,'$.delegatedCompletion.taskIds') refs JOIN core_task_timeline_nodes n ON n.node_id='delivery/'||refs.value WHERE n.root_thread_id=${scope.rootThreadId}
@@ -292,12 +295,12 @@ export const refreshTimeline = Effect.fnUntraced(function* (
         sourceNode: string | null;
         previous: string | null;
       }>`
- SELECT CASE WHEN s.thread_id!=${scope.rootThreadId} THEN 'manager:'||s.thread_id WHEN json_extract(child.payload_json,'$.lineage.coreTaskRole')='manager' THEN 'manager:'||s.child_thread_id ELSE 'task:'||coalesce(json_extract(s.payload_json,'$.projectTaskThreadId'),json_extract(child.payload_json,'$.lineage.projectTaskThreadId'),s.child_thread_id,s.subagent_id) END AS card,
+ WITH assignment AS (SELECT CASE WHEN s.thread_id!=${scope.rootThreadId} THEN 'manager:'||s.thread_id WHEN json_extract(child.payload_json,'$.lineage.coreTaskRole')='manager' THEN 'manager:'||s.child_thread_id ELSE 'task:'||coalesce(json_extract(s.payload_json,'$.projectTaskThreadId'),json_extract(child.payload_json,'$.lineage.projectTaskThreadId'),s.child_thread_id,s.subagent_id) END AS card,
  coalesce(json_extract(s.payload_json,'$.projectTaskTitle'),json_extract(s.payload_json,'$.title'),'项目任务') AS title,substr(coalesce(json_extract(s.payload_json,'$.prompt'),''),1,240) AS prompt,substr(coalesce(json_extract(s.payload_json,'$.result'),''),1,480) AS result,
  (SELECT cr.run_id FROM orchestration_v2_projection_runs cr WHERE cr.thread_id=s.child_thread_id AND (json_extract(cr.payload_json,'$.delegatedTaskId')=s.subagent_id OR (cr.ordinal=1 AND json_extract(child.payload_json,'$.forkedFrom.nodeId')=s.subagent_id)) ORDER BY cr.ordinal DESC LIMIT 1) AS childRun,s.child_thread_id AS child,s.run_id AS run,CASE WHEN s.thread_id=${scope.rootThreadId} THEN m.message_id END AS message,substr(coalesce(json_extract(m.payload_json,'$.text'),''),1,240) AS userText,s.status,s.task_artifact_paths AS paths,coalesce(s.started_at,s.updated_at) AS at,s.updated_at AS updated,
- json_extract(s.payload_json,'$.createdBy')='user' AS discussion,json_extract(s.payload_json,'$.sourceCardId') AS sourceCard,json_extract(s.payload_json,'$.sourceNodeId') AS sourceNode,coalesce(json_extract(s.payload_json,'$.followupToAssignmentId'),json_extract(s.payload_json,'$.afterTaskId')) AS previous
- FROM orchestration_v2_projection_subagents s LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=s.run_id LEFT JOIN orchestration_v2_projection_messages m ON m.message_id=json_extract(r.payload_json,'$.userMessageId') AND m.thread_id=s.thread_id
- WHERE (child.project_id IS NULL OR child.project_id=${scope.projectId}) AND s.subagent_id=${id} AND (s.thread_id=${scope.rootThreadId} OR EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE b.root_thread_id=${scope.rootThreadId} AND b.child_thread_id=s.thread_id AND b.card_id='manager:'||s.thread_id)) AND coalesce(r.status,'')!='rolled_back' AND (json_extract(s.payload_json,'$.projectTaskThreadId') IS NOT NULL OR json_extract(child.payload_json,'$.lineage.coreTaskRole') IN ('manager','worker'))`;
+ coalesce(json_extract(s.payload_json,'$.createdBy')='user',0) AS discussion,json_extract(s.payload_json,'$.sourceCardId') AS sourceCard,json_extract(s.payload_json,'$.sourceNodeId') AS sourceNode,coalesce(json_extract(s.payload_json,'$.followupToAssignmentId'),json_extract(s.payload_json,'$.afterTaskId')) AS previous
+ FROM orchestration_v2_projection_subagents s LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=s.run_id LEFT JOIN orchestration_v2_projection_messages m ON m.message_id=${sql.literal(runInputId)} AND m.thread_id=s.thread_id
+ WHERE (child.project_id IS NULL OR child.project_id=${scope.projectId}) AND s.subagent_id=${id} AND (s.thread_id=${scope.rootThreadId} OR EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE b.root_thread_id=${scope.rootThreadId} AND b.child_thread_id=s.thread_id AND b.card_id='manager:'||s.thread_id)) AND coalesce(r.status,'')!='rolled_back' AND (s.thread_id!=${scope.rootThreadId} OR json_extract(s.payload_json,'$.projectTaskThreadId') IS NOT NULL OR json_extract(child.payload_json,'$.lineage.projectTaskThreadId') IS NOT NULL OR json_extract(child.payload_json,'$.lineage.coreTaskRole') IN ('manager','worker'))) SELECT * FROM assignment WHERE NOT EXISTS(SELECT 1 FROM core_project_tasks t WHERE t.card_id=assignment.card AND (t.root_thread_id!=${scope.rootThreadId} OR t.project_id!=${scope.projectId}))`;
       if (s) {
         yield* createCard(scope, s.card, s.title, s.prompt, s.at, s.run, s.message);
         const [anchor] = yield* sql<{
@@ -390,7 +393,7 @@ const readCardMembers = Effect.fnUntraced(function* (cardId: string) {
   >`SELECT b.child_thread_id AS threadId,
  coalesce(json_extract(c.payload_json,'$.title'),json_extract(s.payload_json,'$.title'),b.child_thread_id) AS title,coalesce(s.status,'idle') AS status,
  (SELECT r.run_id FROM orchestration_v2_projection_runs r WHERE r.thread_id=b.child_thread_id AND r.status IN ('preparing','starting','running','waiting') AND (json_extract(r.payload_json,'$.delegatedTaskId')=s.subagent_id OR (r.ordinal=1 AND json_extract(c.payload_json,'$.forkedFrom.nodeId')=s.subagent_id)) ORDER BY r.ordinal DESC LIMIT 1) AS activeRunId
- FROM core_task_thread_bindings b LEFT JOIN orchestration_v2_projection_threads c ON c.thread_id=b.child_thread_id LEFT JOIN orchestration_v2_projection_subagents s ON s.subagent_id=b.latest_assignment_id WHERE b.card_id=${cardId} ORDER BY b.last_active_at DESC`;
+ FROM core_task_thread_bindings b LEFT JOIN orchestration_v2_projection_threads c ON c.thread_id=b.child_thread_id LEFT JOIN orchestration_v2_projection_subagents s ON s.subagent_id=b.latest_assignment_id WHERE b.card_id=${cardId} AND EXISTS(SELECT 1 FROM core_project_tasks t WHERE t.card_id=b.card_id AND t.project_id=b.project_id AND t.root_thread_id=b.root_thread_id) ORDER BY b.last_active_at DESC`;
   const [pending] = yield* sql<{
     n: number;
   }>`SELECT count(*) AS n FROM core_task_thread_bindings b JOIN core_task_timeline_nodes n ON n.root_thread_id=b.root_thread_id AND n.thread_id=b.child_thread_id AND n.sync_state='pending_claim' WHERE b.card_id=${cardId}`;
@@ -408,7 +411,7 @@ export const readTimeline = Effect.fnUntraced(function* (
         cardId: string;
         number: number;
         title: string;
-      }>`SELECT t.card_id AS cardId,t.seq_num AS number,t.title FROM core_task_thread_bindings b JOIN core_project_tasks t USING(card_id) WHERE b.root_thread_id=${input.rootThreadId} AND b.child_thread_id=${input.childThreadId} AND t.status NOT IN ('deleted','closed','completed') ORDER BY t.seq_num`
+      }>`SELECT t.card_id AS cardId,t.seq_num AS number,t.title FROM core_task_thread_bindings b JOIN core_project_tasks t USING(card_id) WHERE t.project_id=${input.projectId} AND t.root_thread_id=b.root_thread_id AND b.root_thread_id=${input.rootThreadId} AND b.child_thread_id=${input.childThreadId} AND t.status NOT IN ('deleted','closed','completed') ORDER BY t.seq_num`
     : undefined;
   const claimFilter = input.childThreadId
     ? sql`AND thread_id=${input.childThreadId}`
@@ -457,16 +460,17 @@ export const readTimeline = Effect.fnUntraced(function* (
   for (const entry of tasks) {
     const [aggregate] = yield* sql<{
       latest: string | null;
+      mode: string | null;
       active: number;
       stages: number;
       accepted: number;
     }>`WITH rounds AS (
  SELECT s.subagent_id AS id,s.status,s.report_revision AS revision,coalesce(s.child_thread_id,s.subagent_id) AS owner,coalesce(json_extract(s.payload_json,'$.stageTitle'),'') AS stage,n.kind='child_followup_comment' AS discussion,n.seq,n.review_id AS reviewId FROM core_task_timeline_nodes n JOIN orchestration_v2_projection_subagents s ON s.subagent_id=n.assignment_id WHERE n.card_id=${entry.cardId} AND n.revision_num=${entry.revisionNum} AND n.review_id IS NOT NULL),
  ranked AS (SELECT *,row_number() OVER(PARTITION BY owner,stage,discussion ORDER BY seq DESC) AS rank FROM rounds WHERE discussion=0 OR (revision IS NOT NULL AND json_extract(${submissions},'$."'||reviewId||'"')=revision))
- SELECT (SELECT id FROM rounds WHERE NOT discussion ORDER BY seq DESC LIMIT 1) AS latest,EXISTS(SELECT 1 FROM rounds WHERE status IN ('running','pending','idle','waiting')) AS active,count(*) AS stages,coalesce(min(status='completed' AND (coalesce(json_extract(${reviews},'$."'||reviewId||'"')=revision,0) OR (${!entry.cardId.startsWith("task:project-task:v2:")} AND discussion=0 AND json_type(${reviews},'$."'||reviewId||'"') IS NULL))),0) AS accepted FROM ranked WHERE rank=1`;
+ SELECT (SELECT completion_mode FROM core_project_tasks WHERE card_id=${entry.cardId}) AS mode,(SELECT id FROM rounds WHERE NOT discussion ORDER BY seq DESC LIMIT 1) AS latest,EXISTS(SELECT 1 FROM rounds WHERE status IN ('running','pending','idle','waiting')) AS active,count(*) AS stages,coalesce(min(status='completed' AND (coalesce(json_extract(${reviews},'$."'||reviewId||'"')=revision,0) OR (${!entry.cardId.startsWith("task:project-task:v2:")} AND discussion=0 AND json_type(${reviews},'$."'||reviewId||'"') IS NULL))),0) AS accepted FROM ranked WHERE rank=1`;
     const latest = aggregate?.latest;
     const disposition = latest ? config.taskDispositions?.[latest] : undefined;
-    const summary = config.taskBriefs?.[entry.cardId]?.goal ?? entry.summary;
+    const summary = (config.taskBriefs?.[entry.cardId]?.goal ?? entry.summary).slice(0, 600);
     let status = entry.status;
     if (disposition === "deleted") {
       yield* sql`UPDATE core_project_tasks SET status='deleted' WHERE card_id=${entry.cardId}`;
@@ -474,7 +478,11 @@ export const readTimeline = Effect.fnUntraced(function* (
     }
     if (disposition === "closed") status = "closed";
     else if (aggregate?.active) status = "in_progress";
-    else if (disposition === "open" && !aggregate?.accepted && entry.status !== "completed")
+    else if (
+      disposition === "open" &&
+      entry.revisionNum === 1 &&
+      aggregate?.mode !== "boss_delivered"
+    )
       status = "open";
     else if (aggregate?.stages) {
       const accepted = aggregate.accepted === 1;
@@ -485,13 +493,7 @@ export const readTimeline = Effect.fnUntraced(function* (
         }
         status = "completed";
       } else if (!accepted) {
-        const [previous] =
-          entry.status === "completed"
-            ? yield* sql<{
-                mode: string;
-              }>`SELECT completion_mode AS mode FROM core_project_tasks WHERE card_id=${entry.cardId}`
-            : [];
-        if (entry.status === "in_progress" || previous?.mode === "auto_accepted") status = "open";
+        if (entry.status === "in_progress" || aggregate.mode === "auto_accepted") status = "open";
       }
     }
     if (status !== entry.status || summary !== entry.summary)
@@ -569,32 +571,39 @@ export const detail = Effect.fnUntraced(function* (input: CoreTaskNodeDetailInpu
   if (rows.length > 1) return yield* invalid("原文锚点对应多个节点，请指定 nodeId。");
   const [message] = yield* sql<{
     body: string;
-  }>`SELECT json_extract(payload_json,'$.text') AS body FROM orchestration_v2_projection_messages WHERE thread_id=${node.threadId} AND message_id=${node.messageId}`;
+  }>`SELECT substr(json_extract(payload_json,'$.text'),1,16385) AS body FROM orchestration_v2_projection_messages WHERE thread_id=${node.threadId} AND message_id=${node.messageId}`;
   const [assignment] = yield* sql<{
     body: string;
-  }>`SELECT json_extract(payload_json,${node.kind === "dispatch" || node.kind === "child_followup_comment" ? "$.prompt" : "$.result"}) AS body FROM orchestration_v2_projection_subagents WHERE subagent_id=${node.assignmentId} AND (thread_id=${input.rootThreadId} OR EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE b.child_thread_id=orchestration_v2_projection_subagents.thread_id AND b.root_thread_id=${input.rootThreadId} AND b.card_id='manager:'||b.child_thread_id))`;
+  }>`SELECT substr(json_extract(payload_json,${node.kind === "dispatch" || node.kind === "child_followup_comment" ? "$.prompt" : "$.result"}),1,16385) AS body FROM orchestration_v2_projection_subagents WHERE subagent_id=${node.assignmentId} AND (thread_id=${input.rootThreadId} OR EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE b.child_thread_id=orchestration_v2_projection_subagents.thread_id AND b.root_thread_id=${input.rootThreadId} AND b.card_id='manager:'||b.child_thread_id))`;
   const [item] = yield* sql<{
     body: string;
     ordinal: number;
-  }>`SELECT coalesce(json_extract(i.payload_json,'$.text'),i.payload_json) AS body,i.ordinal FROM core_task_timeline_nodes n JOIN orchestration_v2_projection_turn_items i ON i.turn_item_id=n.turn_item_id AND i.thread_id=n.thread_id WHERE n.node_id=${node.nodeId}`;
+  }>`SELECT substr(coalesce(json_extract(i.payload_json,'$.text'),i.payload_json),1,16385) AS body,i.ordinal FROM core_task_timeline_nodes n JOIN orchestration_v2_projection_turn_items i ON i.turn_item_id=n.turn_item_id AND i.thread_id=n.thread_id WHERE n.node_id=${node.nodeId}`;
   const toolTrace = yield* sql<{
     id: string;
     type: string;
     status: string;
     detail: string;
-  }>`SELECT turn_item_id AS id,type,status,payload_json AS detail FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type IN ${sql.literal(toolTypes)} ${item ? sql`AND ordinal<=${item.ordinal} AND ordinal>coalesce((SELECT max(ordinal) FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type='assistant_message' AND ordinal<${item.ordinal}),-1)` : sql``} ORDER BY ordinal`;
+  }>`SELECT turn_item_id AS id,type,status,substr(payload_json,1,4097) AS detail FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type IN ${sql.literal(toolTypes)} ${item ? sql`AND ordinal<=${item.ordinal} AND ordinal>coalesce((SELECT max(ordinal) FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type='assistant_message' AND ordinal<${item.ordinal}),-1)` : sql``} ORDER BY ordinal LIMIT 30`;
   const [lifecycle] =
     node.kind === "task_lifecycle"
       ? yield* sql<{
           body: string;
           subtype: string;
-        }>`SELECT body,subtype FROM core_task_lifecycle_details WHERE node_id=${node.nodeId}`
+        }>`SELECT substr(body,1,16385) AS body,subtype FROM core_task_lifecycle_details WHERE node_id=${node.nodeId}`
       : [];
+  const body = Array.from(
+    lifecycle?.body ?? message?.body ?? item?.body ?? assignment?.body ?? node.previewText,
+  );
   return {
     node,
     ...(lifecycle ? { subtype: lifecycle.subtype } : {}),
-    body: lifecycle?.body ?? message?.body ?? item?.body ?? assignment?.body ?? node.previewText,
-    toolTrace,
+    body: body.slice(0, 16_384).join(""),
+    bodyTruncated: body.length > 16_384,
+    toolTrace: toolTrace.map((tool) => {
+      const chars = Array.from(tool.detail);
+      return chars.length > 4096 ? { ...tool, detail: chars.slice(0, 4096).join("") + "…" } : tool;
+    }),
   };
 });
 const finish = Effect.fnUntraced(function* (
@@ -639,11 +648,9 @@ export const manage = Effect.fnUntraced(function* (input: CoreTaskManageInput) {
     }
     case "set_child_default_card": {
       if (!input.childThreadId) return yield* invalid("请选择执行线程。");
-      if (cardId) {
-        const [binding] =
-          yield* sql`SELECT id FROM core_task_thread_bindings WHERE root_thread_id=${input.rootThreadId} AND child_thread_id=${input.childThreadId} AND card_id=${cardId}`;
-        if (!binding) return yield* invalid("该执行线程没有绑定此任务。");
-      }
+      const [binding] =
+        yield* sql`SELECT id FROM core_task_thread_bindings WHERE project_id=${input.projectId} AND root_thread_id=${input.rootThreadId} AND child_thread_id=${input.childThreadId} AND (${cardId} IS NULL OR card_id=${cardId}) LIMIT 1`;
+      if (!binding) return yield* invalid("该执行线程没有绑定此任务。");
       yield* sql`UPDATE core_task_thread_bindings SET is_user_default=0 WHERE root_thread_id=${input.rootThreadId} AND child_thread_id=${input.childThreadId} AND is_user_default=1`;
       yield* sql`UPDATE core_task_thread_bindings SET is_user_default=1 WHERE root_thread_id=${input.rootThreadId} AND child_thread_id=${input.childThreadId} AND card_id=${cardId}`;
       break;

@@ -14,6 +14,7 @@ import { TimelineTaskOverview, ClippedTitle } from "./TaskOverview";
 import { CausalBranches } from "./DispatchBranches";
 import {
   AuthOrchestrationOperateScope,
+  CORE_TASK_ACTIVITY_PAGE_SIZE,
   ThreadId,
   type RunId,
   MessageId,
@@ -90,11 +91,15 @@ function NodeDetail({
     <div className="mt-2 border-t border-border pt-2">
       {detail ? (
         <>
-          <p className="whitespace-pre-wrap wrap-anywhere">{detail.body}</p>
+          <p className="whitespace-pre-wrap wrap-anywhere">
+            {detail.body}
+            {detail.bodyTruncated && "…"}
+          </p>
           {detail.toolTrace.length > 0 && (
             <details key={String(tools)} open={tools}>
               <summary>
                 {zh ? "工具记录" : "Tool trace"} · {detail.toolTrace.length}
+                {node.toolCount > detail.toolTrace.length && " / " + node.toolCount}
               </summary>
               {detail.toolTrace.map((t) => (
                 <details key={t.id}>
@@ -232,6 +237,8 @@ const NodeCard = memo(function NodeCard({
   );
 });
 function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) {
+  const [offset, setOffset] = useState(0);
+  const { t } = useI18n();
   const q = useEnvironmentQuery(
     serverEnvironment.coreTaskBoard({
       environmentId: scope.root.environmentId,
@@ -240,6 +247,8 @@ function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) 
         rootThreadId: scope.root.threadId,
         closedOffset: 0,
         activityTaskId: id,
+        activityOffset: offset,
+        includeDiscussions: true,
       },
     }),
   );
@@ -264,6 +273,26 @@ function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) 
             : zh
               ? "暂无复核记录"
               : "No review records")}
+      {!!q.data?.activity?.entries.length && (
+        <details className="mt-2">
+          <summary>{zh ? "原始活动记录" : "Original activity log"}</summary>
+          <ol className="space-y-2 py-2">
+            {q.data.activity.entries.map((entry) => (
+              <li key={entry.id}>
+                <span className="font-medium">{t(`projectActivity.${entry.kind}`)}</span>
+                <p className="whitespace-pre-wrap wrap-anywhere">{entry.text}</p>
+              </li>
+            ))}
+          </ol>
+          <Pager
+            offset={offset}
+            size={CORE_TASK_ACTIVITY_PAGE_SIZE}
+            total={q.data.activity.total}
+            change={setOffset}
+            zh={zh}
+          />
+        </details>
+      )}
     </div>
   );
 }

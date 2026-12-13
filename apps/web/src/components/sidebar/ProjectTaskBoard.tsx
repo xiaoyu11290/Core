@@ -8,6 +8,7 @@ import {
   AuthSettingsWriteScope,
   type ResponseContextRecord,
   type CoreProjectTask,
+  type CoreTaskBoard,
   type ProjectCoordinator,
   type ProjectId,
   type ScopedThreadRef,
@@ -41,6 +42,13 @@ import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { ProjectTaskActivityView } from "./ProjectTaskActivity";
 
+const loadingTimeline: CoreTaskBoard = {
+  open: [],
+  closed: [],
+  closedTotal: 0,
+  nextWakeAt: null,
+  tasks: [],
+};
 const seenSchema = Schema.Record(Schema.String, Schema.String);
 type Disposition = NonNullable<ProjectCoordinator["taskDispositions"]>[string];
 type Reply = ((record: ResponseContextRecord) => boolean) | undefined;
@@ -328,7 +336,12 @@ export default function ProjectTaskBoard({
     activityOffset: number;
     data: NonNullable<typeof query.data>;
   } | null>(null);
-  if (query.data && (retainedBoard?.scope !== boardScopeKey || retainedBoard.data !== query.data)) {
+  if (
+    query.data &&
+    (retainedBoard?.scope !== boardScopeKey ||
+      retainedBoard.pageKey !== pageKey ||
+      retainedBoard.data !== query.data)
+  ) {
     setRetainedBoard({
       scope: boardScopeKey,
       pageKey,
@@ -340,7 +353,7 @@ export default function ProjectTaskBoard({
     query.data ??
     (retainedBoard?.scope === boardScopeKey
       ? retainedBoard.data.tasks && retainedBoard.pageKey !== pageKey
-        ? { ...retainedBoard.data, nodes: [], revisions: [], nodeTotal: 0 }
+        ? loadingTimeline
         : retainedBoard.data
       : undefined);
   const change = (id: string, value: Disposition) =>

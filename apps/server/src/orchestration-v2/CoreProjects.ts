@@ -1048,7 +1048,10 @@ const make = Effect.gen(function* () {
   const taskBoard = Effect.fn("core.taskBoard")(
     function* (input: CoreTaskBoardInput) {
       const config = (yield* settings.getSettings).projectCoordinators[input.projectId];
-      if (!config?.enabled || (!input.timeline && config.rootThreadId !== input.rootThreadId))
+      if (
+        !config?.enabled ||
+        (!input.timeline && !input.activityTaskId && config.rootThreadId !== input.rootThreadId)
+      )
         return yield* err("项目主会话已变更，请重新打开任务列表。");
       if (config.rootThreadId !== input.rootThreadId) yield* validateTimeline(input, true);
       const mismatched = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads

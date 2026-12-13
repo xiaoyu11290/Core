@@ -944,6 +944,10 @@ it.effect("keeps a new task open until the current results of all its workers ar
       projectCoordinators: { [projectId]: { taskDispositions: { [checked.revision]: "open" } } },
     });
     assert.equal((yield* core.taskBoard(ongoing)).open[0]?.state, "open");
+    const timeline = () => core.taskBoard({ ...ongoing, timeline: true });
+    assert.equal((yield* timeline()).selectedCard?.status, "open");
+    yield* core.taskManage({ ...ongoing, action: "complete_task", cardId: ongoing.activityTaskId });
+    assert.equal((yield* timeline()).selectedCard?.status, "completed");
     yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
       VALUES ('review-goal',${threadId},1,'codex','completed',${at},'{"projectGoalAtStart":"Publish"}')`;
@@ -1402,6 +1406,18 @@ it.effect(
           '{"toolName":"mcp__t3_code__send_to_user","output":{"structuredContent":{"sentMessage":"The appendix is ready"}}}')`;
       const before = yield* core.taskBoard(input);
       assert.isFalse(before.closed.find((task) => task.id === "task:child-B")?.reply?.isSummary);
+      const historical = yield* core.taskBoard({ ...input, timeline: true });
+      const nodes = historical.nodes!;
+      assert.equal(
+        nodes.filter((n) => n.kind === "user_request" && n.messageId === "m-origin").length,
+        1,
+      );
+      assert.deepEqual(
+        nodes.filter((n) => n.kind === "dispatch").map((n) => n.assignmentId),
+        ["A", "B", "C"],
+      );
+      assert.isTrue(nodes.some((n) => n.previewText === "Checking the first draft"));
+      assert.isFalse(nodes.some((n) => n.previewText === "Unrelated conclusion"));
       const entries = before.activity!.entries;
       assert.deepInclude(
         entries.find((entry) => entry.id === "error/origin-error"),
@@ -1497,6 +1513,15 @@ it.effect(
           ${JSON.stringify({ messageId: "quiet", text: quietChildReceipt, phase: "final_answer" })})`;
       const after = yield* core.taskBoard(input);
       assert.deepEqual(after.activity!.entries.at(-1)?.kind, "summary");
+      const oversizedFinal = "z".repeat(512 * 1024);
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json=json_set(payload_json,'$.text',${oversizedFinal}) WHERE turn_item_id='final'`;
+      const boundedActivity = yield* core.taskBoard(input);
+      assert.equal(
+        boundedActivity.activity!.entries.at(-1)?.text,
+        oversizedFinal.slice(0, 16_384) + "…",
+      );
+      assert.isBelow(JSON.stringify(boundedActivity).length, 128 * 1024);
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json=json_set(payload_json,'$.text','Merged all three reports') WHERE turn_item_id='final'`;
       assert.equal(after.activity!.entries.at(-1)?.text, "Merged all three reports");
       assert.isTrue(after.closed.find((task) => task.id === "task:child-B")?.reply?.isSummary);
       assert.equal((yield* core.taskBoard({ ...input, activityTaskId: "missing" })).activity, null);
@@ -3247,7 +3272,7 @@ it.effect(
       const core = yield* CoreProjects;
       const sql = yield* SqlClient.SqlClient;
       const scope = { projectId, rootThreadId: threadId };
-      const long = "write report " + "x".repeat(400) + " and draw graph";
+      const long = "write report " + "x".repeat(512 * 1024) + " and draw graph";
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('question',${threadId},'turn','user',0,'1','1',json_object('text',${long}))`;
       const create = (title: string) =>
         core.projectTask(scope, { action: "create", title, excerpt: title }, "turn", "question");
@@ -3268,7 +3293,11 @@ it.effect(
       const node = first.nodes![0]!;
       assert.equal(node.previewText, "write report");
       assert.equal(node.messageId, "question");
-      assert.equal((yield* core.taskNodeDetail({ ...scope, nodeId: node.nodeId }))?.body, long);
+      assert.isBelow(JSON.stringify(first).length, 16_384);
+      const detail = yield* core.taskNodeDetail({ ...scope, nodeId: node.nodeId });
+      assert.equal(detail?.body.length, 16_384);
+      assert.isTrue(detail?.bodyTruncated);
+      assert.isTrue(long.startsWith(detail!.body));
       yield* core.taskManage({ ...scope, action: "complete_task", cardId: report!.cardId });
       assert.equal(
         (yield* core.projectTask(
@@ -3320,6 +3349,8 @@ it.effect(
       ] as const) {
         yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,updated_at,payload_json) VALUES(${id},${root},'parent','codex',${child},'app_owned','completed',${id},json_object('projectTaskThreadId',${card},'projectTaskTitle',${card},'afterTaskId',${previous},'prompt','prompt','result','delivery'))`;
       }
+      yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,created_at,updated_at) VALUES('task:reused-key','other-project','old-root',1,'Older task','1','1')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,updated_at,payload_json) VALUES('legacy-collision',${threadId},'parent','codex',${child},'app_owned','completed','c','{"projectTaskThreadId":"reused-key"}')`;
       const input = {
         ...scope,
         closedOffset: 0,
@@ -3329,6 +3360,11 @@ it.effect(
       };
       const board = yield* core.taskBoard(input);
       assert.lengthOf(board.tasks!, 2);
+      assert.isFalse(board.childCards!.some((c) => c.cardId === "task:reused-key"));
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM core_task_thread_bindings WHERE card_id='task:reused-key'`,
+        0,
+      );
       assert.equal(board.nodes![0]?.sourceCardId, "task:project-task:v2:aaa");
       assert.equal(board.nodes![0]?.sourceNodeId, "delivery/a");
       assert.isNumber(board.nodes![0]?.sourceNumber);
@@ -3360,6 +3396,14 @@ it.effect(
         childThreadId: child,
         cardId: "task:project-task:v2:aaa",
       });
+      const unbound = yield* Effect.flip(
+        core.taskManage({
+          ...scope,
+          action: "set_child_default_card",
+          childThreadId: ThreadId.make("unbound"),
+        }),
+      );
+      assert.include(unbound.message, "绑定");
       const claimed = yield* core.taskBoard(input);
       assert.equal(claimed.pendingClaimCount, 0);
       assert.equal(claimed.childDefaultCard, "task:project-task:v2:aaa");
@@ -3402,7 +3446,7 @@ it.effect(
       );
       const cardId = card!.cardId;
       for (let n = 0; n < 32; n++) {
-        yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json) VALUES(${"tool" + n},${threadId},'r',${n * 2},'command_execution','completed','2',json_object('input','pwd','output',${text}))`;
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json) VALUES(${"tool" + n},${threadId},'r',${n * 2},'command_execution','completed','2',json_object('input','pwd','output',${n === 31 ? "z".repeat(512 * 1024) : text}))`;
         yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json) VALUES(${"reply" + n},${threadId},'r',${n * 2 + 1},'assistant_message','completed','3',json_object('text',${text},'phase',${n === 31 ? "final_answer" : "partial_answer"}))`;
       }
       const first = yield* core.taskBoard({ ...input, activityTaskId: cardId });
@@ -3419,6 +3463,8 @@ it.effect(
       assert.equal(first.tasks![0]?.status, "completed");
       const detail = yield* core.taskNodeDetail({ ...scope, nodeId: reply.nodeId });
       assert.equal(detail?.body, text);
+      assert.lengthOf(detail!.toolTrace[0]!.detail, 4097);
+      assert.isTrue(detail!.toolTrace[0]!.detail.endsWith("…"));
       assert.deepEqual(
         detail?.toolTrace.map((t) => t.id),
         ["tool31"],

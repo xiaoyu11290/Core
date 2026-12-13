@@ -51,8 +51,9 @@ it.each(["zh-CN", "en"] as const)(
       coreTaskRole: "worker" as const,
     };
     const reviewer = {
-      ...worker,
-      id: threadWithHistory("review-" + language, 1).id,
+      ...threadWithHistory("review-" + language, 1),
+      workerOf: main.id,
+      coreTaskRole: "worker" as const,
       title: zh ? "复核记录" : "Review notes",
     };
     using _env = installFakeEnvironment([main, worker, reviewer], {
@@ -192,8 +193,27 @@ it.each(["zh-CN", "en"] as const)(
         }),
       ),
     );
+    let pageRequested = false;
+    let releasePage!: () => void;
+    const pageGate = new Promise<void>((resolve) => {
+      releasePage = resolve;
+    });
     using _read = answerRpc("core.taskBoard", (input: CoreTaskBoardInput) => {
       if (input.timeline && !input.childThreadId) reads++;
+      if (input.taskOffset === 20) {
+        pageRequested = true;
+        return Effect.promise(async () => {
+          await pageGate;
+          return {
+            open: [],
+            closed: [],
+            closedTotal: 0,
+            nextWakeAt: null,
+            tasks: [],
+            taskTotal: 21,
+          };
+        });
+      }
       return Effect.succeed({
         open: [],
         closed: [],
@@ -202,7 +222,7 @@ it.each(["zh-CN", "en"] as const)(
         ...(input.timeline
           ? {
               tasks: cards,
-              taskTotal: 2,
+              taskTotal: zh ? 2 : 21,
               selectedCard: cards.find((c) => c.cardId === input.activityTaskId),
               nodes: input.activityTaskId ? (input.revisionNum === 1 ? [snapshotNode] : rows) : [],
               nodeTotal: rows.length,
@@ -261,6 +281,16 @@ it.each(["zh-CN", "en"] as const)(
     setAppearanceMode(zh ? "dark" : "light");
     await shot("board");
     expect(details).toBe(0);
+    if (!zh) {
+      await screen.getByRole("button", { name: "Load more" }).click();
+      await vi.waitFor(() => expect(pageRequested).toBe(true));
+      try {
+        await expect.element(board).not.toBeInTheDocument();
+      } finally {
+        releasePage();
+      }
+      await screen.getByRole("button", { name: "Previous" }).click();
+    }
     await board.click();
     await expect.element(screen.getByText(rows[3]!.previewText)).toBeVisible();
     expect(

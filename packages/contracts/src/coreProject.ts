@@ -243,6 +243,7 @@ export const CoreTaskNodeDetailInput = Schema.Struct({
 });
 export type CoreTaskNodeDetailInput = typeof CoreTaskNodeDetailInput.Type;
 export const CoreTaskNodeDetail = Schema.Struct({
+  bodyTruncated: Schema.optionalKey(Schema.Boolean),
   subtype: Schema.optionalKey(Schema.String),
   node: CoreTaskTimelineNode,
   body: Schema.String,
