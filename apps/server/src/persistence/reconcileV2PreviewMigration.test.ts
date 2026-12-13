@@ -59,6 +59,15 @@ const expectedPreviewUpgrade: Array<readonly [number, string]> = [
   [98, "ProjectAdditionalFolders"],
   [99, "CoreTaskRoutingIndexes"],
   [100, "CoreTaskProgress"],
+  [101, "ShellContextUsageIndex"],
+  [102, "ProviderAccounts"],
+  [103, "ProviderAccountFailoverEvents"],
+  [104, "ProviderAccountCleanup"],
+  [105, "ProjectReportRevision"],
+  [106, "CoreDispatchBatch"],
+  [107, "CoreReviewFiles"],
+  [108, "CoreTaskTimeline"],
+  [109, "CoreTaskTimelineIndexes"],
 ];
 
 const seedPreview = Effect.gen(function* () {
@@ -93,6 +102,10 @@ describe("V2 preview upgrade", () => {
       assert.deepStrictEqual(yield* runMigrations(), expectedPreviewUpgrade);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
+      // Opening the database must not materialize tasks for the preview's existing assignments.
+      assert.deepStrictEqual(yield* sql`SELECT * FROM core_task_backfills`, []);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM core_project_tasks`, []);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM core_task_timeline_nodes`, []);
       // Migration 100 backfills only active progress; reopening must not append it a second time.
       assert.deepStrictEqual(yield* sql`SELECT subagent_id, at, detail FROM core_task_progress`, [
         { subagent_id: "active", at: "2026-09-16", detail: "Active progress" },
