@@ -131,12 +131,6 @@
   }
 }
 
-@media (hover: hover) and (pointer: fine) {
-  [data-project-heading]:not(:hover, :focus-within) [data-project-actions][data-reveal] {
-    position: absolute;
-    inset-inline-end: 0.25rem;
-  }
-}
 [data-reorder-project] [data-slot="project-monogram"] {
   touch-action: none;
   user-select: none;

@@ -237,7 +237,7 @@ export const makeInbox = Effect.gen(function* () {
           return yield* sql
             .withTransaction(
               readProjectTaskBoard(
-                { projectId, rootThreadId: threadId, closedOffset: 0 },
+                { projectId, rootThreadId: threadId, closedOffset: 0, includeDiscussions: true },
                 config,
                 checks,
                 true,
@@ -252,7 +252,13 @@ export const makeInbox = Effect.gen(function* () {
       }
       wake(result.success.nextWakeAt);
       for (const task of result.success.open) {
-        if (task.state === "snoozed") continue;
+        if (
+          task.state === "snoozed" ||
+          (task.state === "open" &&
+            task.reviewStatus !== "pending" &&
+            !task.fileReview?.changes.length)
+        )
+          continue;
         const changed = task.fileReview?.changes[0];
         const failed = task.state === "attention";
         const running = task.executing;

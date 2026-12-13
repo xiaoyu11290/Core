@@ -7,6 +7,7 @@ import type {
   ProviderAccountProviderKind,
   ProviderAccountsInstanceSummary,
   ProviderAccountWithQuota,
+  ProviderAccountUsage,
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -50,6 +51,7 @@ import {
   formatAuthMethodLabel,
   formatMaskedIdentity,
   orderProviderAccounts,
+  withHarnessBalance,
   useEnvironmentProviderAccounts,
   useProviderAccountActions,
 } from "../../state/providerAccounts";
@@ -545,9 +547,13 @@ function ProviderAccountRow({
           </div>
         ) : entry.quota?.errorMessage && windows.length === 0 && !balanceText ? (
           <p className="text-xs text-muted-foreground">
-            {zh && entry.quota.errorMessage === "Codex account session expired or signed out."
-              ? "Codex 登录已过期或已退出；已保存的账号记录仍然保留。"
-              : entry.quota.errorMessage}
+            {zh &&
+            entry.quota.source === "deepseek-harness" &&
+            entry.quota.state === "usage-unavailable"
+              ? "暂时无法查询余额。请在 DeepSeek Harness 中确认登录后刷新。"
+              : zh && entry.quota.errorMessage === "Codex account session expired or signed out."
+                ? "Codex 登录已过期或已退出；已保存的账号记录仍然保留。"
+                : entry.quota.errorMessage}
           </p>
         ) : null}
       </div>
@@ -564,6 +570,7 @@ export function ProviderAccountsSection({
   accentColor,
   readOnly,
   initialSummary,
+  harnessUsage,
   nowOverride,
 }: {
   readonly environmentId: EnvironmentId;
@@ -575,6 +582,7 @@ export function ProviderAccountsSection({
   readonly readOnly: boolean;
   /** Optional injected summary for isolated previews/tests without live RPC. */
   readonly initialSummary?: ProviderAccountsInstanceSummary | undefined;
+  readonly harnessUsage?: ProviderAccountUsage | undefined;
   readonly nowOverride?: number | undefined;
 }) {
   const { locale } = useI18n();
@@ -598,7 +606,16 @@ export function ProviderAccountsSection({
 
   const nowTick = useNowMinute();
   const now = nowOverride ?? Date.parse(`${nowTick}:00.000Z`);
-  const orderedAccounts = summary ? orderProviderAccounts(summary) : [];
+  const orderedAccounts = summary
+    ? orderProviderAccounts(summary).map((entry) =>
+        withHarnessBalance(
+          entry,
+          harnessUsage?.kind === "money" && harnessUsage.checkedAt >= summary.route.updatedAt
+            ? harnessUsage
+            : undefined,
+        ),
+      )
+    : [];
   const effectiveReadOnly = readOnly || !actions.canManageProviders;
   const isExternalOpaque = summary?.capabilities.isolationMode === "external-opaque";
   const canAdd = !effectiveReadOnly && summary?.capabilities.canAddAccount === true;

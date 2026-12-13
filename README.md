@@ -32,7 +32,7 @@ Open a project task to see dependencies, progress and usage by role. Shared turn
 
 ## Follow work across projects
 
-Open **Work center** in the sidebar to review action items, exchange selected text between projects, and run reusable workflows. Compare saved file versions, trace affected work, and use Time machine to start from a copy. Model profiles distinguish completed work from reviewed and adopted results. [Work center guide](docs/user/project-settings.md#work-center)
+Open **Work center** in the sidebar to handle outstanding questions and reviews in **Inbox**. Use **Models** to compare completed, reviewed and adopted results for the selected project. [Work center guide](docs/user/project-settings.md#work-center)
 
 ## What goes into project memory?
 

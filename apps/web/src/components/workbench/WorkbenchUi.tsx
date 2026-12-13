@@ -6,7 +6,7 @@ import { Spinner } from "../ui/spinner";
 
 export const fieldClass =
   "min-w-0 max-w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60";
-export const sectionTitle = "text-sm font-semibold tracking-tight";
+const sectionTitle = "text-sm font-semibold tracking-tight";
 export function CenterHeader({
   title,
   detail,
@@ -65,11 +65,6 @@ export function EmptyNotice({ title, children }: { title: string; children: Reac
       </div>
     </div>
   );
-}
-export function sizeText(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  const i = bytes >= 1024 ** 3 ? 3 : bytes >= 1024 ** 2 ? 2 : 1;
-  return `${(bytes / 1024 ** i).toFixed(1)} ${["B", "KiB", "MiB", "GiB"][i]}`;
 }
 export function when(value: string | number, lang: string) {
   const d = new Date(value);

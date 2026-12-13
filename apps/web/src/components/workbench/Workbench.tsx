@@ -1,22 +1,12 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import {
-  AuthOrchestrationReadScope,
-  AuthFilesystemReadScope,
-  type ThreadId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type ThreadId, type ProjectId } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BookOpenCheckIcon,
-  HistoryIcon,
   HomeIcon,
   InboxIcon,
-  LayersIcon,
-  NetworkIcon,
-  Repeat2Icon,
-  RouteIcon,
   ChevronDownIcon,
   FolderClosedIcon,
 } from "lucide-react";
@@ -36,7 +26,7 @@ import { SidebarInset, SidebarTrigger, useSidebar } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useWorkbenchHome, workbenchSections, type WorkbenchSearch } from "./workbenchNavigation";
-import type { WorkbenchProps, WorkbenchSection, WorkbenchProject } from "./workbenchTypes";
+import type { WorkbenchProject } from "./workbenchTypes";
 
 const surfaces = {
   inbox: {
@@ -45,51 +35,13 @@ const surfaces = {
     icon: InboxIcon,
     component: lazy(() => import("./ActionInbox").then((m) => ({ default: m.ActionInbox }))),
   },
-  versions: {
-    zh: "成果版本",
-    en: "Versions",
-    icon: LayersIcon,
-    component: lazy(() => import("./VersionLibrary").then((m) => ({ default: m.VersionLibrary }))),
-  },
-  impact: {
-    zh: "影响检查",
-    en: "Impact",
-    icon: NetworkIcon,
-    component: lazy(() => import("./ImpactReview").then((m) => ({ default: m.ImpactReview }))),
-  },
-  workflows: {
-    zh: "协作流程",
-    en: "Workflows",
-    icon: RouteIcon,
-    component: lazy(() =>
-      import("./CollaborationWorkflows").then((m) => ({ default: m.CollaborationWorkflows })),
-    ),
-  },
-  exchange: {
-    zh: "跨项目协作",
-    en: "Exchange",
-    icon: Repeat2Icon,
-    component: lazy(() =>
-      import("./ProjectExchange").then((m) => ({ default: m.ProjectExchange })),
-    ),
-  },
   models: {
     zh: "模型档案",
     en: "Models",
     icon: BookOpenCheckIcon,
     component: lazy(() => import("./ModelProfiles").then((m) => ({ default: m.ModelProfiles }))),
   },
-  history: {
-    zh: "时间机器",
-    en: "Time machine",
-    icon: HistoryIcon,
-    component: lazy(() =>
-      import("./ProjectTimeMachine").then((m) => ({ default: m.ProjectTimeMachine })),
-    ),
-  },
 };
-const needsFiles = (section: WorkbenchSection) =>
-  section === "versions" || section === "history" || section === "impact";
 
 export function Workbench({ search }: { search: WorkbenchSearch }) {
   const zh = useI18n().locale === "zh-CN";
@@ -108,7 +60,6 @@ export function Workbench({ search }: { search: WorkbenchSearch }) {
       ?.environmentId ?? (!search.environmentId ? connected[0]?.environmentId : undefined);
   const config = environmentId && configs.get(environmentId);
   const readable = useEnvironmentScope(environmentId ?? null, AuthOrchestrationReadScope);
-  const files = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const candidates = useProjects();
   const projects: WorkbenchProject[] = candidates.flatMap((p) => {
     if (
@@ -131,19 +82,6 @@ export function Workbench({ search }: { search: WorkbenchSearch }) {
   });
   const project = search.projectId ? projects.find((p) => p.id === search.projectId) : projects[0];
   const section = search.section ?? "inbox";
-  const navigate: WorkbenchProps["navigate"] = (next, options) => {
-    const projectId = options?.projectId ?? project?.id;
-    void routerNavigate({
-      to: "/workbench",
-      search: {
-        ...(environmentId ? { environmentId } : {}),
-        ...(projectId ? { projectId } : {}),
-        section: next,
-        path: options?.path,
-        item: options?.item,
-      },
-    });
-  };
   const openThread = (threadId: ThreadId, taskId?: string) => {
     if (!environmentId) return;
     void routerNavigate({
@@ -226,7 +164,11 @@ export function Workbench({ search }: { search: WorkbenchSearch }) {
                 value={project?.id ?? ""}
                 onChange={(e) => {
                   const next = projects.find((p) => p.id === e.currentTarget.value);
-                  if (next) navigate(section, { projectId: next.id });
+                  if (next && environmentId)
+                    void routerNavigate({
+                      to: "/workbench",
+                      search: { environmentId, section, projectId: next.id },
+                    });
                 }}
               >
                 {!project && (
@@ -308,12 +250,6 @@ export function Workbench({ search }: { search: WorkbenchSearch }) {
                 {zh ? "打开可用项目" : "Show available projects"}
               </Button>
             </div>
-          ) : needsFiles(section) && !files ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              {zh
-                ? "当前连接没有读取项目文件的权限。"
-                : "Your connection cannot read files in this project."}
-            </p>
           ) : (
             <Suspense
               fallback={
@@ -329,8 +265,6 @@ export function Workbench({ search }: { search: WorkbenchSearch }) {
                 projects={projects}
                 section={section}
                 item={search.item}
-                path={search.path}
-                navigate={navigate}
                 openThread={openThread}
                 draft={draft}
               />

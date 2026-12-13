@@ -8,12 +8,15 @@ import {
   type CoreTaskBoard,
   type CoreTaskBoardInput,
   type CoreTaskMember,
+  type CoreTaskDiscussion,
   type CoreTaskSourceRequest,
   type OrchestrationV2RunStatus,
   type ProjectCoordinator,
   type ThreadId,
 } from "@t3tools/contracts";
 import { projectReportId, projectReviewStageKey } from "@t3tools/shared/coreProjectMemory";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -57,11 +60,17 @@ type RootSubagentRow = CoreTaskMember & {
   projectTaskTitle: string | null;
   quotedAssignmentId: string | null;
   directDiscussion: number;
+  question: string;
   coreTaskRole: string | null;
   model: string | null;
 };
 
 type WorkerSubagentRow = CoreTaskMember & {
+  directDiscussion: number;
+  question: string;
+  childTitle: string | null;
+  stageTitle: string | null;
+  reportRevision: string | null;
   managerThreadId: ThreadId;
   runId: string | null;
   startedAt: string;
@@ -83,6 +92,10 @@ type TaskGroup = {
   includeLocalProgress: boolean;
   requiresReview: boolean;
   reviewStages: Map<string, RootSubagentRow>;
+  discussions: Map<string, CoreTaskDiscussion>;
+  latestDiscussion?: CoreTaskDiscussion;
+  latestDelivery?: CoreProjectTask["latestDelivery"];
+  currentStage?: string;
   isThreeTier: boolean;
   revision: string;
   number: number | null;
@@ -161,14 +174,19 @@ function taskState(
   verdicts: ReadonlyMap<string, "accepted" | "needs_work">,
 ) {
   const workers = [...task.workers.values()];
+  const discussing = [...task.discussions.values()].some((item) =>
+    isOrchestrationV2WorkActive(item.status),
+  );
   const members = task.requiresReview
     ? [...task.reviewStages.values()]
     : [...task.members.values()];
-  const executing = task.isThreeTier
-    ? task.running ||
-      (task.manager !== null && isOrchestrationV2WorkActive(task.manager.status)) ||
-      workers.some((worker) => isOrchestrationV2WorkActive(worker.status))
-    : task.running || workers.some((member) => isOrchestrationV2WorkActive(member.status));
+  const executing =
+    discussing ||
+    (task.isThreeTier
+      ? task.running ||
+        (task.manager !== null && isOrchestrationV2WorkActive(task.manager.status)) ||
+        workers.some((worker) => isOrchestrationV2WorkActive(worker.status))
+      : task.running || workers.some((member) => isOrchestrationV2WorkActive(member.status)));
 
   const managerFollowUp =
     task.managerCompletedAt === null ||
@@ -190,7 +208,7 @@ function taskState(
       : task.lastRun === "failed" || members.some((member) => member.status === "failed")
   )
     state = "attention";
-  else if (override === "open" || (typeof override === "object" && !task.requiresReview))
+  else if ((override === "open" || typeof override === "object") && !task.requiresReview)
     state = "open";
   else if (
     task.isThreeTier
@@ -352,6 +370,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         json_extract(child.payload_json,'$.lineage.projectTaskThreadId') AS lineageTaskThreadId,
         json_extract(s.payload_json,'$.projectTaskTitle') AS projectTaskTitle,
         json_extract(s.payload_json,'$.quote.delegatedTaskId') AS quotedAssignmentId,
+        CASE WHEN json_extract(s.payload_json,'$.createdBy')='user' THEN substr(json_extract(s.payload_json,'$.prompt'),1,360) ELSE '' END AS question,
         (json_extract(s.payload_json,'$.createdBy') IS 'user' AND
          (json_type(s.payload_json,'$.followupToAssignmentId') IS 'text' OR json_type(s.payload_json,'$.quote') IS 'object')) AS directDiscussion,
         COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
@@ -506,6 +525,11 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
             SELECT s.subagent_id AS id, s.thread_id AS managerThreadId, s.run_id AS runId,
               s.started_at AS startedAt, s.updated_at AS updatedAt, s.completed_at AS completedAt, s.status,
               ${activeAssignmentRun} AS activeRunId,
+              child.title AS childTitle, s.report_revision AS reportRevision,
+              json_extract(s.payload_json,'$.stageTitle') AS stageTitle,
+              (json_extract(s.payload_json,'$.createdBy') IS 'user' AND
+               (json_type(s.payload_json,'$.followupToAssignmentId') IS 'text' OR json_type(s.payload_json,'$.quote') IS 'object')) AS directDiscussion,
+              CASE WHEN json_extract(s.payload_json,'$.createdBy')='user' THEN substr(json_extract(s.payload_json,'$.prompt'),1,360) ELSE '' END AS question,
               COALESCE(NULLIF(json_extract(s.payload_json,'$.title'),''), json_extract(s.payload_json,'$.remoteChild.title'),
                        child.title, substr(json_extract(s.payload_json,'$.prompt'),1,100), '') AS title,
               COALESCE(json_extract(s.payload_json,'$.driver'),s.provider) AS driver,
@@ -552,6 +576,48 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const groups = new Map<string, TaskGroup>();
   const soleTaskByChild = new Map<ThreadId, string | null>();
   let creationCounter = 0;
+  const trackDiscussion = (group: TaskGroup, row: RootSubagentRow | WorkerSubagentRow) => {
+    if (!input.includeDiscussions || !row.threadId) return;
+    const at = row.completedAt ?? row.updatedAt;
+    const entryId = projectReportId(row.id);
+    const revision =
+      row.status === "completed" &&
+      row.detail.trim() &&
+      row.detail.trim() !== quietChildReceipt &&
+      "rootThreadId" in row &&
+      row.rootThreadId === input.rootThreadId &&
+      row.projectTaskThreadId
+        ? row.reportRevision
+        : null;
+    const submitted = revision && config.taskSubmissions?.[entryId] === revision;
+    const discussion: CoreTaskDiscussion = {
+      memberId: row.id,
+      threadId: row.threadId,
+      environmentId: row.environmentId,
+      title: row.childTitle || row.title,
+      at,
+      startedAt: row.startedAt,
+      status: row.status,
+      question: assistantCitationsToPlainText(
+        replaceComposerContextReferences(row.question ?? "", (ref) => ref.label),
+      ).slice(0, 240),
+      reply: row.detail.trim() === quietChildReceipt ? "" : row.detail,
+      entryId,
+      revision,
+      ...(submitted ? { review: "pending" as const } : {}),
+    };
+    group.discussions.set(row.id, discussion);
+    if (!group.latestDiscussion || group.latestDiscussion.at <= at)
+      group.latestDiscussion = discussion;
+    if (at > group.updatedAt) group.updatedAt = at;
+    if (submitted && "rootThreadId" in row) {
+      group.requiresReview = true;
+      group.reviewStages.set(
+        "submission/" + projectReviewStageKey(memberDedupKey(row), row.stageTitle),
+        row,
+      );
+    }
+  };
 
   // Each direct worker keeps its task identity across later sends. Older managers own a separate task namespace.
   for (const row of scopedSubagents) {
@@ -593,6 +659,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         rootThreadId: row.rootThreadId,
         includeLocalProgress: isManager,
         reviewStages: new Map(),
+        discussions: new Map(),
         requiresReview: !isManager && isIndependentProjectTaskId(row.projectTaskThreadId),
         isThreeTier: isManager,
         revision: row.id,
@@ -628,8 +695,27 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     }
 
     group.allRootSubagents.push(member);
-    // Direct discussion follows an existing stage without changing the card's work state.
-    if (row.directDiscussion) continue;
+    if (row.directDiscussion) {
+      trackDiscussion(group, row);
+      continue;
+    }
+    if (row.stageTitle?.trim() || row.title.trim())
+      group.currentStage = row.stageTitle?.trim() || row.title.trim().slice(0, 120);
+    if (
+      row.status === "completed" &&
+      row.completedAt &&
+      row.detail.trim() &&
+      row.detail.trim() !== quietChildReceipt &&
+      !row.displacedChild &&
+      (!group.latestDelivery || group.latestDelivery.at <= row.completedAt)
+    ) {
+      group.latestDelivery = {
+        memberId: row.id,
+        at: row.completedAt,
+        text: row.detail,
+        stage: row.stageTitle || row.title,
+      };
+    }
     group.revision = row.id;
     if (group.requiresReview)
       group.reviewStages.set(projectReviewStageKey(memberDedupKey(member), row.stageTitle), row);
@@ -706,6 +792,10 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
           role: "worker",
         };
         group.allWorkerSubagents.push(worker);
+        if (input.includeDiscussions && workerRow.directDiscussion) {
+          trackDiscussion(group, workerRow);
+          continue;
+        }
         upsertMember(group.workers, worker);
         upsertMember(group.members, worker);
         if (workerRow.updatedAt > group.updatedAt) group.updatedAt = workerRow.updatedAt;
@@ -788,7 +878,39 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const states = new Map<string, ReturnType<typeof taskState>>();
   for (const group of groups.values()) {
     const override = config.taskDispositions?.[group.revision];
-    const status = taskState(group, override, now, verdicts);
+    const outcome = taskState(group, override, now, verdicts);
+    const status =
+      input.includeDiscussions && outcome.state === "completed"
+        ? { ...outcome, state: "open" as const }
+        : outcome;
+    let pendingSubmission: CoreTaskDiscussion | undefined;
+    const stages = new Set([...group.reviewStages.values()].map((stage) => stage.id));
+    for (const [id, discussion] of group.discussions) {
+      if (!discussion.review) continue;
+      const history = config.reportReviews?.[discussion.entryId];
+      const current = stages.has(discussion.memberId);
+      const oldVerdict = history?.revision === discussion.revision ? history?.outcome : undefined;
+      const reviewed = {
+        ...discussion,
+        review: current
+          ? (verdicts.get(id) ?? ("pending" as const))
+          : (oldVerdict ?? ("superseded" as const)),
+      };
+      group.discussions.set(id, reviewed);
+      if (group.latestDiscussion?.memberId === id) group.latestDiscussion = reviewed;
+      if (reviewed.review === "pending") pendingSubmission = reviewed;
+      if (
+        reviewed.review === "accepted" &&
+        (!group.latestDelivery || group.latestDelivery.at <= discussion.at)
+      ) {
+        group.latestDelivery = {
+          memberId: discussion.memberId,
+          at: discussion.at,
+          text: discussion.reply,
+          stage: discussion.title,
+        };
+      }
+    }
     const { state, executing } = status;
     states.set(group.id, status);
     if (!executing && override === "deleted") continue;
@@ -802,6 +924,15 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
     const fileReview = filesByTask.get(group.id);
     bucket.push({
       ...(fileReview ? { fileReview } : {}),
+      ...(input.includeDiscussions
+        ? {
+            discussionCount: group.discussions.size,
+            ...(group.currentStage ? { currentStage: group.currentStage } : {}),
+            ...(group.latestDiscussion ? { latestDiscussion: group.latestDiscussion } : {}),
+            ...(group.latestDelivery ? { latestDelivery: group.latestDelivery } : {}),
+            ...(pendingSubmission ? { pendingSubmission } : {}),
+          }
+        : {}),
       id: group.id,
       rootThreadId: group.rootThreadId,
       revision: group.revision,
@@ -973,7 +1104,8 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
         workerSubagents: selected.allWorkerSubagents,
         summaryId: selectedReply?.isSummary ? selectedReply.itemId : null,
         offset: input.activityOffset ?? 0,
-        progressOnly: input.activityProgressOnly ?? false,
+        progressOnly: input.includeDiscussions || (input.activityProgressOnly ?? false),
+        discussions: input.includeDiscussions ? selected.discussions : undefined,
       })
     : null;
 

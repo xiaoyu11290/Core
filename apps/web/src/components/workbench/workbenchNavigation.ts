@@ -3,22 +3,13 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import type { WorkbenchSection } from "./workbenchTypes";
 
-export const workbenchSections = [
-  "inbox",
-  "versions",
-  "impact",
-  "workflows",
-  "exchange",
-  "models",
-  "history",
-] as const satisfies readonly WorkbenchSection[];
+export const workbenchSections = ["inbox", "models"] as const satisfies readonly WorkbenchSection[];
 
 export interface WorkbenchSearch {
   section?: WorkbenchSection | undefined;
   environmentId?: EnvironmentId;
   projectId?: ProjectId;
   item?: string | undefined;
-  path?: string | undefined;
 }
 
 const validEnvironment = Schema.is(EnvironmentId);
@@ -33,8 +24,7 @@ export function workbenchSearch(input: Record<string, unknown>): WorkbenchSearch
     section,
     ...(environmentId && validEnvironment(environmentId) ? { environmentId } : {}),
     ...(projectId && validProject(projectId) ? { projectId } : {}),
-    item: read(input.item, 1024),
-    path: read(input.path, 1024),
+    item: section === "models" ? read(input.item, 1024) : undefined,
   };
 }
 

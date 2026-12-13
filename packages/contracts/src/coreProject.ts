@@ -203,6 +203,7 @@ export const CoreTaskBoardInput = Schema.Struct({
   activityTaskId: Schema.optionalKey(Schema.String),
   activityOffset: Schema.optionalKey(NonNegativeInt),
   activityProgressOnly: Schema.optionalKey(Schema.Boolean),
+  includeDiscussions: Schema.optionalKey(Schema.Boolean),
 });
 export type CoreTaskBoardInput = typeof CoreTaskBoardInput.Type;
 export const CoreTaskActorRole = Schema.Literals([
@@ -249,7 +250,23 @@ const CoreTaskActivityMember = Schema.Struct({
   stageTitle: Schema.optionalKey(Schema.String),
   model: Schema.NullOr(Schema.String),
 });
+const CoreTaskDiscussion = Schema.Struct({
+  memberId: NodeId,
+  threadId: ThreadId,
+  environmentId: Schema.NullOr(EnvironmentId),
+  title: Schema.String,
+  startedAt: Schema.String,
+  at: Schema.String,
+  question: Schema.String,
+  reply: Schema.String,
+  status: OrchestrationV2Subagent.fields.status,
+  entryId: Schema.String,
+  revision: Schema.NullOr(Schema.String),
+  review: Schema.optionalKey(Schema.Literals(["pending", "accepted", "needs_work", "superseded"])),
+});
+export type CoreTaskDiscussion = typeof CoreTaskDiscussion.Type;
 const CoreTaskActivityEntry = Schema.Struct({
+  discussion: Schema.optionalKey(CoreTaskDiscussion),
   id: Schema.String,
   at: Schema.NullOr(Schema.String),
   kind: Schema.Literals([
@@ -291,6 +308,16 @@ const CoreTaskUsage = Schema.Struct({
 });
 const CoreTaskActivity = Schema.Struct({
   usage: Schema.optionalKey(Schema.Array(CoreTaskUsage)),
+  evidence: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        memberId: NodeId,
+        commands: NonNegativeInt,
+        searches: NonNegativeInt,
+        files: Schema.Array(Schema.String),
+      }),
+    ),
+  ),
   taskId: Schema.String,
   rootThreadId: Schema.optionalKey(ThreadId),
   title: Schema.String,
@@ -332,6 +359,7 @@ const CoreTaskActivity = Schema.Struct({
   destinations: Schema.optionalKey(
     Schema.Struct({
       delivery: Schema.NullOr(NonNegativeInt),
+      discussion: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
       failed: Schema.NullOr(NonNegativeInt),
       stopped: Schema.NullOr(NonNegativeInt),
     }),
@@ -357,6 +385,18 @@ const CoreFileReview = Schema.Struct({
 });
 export type CoreFileReview = typeof CoreFileReview.Type;
 const CoreProjectTask = Schema.Struct({
+  latestDiscussion: Schema.optionalKey(CoreTaskDiscussion),
+  latestDelivery: Schema.optionalKey(
+    Schema.Struct({
+      memberId: NodeId,
+      at: Schema.String,
+      text: Schema.String,
+      stage: Schema.String,
+    }),
+  ),
+  currentStage: Schema.optionalKey(Schema.String),
+  discussionCount: Schema.optionalKey(NonNegativeInt),
+  pendingSubmission: Schema.optionalKey(CoreTaskDiscussion),
   fileReview: Schema.optionalKey(CoreFileReview),
   id: Schema.String,
   rootThreadId: Schema.optionalKey(ThreadId),

@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
 import { retainLocalSendFiles } from "../../lib/saveUnconfirmedAttachments";
 import { usesCoreChildMode, isCoreProjectModeCommand } from "@t3tools/contracts";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import { readThreadTurnItems } from "../../state/entities";
 import { collectCodexPluginMentions } from "@t3tools/shared/codexPluginMentions";
 import { readWebI18n } from "../../i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
@@ -98,6 +100,7 @@ import {
   buildMessageContext,
   previewAnnotationContextReference,
   responseContextReference,
+  responseContextRecord,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
@@ -123,7 +126,10 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import {
+  fileAttachmentCapabilityBlockReason,
+  imageAttachmentBlockReason,
+} from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -677,6 +683,20 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: sendContextPreviewAnnotations,
         direct: directAnnotation,
       });
+    if (composerImages.length > 0) {
+      const targets = multipleModelSelections ?? [ctxSelectedModelSelection];
+      const blocked = imageAttachmentBlockReason(
+        composerImages,
+        providerInstanceEntries.filter((entry) =>
+          targets.some((model) => model.instanceId === entry.instanceId),
+        ),
+        readWebI18n().locale,
+      );
+      if (blocked) {
+        setThreadError(activeThread.id, blocked);
+        return;
+      }
+    }
     // A direct "send annotation" writes the draft and sends in the same tick; the reference
     // must be in the text now, not after the next render.
     const draftPrompt = directAnnotation
@@ -923,6 +943,28 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    // The inline citation carries its comment. Task routing also needs the original turn item.
+    const taskCitation =
+      executionChild && !replyTo
+        ? collectAssistantCitations(messageTextForSend).find(
+            ({ citation }) =>
+              citation.threadId === threadIdForSend && citation.environmentId === environmentId,
+          )?.citation
+        : undefined;
+    const quotedItem =
+      taskCitation &&
+      readThreadTurnItems(scopeThreadRef(environmentId, threadIdForSend)).find(
+        ({ item }) =>
+          item.type === "assistant_message" && item.messageId === taskCitation.messageId,
+      );
+    const sourceReply =
+      taskCitation && quotedItem
+        ? responseContextRecord({
+            citation: taskCitation,
+            itemId: quotedItem.sourceItemId,
+            subagents: [],
+          })
+        : replyTo;
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
@@ -933,7 +975,7 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
-        replyTo,
+        replyTo: sourceReply,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
           attachmentId: attachmentIds[index] ?? attachment.id,

@@ -58,7 +58,9 @@ it("keeps each reply with its run and uses the catalog to identify opaque model 
       { id: next, modelSelection: selection("company-model") },
     ],
     providers,
+    [{ item: { runId: RunId.make("inherited") }, inheritedModel: selection("gpt-5.4") }],
   );
+  expect(avatars.forRun(RunId.make("inherited")).name).toBe("OpenAI");
   expect(avatars.forRun(first).name).toBe("Anthropic");
   expect(avatars.forRun(next)).toBe(avatars.current);
   expect(avatars.forRun(null).name).toBe("Core");

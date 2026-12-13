@@ -1545,6 +1545,21 @@ const CoreModelReasoning = Schema.Record(
 );
 const ProjectCoordinator = Schema.Struct({
   memoryAutoRecall: Schema.optionalKey(Schema.Boolean),
+  taskBriefs: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.NullOr(
+        Schema.Struct({
+          goal: Schema.String.check(Schema.isMaxLength(600)),
+          stage: Schema.String.check(Schema.isMaxLength(120)),
+          next: Schema.String.check(Schema.isMaxLength(600)),
+        }),
+      ),
+    ),
+  ),
+  taskSubmissions: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(Schema.String.check(Schema.isMaxLength(128)))),
+  ),
   taskDispositions: Schema.optionalKey(
     Schema.Record(
       Schema.String,

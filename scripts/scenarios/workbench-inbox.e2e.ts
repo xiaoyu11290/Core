@@ -2,7 +2,7 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "The work center preserves a cross-project to-do and workflow drafts through navigation",
+  "The work center keeps inbox and model profiles accessible, including after an old bookmark",
   WEB,
   async ({ t3, app, screen }) => {
     await t3.project("Stream");
@@ -24,24 +24,14 @@ test(
     await app.open("/");
     await expect(screen.getByText("Review graph sources", { exact: true }).first()).toBeVisible();
     await button("Use as home").tap();
-    await page("Exchange").tap();
-    await expect(button("New exchange")).toBeEnabled();
-    await app.screenshot("exchange-start");
+    for (const name of ["Versions", "Impact", "Exchange", "Workflows", "Time machine"]) {
+      await expect(page(name)).toBeHidden();
+    }
     await page("Models").tap();
     await expect(screen.getByRole("heading", "Model profiles")).toBeVisible();
     await expect(screen.getByText("Not enough evidence to suggest a model")).toBeVisible();
     await app.screenshot("honest-empty-profiles");
-    await page("Workflows").tap();
-    await screen
-      .getByRole("textbox", "Task", { exact: true })
-      .fill("Check the sources before editing.");
-    await expect(button("Preview run")).toBeEnabled();
-    await button("Preview run").tap();
-    await expect(button("Start workflow")).toBeVisible();
-    await app.screenshot("workflow-preview");
-    await screen.getByRole("dialog").getByRole("button", "Back", { exact: true }).tap();
-    await expect(screen.getByRole("textbox", "Task", { exact: true })).toHaveValue(
-      "Check the sources before editing.",
-    );
+    await app.open("/workbench?section=history");
+    await expect(screen.getByText("Review graph sources", { exact: true }).first()).toBeVisible();
   },
 );

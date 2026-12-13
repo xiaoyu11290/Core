@@ -195,13 +195,18 @@ export function reportedFiles(text: string): string[] {
 export function isProjectReport(
   task: OrchestrationV2Subagent,
   rootThreadId: ProjectCoordinator["rootThreadId"],
+  submissions?: ProjectCoordinator["taskSubmissions"],
 ): task is OrchestrationV2Subagent & { childThreadId: ThreadId; result: string } {
   return (
     task.threadId === rootThreadId &&
     task.origin === "app_owned" &&
     task.status === "completed" &&
-    !isDirectProjectDiscussion(task) &&
-    Boolean(task.childThreadId && task.result?.trim())
+    Boolean(task.childThreadId && task.result?.trim()) &&
+    (!isDirectProjectDiscussion(task) ||
+      (!!task.projectTaskThreadId &&
+        !!submissions?.[projectReportId(task.id)] &&
+        submissions[projectReportId(task.id)] ===
+          projectDeliveryRevision(task.id, task.childThreadId, task.result)))
   );
 }
 
@@ -339,7 +344,7 @@ export function projectMemoryEntries(
     options.includeInactiveDecisions === true,
   );
   for (const task of tasks) {
-    if (!isProjectReport(task, config.rootThreadId)) continue;
+    if (!isProjectReport(task, config.rootThreadId, config.taskSubmissions)) continue;
     const entry: MemoryEntry = {
       id: projectReportId(task.id),
       title: oneLine(task.projectTaskTitle || task.title || task.result, 65),

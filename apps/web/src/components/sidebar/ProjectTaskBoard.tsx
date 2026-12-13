@@ -1,5 +1,4 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
 import { useProjectTaskBoard } from "./useProjectTaskBoard";
 import { Alert, AlertTitle, AlertDescription, AlertAction } from "../ui/alert";
 import { useRightPanelStore, type ThreadRightPanelState } from "../../rightPanelStore";
@@ -24,11 +23,13 @@ import {
   ClockIcon,
   ListChecksIcon,
   RotateCcwIcon,
-  RouteIcon,
   Trash2Icon,
 } from "lucide-react";
 import { groupBy } from "effect/Array";
 import { useRef, useState } from "react";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import * as Schema from "effect/Schema";
+import { taskProgressLabel } from "./TaskOverview";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { responseContextRecord } from "../../lib/composerContextRecords";
 import { useI18n } from "../../i18n/WebI18nContext";
@@ -39,6 +40,7 @@ import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { ProjectTaskActivityView } from "./ProjectTaskActivity";
 
+const seenSchema = Schema.Record(Schema.String, Schema.String);
 type Disposition = NonNullable<ProjectCoordinator["taskDispositions"]>[string];
 type Reply = ((record: ResponseContextRecord) => boolean) | undefined;
 const boardGroups = [
@@ -62,6 +64,7 @@ const stateIcon = {
 } as const;
 
 function displayTaskState(task: CoreProjectTask) {
+  if (task.state === "open" && task.reviewStatus === "accepted") return "open";
   return task.reviewStatus === "pending" ? "awaitingReview" : (task.reviewStatus ?? task.state);
 }
 
@@ -99,7 +102,9 @@ function TaskRow({
   writable,
   change,
   onActivity,
+  unread,
 }: {
+  unread: boolean;
   task: CoreProjectTask;
   writable: boolean;
   change: (id: string, disposition: Disposition) => Promise<unknown>;
@@ -138,7 +143,27 @@ function TaskRow({
               #{task.number}
             </span>
           )}
-          <span className="min-w-0 truncate">{label}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{label}</span>
+            {task.discussionCount !== undefined && (
+              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                {unread && (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-primary"
+                    aria-label={locale === "zh-CN" ? "未读回复" : "Unread reply"}
+                  />
+                )}
+                <span className="shrink-0">
+                  {taskProgressLabel(task, locale === "zh-CN", unread)}
+                </span>
+                <span className="truncate">
+                  {task.latestDiscussion?.at === task.updatedAt
+                    ? task.latestDiscussion.reply || task.latestDiscussion.question
+                    : task.currentStage}
+                </span>
+              </span>
+            )}
+          </span>
           {!!task.fileReview?.changes.length && (
             <span className="shrink-0 text-2xs text-warning">
               {locale === "zh-CN" ? "需复验" : "Review files"}
@@ -234,12 +259,7 @@ export default function ProjectTaskBoard({
   projectId: ProjectId;
 }) {
   const { t, locale } = useI18n();
-  const zh = locale === "zh-CN";
   const { environmentId } = root;
-  const workflowsAvailable = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.coreWorkbench === true,
-  );
   const [offset, setOffset] = useState(0);
   const selected = useRightPanelStore(
     (state) => state.byThreadKey[scopedThreadKey(host)]?.taskActivity,
@@ -250,13 +270,28 @@ export default function ProjectTaskBoard({
   const refreshOverview = useAtomRefresh(
     serverEnvironment.coreTaskBoard({
       environmentId,
-      input: { projectId, rootThreadId: root.threadId, closedOffset: 0 },
+      input: { projectId, rootThreadId: root.threadId, closedOffset: 0, includeDiscussions: true },
     }),
   );
   const { refresh } = query;
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const boardScopeKey = `${environmentId}:${projectId}:${root.threadId}`;
+  const [seen, markSeen] = useLocalStorage("core.task.seen:" + boardScopeKey, {}, seenSchema);
+  const coordinator = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.settings.projectCoordinators[projectId],
+  );
+  const save = async (patch: ProjectCoordinator) => {
+    const res = await update({
+      environmentId,
+      input: { patch: { projectCoordinators: { [projectId]: patch } } },
+    });
+    if (res._tag !== "Success") return false;
+    refreshOverview();
+    refresh();
+    return true;
+  };
   const [sectionChoice, setSectionChoice] = useState<{
     scope: string;
     group: BoardGroup | null;
@@ -343,6 +378,16 @@ export default function ProjectTaskBoard({
       <ProjectTaskActivityView
         key={`${boardScopeKey}:${selected.id}`}
         state={selectedTask && displayTaskState(selectedTask)}
+        task={selectedTask}
+        coordinator={coordinator}
+        onSave={writable ? save : undefined}
+        onDisposition={
+          writable && selectedTask && !selectedTask.executing
+            ? async (value) => {
+                await change(selectedTask.revision, value);
+              }
+            : undefined
+        }
         activity={board.activity?.taskId === selected.id ? board.activity : null}
         fileReview={selectedTask?.fileReview}
         onDraft={
@@ -358,7 +403,21 @@ export default function ProjectTaskBoard({
         onContinue={
           onReply && selectedTask?.reply
             ? () => continueTask(selectedTask, host, onReply)
-            : undefined
+            : selectedTask &&
+                onDraft &&
+                !selectedTask.executing &&
+                selectedTask.rootThreadId === root.threadId
+              ? () =>
+                  onDraft(
+                    (locale === "zh-CN" ? "继续任务" : "Continue task") +
+                      "「" +
+                      selectedTask.title +
+                      "」 (" +
+                      selectedTask.id +
+                      ") " +
+                      (coordinator?.taskBriefs?.[selectedTask.id]?.next ?? ""),
+                  )
+              : undefined
         }
         onPage={(page) => setSelected({ id: selected.id, offset: page })}
         onBack={() => returnToBoard(selectedTask?.id ?? null)}
@@ -402,48 +461,7 @@ export default function ProjectTaskBoard({
       aria-label={t("projectTasks.title")}
       className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
-      {workflowsAvailable && (
-        <div className="mb-2 border-b border-border/60 pb-2">
-          <Link
-            to="/workbench"
-            search={{ environmentId, projectId, section: "workflows" }}
-            className="flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <RouteIcon className="size-3.5" />
-            {zh ? "协作流程" : "Workflows"}
-            <ChevronRightIcon className="ms-auto size-3" />
-          </Link>
-          {board.workflows?.map((flow) => (
-            <Link
-              key={flow.id}
-              to="/workbench"
-              search={{ environmentId, projectId, section: "workflows", item: flow.id }}
-              className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1.5 text-sm hover:bg-accent"
-            >
-              <span className="min-w-0 flex-1 truncate">{flow.title}</span>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {flow.completed}/{flow.total}
-              </span>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {flow.state === "review"
-                  ? t("projectTasks.awaitingReview")
-                  : flow.state === "failed"
-                    ? t("projectTasks.attention")
-                    : flow.state === "paused"
-                      ? zh
-                        ? "暂停"
-                        : "Paused"
-                      : flow.state === "cancelling"
-                        ? zh
-                          ? "取消中"
-                          : "Cancelling"
-                        : t("projectTasks.active")}
-              </span>
-            </Link>
-          ))}
-        </div>
-      )}
-      {!board.open.length && !board.closedTotal && !board.workflows?.length ? (
+      {!board.open.length && !board.closedTotal ? (
         <div className="mx-auto flex min-h-[80%] max-w-72 flex-col items-center justify-center gap-3 px-4 py-7 text-center">
           <ListChecksIcon
             aria-hidden
@@ -473,7 +491,11 @@ export default function ProjectTaskBoard({
                   aria-hidden
                   className="size-3 -rotate-90 group-open/section:rotate-0"
                 />
-                {t(`projectTasks.${group}`)}
+                {group === "open"
+                  ? locale === "zh-CN"
+                    ? "待继续"
+                    : "To continue"
+                  : t(`projectTasks.${group}`)}
                 <span className="font-normal tabular-nums">{count}</span>
               </summary>
               {expandedGroup === group && (
@@ -484,7 +506,16 @@ export default function ProjectTaskBoard({
                       task={task}
                       writable={writable}
                       change={change}
+                      unread={
+                        !!task.latestDiscussion?.reply &&
+                        task.latestDiscussion.status === "completed" &&
+                        seen[task.id] !== task.latestDiscussion.memberId
+                      }
                       onActivity={() => {
+                        if (task.latestDiscussion?.status === "completed") {
+                          const id = task.latestDiscussion.memberId;
+                          markSeen((previous) => ({ ...previous, [task.id]: id }));
+                        }
                         setSectionChoice({ scope: boardScopeKey, group });
                         setSelected({ id: task.id, offset: 0 });
                       }}

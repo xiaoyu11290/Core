@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router";
-import { serverEnvironment } from "../../state/server";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectDeliverable, ProjectId } from "@t3tools/contracts";
@@ -110,12 +109,6 @@ function DeliverablesLibrary({
   project: DeliverablesProject;
   initialSelection?: string | undefined;
 }) {
-  const versions = useAtomValue(
-    serverEnvironment.configValueAtom(project.environmentId),
-    (config) =>
-      config?.environment.capabilities.coreWorkbench === true &&
-      !!config.settings.projectCoordinators[project.id]?.rootThreadId,
-  );
   const [cursors, setCursors] = useState<readonly Cursor[]>([]);
   const [filter, setFilter] = useState<(typeof filters)[number]>("全部");
   const [selected, setSelected] = useState<ProjectDeliverable | null | undefined>(undefined);
@@ -234,20 +227,6 @@ function DeliverablesLibrary({
                 >
                   {item.threadTitle}
                 </Link>
-                {versions && !remote && !item.attachment && item.kind !== "render" && (
-                  <Link
-                    to="/workbench"
-                    className="ml-auto shrink-0 text-primary hover:underline"
-                    search={{
-                      environmentId: project.environmentId,
-                      projectId: project.id,
-                      path: item.target,
-                      section: "versions",
-                    }}
-                  >
-                    查看版本
-                  </Link>
-                )}
               </div>
             </li>
           );

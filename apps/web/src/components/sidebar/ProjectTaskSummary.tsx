@@ -1,12 +1,8 @@
-import { Link } from "@tanstack/react-router";
-import { useAtomValue } from "@effect/atom-react";
-import { serverEnvironment } from "~/state/server";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type {
   CoreTaskActivity,
   CoreFileReview,
   EnvironmentId,
-  ProjectId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -256,7 +252,6 @@ function TaskUsageBreakdown({ activity }: { activity: CoreTaskActivity }) {
 }
 
 export function ProjectTaskSummary({
-  projectId,
   activity,
   host,
   fileReview,
@@ -265,7 +260,6 @@ export function ProjectTaskSummary({
   onDraft,
 }: {
   activity: CoreTaskActivity;
-  projectId: ProjectId;
   host: ScopedThreadRef;
   fileReview?: CoreFileReview | undefined;
   interrupted: boolean;
@@ -274,10 +268,6 @@ export function ProjectTaskSummary({
 }) {
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
-  const workbench = useAtomValue(
-    serverEnvironment.configValueAtom(host.environmentId),
-    (config) => config?.environment.capabilities.coreWorkbench === true,
-  );
   const summary = taskSummary(activity.members, host.environmentId);
   const changes = [...new Map(fileReview?.changes.map((change) => [change.path, change])).values()];
   const fileState = {
@@ -359,34 +349,6 @@ export function ProjectTaskSummary({
                   <li key={f.path} className="flex items-start gap-2">
                     <span className="shrink-0 text-muted-foreground">{fileState[f.state]}</span>
                     <span className="min-w-0 flex-1 break-all">{f.path}</span>
-                    {workbench && f.state !== "unavailable" && (
-                      <>
-                        <Link
-                          className="shrink-0 text-primary hover:underline"
-                          to="/workbench"
-                          search={{
-                            environmentId: host.environmentId,
-                            projectId,
-                            section: "versions",
-                            path: f.path,
-                          }}
-                        >
-                          {zh ? "版本" : "Versions"}
-                        </Link>
-                        <Link
-                          className="shrink-0 text-primary hover:underline"
-                          to="/workbench"
-                          search={{
-                            environmentId: host.environmentId,
-                            projectId,
-                            section: "impact",
-                            path: f.path,
-                          }}
-                        >
-                          {zh ? "影响" : "Impact"}
-                        </Link>
-                      </>
-                    )}
                   </li>
                 ))}
               </ul>

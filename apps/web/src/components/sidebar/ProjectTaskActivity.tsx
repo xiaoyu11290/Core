@@ -7,6 +7,7 @@ import {
   isOrchestrationV2WorkActive,
   type CoreTaskActivity,
   type CoreProjectTask,
+  type ProjectCoordinator,
   type CoreTaskActorRole,
   type CoreTaskActivityEntry,
   type ProjectId,
@@ -52,6 +53,7 @@ import {
 import { DispatchBranches } from "./DispatchBranches";
 import { ProjectTaskSummary } from "./ProjectTaskSummary";
 import "./projectTaskActivity.css";
+import { TaskOverview, TaskDiscussion, taskProgressLabel } from "./TaskOverview";
 
 type Member = CoreTaskActivity["members"][number];
 type Dispatch = NonNullable<CoreTaskActivity["dispatches"]>[number];
@@ -80,6 +82,7 @@ function activitySections(activity: CoreTaskActivity) {
     ),
   );
   const entriesOnPage = activity.entries.filter((entry) => {
+    if (entry.discussion) return true;
     if (entry.id.startsWith("comment/")) return false;
     const id = entry.memberId;
     if (!id) return true;
@@ -116,6 +119,10 @@ function activitySections(activity: CoreTaskActivity) {
   const sections: ActivitySection[] = [];
   const groups = new Map<Member["id"], CoreTaskActivityEntry[]>();
   for (const entry of entriesOnPage) {
+    if (entry.discussion) {
+      sections.push({ entry });
+      continue;
+    }
     if (entry.kind === "request") {
       sections.push({ entry });
       const dispatch = entry.memberId ? dispatches.get(entry.memberId) : undefined;
@@ -775,6 +782,10 @@ function revealActivityEntry(target: HTMLElement | null) {
 
 export function ProjectTaskActivityView({
   state,
+  task,
+  coordinator,
+  onSave,
+  onDisposition,
   activity,
   fileReview,
   onDraft,
@@ -787,6 +798,10 @@ export function ProjectTaskActivityView({
   onContinue,
 }: {
   state?: CoreProjectTask["state"] | "awaitingReview" | "needs_work" | "accepted" | undefined;
+  task?: CoreProjectTask | undefined;
+  coordinator?: ProjectCoordinator | undefined;
+  onSave?: ((patch: ProjectCoordinator) => Promise<boolean>) | undefined;
+  onDisposition?: ((value: "open" | "closed") => Promise<void>) | undefined;
   activity: CoreTaskActivity | null;
   fileReview?: CoreProjectTask["fileReview"];
   onDraft?: ((prompt: string) => void) | undefined;
@@ -801,6 +816,7 @@ export function ProjectTaskActivityView({
   const { t, locale } = useI18n();
   const [deleting, setDeleting] = useState(false);
   const deliveryTarget = useRef<HTMLElement>(null);
+  const discussionTarget = useRef<HTMLElement>(null);
   const issueTarget = useRef<HTMLElement>(null);
   const pendingJump = useRef<{ offset: number; target: typeof deliveryTarget } | null>(null);
   const project = useProject(scopeProjectRef(host.environmentId, projectId));
@@ -857,27 +873,43 @@ export function ProjectTaskActivityView({
     at ? clock.format(new Date(at)) : t("projectActivity.unknownTime");
   const sectionTime = (section: ActivitySection) =>
     section.dispatch?.at ?? section.entry?.at ?? null;
-  const renderEntry = (entry: CoreTaskActivityEntry, legacyReceipt?: CoreTaskActivityEntry) => (
-    <ActivityCard
-      key={entry.id}
-      entry={entry}
-      members={byId}
-      host={host}
-      cwd={project?.workspaceRoot}
-      formatTime={formatTime}
-      mainRequest={
-        entry.kind === "request" &&
-        entry.sourceThreadId != null &&
-        entry.sourceThreadId === activity?.rootThreadId
-      }
-      {...(entry.id === deliveryId
-        ? { outcomeTarget: deliveryTarget }
-        : entry.id === issueId
-          ? { outcomeTarget: issueTarget }
-          : {})}
-      {...(legacyReceipt ? { legacyReceipt } : {})}
-    />
-  );
+  const renderEntry = (entry: CoreTaskActivityEntry, legacyReceipt?: CoreTaskActivityEntry) =>
+    entry.discussion && task ? (
+      <TaskDiscussion
+        key={entry.id}
+        discussion={entry.discussion}
+        host={host}
+        task={task}
+        onDraft={onDraft}
+        onSave={onSave}
+        target={
+          destinations?.discussion != null &&
+          activity?.entries[destinations.discussion - offset]?.id === entry.id
+            ? discussionTarget
+            : undefined
+        }
+      />
+    ) : (
+      <ActivityCard
+        key={entry.id}
+        entry={entry}
+        members={byId}
+        host={host}
+        cwd={project?.workspaceRoot}
+        formatTime={formatTime}
+        mainRequest={
+          entry.kind === "request" &&
+          entry.sourceThreadId != null &&
+          entry.sourceThreadId === activity?.rootThreadId
+        }
+        {...(entry.id === deliveryId
+          ? { outcomeTarget: deliveryTarget }
+          : entry.id === issueId
+            ? { outcomeTarget: issueTarget }
+            : {})}
+        {...(legacyReceipt ? { legacyReceipt } : {})}
+      />
+    );
   const renderRoundEntries = (entries: CoreTaskActivityEntry[], assignee: Member | undefined) => {
     const dispatch = entries.find((entry) => entry.kind === "dispatch");
     const delivery = entries.find((entry) => entry.kind === "delivery");
@@ -970,7 +1002,12 @@ export function ProjectTaskActivityView({
                     {state === "stopped" && (
                       <CircleStopIcon aria-hidden className="size-3.5 text-muted-foreground" />
                     )}
-                    {t("projectTasks.taskStatus", { state: t(`projectTasks.${state}`) })}
+                    {t("projectTasks.taskStatus", {
+                      state:
+                        task?.discussionCount !== undefined
+                          ? taskProgressLabel(task, locale === "zh-CN")
+                          : t(`projectTasks.${state}`),
+                    })}
                   </span>
                   {issue != null && (
                     <Button
@@ -1005,8 +1042,22 @@ export function ProjectTaskActivityView({
                   <span>{t("projectActivity.noWorkerThreads")}</span>
                 )}
               </div>
+              {task?.discussionCount !== undefined && (
+                <TaskOverview
+                  task={task}
+                  activity={activity}
+                  coordinator={coordinator}
+                  onSave={onSave}
+                  onDraft={onDraft}
+                  onDisposition={onDisposition}
+                  onDiscussion={
+                    destinations?.discussion != null
+                      ? () => jump(destinations.discussion, discussionTarget)
+                      : undefined
+                  }
+                />
+              )}
               <ProjectTaskSummary
-                projectId={projectId}
                 activity={activity}
                 host={host}
                 fileReview={fileReview}

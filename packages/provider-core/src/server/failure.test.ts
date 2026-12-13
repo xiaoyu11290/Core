@@ -166,6 +166,19 @@ it("names how the provider process exited and the stage it failed in, without it
 });
 
 it("keeps unrecognized reasons and provider text out of category messages", () => {
+  assert.equal(
+    makeProviderFailure({
+      cause: {
+        _tag: "ProviderAdapterTurnStartError",
+        cause: {
+          _tag: "ProviderAdapterProtocolError",
+          reason: "image_prompt_unsupported",
+          detail: "private config",
+        },
+      },
+    }).message,
+    "This provider connection does not support image input. Remove the images or switch to a provider that accepts images.",
+  );
   for (const cause of [
     "Private launch command",
     { _tag: "ProviderAdapterProtocolError", detail: "Pi model 'private-config' is invalid" },

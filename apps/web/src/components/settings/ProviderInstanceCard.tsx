@@ -944,6 +944,8 @@ export function ProviderInstanceCard({
   };
   const accountUsage = liveProvider?.accountUsage;
   const harness = isHarnessConfig(instance.config);
+  const harnessAccounts =
+    harness && environmentId !== undefined && multiAccountProviderKind === "deepseek";
   const updateWorkBuddyCredits = (next: string) => {
     const value = next.trim();
     if (value && !/^\d+(?:\.\d{1,2})?$/.test(value)) return;
@@ -1387,7 +1389,21 @@ export function ProviderInstanceCard({
 
       {setup || environmentFields.length > 0 ? (
         <SettingsSection title={gt("Account and connection")}>
-          {setup}
+          {harnessAccounts &&
+          liveProvider?.installed &&
+          !liveProvider.setup?.canAuthenticate &&
+          liveProvider.status === "ready" ? (
+            <SettingsRow
+              title={locale === "zh-CN" ? "账号" : "Account"}
+              description={
+                locale === "zh-CN"
+                  ? "默认使用这台机器上 DeepSeek Harness 已登录的账号。切换登录后，点击「刷新额度」更新余额。"
+                  : "Uses this machine’s DeepSeek Harness login by default. Refresh quota after switching accounts in Harness."
+              }
+            />
+          ) : (
+            setup
+          )}
           {environmentFields.length > 0 ? (
             <div
               inert={readOnly}
@@ -1435,13 +1451,14 @@ export function ProviderInstanceCard({
           instanceId={instanceId}
           driverKind={driverKind}
           providerKind={multiAccountProviderKind}
+          harnessUsage={harnessAccounts ? accountUsage : undefined}
           instanceDisplayName={displayName}
           accentColor={accentColor}
           readOnly={readOnly}
         />
       ) : null}
 
-      {accountUsage || harness ? (
+      {!harnessAccounts && (accountUsage || harness) ? (
         <SettingsRow
           title={accountUsage?.kind === "credits" ? gt("Remaining credits") : gt("Account balance")}
           description={

@@ -281,34 +281,41 @@ export function RightWorkspace(props: {
       "Choose a view"
     );
   };
-  const picker = (pane: WorkspaceLeaf) => (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            className="min-w-0 max-w-full"
-            aria-label={(zh ? "切换" : "Switch view in ") + label(pane)}
-          />
-        }
-      >
+  const picker = (pane: WorkspaceLeaf) =>
+    displayedTab(pane) ? (
+      <span className="flex h-7 min-w-0 items-center px-1.5 text-xs font-medium text-muted-foreground">
         {title(pane)}
-        <ChevronDown className="size-3 shrink-0" aria-hidden />
-      </MenuTrigger>
-      <MenuPopup align="start" className="max-h-72 max-w-80 overflow-auto">
-        {props.tabs.map((view) => (
-          <MenuItem
-            key={view.id}
-            onClick={() => useRightPanelStore.getState().placeWorkspaceSurface(host, pane, view.id)}
-          >
-            {split?.[pane] === view.id && <Check aria-hidden />}
-            <ViewName tab={view} host={host} titleOf={props.titleOf} />
-          </MenuItem>
-        ))}
-      </MenuPopup>
-    </Menu>
-  );
+      </span>
+    ) : (
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              className="min-w-0 max-w-full"
+              aria-label={(zh ? "切换" : "Switch view in ") + label(pane)}
+            />
+          }
+        >
+          {title(pane)}
+          <ChevronDown className="size-3 shrink-0" aria-hidden />
+        </MenuTrigger>
+        <MenuPopup align="start" className="max-h-72 max-w-80 overflow-auto">
+          {props.tabs.map((view) => (
+            <MenuItem
+              key={view.id}
+              onClick={() =>
+                useRightPanelStore.getState().placeWorkspaceSurface(host, pane, view.id)
+              }
+            >
+              {split?.[pane] === view.id && <Check aria-hidden />}
+              <ViewName tab={view} host={host} titleOf={props.titleOf} />
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+    );
   return (
     <div
       ref={frame}
@@ -357,7 +364,9 @@ export function RightWorkspace(props: {
               </button>
             ))}
           </div>
-          <div className="flex min-w-0 flex-1">{picker(split.focused)}</div>
+          <div className="flex min-w-0 flex-1">
+            {displayedTab(split.focused) ? title(split.focused) : picker(split.focused)}
+          </div>
           <ClosePane host={host} pane={split.focused} label={label(split.focused)} />
         </div>
       )}

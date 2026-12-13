@@ -859,8 +859,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         </TooltipPopup>
       </Tooltip>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
-        {typeof revertTurnCount === "number" && (
-          <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
+        {ctx.interruptedEdit?.ids.has(row.message.id) && !senderRef ? (
+          <RevertUserMessageButton turnCount={null} messageId={row.message.id} />
+        ) : (
+          typeof revertTurnCount === "number" && (
+            <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
+          )
         )}
         {copyText && (
           <MessageCopyButton
@@ -1177,12 +1181,15 @@ function RevertUserMessageButton({
   turnCount,
   messageId,
 }: {
-  turnCount: number;
+  turnCount: number | null;
   messageId: MessageId;
 }) {
-  const { t: residualT } = useI18n();
+  const { t: residualT, locale } = useI18n();
   const ctx = use(TimelineRowCtx);
   const activity = use(TimelineRowActivityCtx);
+  const zh = locale === "zh-CN";
+  const label =
+    turnCount === null ? (zh ? "编辑后重发" : "Edit and resend") : residualT("chatResidual.copy54");
 
   return (
     <Tooltip>
@@ -1193,14 +1200,18 @@ function RevertUserMessageButton({
             size="xs"
             variant="ghost"
             disabled={activity.isRevertingCheckpoint || activity.isWorking}
-            onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
-            aria-label={residualT("chatResidual.copy54")}
+            onClick={() =>
+              turnCount === null
+                ? ctx.interruptedEdit?.edit(messageId)
+                : ctx.onRevertToTurnCount(turnCount, messageId)
+            }
+            aria-label={label}
           />
         }
       >
         <PencilIcon className="size-3" />
       </TooltipTrigger>
-      <TooltipPopup side="top">{residualT("chatResidual.copy54")}</TooltipPopup>
+      <TooltipPopup side="top">{label}</TooltipPopup>
     </Tooltip>
   );
 }

@@ -56,6 +56,7 @@ export function AddProviderAccountDialog({
 }) {
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
+  const harness = providerKind === "deepseek" && capabilities.canImportProfile;
   const methods = supportedAuthMethodsForCapabilities(providerKind, capabilities);
   const defaultMethod: ProviderAccountAuthMethod = methods[0] ?? "api-key";
 
@@ -158,9 +159,13 @@ export function AddProviderAccountDialog({
             {zh ? "添加账号" : "Add account"} · {instanceDisplayName}
           </DialogTitle>
           <DialogDescription>
-            {zh
-              ? "为当前 Provider 实例添加独立账号。"
-              : "Add an isolated account to this provider instance."}
+            {harness
+              ? zh
+                ? "默认账号沿用 DeepSeek Harness 的登录。添加其他账号时，可以绑定独立登录目录，也可以使用 API Key。"
+                : "The default account uses your existing Harness login. Add a separate Harness profile or use an API key."
+              : zh
+                ? "为当前 Provider 实例添加独立账号。"
+                : "Add an isolated account to this provider instance."}
           </DialogDescription>
         </DialogHeader>
 
@@ -200,7 +205,11 @@ export function AddProviderAccountDialog({
                         setError(null);
                       }}
                     >
-                      {formatAuthMethodLabel(method, locale)}
+                      {harness && method === "profile-dir"
+                        ? zh
+                          ? "已有 Harness 账号"
+                          : "Existing Harness account"
+                        : formatAuthMethodLabel(method, locale)}
                     </Button>
                   );
                 })}
@@ -259,7 +268,13 @@ export function AddProviderAccountDialog({
             {effectiveMethod === "profile-dir" ? (
               <div className="space-y-1.5">
                 <Label htmlFor="add-provider-account-profile-dir">
-                  {zh ? "受管配置目录路径" : "Managed Profile Directory Path"}
+                  {harness
+                    ? zh
+                      ? "独立登录目录（DSH_HOME）"
+                      : "Harness directory (DSH_HOME)"
+                    : zh
+                      ? "受管配置目录路径"
+                      : "Managed Profile Directory Path"}
                 </Label>
                 <Input
                   id="add-provider-account-profile-dir"
@@ -271,9 +286,13 @@ export function AddProviderAccountDialog({
                   spellCheck={false}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {zh
-                    ? "请填写已独立登录的隔离目录。系统会阻止绑定 ~/.codex、~/.claude 等全局默认目录以保护本机配置。"
-                    : "Specify a dedicated profile directory. Global defaults (~/.codex, ~/.claude) are protected and rejected."}
+                  {harness
+                    ? zh
+                      ? "填写这台服务器上已登录另一个账号的 DSH_HOME 绝对路径。默认目录 ~/.dsh 无需重复添加。"
+                      : "Enter the absolute DSH_HOME path of another signed-in account on this server. You don't need to add ~/.dsh again."
+                    : zh
+                      ? "请填写已独立登录的隔离目录。系统会阻止绑定 ~/.codex、~/.claude 等全局默认目录以保护本机配置。"
+                      : "Specify a dedicated profile directory. Global defaults (~/.codex, ~/.claude) are protected and rejected."}
                 </p>
               </div>
             ) : null}

@@ -18,6 +18,7 @@ import {
   orderProviderAccounts,
   selectHealthyBackupAccount,
   supportedAuthMethodsForCapabilities,
+  withHarnessBalance,
 } from "./providerAccounts";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
@@ -212,6 +213,54 @@ describe("providerAccounts state helpers", () => {
       }),
     ).toBe('OPENCODE_AUTH_CONTENT="" "/A spaced path/opencode" auth login');
 
+    const cli = makeEntry("dsh", { status: "needs-reauth", isActive: true, quota: null });
+    const entry = {
+      ...cli,
+      account: {
+        ...cli.account,
+        providerKind: "deepseek" as const,
+        authMethod: "cli-managed" as const,
+        isDefaultMigrated: true,
+      },
+    };
+    const live = {
+      kind: "money" as const,
+      checkedAt: "2026-12-09T11:57:00.000Z",
+      amounts: [{ currency: "CNY", amount: 9.29 }],
+    };
+    const updated = withHarnessBalance(entry, live);
+    expect(classifyAccountHealth(updated, NOW)).toBe("healthy");
+    expect(updated.quota?.balances).toEqual(live.amounts);
+    expect(withHarnessBalance({ ...entry, isActive: false }, live).quota).toBeNull();
+    expect(
+      withHarnessBalance({ ...entry, account: { ...entry.account, authMethod: "api-key" } }, live)
+        .quota,
+    ).toBeNull();
+    expect(
+      withHarnessBalance(updated, { ...live, checkedAt: "2026-12-09T11:50:00.000Z", amounts: [] }),
+    ).toBe(updated);
+    const harness = {
+      canAddAccount: true,
+      canLoginOAuth: false,
+      canLoginDeviceCode: false,
+      canImportApiKey: true,
+      canImportProfile: true,
+      canSwitchActive: true,
+      canProbeQuota: true,
+      canContinueAcrossAccounts: false,
+      isolationMode: "hybrid" as const,
+    };
+    expect(supportedAuthMethodsForCapabilities("deepseek", harness)).toEqual([
+      "profile-dir",
+      "api-key",
+    ]);
+    expect(
+      supportedAuthMethodsForCapabilities("deepseek", {
+        ...harness,
+        canImportProfile: false,
+        isolationMode: "secret-envelope",
+      }),
+    ).toEqual(["api-key"]);
     expect(
       supportedAuthMethodsForCapabilities("codex", {
         canAddAccount: true,

@@ -1,4 +1,5 @@
 import { translateWebMessage } from "~/i18n/messages";
+import { readWebI18n } from "~/i18n/readWebI18n";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -96,7 +97,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   });
 
   const onRevertToTurnCount = async (
-    turnCount: number,
+    turnCount: number | null,
     messageId: MessageId,
     restoreFiles?: boolean,
   ) => {
@@ -111,7 +112,16 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const message = timelineMessages.find((message) => message.id === messageId);
     if (!message || message.role !== "user") return;
 
-    if (!supportsConversationRollback) {
+    if (
+      turnCount === null &&
+      !serverProjection?.runs.some(
+        (run) =>
+          run.userMessageId === messageId &&
+          (run.status === "interrupted" || run.status === "cancelled"),
+      )
+    )
+      return;
+    if (turnCount !== null && !supportsConversationRollback) {
       setThreadError(
         activeThread.id,
         "This provider does not support reverting conversation history. Start a new thread instead.",
@@ -138,7 +148,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (restoreFiles === undefined) {
+    if (turnCount !== null && restoreFiles === undefined) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
       return;
     }
@@ -153,9 +163,12 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       routeThreadRef,
       threadId: activeThread.id,
       turnCount,
-      restoreFiles,
+      restoreFiles: restoreFiles ?? false,
       // Keep the live checkpoint identity when command context refetches a bounded window.
-      checkpoint: findRevertCheckpoint(serverProjection?.checkpoints ?? [], turnCount),
+      checkpoint:
+        turnCount === null
+          ? undefined
+          : findRevertCheckpoint(serverProjection?.checkpoints ?? [], turnCount),
       draftTarget: composerDraftTarget,
       composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
       createAssetUrl: createAttachmentAssetUrl,
@@ -195,6 +208,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       (projectTaskRoot && input.sourceThreadId !== activeThread.id)
     )
       return;
+    const confirmed = await readLocalApi()?.dialogs.confirm(
+      readWebI18n().locale === "zh-CN"
+        ? "从这条回复创建分支对话吗？新对话会保留此前的聊天记录，原对话不变。"
+        : "Create a new conversation from this reply? It will include the earlier messages and leave the original conversation unchanged.",
+      { initialFocus: "cancel" },
+    );
+    if (!confirmed || currentRouteThreadKeyRef.current !== routeThreadKey) return;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
     const result = await forkThreadFromRun({
@@ -242,9 +262,22 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     void onRevertToTurnCountStable(targetTurnCount, messageId);
   };
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
+  const editInterrupted = useStableCallback((id: MessageId) => {
+    void onRevertToTurnCountStable(null, id);
+  });
+  const interruptedIds = new Set(
+    (serverProjection?.runs ?? []).flatMap((run) =>
+      (run.status === "interrupted" || run.status === "cancelled") && run.userMessageId
+        ? [run.userMessageId]
+        : [],
+    ),
+  );
   return {
     onConfirmRevertStable,
     onForkFromRunStable,
     onRevertTimelineTurnStable,
+    interruptedEdit: interruptedIds.size
+      ? { ids: interruptedIds, edit: editInterrupted }
+      : undefined,
   };
 }

@@ -68,6 +68,7 @@ export interface AccountRuntimeInjection {
 
 export interface AccountValidationOutcome {
   readonly valid: boolean;
+  readonly quota?: ProviderAccountQuotaSnapshot;
   readonly status: ProviderAccountStatus;
   readonly identity?: ProviderAccountIdentity;
   readonly reason?: string;
@@ -470,6 +471,19 @@ export const prepareManagedAccountSlot = Effect.fn(
         yield* fs
           .makeDirectory(path.join(profilePath, "claude-config"), { recursive: true })
           .pipe(Effect.ignore);
+      } else if (input.authMethod === "profile-dir") {
+        if (
+          !path.isAbsolute(input.sourceProfilePath ?? "") ||
+          !(yield* fs
+            .exists(path.join(profilePath, ".credentials.yaml"))
+            .pipe(Effect.orElseSucceed(() => false)))
+        ) {
+          return yield* new ProviderAccountError({
+            accountId: input.accountId,
+            code: "invalid-input",
+            detail: "Choose an existing, signed-in Harness directory (DSH_HOME).",
+          });
+        }
       } else {
         yield* fs
           .makeDirectory(path.join(profilePath, "dsh-home"), { recursive: true })
@@ -721,7 +735,15 @@ export const buildAccountRuntimeInjection = Effect.fn(
           disableGlobalFallback: true,
         } satisfies AccountRuntimeInjection;
       }
-      const dshHome = slotPath ? path.join(slotPath, "dsh-home") : "";
+      // Older profile bindings point at a parent slot, while new bindings select DSH_HOME itself.
+      const fs = yield* FileSystem.FileSystem;
+      const directHome =
+        account.authMethod === "profile-dir" &&
+        slotPath &&
+        (yield* fs
+          .exists(path.join(slotPath, ".credentials.yaml"))
+          .pipe(Effect.orElseSucceed(() => false)));
+      const dshHome = directHome ? slotPath : slotPath ? path.join(slotPath, "dsh-home") : "";
       const envUnset = ["DEEPSEEK_API_KEY"];
       const envSet: Record<string, string> = {
         ...(dshHome ? { DSH_HOME: dshHome } : {}),
@@ -897,6 +919,19 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
     const http = yield* HttpClient.HttpClient;
     const hooks = yield* ProviderAccountProbeHooks;
     const { account, instanceConfig } = input;
+    if (
+      account.providerKind === "deepseek" &&
+      account.driverKind === "acpRegistry" &&
+      account.authMethod !== "api-key"
+    ) {
+      const { quota, statusHint } = yield* probeProviderAccountQuota(input);
+      return {
+        valid: statusHint === "active",
+        status: statusHint ?? "unknown",
+        quota,
+        ...(quota.errorMessage && statusHint !== "active" ? { reason: quota.errorMessage } : {}),
+      };
+    }
     const injection = yield* buildAccountRuntimeInjection({ account, instanceConfig });
     const env = applyAccountInjectionToEnv(input.baseEnv ?? {}, injection);
 
@@ -1134,16 +1169,10 @@ export const validateProviderAccount = Effect.fn("ProviderAccountAdapters.valida
             reason: "DeepSeek API key is configured, but balance endpoint could not be reached.",
           };
         }
-        if (
-          env.DSH_HOME &&
-          (yield* fs.exists(env.DSH_HOME).pipe(Effect.orElseSucceed(() => false)))
-        ) {
-          return { valid: true, status: "active" };
-        }
         return {
           valid: false,
           status: "needs-reauth",
-          reason: "DeepSeek account requires either an API key or an initialized DSH_HOME slot.",
+          reason: "No DeepSeek API key was configured for this connection.",
         };
       }
       case "copilot": {
@@ -1603,7 +1632,10 @@ export const probeProviderAccountQuota = Effect.fn(
     }
 
     case "deepseek": {
-      const apiKey = env.ANTHROPIC_AUTH_TOKEN?.trim() || env.DEEPSEEK_API_KEY?.trim();
+      const apiKey =
+        account.driverKind === "acpRegistry"
+          ? env.DEEPSEEK_API_KEY?.trim()
+          : env.ANTHROPIC_AUTH_TOKEN?.trim();
       if (apiKey) {
         const response = yield* http
           .execute(
@@ -1665,8 +1697,12 @@ export const probeProviderAccountQuota = Effect.fn(
           statusHint: "active",
         };
       }
-      if (hooks.probeDeepSeekHarness) {
-        const res = yield* hooks.probeDeepSeekHarness({ account, env });
+      if (
+        account.driverKind === "acpRegistry" &&
+        account.authMethod !== "api-key" &&
+        hooks.probeDeepSeekHarness
+      ) {
+        const res = yield* hooks.probeDeepSeekHarness({ account, env, instanceConfig });
         if (res.unauthorized) {
           return {
             quota: makeSnapshot({
@@ -1678,22 +1714,25 @@ export const probeProviderAccountQuota = Effect.fn(
           };
         }
         const balances = res.balances ?? [];
-        return {
-          quota: makeSnapshot({
-            state: balances.length > 0 ? "ok" : "usage-unavailable",
-            balances,
-            errorMessage: res.errorMessage ?? null,
-            source: "deepseek-harness",
-          }),
-          statusHint: "active",
-        };
+        if (balances.length > 0) {
+          return {
+            quota: makeSnapshot({
+              state: balances.some((item) => item.amount > 0) ? "ok" : "rate-limited",
+              balances,
+              source: "deepseek-harness",
+            }),
+            statusHint: "active",
+          };
+        }
       }
       return {
         quota: makeSnapshot({
           state: "usage-unavailable",
-          errorMessage: "DeepSeek Harness balance probe requires dsh runtime or DEEPSEEK_API_KEY.",
+          errorMessage:
+            "Could not verify the Harness balance. Check your Harness login and try again.",
           source: "deepseek-harness",
         }),
+        statusHint: "unknown",
       };
     }
 

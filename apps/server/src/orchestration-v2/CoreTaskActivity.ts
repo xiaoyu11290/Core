@@ -1,6 +1,7 @@
 import type {
   CoreTaskActivity,
   CoreTaskActivityEntry,
+  CoreTaskDiscussion,
   CoreTaskActorRole,
   CoreTaskMember,
   NodeId,
@@ -10,6 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import { CORE_TASK_ACTIVITY_PAGE_SIZE } from "@t3tools/contracts";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
   extractMarkdownLinkHrefs,
@@ -24,6 +26,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { readCoreModelHistory } from "./CoreModelHistory.ts";
 import { readTaskUsage } from "./CoreTaskUsage.ts";
 
+const decodeEvidencePaths = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeReuseTimes = Schema.encodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
@@ -89,6 +94,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   summaryId: TurnItemId | null;
   offset: number;
   progressOnly: boolean;
+  discussions?: ReadonlyMap<string, CoreTaskDiscussion> | undefined;
 }) {
   const sql = yield* SqlClient.SqlClient;
   const rootMemberIds = encodeIds(input.members.map((m) => m.id));
@@ -106,6 +112,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       )
     : new Set<NodeId>();
   const discussionKeys = encodeIds([...discussionIds]);
+  const shownDiscussions = encodeIds([...(input.discussions?.keys() ?? [])]);
   const managerThreadId = input.managerThreadId;
   const rootRole = input.isThreeTier ? "manager" : "worker";
   const includeLocalProgress = input.includeLocalProgress && !input.progressOnly ? 1 : 0;
@@ -216,6 +223,18 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     input.isThreeTier ? null : boardTaskKey,
     input.projectId,
   );
+  const evidence = input.discussions
+    ? yield* sql<{ memberId: NodeId; commands: number; searches: number; paths: string }>`
+    ${relatedRuns}
+    SELECT x.member AS memberId,
+      SUM(i.type='command_execution' AND json_extract(i.payload_json,'$.exitCode')=0) AS commands,
+      SUM(i.type IN ('web_search','file_search')) AS searches,
+      json_group_array(DISTINCT json_extract(i.payload_json,'$.fileName')) FILTER(WHERE i.type='file_change') AS paths
+    FROM related x CROSS JOIN orchestration_v2_projection_turn_items i
+    WHERE x.member IS NOT NULL AND i.thread_id=x.thread_id AND i.run_id=x.run_id AND i.status='completed'
+      AND i.type IN ('file_change','file_search','command_execution','web_search')
+    GROUP BY x.member`
+    : [];
   const rows = yield* sql<
     Omit<CoreTaskActivityEntry, "actorRole" | "parentMemberId" | "receivedAt" | "userFacing"> & {
       actorRole: CoreTaskActorRole;
@@ -231,6 +250,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       dispatchRun: string | null;
       total: number;
       latestDelivery: number | null;
+      latestDiscussion: number | null;
       latestFailure: number | null;
       latestStop: number | null;
     }
@@ -245,7 +265,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       SELECT s.subagent_id AS child, parent.subagent_id AS previous
       -- This recursive walk needs only two scoped IDs. Expanding the full assignments
       -- union twice here exceeds SQLite 3.54's subquery-depth limit before it can run.
-      FROM json_each(${discussionKeys}) wanted
+      FROM json_each(${input.discussions ? "[]" : discussionKeys}) wanted
       JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
       JOIN orchestration_v2_projection_subagents parent
         ON parent.subagent_id=COALESCE(json_extract(s.payload_json,'$.followupToAssignmentId'),
@@ -402,7 +422,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
               WHERE m0.thread_id=x.thread_id AND m0.run_id=x.run_id AND m0.role='user'
               ORDER BY m0.created_at,m0.rowid LIMIT 1))
       UNION ALL
-      SELECT 'comment/'||s.subagent_id, s.started_at, 0, 'request', 'user', s.subagent_id,
+      SELECT 'comment/'||s.subagent_id, CASE WHEN ${input.discussions ? 1 : 0}=1 THEN COALESCE(s.completed_at,s.started_at) ELSE s.started_at END, 0, 'request', 'user', s.subagent_id,
         s.parent_member, json_extract(s.payload_json,'$.prompt'), s.thread_id, s.subagent_id
       FROM assignments s WHERE json_type(s.payload_json,'$.quote')='object'
         OR (json_extract(s.payload_json,'$.createdBy')='user'
@@ -547,7 +567,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         AND (e.kind IN ('delivery','failed','interrupted','cancelled')
           OR e.id GLOB 'comment/*'
           OR NOT EXISTS (SELECT 1 FROM assignments s WHERE s.subagent_id=e.memberId AND json_type(s.payload_json,'$.quote')='object'))
-        AND (${input.progressOnly ? 1 : 0}=0 OR (
+        AND (${input.progressOnly ? 1 : 0}=0 OR (e.id GLOB 'comment/*' AND e.memberId IN (SELECT value FROM json_each(${shownDiscussions}))) OR (
           (e.memberId IS NULL OR e.memberId NOT IN (SELECT value FROM json_each(${discussionKeys})))
           AND NOT (e.kind='request' AND e.memberId IS NOT NULL)
         ))
@@ -556,6 +576,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       MAX(position) FILTER (WHERE kind='delivery' AND length(trim(text,char(9,10,11,12,13,32,96,160)))>0
         AND text NOT LIKE 'Child task ended with status%' AND trim(text)!=${quietChildReceipt}
         AND text NOT LIKE 'Child task completed without an assistant result%') OVER () AS latestDelivery,
+      MAX(position) FILTER (WHERE id GLOB 'comment/*') OVER () AS latestDiscussion,
       MAX(position) FILTER (WHERE kind='failed') OVER () AS latestFailure,
       MAX(position) FILTER (WHERE kind IN ('cancelled','interrupted')) OVER () AS latestStop
     FROM ordered ORDER BY position LIMIT ${CORE_TASK_ACTIVITY_PAGE_SIZE} OFFSET ${input.offset}`;
@@ -652,11 +673,12 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
       ...(label?.stageTitle ? { stageTitle: label.stageTitle } : {}),
     };
   };
-  const comments = input.progressOnly
-    ? []
-    : yield* sql<
-        Omit<NonNullable<CoreTaskActivity["comments"]>[number], "notified"> & { notified: number }
-      >`
+  const comments =
+    input.progressOnly && !input.discussions
+      ? []
+      : yield* sql<
+          Omit<NonNullable<CoreTaskActivity["comments"]>[number], "notified"> & { notified: number }
+        >`
     SELECT s.subagent_id AS memberId, COALESCE(json_extract(s.payload_json,'$.quote.delegatedTaskId'),
       (SELECT source.subagent_id FROM orchestration_v2_projection_subagents source
        WHERE source.subagent_id=json_extract(s.payload_json,'$.followupToAssignmentId')
@@ -675,10 +697,11 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     FROM json_each(${allMemberIds}) wanted
     JOIN orchestration_v2_projection_subagents s ON s.subagent_id=wanted.value
     WHERE s.subagent_id IN (SELECT value FROM json_each(${encodeIds(rows.filter((row) => row.id.startsWith("comment/") && row.memberId !== null).map((row) => row.memberId!))}))
-      OR (json_type(s.payload_json,'$.quote') IS NULL AND json_type(s.payload_json,'$.followupToAssignmentId') IS NULL
+      OR (${input.discussions ? 0 : 1}=1 AND json_type(s.payload_json,'$.quote') IS NULL AND json_type(s.payload_json,'$.followupToAssignmentId') IS NULL
         AND json_extract(s.payload_json,'$.createdBy')='user')
     ORDER BY s.started_at,s.rowid`;
 
+  const discussionDetails = new Map(comments.map((comment) => [comment.memberId, comment]));
   const membersById = new Map(allMemberList.map((member) => [member.id, member]));
   // Receipts and file references can precede every event on the current page.
   const receipts =
@@ -771,6 +794,15 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
   return {
     taskId: input.taskId,
     usage,
+    ...(input.discussions
+      ? {
+          evidence: evidence.map(({ paths, commands, ...row }) => ({
+            ...row,
+            commands: commands ?? 0,
+            files: decodeEvidencePaths(paths).slice(0, 12),
+          })),
+        }
+      : {}),
     rootThreadId: input.root,
     title: input.title,
     number: input.number,
@@ -778,20 +810,22 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     workers: input.workers.filter((m) => !discussionIds.has(m.id)).map(activityMember),
     members: allMemberList.filter((m) => !discussionIds.has(m.id)).map(activityMember),
     dispatches: [...dispatches.values()],
-    comments: comments.map((comment) => {
-      const references: string[] = [];
-      const text = replaceComposerContextReferences(comment.text, (ref) => {
-        if (ref.kind !== "response") return ref.label;
-        references.push(ref.label);
-        return "";
-      }).trim();
-      return {
-        ...comment,
-        notified: !!comment.notified,
-        snippet: comment.snippet || references.join("\n"),
-        text,
-      };
-    }),
+    comments: input.discussions
+      ? []
+      : comments.map((comment) => {
+          const references: string[] = [];
+          const text = replaceComposerContextReferences(comment.text, (ref) => {
+            if (ref.kind !== "response") return ref.label;
+            references.push(ref.label);
+            return "";
+          }).trim();
+          return {
+            ...comment,
+            notified: !!comment.notified,
+            snippet: comment.snippet || references.join("\n"),
+            text,
+          };
+        }),
     entries: rows.map(
       ({
         id,
@@ -808,6 +842,9 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
         receivedAt,
         userFacing,
       }) => {
+        const discussion =
+          memberId && id.startsWith("comment/") ? input.discussions?.get(memberId) : undefined;
+        const details = memberId && discussion ? discussionDetails.get(memberId) : undefined;
         const member = {
           role: memberId ? (membersById.get(memberId)?.role ?? "worker") : "boss",
           id: memberId,
@@ -868,9 +905,26 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
           at,
           kind,
           actorRole: author.role,
+          ...(discussion
+            ? {
+                discussion: {
+                  ...discussion,
+                  question: assistantCitationsToPlainText(
+                    replaceComposerContextReferences(
+                      details?.text ?? discussion.question,
+                      (ref) => ref.label,
+                    ),
+                  ),
+                  reply: discussion.reply ? (details?.result ?? discussion.reply) : "",
+                },
+              }
+            : {}),
           memberId,
-          text:
-            kind === "failed" ? (text?.split(failureContextSeparator, 1)[0] ?? "") : (text ?? ""),
+          text: discussion
+            ? ""
+            : kind === "failed"
+              ? (text?.split(failureContextSeparator, 1)[0] ?? "")
+              : (text ?? ""),
           sourceThreadId,
           sourceId,
           ...(receivedAt ? { receivedAt } : {}),
@@ -884,6 +938,7 @@ export const readTaskActivity = Effect.fn("CoreProjects.readTaskActivity")(funct
     ),
     destinations: {
       delivery: rows[0]?.latestDelivery ?? null,
+      ...(input.discussions ? { discussion: rows[0]?.latestDiscussion ?? null } : {}),
       failed: rows[0]?.latestFailure ?? null,
       stopped: rows[0]?.latestStop ?? null,
     },

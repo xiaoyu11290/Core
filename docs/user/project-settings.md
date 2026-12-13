@@ -62,7 +62,11 @@ Open **Project tasks** in the main chat to see assignments, progress, questions 
 
 Select an execution chat in a task to discuss that task with its worker. Type directly or quote a specific passage. A worker can contribute to several tasks. Opening its chat from a task carries that task into the discussion. When you open the chat on its own, naming the task or quoting an earlier reply can identify the work you mean. A general question can stay in the worker chat.
 
-For new tasks, **Awaiting review** means the workers have handed in their results. **Changes requested** means the main chat requested revisions. Accepted results appear under **Closed**. Older cards retain their recorded completion convention. Ask the main chat to continue the named task for another round of work, or select **Continue this task** on a card with a previous reply. Closing or snoozing a card controls its place on the board.
+An active child discussion updates the card without increasing its assignment count. Use **Latest discussion** to find the exchange, including on an older page. Previous deliveries stay in the timeline. **Submit revision** puts the selected reply up for review and drafts a request in the main chat. Check the draft before sending it. You can withdraw a pending submission.
+
+**Awaiting review** and **Changes requested** describe the current delivery. Once accepted, the task stays under **To continue**. Select **Close task** when the overall goal is met, or **Reopen** to resume. Removing a card from the board leaves the conversations and files in place.
+
+Use **Edit task brief** to set a goal, stage and next step. With automatic recall enabled, the next worker turn includes the saved brief and up to three verified review notes from the same task. The project instructions apply across tasks. Expand **Brief and execution history** to check assignments and recorded activity.
 
 When several agents can start independently, the main chat can send their assignments in one
 group. Expand a title to check the brief. Choose models and select **Start all** to apply any
@@ -83,12 +87,7 @@ In **Project tasks**, open a task to see which reviewed files have changed or di
 On desktop and web, open **Work center** from the sidebar or command palette. **Use as home** makes the inbox your landing page on this device. Select the same option to undo it.
 
 - **Inbox** brings questions, approvals, blocked work and reviews together across the current environment. Add a to-do, set a deadline or snooze an item until it should reappear in this list.
-- **Versions** lets you save a file, compare up to three versions, and apply selected text changes to the current file. Word and PowerPoint support unique, compatible text ranges only. Web previews block scripts and external resources. Restore backs up the replaced file. To keep the original untouched, continue from a copy instead.
-- **Impact** compares against saved file history or your chosen baseline. Inspect references, add missing links and record what you checked. Similar interactions are suggestions for testing. Open or refresh the page to check for external changes.
-- **Workflows** runs independent steps in parallel and waits for dependencies or required reviews. Check the outgoing briefs, models and permissions before starting. Runs consume provider quota. Pausing keeps active steps running. Retry failed steps after checking the work already saved.
-- **Exchange** sends a previewed message to another main chat in the same environment. Select up to five text excerpts of 1,800 characters each. Returning an answer requires separate approval. Cancellation cannot recall delivered messages.
 - **Models** summarizes the latest 300 recorded assignments and workflow attempts. Filter by work type, review outcomes and add your own feedback. The main chat’s review and your decision to adopt a result are counted separately.
-- **Time machine** reconstructs previously recorded work or exports a named snapshot to a separate project. Settings are captured at snapshot time only. A snapshot includes at most 1,000 files and 256 MiB. Hidden files, common credentials, links and caches are excluded. Version history uses up to 2 GiB per project, with a 128 MiB file limit. Back up important material outside this history too.
 
 [简体中文使用指南](core-work-center.md)
 

@@ -1,4 +1,9 @@
 import { ClaudeSettings, CodexSettings } from "@t3tools/contracts";
+import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
+import { readDeepSeekAccountUsage } from "@t3tools/provider-acp-registry/server/accountUsage";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
+import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -115,14 +120,43 @@ const probeClaude = Effect.fn("ProviderAccountProbe.probeClaude")(function* (
   };
 });
 
+type HarnessProbe = NonNullable<ProviderAccountProbeHooks["Service"]["probeDeepSeekHarness"]>;
+const decodeRegistry = Schema.decodeUnknownOption(AcpRegistrySettings);
+const probeDeepSeekHarness = Effect.fn("ProviderAccountProbe.probeDeepSeekHarness")(function* ({
+  account,
+  env,
+  instanceConfig,
+}: Parameters<HarnessProbe>[0]) {
+  const settings = decodeRegistry(instanceConfig?.config);
+  if (Option.isNone(settings) || !isHarnessConfig(settings.value)) return probeUnavailable;
+  const fs = yield* FileSystem.FileSystem;
+  const host = yield* mergeProviderInstanceEnvironment(instanceConfig?.environment);
+  if (!account.isDefaultMigrated && !env.DSH_HOME) return probeUnavailable;
+  const environment = { ...host, ...env };
+  delete environment.DEEPSEEK_API_KEY;
+  return yield* Effect.gen(function* () {
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "core-harness-check-" });
+    const usage = yield* readDeepSeekAccountUsage(settings.value, environment, cwd);
+    return { balances: usage.amounts };
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => probeUnavailable),
+  );
+});
+
 export const layer = Layer.effect(
   ProviderAccountProbeHooks,
   Effect.gen(function* () {
     const context = yield* Effect.context<
       | Effect.Services<ReturnType<typeof probeCodex>>
       | Effect.Services<ReturnType<typeof probeClaude>>
+      | Effect.Services<ReturnType<typeof probeDeepSeekHarness>>
     >();
     return ProviderAccountProbeHooks.of({
+      probeDeepSeekHarness: Effect.fn("ProviderAccountProbeHooks.probeDeepSeekHarness")(
+        (input: Parameters<HarnessProbe>[0]) =>
+          probeDeepSeekHarness(input).pipe(Effect.provideContext(context)),
+      ),
       probeCodex: Effect.fn("ProviderAccountProbeHooks.probeCodex")(
         (input: Parameters<CodexProbe>[0]) =>
           probeCodex(input).pipe(Effect.provideContext(context)),

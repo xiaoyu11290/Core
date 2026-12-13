@@ -184,7 +184,7 @@ export async function startFanoutThread(input: {
 }
 
 /**
- * Reverts the thread to before `message` and puts that message's text, mentions
+ * An interrupted run can be edited without moving a checkpoint. Restore the text, mentions
  * and attachments back in the composer draft. Returns the restored prompt, or the
  * error to show; on error the draft is untouched.
  */
@@ -193,7 +193,7 @@ export async function rewindToMessage(input: {
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
   readonly threadId: ThreadId;
-  readonly turnCount: number;
+  readonly turnCount: number | null;
   readonly restoreFiles: boolean;
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
@@ -260,29 +260,32 @@ export async function rewindToMessage(input: {
         ownedCode: "rewindCapacity",
       };
     }
-    const commandId = CommandId.make(randomUUID());
-    await waitForRevertedMessage(
-      input.routeThreadRef,
-      input.turnCount,
-      commandId,
-      async () => {
-        const result = await input.revertThreadCheckpoint({
-          environmentId,
-          input: {
-            commandId,
-            threadId: input.threadId,
-            turnCount: input.turnCount,
-            restoreFiles: input.restoreFiles,
-            ...(input.checkpoint === undefined
-              ? {}
-              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
-          },
-        });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      },
-      undefined,
-      () => readWebI18n().locale,
-    );
+    const { turnCount } = input;
+    if (turnCount !== null) {
+      const commandId = CommandId.make(randomUUID());
+      await waitForRevertedMessage(
+        input.routeThreadRef,
+        turnCount,
+        commandId,
+        async () => {
+          const result = await input.revertThreadCheckpoint({
+            environmentId,
+            input: {
+              commandId,
+              threadId: input.threadId,
+              turnCount: turnCount,
+              restoreFiles: input.restoreFiles,
+              ...(input.checkpoint === undefined
+                ? {}
+                : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
+            },
+          });
+          if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        },
+        undefined,
+        () => readWebI18n().locale,
+      );
+    }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
     const { prompt: restoredPrompt, mentions } = recallComposerMessage(message);
     const nextPrompt =

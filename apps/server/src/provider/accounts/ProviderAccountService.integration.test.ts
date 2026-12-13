@@ -694,6 +694,63 @@ describe("ProviderAccountService integration", () => {
   );
 
   it.effect(
+    "repairs stale Harness validation and stores the correct balance for each login",
+    () => {
+      const instanceId = ProviderInstanceId.make("harness");
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const config = { source: "local", commandPath: "dsh", commandArgs: ["--profile", "acp"] };
+      return Effect.gen(function* () {
+        yield* runMigrations();
+        const service = yield* ProviderAccountService.ProviderAccountService;
+        const sql = yield* SqlClient.SqlClient;
+        const first = (yield* service.listAccounts({ instanceId })).instances[0]!.accounts[0]!
+          .account;
+        yield* sql`UPDATE provider_accounts SET status='needs-reauth' WHERE id=${first.id}`;
+        yield* sql`INSERT INTO provider_account_quota(account_id,credential_revision,state,checked_at,source,error_message)
+        VALUES(${first.id},${first.credentialRevision},'usage-unavailable','2026-12-09T09:00:00.000Z','deepseek-harness','legacy error')`;
+        yield* service.validateAccount({ instanceId, accountId: first.id });
+        const repaired = (yield* service.listAccounts({ instanceId })).instances[0]!.accounts[0]!;
+        assert.strictEqual(repaired.account.status, "active");
+        assert.strictEqual(repaired.quota?.errorMessage, null);
+        assert.deepStrictEqual(repaired.quota?.balances, [{ currency: "CNY", amount: 9.29 }]);
+        const fs = yield* FileSystem.FileSystem;
+        const profile = yield* fs.makeTempDirectoryScoped();
+        yield* fs.writeFileString(
+          (yield* Path.Path).join(profile, ".credentials.yaml"),
+          "version: 1",
+        );
+        const added = yield* service.addAccount({
+          instanceId,
+          label: "Other",
+          authMethod: "profile-dir",
+          sourceProfilePath: profile,
+        });
+        const list = (yield* service.listAccounts({ instanceId })).instances[0]!;
+        assert.strictEqual(list.route.activeAccountId, first.id);
+        assert.deepStrictEqual(
+          list.accounts.find((e) => e.account.id === added.account.id)?.quota?.balances,
+          [{ currency: "CNY", amount: 3 }],
+        );
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: { [instanceId]: { driver, config } },
+            },
+            hooks: {
+              probeDeepSeekHarness: ({ env }) =>
+                Effect.succeed({
+                  balances: [{ currency: "CNY", amount: env.DSH_HOME ? 3 : 9.29 }],
+                }),
+            },
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
     "migrates SQLite 102, auto-seeds legacy settings instances, keeps secrets out of SQLite, and switches dual slots with runtime injection",
     () =>
       Effect.gen(function* () {

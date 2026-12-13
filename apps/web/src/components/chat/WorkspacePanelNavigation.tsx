@@ -1,8 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { CheckIcon, ChevronDown, XIcon } from "lucide-react";
-import { createContext, type MouseEvent, type ReactNode, use, useState } from "react";
+import { CheckIcon, ChevronDown, FileTextIcon, XIcon } from "lucide-react";
+import { createContext, type MouseEvent, type ReactNode, use, useRef, useState } from "react";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { isPinnedProjectTab } from "~/rightPanelProjectView";
@@ -45,31 +45,62 @@ function useWorkspaceView(
   };
 }
 
+function closeViewLabel(
+  surface: RightPanelSurface | null,
+  locale: ReturnType<typeof useI18n>["locale"],
+) {
+  return surface?.kind === "side-chat"
+    ? locale === "zh-CN"
+      ? "收起子对话"
+      : "Close discussion"
+    : surface?.kind === "file"
+      ? locale === "zh-CN"
+        ? "关闭文件"
+        : "Close file"
+      : translateWebSource(locale, "Close tab");
+}
+
 function WorkspaceViewItem(props: {
   surface: RightPanelSurface;
   environmentId: EnvironmentId | null;
   fallbackTitle: string;
   active: boolean;
+  onClose: (surface: RightPanelSurface) => void;
   onActivate: (surface: RightPanelSurface) => void;
   onContextMenu: (event: MouseEvent, surface: RightPanelSurface) => void;
 }) {
   const { locale } = useI18n();
   const { title, avatar, state } = useWorkspaceView(props.surface, props.environmentId);
+  const name = title || props.fallbackTitle;
+  const closeLabel = closeViewLabel(props.surface, locale);
   return (
-    <MenuItem
-      onClick={() => props.onActivate(props.surface)}
-      aria-current={props.active || undefined}
-      onContextMenu={(event) => props.onContextMenu(event, props.surface)}
-    >
-      {avatar && <VendorAvatar avatar={avatar} size={20} decorative />}
-      <span className="min-w-0 flex-1 break-words">{title ?? props.fallbackTitle}</span>
-      {state && (
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {translateWebSource(locale, state)}
-        </span>
-      )}
-      {props.active && <CheckIcon aria-hidden />}
-    </MenuItem>
+    <div className="flex items-center gap-0.5">
+      <MenuItem
+        className="min-w-0 flex-1"
+        title={name}
+        onClick={() => props.onActivate(props.surface)}
+        aria-current={props.active || undefined}
+        onContextMenu={(event) => props.onContextMenu(event, props.surface)}
+      >
+        {avatar && <VendorAvatar avatar={avatar} size={20} decorative />}
+        {!avatar && props.surface.kind === "file" && <FileTextIcon aria-hidden />}
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {state && (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {translateWebSource(locale, state)}
+          </span>
+        )}
+        {props.active && <CheckIcon aria-hidden />}
+      </MenuItem>
+      <MenuItem
+        aria-label={closeLabel + " · " + name}
+        title={closeLabel}
+        closeOnClick={false}
+        onClick={() => props.onClose(props.surface)}
+      >
+        <XIcon aria-hidden />
+      </MenuItem>
+    </div>
   );
 }
 
@@ -95,19 +126,12 @@ export function WorkspacePanelNavigation(props: {
     (current ? props.titleOf(current) : translateWebSource(locale, "Workspace panel"));
   const switchLabel = locale === "zh-CN" ? "切换视图" : "Switch view";
   const [open, setOpen] = useState(false);
+  const shortcuts = useRef<HTMLDivElement>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const pinnedTabs = props.surfaces.filter(isPinnedProjectTab);
   const views = props.surfaces.filter((surface) => !isPinnedProjectTab(surface));
   const closableCurrent = current && !isPinnedProjectTab(current) ? current : null;
-  const closeCurrentLabel =
-    closableCurrent?.kind === "side-chat"
-      ? locale === "zh-CN"
-        ? "收起子对话"
-        : "Close discussion"
-      : closableCurrent?.kind === "file"
-        ? locale === "zh-CN"
-          ? "关闭文件"
-          : "Close file"
-        : translateWebSource(locale, "Close tab");
+  const closeCurrentLabel = closeViewLabel(closableCurrent, locale);
   return (
     <div
       data-workspace-view-navigation
@@ -116,6 +140,7 @@ export function WorkspacePanelNavigation(props: {
     >
       {pinnedTabs.length > 0 && (
         <div
+          ref={shortcuts}
           className={
             views.length
               ? "flex shrink-0 items-center gap-1 @max-[24rem]/panelbar:hidden"
@@ -159,7 +184,13 @@ export function WorkspacePanelNavigation(props: {
         />
       ) : views.length ? (
         <div className="flex min-w-0 items-center gap-0.5">
-          <Menu open={open} onOpenChange={setOpen}>
+          <Menu
+            open={open}
+            onOpenChange={(next) => {
+              if (next) setShowShortcuts(shortcuts.current?.offsetWidth === 0);
+              setOpen(next);
+            }}
+          >
             <MenuTrigger
               render={
                 <button
@@ -181,14 +212,14 @@ export function WorkspacePanelNavigation(props: {
             </MenuTrigger>
             <MenuPopup
               align="start"
-              className="max-h-80 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto"
+              className="max-h-80 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto"
             >
               {open && reading && props.mainChatTitle && (
                 <MenuItem
                   onClick={() => reading.restorePane("main")}
                   aria-current={reading.panes.main || undefined}
                 >
-                  <span className="min-w-0 flex-1 break-words">{props.mainChatTitle}</span>
+                  <span className="min-w-0 flex-1 truncate">{props.mainChatTitle}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {locale === "zh-CN" ? "主对话" : "Main chat"}
                   </span>
@@ -212,10 +243,11 @@ export function WorkspacePanelNavigation(props: {
                         ? () => reading.restorePane("discussion")
                         : props.onActivate
                     }
+                    onClose={props.onClose}
                     onContextMenu={props.onContextMenu}
                   />
                 ))}
-              {open && pinnedTabs.length > 0 && (
+              {open && showShortcuts && pinnedTabs.length > 0 && (
                 <>
                   <MenuSeparator />
                   {pinnedTabs.map((surface) => {
@@ -228,15 +260,6 @@ export function WorkspacePanelNavigation(props: {
                       </MenuItem>
                     );
                   })}
-                </>
-              )}
-              {closableCurrent && (
-                <>
-                  <MenuSeparator />
-                  <MenuItem onClick={() => props.onClose(closableCurrent)}>
-                    <XIcon />
-                    {closeCurrentLabel}
-                  </MenuItem>
                 </>
               )}
             </MenuPopup>

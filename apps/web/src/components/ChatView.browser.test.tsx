@@ -553,6 +553,48 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+it("edits an interrupted prompt without rolling back or automatically sending it", async () => {
+  const history = threadWithHistory("edit-paused", 1);
+  const thread = { ...history, runs: [{ ...history.runs[0]!, status: "interrupted" as const }] };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    appLocale: "en",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  // AppRoot already supplies the router.
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await editor.fill("Keep this draft");
+  await screen.getByRole("button", { name: "Edit and resend", exact: true }).click();
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("edit-paused: question 0"));
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, thread.id))
+      ?.prompt,
+  ).toBe("Keep this draft\n\nedit-paused: question 0");
+  expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
+  await editor.fill("Edited follow-up");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "Edited follow-up",
+        threadId: thread.id,
+      }),
+    ),
+  );
+  expect(
+    dispatchedCommands().some(
+      (c) => "manualContinuationOfRunId" in c && c.manualContinuationOfRunId,
+    ),
+  ).toBe(false);
+});
+
 it("Enter on an empty prompt resumes an interrupted thread in the selected mode", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
@@ -762,7 +804,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
 
   const switchView = page.getByRole("button", { name: /^Switch view · / });
   await switchView.click();
-  await page.getByRole("menuitem", { name: new RegExp(otherSide.title) }).click();
+  await page.getByRole("menuitem", { name: new RegExp("^" + otherSide.title) }).click();
   const otherEditor = screen.getByRole("textbox", {
     name: `Message ${otherSide.title}`,
     exact: true,
@@ -772,7 +814,23 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await expect.element(otherEditor).toHaveTextContent("other draft");
 
   await switchView.click();
-  await page.getByRole("menuitem", { name: new RegExp(side.title) }).click();
+  await page.getByRole("menuitem", { name: new RegExp("^" + side.title) }).click();
   await expect.element(sideEditor).toHaveFocus();
   await expect.element(mainEditor).toHaveTextContent("main draft");
+  await switchView.click();
+  await expect
+    .element(
+      page.getByRole("menuitem", { name: "Close discussion · " + otherSide.title, exact: true }),
+    )
+    .toBeVisible();
+  await page
+    .getByRole("menuitem", { name: "Close discussion · " + otherSide.title, exact: true })
+    .click();
+  await expect
+    .element(page.getByRole("menuitem", { name: new RegExp("^" + otherSide.title) }))
+    .not.toBeInTheDocument();
+  await expect.element(sideEditor).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  useRightPanelStore.getState().openSideChat(parentRef, otherSide.id);
+  await expect.element(otherEditor).toHaveTextContent("other draft");
 });

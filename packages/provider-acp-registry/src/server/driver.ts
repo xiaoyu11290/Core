@@ -359,6 +359,9 @@ function baseSnapshot(
     ...(input.probe === undefined
       ? {}
       : {
+          ...(input.probe.probe.supportsImagePrompts !== undefined
+            ? { supportsImagePrompts: input.probe.probe.supportsImagePrompts }
+            : {}),
           nativeSessions: {
             canList: input.probe.probe.sessionManagement.canList,
             canLoad: input.probe.probe.sessionManagement.canLoad,

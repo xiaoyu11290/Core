@@ -29,6 +29,7 @@ const fixture = vi.hoisted(() => ({
   allowed: true,
   localApi: true,
   confirm: vi.fn(),
+  confirmFork: vi.fn(),
   fork: vi.fn(),
   wait: vi.fn(),
   rewind: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock("../ChatView.logic", async (original) => {
 vi.mock("../../localApi", async (original) => {
   const actual = await original<typeof import("../../localApi")>();
   const api = actual.createLocalApi();
+  api.dialogs.confirm = fixture.confirmFork;
   return { ...actual, readLocalApi: () => (fixture.localApi ? api : undefined) };
 });
 vi.mock("../../state/session", async (original) => ({
@@ -100,6 +102,7 @@ function setup() {
   fixture.allowed = true;
   fixture.localApi = true;
   fixture.confirm.mockReset();
+  fixture.confirmFork.mockReset().mockResolvedValue(true);
   if (!fixture.prepareDefault) throw new Error("Preparation mock is not initialized");
   fixture.prepare.mockReset().mockImplementation(fixture.prepareDefault);
   fixture.connection.mockReset().mockReturnValue(null);
@@ -358,9 +361,10 @@ it.each(["Failed to fork this response.", missingEnglish, "", " \n "])(
     expect(fixture.wait).not.toHaveBeenCalled();
   },
 );
-it.each(["absent", "unavailable"] as const)("does not fork when %s", async (guard) => {
+it.each(["absent", "unavailable", "cancelled"] as const)("does not fork when %s", async (guard) => {
   setup();
-  await using screen = await render(surface("en", { [guard]: true }));
+  if (guard === "cancelled") fixture.confirmFork.mockResolvedValue(false);
+  await using screen = await render(surface("en", guard === "cancelled" ? {} : { [guard]: true }));
   await screen.getByRole("button", { name: "Fork", exact: true }).click();
   expect(fixture.fork).not.toHaveBeenCalled();
   expect(fixture.wait).not.toHaveBeenCalled();

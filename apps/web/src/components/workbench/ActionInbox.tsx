@@ -57,8 +57,8 @@ const types = {
   blocked: { icon: CircleAlertIcon, zh: "执行受阻", en: "Blocked" },
   review: { icon: ClipboardCheckIcon, zh: "待验收", en: "Reviews" },
   memory: { icon: BookOpenIcon, zh: "项目决定", en: "Decisions" },
-  exchange: { icon: Repeat2Icon, zh: "跨项目协作", en: "Exchanges" },
-  workflow: { icon: RouteIcon, zh: "协作流程", en: "Workflows" },
+  exchange: { icon: Repeat2Icon, zh: "历史协作记录", en: "Past exchange" },
+  workflow: { icon: RouteIcon, zh: "历史流程记录", en: "Past workflow" },
   todo: { icon: CircleIcon, zh: "我的待办", en: "My to-dos" },
   running: { icon: Clock3Icon, zh: "进行中", en: "Running" },
 } as const;
@@ -339,21 +339,13 @@ function TaskRow({
           ? zh
             ? "去核对"
             : "Check"
-          : item.exchangeId
+          : item.taskId
             ? zh
-              ? "查看协作"
-              : "Exchange"
-            : item.workflowId
-              ? zh
-                ? "查看流程"
-                : "Workflow"
-              : item.taskId
-                ? zh
-                  ? "查看任务"
-                  : "Task"
-                : zh
-                  ? "打开对话"
-                  : "Open chat";
+              ? "查看任务"
+              : "Task"
+            : zh
+              ? "打开对话"
+              : "Open chat";
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3.5 sm:px-4">
       {manual ? (
@@ -486,14 +478,6 @@ export function ActionInbox(props: WorkbenchProps) {
   const groups = useSettingsProjectGroups();
   const navigate = useNavigate();
   function openSource(item: Item) {
-    if (item.workflowId) {
-      props.navigate("workflows", { projectId: item.projectId, item: item.workflowId });
-      return;
-    }
-    if (item.exchangeId) {
-      props.navigate("exchange", { projectId: item.projectId, item: item.exchangeId });
-      return;
-    }
     if (item.decisionId) {
       const group = groups.find((g) =>
         g.memberProjects.some(
@@ -623,7 +607,7 @@ export function ActionInbox(props: WorkbenchProps) {
           >
             <option value="">{zh ? "全部类型" : "All types"}</option>
             {typeKeys
-              .filter((k) => k !== "running")
+              .filter((k) => k !== "running" && k !== "exchange" && k !== "workflow")
               .map((k) => (
                 <option key={k} value={k}>
                   {zh ? types[k].zh : types[k].en}

@@ -28,9 +28,6 @@ import type { WorkbenchProps, WorkbenchProject } from "./workbenchTypes";
 const isCoordinationError = Schema.is(CoreProjectError);
 type Action = CoreCoordinationAction["operation"];
 export type Item = CoreCoordinationView["items"][number];
-export type Exchange = CoreCoordinationView["exchanges"][number];
-export type Detail = NonNullable<CoreCoordinationView["detail"]>;
-export type Evidence = CoreCoordinationView["evidence"][number];
 export type Coordination = ReturnType<typeof useCoordination>;
 export const inputClass = fieldClass + " w-full text-foreground";
 

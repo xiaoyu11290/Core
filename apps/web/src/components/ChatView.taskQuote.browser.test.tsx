@@ -84,7 +84,9 @@ it("sends ordinary messages in task chats and preserves optional passage citatio
   await editor.fill("Follow up on this passage");
   await screen.getByRole("button", { name: "Quote and comment", exact: true }).last().click();
   await expect.element(send).toBeEnabled();
-  await screen.getByRole("button", { name: "Cancel reply", exact: true }).click();
+  await expect.element(page.getByLabelText("Comment on selected text")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByLabelText("Comment on selected text")).not.toBeInTheDocument();
   await expect.element(send).toBeEnabled();
   await screen.getByText("Answer 0 for quote-worker.", { exact: true }).click();
   const source = document.querySelector<HTMLElement>(
@@ -99,33 +101,15 @@ it("sends ordinary messages in task chats and preserves optional passage citatio
   selection.addRange(range);
   document.dispatchEvent(new Event("selectionchange"));
   await page.getByRole("button", { name: "Cite selection in composer", exact: true }).click();
-  await expect.element(send).toBeEnabled();
-  const details = screen.getByRole("button", { name: "Show notice details", exact: true });
-  await expect.element(details).toBeVisible();
-  const close = screen.getByRole("button", { name: "Cancel reply", exact: true });
-  const banner = close.element().closest("[data-slot=composer-banner]")!;
-  expect(banner.querySelectorAll("svg.lucide-info")).toHaveLength(1);
-  const infoRect = details.element().getBoundingClientRect();
-  const closeRect = close.element().getBoundingClientRect();
-  expect(Math.abs(infoRect.y - closeRect.y)).toBeLessThan(2);
-  const preview = banner.querySelector<HTMLButtonElement>("button:not([data-slot])")!;
-  const previewRect = preview.getBoundingClientRect();
-  expect(previewRect.width).toBeGreaterThan(120);
-  expect(infoRect.left - previewRect.right).toBeLessThan(10);
-  expect(preview.scrollWidth).toBeGreaterThan(preview.clientWidth);
-  const firstCharacters = document.createRange();
-  firstCharacters.setStart(preview.firstChild!, 0);
-  firstCharacters.setEnd(preview.firstChild!, 8);
-  const charactersRect = firstCharacters.getBoundingClientRect();
-  expect(charactersRect.left).toBeGreaterThanOrEqual(previewRect.left);
-  expect(charactersRect.right).toBeLessThan(previewRect.right);
-  expect(Math.abs(charactersRect.y - infoRect.y)).toBeLessThan(10);
-  await details.hover();
-  await expect.element(page.getByRole("dialog", { name: "Notice details" })).toBeVisible();
+  const comment = page.getByLabelText("Comment on selected text");
+  await expect.element(comment).toBeVisible();
   await expect
-    .element(page.getByRole("dialog", { name: "Notice details" }))
-    .toHaveTextContent(`Quoted passage: ${passage}`);
-  await userEvent.keyboard("{Escape}");
+    .element(screen.getByRole("button", { name: "Cancel reply", exact: true }))
+    .not.toBeInTheDocument();
+  await comment.fill("Please check this claim.");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(comment).not.toBeInTheDocument();
+  await expect.element(send).toBeEnabled();
   await send.click();
   await vi.waitFor(() => {
     const command = dispatchedCommands().findLast((command) => command.type === "message.dispatch");
@@ -136,6 +120,7 @@ it("sends ordinary messages in task chats and preserves optional passage citatio
           citation: expect.objectContaining({
             threadId: child.id,
             text: passage,
+            comment: "Please check this claim.",
           }),
         }),
       ]),

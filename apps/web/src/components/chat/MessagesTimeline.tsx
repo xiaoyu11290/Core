@@ -295,6 +295,9 @@ interface MessagesTimelineProps {
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlySet<number> | undefined;
+  interruptedEdit?:
+    | { ids: ReadonlySet<MessageId>; edit: (messageId: MessageId) => void }
+    | undefined;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
@@ -400,6 +403,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   supportsConversationRollback,
   threadStartCheckpointAvailable = false,
   availableRevertTurnCounts,
+  interruptedEdit,
   onRevertToTurnCount,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
   onSendAppMessage,
@@ -1181,6 +1185,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     skills,
     runs,
     activeThreadEnvironmentId,
+    interruptedEdit,
     onRevertToTurnCount,
     onRunShellCommand,
     findActive,
@@ -1418,7 +1423,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       case "assistant-meta":
         return row.message.role === "assistant" ? row.message.runId : undefined;
       case "event":
-        return row.projectedItem.item.runId;
+        return row.projectedItem.item.type === "fork" ? undefined : row.projectedItem.item.runId;
       case "proposed-plan":
         return row.proposedPlan.runId;
       case "sent-message":

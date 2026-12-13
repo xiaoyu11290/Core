@@ -78,8 +78,8 @@ export function ModelProfiles(props: WorkbenchProps) {
         title={zh ? "模型能力档案" : "Model profiles"}
         detail={
           zh
-            ? `来自「${project.title}」的派单和流程记录。任务类型按标题归类，用户反馈与主对话验收分开统计。`
-            : "Project assignments and workflow runs grouped by title. Your feedback and task reviews are counted separately."
+            ? `来自「${project.title}」的执行记录。任务类型按标题归类，用户反馈与主对话验收分开统计。`
+            : "Project records grouped by task title. Your feedback and task reviews are counted separately."
         }
         refresh={query.refresh}
         pending={query.isPending}
@@ -427,7 +427,7 @@ function ModelDetail({ row, props }: { row: ModelRecord; props: WorkbenchProps }
             sample={sample}
             open={() =>
               sample.workflowId
-                ? props.navigate("workflows", { item: sample.workflowId })
+                ? props.openThread(sample.threadId)
                 : props.openThread(props.rootThreadId, sample.taskId)
             }
             showWorker={() => props.openThread(sample.threadId)}

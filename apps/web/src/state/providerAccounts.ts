@@ -17,6 +17,7 @@ import {
   type ProviderAccountsUpdateInput,
   type ProviderAccountsValidateInput,
   type ProviderAccountWithQuota,
+  type ProviderAccountUsage,
   type ProviderDriverKind,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -107,6 +108,39 @@ export function formatMaskedIdentity(account: ProviderAccount): string | null {
   if (id.displayName?.trim()) return id.displayName.trim();
   if (id.orgId?.trim()) return id.orgId.trim();
   return null;
+}
+
+export function withHarnessBalance(
+  entry: ProviderAccountWithQuota,
+  usage: ProviderAccountUsage | undefined,
+): ProviderAccountWithQuota {
+  const { account, quota } = entry;
+  if (
+    !entry.isActive ||
+    !account.isDefaultMigrated ||
+    account.authMethod !== "cli-managed" ||
+    account.providerKind !== "deepseek" ||
+    account.profilePath ||
+    account.secretRef ||
+    usage?.kind !== "money" ||
+    !usage.amounts.length ||
+    (quota && quota.checkedAt >= usage.checkedAt) ||
+    account.updatedAt > usage.checkedAt
+  )
+    return entry;
+  return {
+    ...entry,
+    account: { ...account, status: account.status === "paused" ? "paused" : "active" },
+    quota: {
+      accountId: account.id,
+      credentialRevision: account.credentialRevision,
+      source: "deepseek-harness",
+      checkedAt: usage.checkedAt,
+      state: usage.amounts.some(({ amount }) => amount > 0) ? "ok" : "rate-limited",
+      balances: usage.amounts,
+      windows: [],
+    },
+  };
 }
 
 export function activeCooldownUntilMs(entry: ProviderAccountWithQuota, now: number): number | null {
@@ -349,6 +383,9 @@ export function supportedAuthMethodsForCapabilities(
   providerKind: ProviderAccountProviderKind,
   capabilities: ProviderAccountCapabilities,
 ): ReadonlyArray<ProviderAccountAuthMethod> {
+  if (providerKind === "deepseek" && capabilities.canImportProfile) {
+    return capabilities.canImportApiKey ? ["profile-dir", "api-key"] : ["profile-dir"];
+  }
   const methods: ProviderAccountAuthMethod[] = [];
   if (capabilities.canImportApiKey) {
     methods.push("api-key");
