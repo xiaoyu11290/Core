@@ -170,7 +170,10 @@ vi.mock("../state/use-atom-command", () => ({
 vi.mock("../state/server", async () => {
   const Atom = await import("effect/reactivity/Atom");
   const config = Atom.make(null);
-  return { serverEnvironment: { configValueAtom: () => config } };
+  return {
+    environmentServerConfigsAtom: Atom.make(new Map()),
+    serverEnvironment: { configValueAtom: () => config },
+  };
 });
 vi.mock("../state/terminal", () => ({
   terminalEnvironment: { write: {}, resize: fixture.resizeCommand },
@@ -179,6 +182,7 @@ vi.mock("../state/preview", () => ({ previewEnvironment: { open: {} } }));
 vi.mock("../state/projects", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   return {
+    environmentProjects: { projectsAtom: Atom.make([]), projectAtom: () => Atom.make(null) },
     projectEnvironment: {
       fileMetadata: ({
         environmentId,

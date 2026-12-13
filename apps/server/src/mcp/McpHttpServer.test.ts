@@ -785,7 +785,7 @@ it.effect.each(clampedListLimits)(
 
 it("describes how Core resumes an existing assignment without including polling guidance", () => {
   const description = OrchestratorToolkit.tools.delegate_task.description ?? "";
-  expect(description).toContain("only `task` is required");
+  expect(description).toContain("Only `task` is required for single calls.");
   expect(description).toContain(
     "Send amendments and live steering to the existing owner with t3_thread_send",
   );
