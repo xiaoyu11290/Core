@@ -79,18 +79,12 @@ export function ChildTaskAttribution({
             const prior = selection;
             setSelection(id);
             setBusy(true);
-            try {
-              if (
-                !(await manage({
-                  action: "set_child_default_card",
-                  childThreadId: child.threadId,
-                  ...(id ? { cardId: id } : {}),
-                }))
-              )
-                setSelection(prior);
-            } finally {
-              setBusy(false);
-            }
+            const saved = await manage({
+              action: "set_child_default_card",
+              childThreadId: child.threadId,
+              ...(id ? { cardId: id } : {}),
+            }).finally(() => setBusy(false));
+            if (!saved) setSelection(prior);
           }}
         >
           {cards.length !== 1 && <option value="">{zh ? "自动识别" : "Automatic"}</option>}

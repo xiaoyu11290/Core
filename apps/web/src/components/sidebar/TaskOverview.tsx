@@ -80,19 +80,20 @@ export function TaskDiscussion({
   const pending = d.review === "pending";
   const submit = async () => {
     if (!onSave || !d.revision || !onDraft || busy) return;
-    setBusy(true);
-    try {
-      if (!pending && !(await onSave({ taskSubmissions: { [d.entryId]: d.revision } }))) return;
-      onDraft(reviewDraft(task, d, zh));
-      toastManager.add({
-        type: "info",
-        title: zh
-          ? "验收请求已放入主对话，请确认发送"
-          : "Review request drafted in the main chat. Send it when ready.",
-      });
-    } finally {
-      setBusy(false);
+    if (!pending) {
+      setBusy(true);
+      const saved = await onSave({ taskSubmissions: { [d.entryId]: d.revision } }).finally(() =>
+        setBusy(false),
+      );
+      if (!saved) return;
     }
+    onDraft(reviewDraft(task, d, zh));
+    toastManager.add({
+      type: "info",
+      title: zh
+        ? "验收请求已放入主对话，请确认发送"
+        : "Review request drafted in the main chat. Send it when ready.",
+    });
   };
   const canSubmit = onSave && onDraft && d.revision && task.state !== "closed" && !task.executing;
   return (
@@ -307,22 +308,16 @@ export function TaskOverview({
   const confirm = async () => {
     if (!onSave || busy) return;
     setBusy(true);
-    try {
-      if (
-        await onSave({
-          taskBriefs: {
-            [task.id]: {
-              goal: draft.goal.trim(),
-              stage: draft.stage.trim(),
-              next: draft.next.trim(),
-            },
-          },
-        })
-      )
-        setEditing(false);
-    } finally {
-      setBusy(false);
-    }
+    const saved = await onSave({
+      taskBriefs: {
+        [task.id]: {
+          goal: draft.goal.trim(),
+          stage: draft.stage.trim(),
+          next: draft.next.trim(),
+        },
+      },
+    }).finally(() => setBusy(false));
+    if (saved) setEditing(false);
   };
   const records = activity.evidence ?? [];
   const commands = records.reduce((n, r) => n + r.commands, 0);

@@ -530,24 +530,20 @@ function TimelineView({
   const submit = async () => {
     if (busy || !edit) return;
     setBusy(true);
-    try {
-      const ok = await manage({
-        action: mode,
-        cardId: selected.id,
-        ...(edit === "task" ? {} : { nodeId: edit.nodeId }),
-        ...(targetMode
-          ? { targetCardId: value }
-          : mode === "split_to_new_task"
-            ? { title: value.trim() }
-            : { reason: value.trim() }),
-      });
-      if (ok) {
-        setEdit(null);
-        if (mode === "merge_tasks") onSelect({ id: value, offset: 0 });
-        else onSelect({ id: selected.id, offset: 0 });
-      }
-    } finally {
-      setBusy(false);
+    const ok = await manage({
+      action: mode,
+      cardId: selected.id,
+      ...(edit === "task" ? {} : { nodeId: edit.nodeId }),
+      ...(targetMode
+        ? { targetCardId: value }
+        : mode === "split_to_new_task"
+          ? { title: value.trim() }
+          : { reason: value.trim() }),
+    }).finally(() => setBusy(false));
+    if (ok) {
+      setEdit(null);
+      if (mode === "merge_tasks") onSelect({ id: value, offset: 0 });
+      else onSelect({ id: selected.id, offset: 0 });
     }
   };
   return (
