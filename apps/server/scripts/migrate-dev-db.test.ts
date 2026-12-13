@@ -156,6 +156,22 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-src-" });
       const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-dest-" });
       const source = yield* createFixtureSource(sourceDir);
+      yield* withDatabase(
+        source,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          for (const root of ["stopped-thread", "running-thread", "archived-thread"]) {
+            yield* sql`INSERT INTO core_project_tasks
+              (card_id,project_id,root_thread_id,seq_num,title,created_at,updated_at)
+              VALUES (${root},'project-kept',${root},1,'draft review','2026-08-01','2026-08-01')`;
+            yield* sql`INSERT INTO core_task_backfills VALUES (${root},'2026-08-01')`;
+            yield* sql`INSERT INTO core_task_timeline_nodes
+              (node_id,root_thread_id,card_id,revision_num,seq,kind,title,preview_text,created_at,updated_at)
+              VALUES (${root},${root},${root},1,1,'task_lifecycle','done','done','2026-08-01','2026-08-01')`;
+            yield* sql`INSERT INTO core_task_lifecycle_details VALUES (${root},'completed','done')`;
+          }
+        }),
+      );
 
       const result = yield* runMigrateDevDb(
         { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
@@ -167,6 +183,21 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          assert.deepStrictEqual(yield* sql`SELECT card_id FROM core_project_tasks`, [
+            { card_id: "stopped-thread" },
+          ]);
+          assert.deepStrictEqual(yield* sql`SELECT node_id FROM core_task_lifecycle_details`, [
+            { node_id: "stopped-thread" },
+          ]);
+          assert.deepStrictEqual(yield* sql`SELECT root_thread_id FROM core_task_backfills`, [
+            { root_thread_id: "stopped-thread" },
+          ]);
+          if ((yield* sql`SELECT 1 FROM sqlite_master WHERE name='core_task_search'`).length) {
+            assert.deepStrictEqual(
+              yield* sql`SELECT k.card_id FROM core_task_search f JOIN core_task_search_keys k ON f.rowid=k.id WHERE core_task_search MATCH 'draft'`,
+              [{ card_id: "stopped-thread" }],
+            );
+          }
           const threads = yield* sql<{ thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
           const events = yield* sql<{ stream_id: string }>`

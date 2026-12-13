@@ -216,6 +216,39 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
 const FTS5_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
 
+// Timeline rows belong to the project root even when their source message has no thread.
+// Keep referencing tables ahead of core_project_tasks for deletion during pruning.
+const TASK_ROOT_TABLES = [
+  "core_task_thread_bindings",
+  "core_task_root_anchors",
+  "core_task_timeline_nodes",
+  "core_task_backfills",
+  "core_task_dirty_messages",
+  "core_task_dirty_items",
+  "core_task_dirty_assignments",
+  "core_project_tasks",
+];
+
+function visibleThreadFilter(name: string, thread: { notnull: number } | undefined) {
+  if (name === "orchestration_events") {
+    // Two ranges let SQLite seek the (aggregate_kind, stream_id) index instead of scanning.
+    return `WHERE (aggregate_kind = 'thread' AND stream_id IN (SELECT thread_id FROM copied_threads))
+      OR aggregate_kind < 'thread' OR aggregate_kind > 'thread'`;
+  }
+  if (TASK_ROOT_TABLES.includes(name))
+    return "WHERE root_thread_id IN (SELECT thread_id FROM copied_threads)";
+  if (name === "core_task_revisions" || name === "core_task_search_keys") {
+    return `WHERE card_id IN (SELECT card_id FROM src.core_project_tasks
+      WHERE root_thread_id IN (SELECT thread_id FROM copied_threads))`;
+  }
+  if (name === "core_task_lifecycle_details") {
+    return `WHERE node_id IN (SELECT node_id FROM src.core_task_timeline_nodes
+      WHERE root_thread_id IN (SELECT thread_id FROM copied_threads))`;
+  }
+  if (!thread || name === PROVIDER_SESSIONS_TABLE) return "";
+  return `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${thread.notnull === 0 ? " OR thread_id IS NULL" : ""}`;
+}
+
 // Settled threads stay: they are most of real history, and the UI shows them.
 const rootIsVisible = (sql: SqlClient.SqlClient) => sql`
   root.deleted_at IS NULL
@@ -234,10 +267,12 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       const schema = yield* sql<{ type: string; name: string; sql: string }>`
         SELECT type, name, sql FROM src.sqlite_master
         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'`;
-      const threadColumns = yield* sql<{ name: string; notnull: number }>`
-        SELECT m.name, c."notnull" FROM src.sqlite_master m, pragma_table_info(m.name, 'src') c
-        WHERE m.type = 'table' AND c.name = 'thread_id'`;
-      const threadIdNullable = new Map(threadColumns.map((row) => [row.name, row.notnull === 0]));
+      // table_info omits generated columns such as shell_usage_date, which cannot be inserted.
+      const columns = yield* sql<{ name: string; columnName: string; notnull: number }>`
+        SELECT m.name, c.name AS columnName, c."notnull"
+        FROM src.sqlite_master m, pragma_table_info(m.name, 'src') c
+        WHERE m.type='table' ORDER BY m.name,c.cid`;
+      const byTable = Map.groupBy(columns, (column) => column.name);
       // FTS5 makes its own shadow tables and contentless rows cannot be copied:
       // create the virtual table, skip its shadow tables and rows, and rebuild the
       // index once the messages and triggers are in.
@@ -298,18 +333,16 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       }
       for (const { name } of tables) {
         if (cleared.has(name) || virtualTables.includes(name)) continue;
-        const nullable = threadIdNullable.get(name);
-        const filter = !filtered
-          ? ""
-          : name === "orchestration_events"
-            ? // Two ranges let SQLite seek the (aggregate_kind, stream_id) index instead of scanning.
-              `WHERE (aggregate_kind = 'thread' AND stream_id IN (SELECT thread_id FROM copied_threads))
-                OR aggregate_kind < 'thread' OR aggregate_kind > 'thread'`
-            : nullable === undefined || name === PROVIDER_SESSIONS_TABLE
-              ? ""
-              : `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${nullable ? " OR thread_id IS NULL" : ""}`;
-        yield* sql.unsafe(`INSERT INTO main."${name}" SELECT * FROM src."${name}" ${filter}`)
-          .unprepared;
+        const fields = byTable.get(name) ?? [];
+        const thread = fields.find((field) => field.columnName === "thread_id");
+        const projection = fields
+          .map((field) => '"' + field.columnName.replaceAll('"', '""') + '"')
+          .join(", ");
+
+        const filter = filtered ? visibleThreadFilter(name, thread) : "";
+        yield* sql.unsafe(
+          `INSERT INTO main."${name}" SELECT ${projection} FROM src."${name}" ${filter}`,
+        ).unprepared;
       }
       yield* sql`DELETE FROM main.sqlite_sequence`;
       yield* sql`INSERT INTO main.sqlite_sequence SELECT name, seq FROM src.sqlite_sequence`;
@@ -404,6 +437,21 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
             SELECT provider_session_id FROM orchestration_v2_projection_provider_session_bindings
             WHERE thread_id IN (SELECT thread_id FROM kept_threads)
           )`;
+      yield* sql`DELETE FROM core_task_lifecycle_details WHERE node_id IN (
+        SELECT node_id FROM core_task_timeline_nodes WHERE root_thread_id NOT IN (SELECT thread_id FROM kept_threads)
+          OR thread_id NOT IN (SELECT thread_id FROM kept_threads))`;
+      yield* sql`DELETE FROM core_task_revisions WHERE card_id IN (
+        SELECT card_id FROM core_project_tasks WHERE root_thread_id NOT IN (SELECT thread_id FROM kept_threads))`;
+      for (const table of TASK_ROOT_TABLES) {
+        yield* sql`DELETE FROM ${sql(table)} WHERE root_thread_id NOT IN (SELECT thread_id FROM kept_threads)`;
+      }
+      // The copy omits virtual table rows. Reindex only the surviving cards on FTS5 builds.
+      if ((yield* sql`SELECT 1 FROM sqlite_master WHERE name='core_task_search'`).length) {
+        yield* sql`DELETE FROM core_task_search_keys WHERE card_id NOT IN (SELECT card_id FROM core_project_tasks)`;
+        yield* sql`INSERT INTO core_task_search(rowid,text)
+          SELECT k.id,t.title||' '||coalesce(t.goal_summary,'')||' '||coalesce(t.archive_keywords,'')
+          FROM core_task_search_keys k JOIN core_project_tasks t USING(card_id)`;
+      }
       for (const { name } of threadTables) {
         yield* sql.unsafe(
           `DELETE FROM "${name}" WHERE thread_id NOT IN (SELECT thread_id FROM kept_threads)`,
