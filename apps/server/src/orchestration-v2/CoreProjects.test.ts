@@ -92,6 +92,7 @@ function testLayer(
     restores: ThreadId[];
     managers?: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
     offline?: boolean;
+    receipts?: string[];
   },
 ) {
   const event = {
@@ -139,6 +140,10 @@ function testLayer(
           hasReceipt: () => Effect.succeed(false),
           dispatch: (cmd) =>
             Effect.sync(() => {
+              if (cmd.type === "message.dispatch" && saved?.receipts) {
+                saved.receipts.push(cmd.text);
+                return { storedEvents: [], sequence: 1 };
+              }
               if (cmd.type === "thread.unarchive" && saved?.root) {
                 saved.restores.push(cmd.threadId);
                 saved.root = { ...saved.root, archivedAt: null };
@@ -910,15 +915,15 @@ it.effect("keeps a new task open until the current results of all its workers ar
       activityProgressOnly: true,
       activityTaskId: "task:" + key,
     };
-    const accepted = (yield* core.taskBoard(ongoing)).open[0]!;
-    assert.deepInclude(accepted, { state: "open", reviewStatus: "accepted" });
+    const accepted = (yield* core.taskBoard(ongoing)).closed[0]!;
+    assert.deepInclude(accepted, { state: "completed", reviewStatus: "accepted" });
     const revise = "revision";
     const revision = projectDeliveryRevision(revise, ThreadId.make("design"), delivery + revise)!;
     yield* add(revise, "design", "Layout");
     yield* sql`UPDATE orchestration_v2_projection_subagents SET
       payload_json=json_set(payload_json,'$.createdBy','user','$.followupToAssignmentId','design','$.prompt','One more question')
       WHERE subagent_id=${revise}`;
-    const followup = (yield* core.taskBoard(ongoing)).open[0]!;
+    const followup = (yield* core.taskBoard(ongoing)).closed[0]!;
     assert.equal(followup.revision, accepted.revision);
     assert.equal(followup.members.length, 2);
     assert.equal(followup.reviewStatus, "accepted");
@@ -928,7 +933,7 @@ it.effect("keeps a new task open until the current results of all its workers ar
     });
     assert.equal((yield* core.taskBoard(ongoing)).open[0]?.reviewStatus, "pending");
     yield* review(revise, "accepted", "design");
-    const checked = (yield* core.taskBoard(ongoing)).open[0]!;
+    const checked = (yield* core.taskBoard(ongoing)).closed[0]!;
     assert.equal(checked.reviewStatus, "accepted");
     assert.equal(checked.members.length, 2);
     yield* settings.updateSettings({
@@ -1681,7 +1686,7 @@ it.effect(
         discussion.closed.find((task) => task.id === "task:child-B")?.state,
         "completed",
       );
-      assert.deepInclude(discussion.activity!.comments, {
+      assert.deepInclude([...(discussion.activity!.comments ?? [])], {
         memberId: NodeId.make("ppt-discussion"),
         quotedMemberId: NodeId.make("B"),
         snippet: "",
@@ -1892,9 +1897,10 @@ it.effect(
         assert.isNull(page.destinations?.stopped);
       }
       assert.isFalse(nextPage.entries.some((entry) => entry.id === "dispatch/B"));
-      assert.includeDeepMembers(nextPage.dispatches!, [
-        { memberId: NodeId.make("B"), at: time(2), text: "Check the keyboard" },
-      ]);
+      assert.includeDeepMembers(
+        [...nextPage.dispatches!],
+        [{ memberId: NodeId.make("B"), at: time(2), text: "Check the keyboard" }],
+      );
       assert.equal(
         new Set([...firstPage.entries, ...nextPage.entries].map((entry) => entry.id)).size,
         firstPage.total,
@@ -2863,7 +2869,7 @@ it.effect(
       assert.equal(activeA.state, "active");
       assert.equal(activeA.workers?.length, 3);
       assert.equal(
-        reworked.activity?.workers.find((worker) => worker.id === "sub:wA3")?.activeRunId,
+        reworked.activity?.workers?.find((worker) => worker.id === "sub:wA3")?.activeRunId,
         "wA3:run1",
       );
       assert.isTrue(
@@ -3232,4 +3238,170 @@ it.effect.each(["confirm", "timeout"] as const)(
       ),
     );
   },
+);
+
+it.effect(
+  "splits a discussion message into independent durable cards and reopens only its selected revision",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const scope = { projectId, rootThreadId: threadId };
+      const long = "write report " + "x".repeat(400) + " and draw graph";
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('question',${threadId},'turn','user',0,'1','1',json_object('text',${long}))`;
+      const create = (title: string) =>
+        core.projectTask(scope, { action: "create", title, excerpt: title }, "turn", "question");
+      const [report] = yield* create("write report");
+      const [graph] = yield* create("draw graph");
+      assert.notEqual(report!.cardId, graph!.cardId);
+      assert.equal((yield* create("write report"))[0]?.cardId, report!.cardId);
+      const board = () =>
+        core.taskBoard({
+          ...scope,
+          closedOffset: 0,
+          timeline: true,
+          activityTaskId: report!.cardId,
+        });
+      const first = yield* board();
+      assert.lengthOf(first.tasks!, 2);
+      assert.lengthOf(first.nodes!, 1);
+      const node = first.nodes![0]!;
+      assert.equal(node.previewText, "write report");
+      assert.equal(node.messageId, "question");
+      assert.equal((yield* core.taskNodeDetail({ ...scope, nodeId: node.nodeId }))?.body, long);
+      yield* core.taskManage({ ...scope, action: "complete_task", cardId: report!.cardId });
+      assert.equal(
+        (yield* core.projectTask(
+          scope,
+          { action: "lookup_archive", query: "report" },
+          "turn",
+          "question",
+        ))[0]?.status,
+        "completed",
+      );
+      yield* core.taskManage({
+        ...scope,
+        action: "reopen_task",
+        cardId: report!.cardId,
+        reason: "add appendix",
+      });
+      const reopened = yield* board();
+      assert.equal(reopened.tasks!.find((t) => t.cardId === report!.cardId)?.revisionNum, 2);
+      assert.equal(reopened.revisions![0]?.revisionNum, 1);
+      assert.equal(reopened.nodes!.at(-1)?.previewText, "add appendix");
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "backfills one root, keeps same-window assignments separate and claims an ambiguous child message",
+  () => {
+    const receipts: string[] = [];
+    return Effect.gen(function* () {
+      const core = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const scope = { projectId, rootThreadId: threadId };
+      const child = ThreadId.make("shared-window");
+      for (const [id, root, card, previous] of [
+        ["a", threadId, "project-task:v2:aaa", null],
+        ["b", threadId, "project-task:v2:bbb", "a"],
+        ["outside", "other", "ccc", null],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,updated_at,payload_json) VALUES(${id},${root},'parent','codex',${child},'app_owned','completed',${id},json_object('projectTaskThreadId',${card},'projectTaskTitle',${card},'afterTaskId',${previous},'prompt','prompt','result','delivery'))`;
+      }
+      const input = {
+        ...scope,
+        closedOffset: 0,
+        timeline: true,
+        childThreadId: child,
+        activityTaskId: "task:project-task:v2:bbb",
+      };
+      const board = yield* core.taskBoard(input);
+      assert.lengthOf(board.tasks!, 2);
+      assert.equal(board.nodes![0]?.sourceCardId, "task:project-task:v2:aaa");
+      assert.equal(board.nodes![0]?.sourceNodeId, "delivery/a");
+      assert.lengthOf(yield* sql`SELECT * FROM core_task_backfills`, 1);
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json) VALUES('ambiguous',${child},'user',0,'c','c','{"text":"revise it"}')`;
+      const pending = yield* core.taskBoard(input);
+      assert.equal(pending.pendingClaimCount, 1);
+      const nodeId = pending.pendingClaims![0]!.nodeId;
+      yield* core.taskManage({
+        ...scope,
+        action: "claim_node",
+        cardId: "task:project-task:v2:bbb",
+        nodeId,
+      });
+      yield* core.taskManage({
+        ...scope,
+        action: "set_child_default_card",
+        childThreadId: child,
+        cardId: "task:project-task:v2:aaa",
+      });
+      const claimed = yield* core.taskBoard(input);
+      assert.equal(claimed.pendingClaimCount, 0);
+      assert.equal(claimed.childDefaultCard, "task:project-task:v2:aaa");
+      assert.equal(claimed.nodes!.at(-1)?.syncState, "pending_sync_to_boss");
+      assert.deepEqual(receipts, []);
+      yield* core.taskManage({ ...scope, nodeId, action: "sync_child_to_boss" });
+      yield* core.taskManage({ ...scope, nodeId, action: "sync_child_to_boss" });
+      assert.lengthOf(receipts, 1);
+      assert.include(receipts[0]!, nodeId);
+      assert.equal((yield* core.taskNodeDetail({ ...scope, nodeId }))?.node.syncState, "synced");
+    }).pipe(
+      Effect.provide(
+        testLayer([], 10, undefined, {
+          receipts,
+          project: { id: projectId, archivedAt: null },
+          root: null,
+          restores: [],
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "pages compact timeline metadata in SQL and reads only the selected reply's tool interval",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const scope = { projectId, rootThreadId: threadId };
+      const input = { ...scope, timeline: true, closedOffset: 0 };
+      const text = "draft " + "z".repeat(700);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES('r',${threadId},1,'codex','completed','1','{"userMessageId":"u"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('u',${threadId},'r','user',0,'1','1','{"text":"draft"}')`;
+      const [card] = yield* core.projectTask(
+        scope,
+        { action: "create", title: "draft", excerpt: "draft" },
+        "r",
+        "u",
+      );
+      const cardId = card!.cardId;
+      for (let n = 0; n < 32; n++) {
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json) VALUES(${"tool" + n},${threadId},'r',${n * 2},'command_execution','completed','2',json_object('input','pwd','output',${text}))`;
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json) VALUES(${"reply" + n},${threadId},'r',${n * 2 + 1},'assistant_message','completed','3',json_object('text',${text},'phase',${n === 31 ? "final_answer" : "partial_answer"}))`;
+      }
+      const first = yield* core.taskBoard({ ...input, activityTaskId: cardId });
+      const second = yield* core.taskBoard({
+        ...input,
+        activityTaskId: cardId,
+        activityOffset: 30,
+      });
+      assert.lengthOf(first.nodes!, 30);
+      assert.equal(second.nodes![0]?.seq, 31);
+      assert.isTrue([...first.nodes!, ...second.nodes!].every((n) => n.previewText.length <= 240));
+      const reply = second.nodes!.find((n) => n.kind === "boss_delivery")!;
+      assert.equal(reply.toolCount, 1);
+      assert.equal(first.tasks![0]?.status, "completed");
+      const detail = yield* core.taskNodeDetail({ ...scope, nodeId: reply.nodeId });
+      assert.equal(detail?.body, text);
+      assert.deepEqual(
+        detail?.toolTrace.map((t) => t.id),
+        ["tool31"],
+      );
+      const plan = yield* sql<{
+        detail: string;
+      }>`EXPLAIN QUERY PLAN SELECT node_id FROM core_task_timeline_nodes WHERE card_id=${cardId} ORDER BY seq LIMIT 30`;
+      assert.isTrue(plan.some((r) => r.detail.includes("INDEX") && r.detail.includes("card_id")));
+    }).pipe(Effect.provide(testLayer([]))),
 );

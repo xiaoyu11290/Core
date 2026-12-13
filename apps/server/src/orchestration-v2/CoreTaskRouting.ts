@@ -19,6 +19,7 @@ export interface CoreTaskOwner {
 
 export interface CoreTaskRouting {
   readonly revision: MessageId;
+  readonly archiveIndex?: string;
   readonly steering: boolean;
   readonly ownsCurrentRun?: true;
   readonly continuingDispatch?: true;
@@ -41,6 +42,7 @@ export function resolveCoreChildFollowup(
   text: string,
   taskId?: ThreadId,
   stageTitle?: string,
+  defaultTask?: ThreadId,
 ) {
   type Assignment = OrchestrationV2Subagent;
   const tasks = new Map<ThreadId, Assignment[]>();
@@ -84,6 +86,10 @@ export function resolveCoreChildFollowup(
       if (matched.length) choices = matched.map((match) => match.entry);
     }
   }
+  if (choices.length > 1 && defaultTask) {
+    const preferred = choices.find(([id]) => id === defaultTask);
+    if (preferred) choices = [preferred];
+  }
   if (choices.length !== 1) {
     return {
       assignment: undefined,
@@ -106,10 +112,7 @@ export function resolveCoreChildFollowup(
   if (!stageTitle && (stages.length > 0 || active.length > 0) && stageNames.size > 1) {
     return {
       assignment: undefined,
-      taskId:
-        taskId || rounds.some((round) => mentions(round.projectTaskTitle))
-          ? selectedTask
-          : undefined,
+      taskId: selectedTask,
       choices: [...stageNames].filter((stage): stage is string => stage !== undefined),
     };
   }
@@ -249,7 +252,18 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   `;
   const current = rows[0];
   if (!current) return null;
+  const index = yield* sql<{
+    line: string;
+  }>`SELECT '#'||seq_num||' '||substr(title,1,48)||' ['||status||'] '||substr(coalesce(archive_summary,''),1,64) AS line FROM core_project_tasks WHERE project_id=(SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id=${threadId}) AND root_thread_id=${threadId} AND status!='deleted' ORDER BY updated_at DESC,card_id LIMIT 40`;
   return {
+    ...(index.length
+      ? {
+          archiveIndex: index
+            .map((row) => row.line)
+            .join("\n")
+            .slice(0, 3000),
+        }
+      : {}),
     revision: MessageId.make(current.revision),
     steering: current.steering === 1,
     ...(current.owns_current_run === 1 ? { ownsCurrentRun: true as const } : {}),
@@ -277,11 +291,16 @@ function describeOwners(owners: ReadonlyArray<CoreTaskOwner>): string {
 }
 
 export function coreTaskRoutingBrief(context: CoreTaskRouting | null): string {
-  if (!context?.owners.length) return "";
+  if (!context?.owners.length) return context?.archiveIndex ?? "";
   const owners = describeOwners(context.owners);
-  return context.steering
-    ? `这是用户对当前工作的引导。把更新交回 ${owners}，用 t3_thread_send 保留原上下文。`
-    : `本轮或上轮的负责人：${owners}。已核实的答案由主对话直接回复。需要查证或修订时，找到对应任务和负责人，用 t3_thread_send 续办。使用旧成果制作另一份成品时，按用户的模型备注选负责人，附上原文件。新成品或同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`;
+  return [
+    context.archiveIndex,
+    context.steering
+      ? `这是用户对当前工作的引导。把更新交回 ${owners}，用 t3_thread_send 保留原上下文。`
+      : `本轮或上轮的负责人：${owners}。已核实的答案由主对话直接回复。需要查证或修订时，找到对应任务和负责人，用 t3_thread_send 续办。使用旧成果制作另一份成品时，按用户的模型备注选负责人，附上原文件。新成品或同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export class CoreProposalRevisionConflict extends Schema.TaggedError<CoreProposalRevisionConflict>()(

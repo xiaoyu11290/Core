@@ -1,4 +1,6 @@
 import {
+  CoreProjectTaskAction,
+  CoreTaskIndexEntry,
   ProjectChildState,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
@@ -88,6 +90,17 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const ProjectTaskTool = Tool.make("t3_project_task", {
+  description:
+    "Manage deliverables in the current project. Create or split with an exact excerpt of the current user message. Continue an existing card, merge into targetCardId, reopen with a reason, complete, or look up archived outcomes by query.",
+  parameters: CoreProjectTaskAction,
+  success: Schema.Array(CoreTaskIndexEntry),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "管理项目任务")
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const ProjectRememberTool = Tool.make("t3_project_remember", {
   description:
     "Core director only. Save an enduring project requirement explicitly confirmed in the latest user message. Quote the exact words. Skip questions, tentative ideas, one-off tasks and credentials.",
@@ -441,6 +454,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   ProjectMemoryTool,
+  ProjectTaskTool,
   ProjectRememberTool,
   ProjectReviewTool,
   ProjectChildStateTool,

@@ -11,6 +11,7 @@ export const CORE_DIRECTOR_TOOLS = [
   "t3_thread_list",
   "task_status",
   "t3_project_review",
+  "t3_project_task",
   "t3_project_remember",
   "task_cancel",
   "t3_thread_interrupt",

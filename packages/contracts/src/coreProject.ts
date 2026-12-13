@@ -193,9 +193,127 @@ export const CoreDecision = Schema.Struct({
 });
 export type CoreDecision = typeof CoreDecision.Type;
 export const CORE_TASK_ACTIVITY_PAGE_SIZE = 24;
+export const CoreTaskTimelineNode = Schema.Struct({
+  nodeId: Schema.String,
+  title: Schema.String,
+  previewText: Schema.String,
+  createdAt: Schema.String,
+  cardId: Schema.NullOr(Schema.String),
+  parentNodeId: Schema.NullOr(Schema.String),
+  sourceCardId: Schema.NullOr(Schema.String),
+  sourceNodeId: Schema.NullOr(Schema.String),
+  assignmentId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  runId: Schema.NullOr(Schema.String),
+  messageId: Schema.NullOr(Schema.String),
+  turnId: Schema.NullOr(Schema.String),
+  status: Schema.NullOr(Schema.String),
+  revisionNum: NonNegativeInt,
+  seq: NonNegativeInt,
+  toolCount: NonNegativeInt,
+  kind: Schema.Literals([
+    "user_request",
+    "boss_decision",
+    "dispatch",
+    "child_interim",
+    "question_gate",
+    "child_followup_comment",
+    "child_delivery",
+    "boss_delivery",
+    "task_lifecycle",
+  ]),
+  syncState: Schema.Literals(["synced", "pending_claim", "pending_sync_to_boss", "local_only"]),
+});
+export type CoreTaskTimelineNode = typeof CoreTaskTimelineNode.Type;
+export const CoreTaskNodeDetailInput = Schema.Struct({
+  projectId: ProjectId,
+  rootThreadId: ThreadId,
+  nodeId: Schema.optionalKey(Schema.String),
+  threadId: Schema.optionalKey(Schema.String),
+  messageId: Schema.optionalKey(Schema.String),
+  runId: Schema.optionalKey(Schema.String),
+  assignmentId: Schema.optionalKey(Schema.String),
+});
+export type CoreTaskNodeDetailInput = typeof CoreTaskNodeDetailInput.Type;
+export const CoreTaskNodeDetail = Schema.Struct({
+  subtype: Schema.optionalKey(Schema.String),
+  node: CoreTaskTimelineNode,
+  body: Schema.String,
+  toolTrace: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      type: Schema.String,
+      status: Schema.String,
+      detail: Schema.String,
+    }),
+  ),
+});
+export type CoreTaskNodeDetail = typeof CoreTaskNodeDetail.Type;
+export const CoreTaskManageInput = Schema.Struct({
+  projectId: ProjectId,
+  rootThreadId: ThreadId,
+  action: Schema.Literals([
+    "claim_node",
+    "ignore_claim",
+    "split_to_new_task",
+    "move_node_to_task",
+    "merge_tasks",
+    "sync_child_to_boss",
+    "reopen_task",
+    "complete_task",
+    "set_child_default_card",
+  ]),
+  nodeId: Schema.optionalKey(Schema.String),
+  cardId: Schema.optionalKey(Schema.String),
+  targetCardId: Schema.optionalKey(Schema.String),
+  childThreadId: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+});
+export type CoreTaskManageInput = typeof CoreTaskManageInput.Type;
+export const CoreTaskChange = Schema.Struct({
+  cardId: Schema.NullOr(Schema.String),
+  rootThreadId: ThreadId,
+});
+export type CoreTaskChange = typeof CoreTaskChange.Type;
+export const CoreProjectTaskAction = Schema.Struct({
+  offset: Schema.optionalKey(NonNegativeInt),
+  action: Schema.Literals([
+    "create",
+    "continue",
+    "split",
+    "merge",
+    "reopen",
+    "complete",
+    "lookup_archive",
+  ]),
+  cardId: Schema.optionalKey(Schema.String),
+  targetCardId: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+  goalSummary: Schema.optionalKey(Schema.String),
+  excerpt: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  query: Schema.optionalKey(Schema.String),
+});
+export type CoreProjectTaskAction = typeof CoreProjectTaskAction.Type;
+export const CoreTaskIndexEntry = Schema.Struct({
+  cardId: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  revisionNum: NonNegativeInt,
+  number: NonNegativeInt,
+  summary: Schema.String,
+  updatedAt: Schema.String,
+});
+export type CoreTaskIndexEntry = typeof CoreTaskIndexEntry.Type;
 export const CoreTaskBoardInput = Schema.Struct({
   projectId: ProjectId,
   rootThreadId: ThreadId,
+  timeline: Schema.optionalKey(Schema.Boolean),
+  taskOffset: Schema.optionalKey(NonNegativeInt),
+  pendingOffset: Schema.optionalKey(NonNegativeInt),
+  revisionOffset: Schema.optionalKey(NonNegativeInt),
+  childThreadId: Schema.optionalKey(ThreadId),
   closedOffset: NonNegativeInt,
   activityTaskId: Schema.optionalKey(Schema.String),
   activityOffset: Schema.optionalKey(NonNegativeInt),
@@ -312,6 +430,7 @@ const CoreTaskUsage = Schema.Struct({
   incomplete: NonNegativeInt,
 });
 const CoreTaskActivity = Schema.Struct({
+  nodes: Schema.optionalKey(Schema.Array(CoreTaskTimelineNode)),
   usage: Schema.optionalKey(Schema.Array(CoreTaskUsage)),
   evidence: Schema.optionalKey(
     Schema.Array(
@@ -435,6 +554,22 @@ const CoreProjectTask = Schema.Struct({
 });
 export type CoreProjectTask = typeof CoreProjectTask.Type;
 export const CoreTaskBoard = Schema.Struct({
+  taskTotal: Schema.optionalKey(NonNegativeInt),
+  nodeTotal: Schema.optionalKey(NonNegativeInt),
+  tasks: Schema.optionalKey(Schema.Array(CoreTaskIndexEntry)),
+  nodes: Schema.optionalKey(Schema.Array(CoreTaskTimelineNode)),
+  pendingClaims: Schema.optionalKey(Schema.Array(CoreTaskTimelineNode)),
+  pendingClaimCount: Schema.optionalKey(NonNegativeInt),
+  childDefaultCard: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  revisions: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        revisionNum: NonNegativeInt,
+        completedAt: Schema.String,
+        summary: Schema.String,
+      }),
+    ),
+  ),
   activityTask: Schema.optionalKey(CoreProjectTask),
   open: Schema.Array(CoreProjectTask),
   closed: Schema.Array(CoreProjectTask),

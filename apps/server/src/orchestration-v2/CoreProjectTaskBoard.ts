@@ -233,7 +233,9 @@ function taskState(
         : "pending";
     state =
       reviewStatus === "accepted"
-        ? "completed"
+        ? override === "open"
+          ? "open"
+          : "completed"
         : reviewStatus === "needs_work"
           ? "attention"
           : "open";
@@ -884,11 +886,7 @@ export const readProjectTaskBoard = Effect.fn("CoreProjects.readTaskBoard")(func
   const states = new Map<string, ReturnType<typeof taskState>>();
   for (const group of groups.values()) {
     const override = config.taskDispositions?.[group.revision];
-    const outcome = taskState(group, override, now, verdicts);
-    const status =
-      input.includeDiscussions && outcome.state === "completed"
-        ? { ...outcome, state: "open" as const }
-        : outcome;
+    const status = taskState(group, override, now, verdicts);
     let pendingSubmission: CoreTaskDiscussion | undefined;
     const stages = new Set([...group.reviewStages.values()].map((stage) => stage.id));
     for (const [id, discussion] of group.discussions) {

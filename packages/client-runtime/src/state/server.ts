@@ -1325,6 +1325,14 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:settings:${environmentId}`),
     ),
   );
+  const taskBoardChanges = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "core:task-board-changes",
+    tag: WS_METHODS.coreTaskBoardChanges,
+    idleTtlMs: 0,
+  });
+  const taskBoardRevision = Atom.family((key: string) =>
+    Atom.make(0).pipe(Atom.withLabel("core:board:" + key)),
+  );
   const reviewRefresh = ({
     environmentId,
     input,
@@ -1500,12 +1508,51 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 30_000,
       refreshTrigger: reviewRefresh,
     }),
+    coreTaskManage: createEnvironmentRpcCommand(runtime, {
+      label: "core:task-manage",
+      tag: WS_METHODS.coreTaskManage,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.update(
+            taskBoardRevision(environmentId + "/" + input.rootThreadId),
+            (n) => n + 1,
+          ),
+        ),
+    }),
+    coreTaskNodeDetail: createEnvironmentQueryAtomFamily(runtime, {
+      label: "core:task-node-detail",
+      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.coreTaskNodeDetail>) =>
+        requestGuarded(WS_METHODS.coreTaskNodeDetail, input),
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
     coreTaskBoard: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "core:task-board",
       tag: WS_METHODS.coreTaskBoard,
       staleTimeMs: 0,
       idleTtlMs: 60_000,
-      refreshTrigger: reviewRefresh,
+      refreshTrigger: ({ environmentId, input }) =>
+        Atom.make((get) => {
+          const config = get(settingsValueAtom(environmentId))?.projectCoordinators[
+            input.projectId
+          ];
+          const live = input.timeline
+            ? get(
+                taskBoardChanges({
+                  environmentId,
+                  input: { projectId: input.projectId, rootThreadId: input.rootThreadId },
+                }),
+              )
+            : null;
+          return [
+            live?._tag === "Success" ? live.value : 0,
+            config,
+            get(taskBoardRevision(environmentId + "/" + input.rootThreadId)),
+            config?.reportReviews && Object.values(config.reportReviews).some((r) => r.fileRevision)
+              ? get(reviewFileChangeAtom(environmentId))
+              : null,
+          ] as const;
+        }).pipe(Atom.withEquality(Equal.equals)),
     }),
     coreOpenProject: createEnvironmentRpcCommand(runtime, {
       label: "core:open-project",

@@ -20,6 +20,13 @@ const handlers = {
       return yield* service.capabilities(scope, input);
     }),
   ),
+  t3_project_task: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.projectTask(scope, input);
+    }),
+  ),
   t3_project_remember: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

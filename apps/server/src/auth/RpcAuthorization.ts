@@ -132,9 +132,12 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.coreOpenProject]: AuthOrchestrationOperateScope,
   [WS_METHODS.coreDecision]: AuthOrchestrationOperateScope,
+  [WS_METHODS.coreTaskManage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.coreTaskNodeDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.coreProposals]: AuthOrchestrationReadScope,
   [WS_METHODS.coreMemorySearch]: AuthOrchestrationReadScope,
   [WS_METHODS.coreTaskBoard]: AuthOrchestrationReadScope,
+  [WS_METHODS.coreTaskBoardChanges]: AuthOrchestrationReadScope,
   [WS_METHODS.coreMemoryLookup]: AuthOrchestrationReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.

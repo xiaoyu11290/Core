@@ -971,6 +971,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   projectTaskThreadId: Schema.optional(ThreadId),
   projectTaskTitle: Schema.optional(Schema.String),
   stageTitle: Schema.optional(TrimmedNonEmptyString),
+  sourceCardId: Schema.optional(TrimmedNonEmptyString),
+  sourceNodeId: Schema.optional(TrimmedNonEmptyString),
   afterTaskId: Schema.optional(NodeId),
   followupToAssignmentId: Schema.optional(NodeId),
   quote: Schema.optional(OrchestrationV2TaskQuote),
@@ -3419,6 +3421,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    sourceCardId: Schema.optional(TrimmedNonEmptyString),
+    sourceNodeId: Schema.optional(TrimmedNonEmptyString),
     projectTaskThreadId: Schema.optional(ThreadId),
     projectTaskTitle: Schema.optional(Schema.String),
     stageTitle: Schema.optional(TrimmedNonEmptyString),
@@ -3602,6 +3606,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    sourceCardId: Schema.optional(TrimmedNonEmptyString),
+    sourceNodeId: Schema.optional(TrimmedNonEmptyString),
     afterTaskId: Schema.optional(NodeId),
     projectTaskThreadId: Schema.optional(ThreadId),
     projectTaskTitle: Schema.optional(TrimmedNonEmptyString),

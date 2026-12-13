@@ -7,6 +7,12 @@ import {
   newCoreTaskIssue,
   readCoreTaskRouting,
 } from "./CoreTaskRouting.ts";
+import * as Timeline from "./CoreTaskTimeline.ts";
+import type {
+  CoreTaskManageInput,
+  CoreTaskNodeDetailInput,
+  CoreProjectTaskAction,
+} from "@t3tools/contracts";
 import { readProjectTaskBoard } from "./CoreProjectTaskBoard.ts";
 import * as CoreReviewFiles from "./CoreReviewFiles.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
@@ -25,6 +31,8 @@ import {
   type CoreMemorySearch,
   type CoreMemoryLookup,
   type CoreMemoryBody,
+  type CoreProjectTask,
+  type CoreTaskBoard,
   type CoreTaskBoardInput,
   type CoreProposal,
   OrchestrationV2Command,
@@ -77,6 +85,7 @@ type Row = {
   error: string | null;
   task_id: string | null;
 };
+const encodeReceipt = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const err = (message: string) => new CoreProjectError({ message });
 const isCoreProjectError = Schema.is(CoreProjectError);
 const isRevisionConflict = Schema.is(CoreProposalRevisionConflict);
@@ -168,6 +177,7 @@ const make = Effect.gen(function* () {
   const providers = yield* ProviderRegistry,
     projects = yield* ProjectService,
     launch = yield* ThreadLaunchService;
+  const taskChanges = yield* keyedInvalidations<ThreadId>();
   const cardChanges = yield* keyedInvalidations<ThreadId>(),
     completions = yield* keyedInvalidations<CommandId>(),
     scope = yield* Effect.scope;
@@ -896,22 +906,214 @@ const make = Effect.gen(function* () {
       Effect.mapError(errorOf),
     );
 
-  const taskBoard = Effect.fn("core.taskBoard")(function* (input: CoreTaskBoardInput) {
+  const validateTimeline = Effect.fnUntraced(function* (
+    input: {
+      projectId: ProjectId;
+      rootThreadId: ThreadId;
+    },
+    historical = false,
+  ) {
     const config = (yield* settings.getSettings).projectCoordinators[input.projectId];
-    if (!config?.enabled || config.rootThreadId !== input.rootThreadId)
-      return yield* err("项目主会话已变更，请重新打开任务列表。");
-    const mismatched = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
-      WHERE thread_id=${input.rootThreadId} AND project_id!=${input.projectId}`;
-    if (mismatched.length) return yield* err("项目主会话不属于当前项目。");
-    const checks = yield* reviewFiles.check(
-      input.projectId,
-      input.rootThreadId,
-      config.reportReviews,
+    if (!config?.enabled) return yield* err("项目协调尚未启用。");
+    if (config.rootThreadId !== input.rootThreadId) {
+      const [root] = historical
+        ? yield* sql`SELECT 1 FROM orchestration_v2_projection_threads t WHERE thread_id=${input.rootThreadId} AND project_id=${input.projectId} AND deleted_at IS NULL AND json_extract(payload_json,'$.lineage.parentThreadId') IS NULL AND coalesce(json_extract(payload_json,'$.lineage.sideChat'),0)!=1 AND json_extract(payload_json,'$.forkedFrom') IS NULL AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_subagents s WHERE s.child_thread_id=t.thread_id) AND EXISTS(SELECT 1 FROM orchestration_v2_projection_subagents s WHERE s.thread_id=t.thread_id AND s.origin='app_owned')`
+        : [];
+      if (!root) return yield* err("项目主会话已变更。");
+    }
+    const mismatch =
+      yield* sql`SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=${input.rootThreadId} AND project_id!=${input.projectId}`;
+    if (mismatch.length) return yield* err("主会话不属于当前项目。");
+  });
+  const taskBoardChanges = (scope: { projectId: ProjectId; rootThreadId: ThreadId }) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        yield* validateTimeline(scope, true);
+        const sub = yield* taskChanges.subscribe(scope.rootThreadId);
+        const rows = yield* sql<{
+          id: string;
+        }>`SELECT child_thread_id AS id FROM orchestration_v2_projection_subagents WHERE thread_id=${scope.rootThreadId} AND origin='app_owned' AND child_thread_id IS NOT NULL UNION SELECT child_thread_id FROM core_task_thread_bindings WHERE root_thread_id=${scope.rootThreadId}`;
+        const relevant = new Set<string>([scope.rootThreadId, ...rows.map((r) => r.id)]);
+        const native = threads.streamDomainEvents.pipe(
+          Stream.filter((e) => {
+            if (!relevant.has(e.threadId)) return false;
+            switch (e.type) {
+              case "subagent.updated":
+                if (e.payload.childThreadId) relevant.add(e.payload.childThreadId);
+                return true;
+              case "message.updated":
+                return !e.payload.streaming;
+              case "run.updated":
+                return (
+                  e.payload.status === "completed" ||
+                  e.payload.status === "failed" ||
+                  e.payload.status === "rolled_back"
+                );
+              case "runtime-request.updated":
+                return true;
+              case "turn-item.updated":
+                return (
+                  e.payload.type === "user_input_request" ||
+                  (e.payload.type === "assistant_message" && e.payload.status === "completed")
+                );
+              default:
+                return false;
+            }
+          }),
+          Stream.map(() => undefined),
+        );
+        return Stream.merge(native, Stream.fromSubscription(sub)).pipe(
+          Stream.mapError(errorOf),
+          Stream.debounce("220 millis"),
+          Stream.scan(
+            () => 0,
+            (n) => n + 1,
+          ),
+        );
+      }).pipe(Effect.mapError(errorOf)),
     );
-    return yield* sql
-      .withTransaction(readProjectTaskBoard(input, config, checks))
-      .pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  const timelineReference = Effect.fn("core.timelineReference")(function* (
+    scope: { projectId: ProjectId; rootThreadId: ThreadId },
+    cardId: string | undefined,
+    nodeId?: string,
+  ) {
+    yield* validateTimeline(scope);
+    const [entry] = yield* sql<{
+      cardId: string;
+      nodeId: string | null;
+      summary: string;
+      title: string;
+    }>`SELECT t.card_id AS cardId,n.node_id AS nodeId,coalesce(n.preview_text,t.archive_summary,t.goal_summary,'') AS summary,t.title FROM core_project_tasks t LEFT JOIN core_task_timeline_nodes n ON n.node_id=${nodeId ?? null} AND n.card_id=t.card_id WHERE t.project_id=${scope.projectId} AND t.root_thread_id=${scope.rootThreadId} AND t.status!='deleted' AND t.card_id=coalesce(${cardId ?? null},(SELECT card_id FROM core_task_timeline_nodes WHERE node_id=${nodeId ?? null})) AND (${nodeId ?? null} IS NULL OR n.node_id IS NOT NULL)`;
+    return entry ?? null;
   }, Effect.mapError(errorOf));
+  const taskNodeDetail = Effect.fn("core.taskNodeDetail")(function* (
+    input: CoreTaskNodeDetailInput,
+  ) {
+    yield* validateTimeline(input, true);
+    return yield* Timeline.detail(input).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  }, Effect.mapError(errorOf));
+  const taskManage = Effect.fn("core.taskManage")(function* (input: CoreTaskManageInput) {
+    yield* validateTimeline(input);
+    if (input.action === "sync_child_to_boss") {
+      if (!input.nodeId) return yield* err("请选择需要同步的节点。");
+      const [node] = yield* sql<{
+        card: string;
+        preview: string;
+        child: string;
+        state: string;
+      }>`SELECT card_id AS card,preview_text AS preview,thread_id AS child,sync_state AS state FROM core_task_timeline_nodes WHERE root_thread_id=${input.rootThreadId} AND node_id=${input.nodeId}`;
+      if (node?.state === "pending_sync_to_boss")
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          threadId: input.rootThreadId,
+          commandId: CommandId.make("core:sync:" + input.nodeId),
+          messageId: MessageId.make("core:sync:" + input.nodeId),
+          text: yield* encodeReceipt({
+            kind: "child_result",
+            cardId: node.card,
+            nodeId: input.nodeId,
+            childThreadId: node.child,
+            preview: node.preview,
+          }),
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+    }
+    return yield* sql.withTransaction(Timeline.manage(input)).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.tap(() => taskChanges.publish(input.rootThreadId)),
+    );
+  }, Effect.mapError(errorOf));
+  const projectTask = Effect.fn("core.projectTask")(function* (
+    scope: { projectId: ProjectId; rootThreadId: ThreadId },
+    input: CoreProjectTaskAction,
+    run: string,
+    message: string,
+  ) {
+    yield* validateTimeline(scope);
+    const config = (yield* settings.getSettings).projectCoordinators[scope.projectId];
+    return yield* sql
+      .withTransaction(Timeline.projectAction(scope, input, run, message, config))
+      .pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.tap(() =>
+          input.action === "lookup_archive" && !input.cardId
+            ? Effect.void
+            : taskChanges.publish(scope.rootThreadId),
+        ),
+      );
+  }, Effect.mapError(errorOf));
+  const taskBoard = Effect.fn("core.taskBoard")(
+    function* (input: CoreTaskBoardInput) {
+      const config = (yield* settings.getSettings).projectCoordinators[input.projectId];
+      if (!config?.enabled || (!input.timeline && config.rootThreadId !== input.rootThreadId))
+        return yield* err("项目主会话已变更，请重新打开任务列表。");
+      if (config.rootThreadId !== input.rootThreadId) yield* validateTimeline(input, true);
+      const mismatched = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
+      WHERE thread_id=${input.rootThreadId} AND project_id!=${input.projectId}`;
+      if (mismatched.length) return yield* err("项目主会话不属于当前项目。");
+      const checks = yield* reviewFiles.check(
+        input.projectId,
+        input.rootThreadId,
+        config.reportReviews,
+      );
+      if (input.timeline)
+        return yield* sql
+          .withTransaction(Timeline.readTimeline(input, config, checks))
+          .pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const legacy = yield* readProjectTaskBoard(input, config, checks);
+            const timeline = yield* Timeline.readTimeline(input, config, checks);
+            const standalone = yield* sql<{
+              id: string;
+            }>`SELECT t.card_id AS id FROM core_project_tasks t WHERE t.project_id=${input.projectId} AND t.root_thread_id=${input.rootThreadId} AND t.status!='deleted' AND EXISTS(SELECT 1 FROM core_task_root_anchors a WHERE a.card_id=t.card_id) AND NOT EXISTS(SELECT 1 FROM core_task_timeline_nodes n WHERE n.card_id=t.card_id AND n.kind='dispatch') ORDER BY updated_at DESC,card_id LIMIT 20 OFFSET ${input.taskOffset ?? 0}`;
+            const standaloneIds = new Set(standalone.map((row) => row.id));
+            const extra = timeline.tasks
+              .filter((t) => standaloneIds.has(t.cardId))
+              .map((t): CoreProjectTask => ({
+                id: t.cardId,
+                title: t.title,
+                number: t.number,
+                updatedAt: t.updatedAt,
+                revision: t.cardId + "/v" + t.revisionNum,
+                rootThreadId: input.rootThreadId,
+                reply: null,
+                members: [],
+                state:
+                  t.status === "completed"
+                    ? "completed"
+                    : t.status === "closed"
+                      ? "closed"
+                      : "open",
+                executing: false,
+              }));
+            const closed = extra.filter((t) => t.state === "completed" || t.state === "closed");
+            const counts = { ...legacy.counts };
+            for (const t of extra) counts[t.state] = (counts[t.state] ?? 0) + 1;
+            const selected = extra.find((t) => t.id === input.activityTaskId);
+            return {
+              ...timeline,
+              ...legacy,
+              counts,
+              open: [...extra.filter((t) => t.state === "open"), ...legacy.open],
+              closed: [...closed, ...legacy.closed],
+              closedTotal: legacy.closedTotal + closed.length,
+              ...(selected ? { activityTask: selected } : {}),
+              ...(legacy.activity
+                ? { activity: { ...legacy.activity, nodes: timeline.nodes } }
+                : {}),
+            };
+          }),
+        )
+        .pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    },
+    Effect.map((board): CoreTaskBoard => board),
+    Effect.mapError(errorOf),
+  );
 
   return {
     open,
@@ -929,7 +1131,12 @@ const make = Effect.gen(function* () {
     lookupMemory,
     remember,
     taskRouting,
+    taskBoardChanges,
+    timelineReference,
     taskBoard,
+    taskManage,
+    taskNodeDetail,
+    projectTask,
   };
 });
 export class CoreProjects extends Context.Service<CoreProjects, Effect.Success<typeof make>>()(

@@ -155,6 +155,8 @@ export interface ThreadManagementSendInput {
   readonly senderThreadId?: ThreadId;
   readonly continueDispatch?: boolean;
   readonly projectTaskThreadId?: ThreadId;
+  readonly sourceCardId?: string;
+  readonly sourceNodeId?: string;
   readonly projectTaskTitle?: string;
   readonly stageTitle?: string;
   readonly linkedSender?: OrchestrationV2LinkedSender;
@@ -956,6 +958,8 @@ const make = Effect.gen(function* () {
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.continueDispatch ? { continueDispatch: true } : {}),
       ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
+      ...(input.sourceCardId ? { sourceCardId: input.sourceCardId } : {}),
+      ...(input.sourceNodeId ? { sourceNodeId: input.sourceNodeId } : {}),
       ...(input.projectTaskTitle ? { projectTaskTitle: input.projectTaskTitle } : {}),
       ...(input.stageTitle ? { stageTitle: input.stageTitle } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),

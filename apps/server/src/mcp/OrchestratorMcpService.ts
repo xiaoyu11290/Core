@@ -212,7 +212,13 @@ type TerminalTaskStatus = Extract<
   "completed" | "failed" | "cancelled" | "interrupted"
 >;
 
+import { coreTaskKeyFromCard } from "@t3tools/contracts";
+import type { CoreProjectTaskAction, CoreTaskIndexEntry } from "@t3tools/contracts";
 export interface OrchestratorMcpServiceShape {
+  readonly projectTask: (
+    scope: McpInvocationScope,
+    input: CoreProjectTaskAction,
+  ) => Effect.Effect<readonly CoreTaskIndexEntry[], OrchestratorMcpFailure>;
   readonly rememberProjectDecision: (
     scope: McpInvocationScope,
     input: { quote: string },
@@ -2804,6 +2810,27 @@ const make = Effect.gen(function* () {
       return { status, secretRef: secretRef.value };
     }),
 
+    projectTask: Effect.fn("OrchestratorMcpService.projectTask")(function* (scope, input) {
+      yield* requireCapability(scope);
+      if (!scope.coreProjectMain) return yield* failure("capability_denied", "需要项目主会话。");
+      const caller = yield* requireThreadScope(scope, "t3_project_task");
+      const parent = yield* loadThreadRecords(caller.thread.threadId, ["runs"], {
+        runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+      });
+      yield* assertLiveCaller(scope, parent);
+      const run = ThreadManagementService.latestActiveRun(parent);
+      if (!run) return yield* failure("parent_not_active", "当前回合已结束。");
+      const gate = yield* Effect.serviceOption(CoreProjects);
+      if (Option.isNone(gate)) return yield* failure("orchestration_error", "任务服务尚未就绪。");
+      return yield* gate.value
+        .projectTask(
+          { projectId: parent.thread.projectId, rootThreadId: parent.thread.id },
+          input,
+          run.id,
+          run.userMessageId ?? "",
+        )
+        .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
+    }),
     rememberProjectDecision: Effect.fn("OrchestratorMcpService.rememberProjectDecision")(
       function* (scope, input) {
         yield* requireCapability(scope);
@@ -3242,7 +3269,7 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         if (input.projectTaskThreadId || input.newProjectTaskTitle)
           return yield* failure("invalid_request", "指定任务归属需要使用本项目工作区。");
-        if (input.afterTaskId)
+        if (input.afterTaskId || input.sourceCardId || input.sourceNodeId)
           return yield* failure("invalid_request", "阶段交接仅支持本项目共享工作区。");
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
@@ -3328,6 +3355,21 @@ const make = Effect.gen(function* () {
       )
         return yield* failure("invalid_request", "本轮目标已更换或清除，等待新一轮的项目安排。");
       let handoff = "";
+      if (input.sourceCardId || input.sourceNodeId) {
+        if (!scope.coreProjectMain || input.isolation === "worktree")
+          return yield* failure("capability_denied", "知识接力需要同一项目主会话和共享工作区。");
+        const core = yield* Effect.serviceOption(CoreProjects);
+        if (Option.isNone(core)) return yield* failure("orchestration_error", "任务服务暂不可用。");
+        const source = yield* core.value
+          .timelineReference(
+            { projectId: parent.thread.projectId, rootThreadId: parent.thread.id },
+            input.sourceCardId,
+            input.sourceNodeId,
+          )
+          .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
+        if (!source) return yield* failure("invalid_request", "找不到来源任务或交付节点。");
+        handoff = "来源 " + source.title + " (" + source.cardId + ")\n" + source.summary;
+      }
       if (input.afterTaskId && !isRetryOfAcceptedDelegation) {
         if (!coordinatesTasks || input.isolation === "worktree")
           return yield* failure("invalid_request", "阶段交接仅限协调会话和共享工作区。");
@@ -3496,7 +3538,14 @@ const make = Effect.gen(function* () {
         parentThreadId: scope.thread.threadId,
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId,
-        ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
+        ...(input.projectTaskThreadId
+          ? {
+              projectTaskThreadId:
+                coreTaskKeyFromCard(input.projectTaskThreadId) ?? input.projectTaskThreadId,
+            }
+          : {}),
+        ...(input.sourceCardId ? { sourceCardId: input.sourceCardId } : {}),
+        ...(input.sourceNodeId ? { sourceNodeId: input.sourceNodeId } : {}),
         ...(input.afterTaskId ? { afterTaskId: input.afterTaskId } : {}),
         ...(input.newProjectTaskTitle ? { projectTaskTitle: input.newProjectTaskTitle } : {}),
         ...(isProjectManager && input.stageTitle ? { stageTitle: input.stageTitle } : {}),
@@ -4382,7 +4431,9 @@ const make = Effect.gen(function* () {
       const projectAssignments = assignments.filter(
         (task) => task.origin === "app_owned" && !task.remoteChild && task.childThreadId,
       );
-      const requestedTask = input.projectTaskThreadId;
+      const requestedTask = input.projectTaskThreadId
+        ? (coreTaskKeyFromCard(input.projectTaskThreadId) ?? input.projectTaskThreadId)
+        : undefined;
       const reference = requestedTask
         ? resolveProjectCardReference(projectAssignments, requestedTask)
         : undefined;
@@ -4392,7 +4443,25 @@ const make = Effect.gen(function* () {
           "该执行者参与过多项任务，请指定任务卡的 projectTaskThreadId。",
         );
       const matched = reference?.matched;
-      if (requestedTask && !matched)
+      const core = yield* Effect.serviceOption(CoreProjects);
+      const lookup = (card: string | undefined, node?: string) =>
+        parent && scope.coreProjectMain && Option.isSome(core)
+          ? core.value
+              .timelineReference(
+                { projectId: parent.thread.projectId, rootThreadId: parent.thread.id },
+                card,
+                node,
+              )
+              .pipe(Effect.mapError((e) => failure("invalid_request", e.message)))
+          : Effect.succeed(null);
+      const registered = requestedTask && !matched ? yield* lookup("task:" + requestedTask) : null;
+      const source =
+        input.sourceCardId || input.sourceNodeId
+          ? yield* lookup(input.sourceCardId, input.sourceNodeId)
+          : null;
+      if ((input.sourceCardId || input.sourceNodeId) && !source)
+        return yield* failure("invalid_request", "找不到来源任务或交付节点。");
+      if (requestedTask && !matched && !registered)
         return yield* failure("invalid_request", "目标任务不属于本项目。");
       const latestRun =
         parent && scope.coreProjectMain
@@ -4414,6 +4483,7 @@ const make = Effect.gen(function* () {
           : (matched?.projectTaskThreadId ?? requestedTask ?? previous?.projectTaskThreadId);
       const projectTaskTitle =
         input.newProjectTaskTitle ??
+        registered?.title ??
         projectAssignments.find(
           (task) => task.projectTaskThreadId === projectTaskThreadId && task.projectTaskTitle,
         )?.projectTaskTitle ??
@@ -4495,7 +4565,11 @@ const make = Effect.gen(function* () {
             ? { linkedSender: scope.client.senderThread }
             : {}),
           messageId,
-          text: input.message,
+          ...(input.sourceCardId ? { sourceCardId: input.sourceCardId } : {}),
+          ...(input.sourceNodeId ? { sourceNodeId: input.sourceNodeId } : {}),
+          text: source
+            ? input.message + "\n来源 " + source.title + "\n" + source.summary
+            : input.message,
           attachments: [],
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),

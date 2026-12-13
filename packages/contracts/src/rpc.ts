@@ -48,8 +48,12 @@ import {
   CoreMemoryPage,
   CoreTaskBoard,
   CoreTaskBoardInput,
+  CoreTaskNodeDetailInput,
+  CoreTaskNodeDetail,
+  CoreTaskManageInput,
+  CoreTaskChange,
 } from "./coreProject.ts";
-import { ThreadId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProjectId, ThreadId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -585,6 +589,9 @@ export const WS_METHODS = {
   coreProposals: "core.proposals",
   coreMemorySearch: "core.memorySearch",
   coreMemoryLookup: "core.memoryLookup",
+  coreTaskBoardChanges: "core.taskBoardChanges",
+  coreTaskManage: "core.taskManage",
+  coreTaskNodeDetail: "core.taskNodeDetail",
   coreTaskBoard: "core.taskBoard",
   coreDecision: "core.decision",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1026,6 +1033,22 @@ const WsCoreProposals = Rpc.make(WS_METHODS.coreProposals, {
 const WsCoreMemorySearch = Rpc.make(WS_METHODS.coreMemorySearch, {
   payload: CoreMemorySearch,
   success: CoreMemoryPage,
+  error: coreError,
+});
+const WsCoreTaskBoardChanges = Rpc.make(WS_METHODS.coreTaskBoardChanges, {
+  payload: Schema.Struct({ projectId: ProjectId, rootThreadId: ThreadId }),
+  success: Schema.Number,
+  error: coreError,
+  stream: true,
+});
+const WsCoreTaskManage = Rpc.make(WS_METHODS.coreTaskManage, {
+  payload: CoreTaskManageInput,
+  success: CoreTaskChange,
+  error: coreError,
+});
+const WsCoreTaskNodeDetail = Rpc.make(WS_METHODS.coreTaskNodeDetail, {
+  payload: CoreTaskNodeDetailInput,
+  success: Schema.NullOr(CoreTaskNodeDetail),
   error: coreError,
 });
 const WsCoreTaskBoard = Rpc.make(WS_METHODS.coreTaskBoard, {
@@ -2381,6 +2404,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksUnlinkRpc,
   WsCoreOpenProject,
   WsCoreProposals,
+  WsCoreTaskNodeDetail,
+  WsCoreTaskBoardChanges,
+  WsCoreTaskManage,
   WsCoreTaskBoard,
   WsCoreMemorySearch,
   WsCoreMemoryLookup,

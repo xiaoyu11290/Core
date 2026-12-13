@@ -1,5 +1,5 @@
 import { goalDeliveriesAccepted } from "./CoreProjectTaskBoard.ts";
-import { projectDeliveryRevision } from "@t3tools/shared/coreProjectMemory";
+import { projectDeliveryRevision, reportedFiles } from "@t3tools/shared/coreProjectMemory";
 import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
 import { readCoreTaskRouting, type CoreTaskRouting } from "./CoreTaskRouting.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
@@ -521,6 +521,17 @@ export interface ProjectionStoreV2Shape {
     objective: string,
     reviews: ProjectCoordinator["reportReviews"],
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly getTimelineCard: (
+    root: ThreadId,
+    key: ThreadId,
+  ) => Effect.Effect<string | null, ProjectionStoreV2Error>;
+  readonly getChildBindings: (
+    root: ThreadId,
+    child: ThreadId,
+  ) => Effect.Effect<
+    readonly { key: string; preferred: number; status: string }[],
+    ProjectionStoreV2Error
+  >;
   readonly getCoreTaskRouting: (
     threadId: ThreadId,
     runId: RunId,
@@ -2637,6 +2648,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               break;
             }
             case "subagent.updated": {
+              const paths =
+                event.payload.origin === "app_owned" &&
+                event.payload.result &&
+                event.payload.status === "completed"
+                  ? reportedFiles(event.payload.result).slice(0, 8).join("\n").slice(0, 1200)
+                  : "";
               const payloadJson = yield* encodeSubagentPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
@@ -2656,7 +2673,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 completed_at,
                 updated_at,
                 completion_delivery_state,
-                report_revision,
+                report_revision,task_artifact_paths,
                 payload_json
               )
               VALUES (
@@ -2675,7 +2692,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${nullableStringField(payload, "completedAt")},
                 ${stringField(payload, "updatedAt")},
                 ${event.payload.completionDelivery?.state ?? null},
-                ${event.payload.origin === "app_owned" && event.payload.status === "completed" ? projectDeliveryRevision(event.payload.id, event.payload.childThreadId, event.payload.result) : null},
+                ${event.payload.origin === "app_owned" && event.payload.status === "completed" ? projectDeliveryRevision(event.payload.id, event.payload.childThreadId, event.payload.result) : null},${paths},
                 ${payloadJson}
               )
               ON CONFLICT(subagent_id)
@@ -2693,7 +2710,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 started_at = excluded.started_at,
                 completed_at = excluded.completed_at,
                 updated_at = excluded.updated_at,
-                report_revision = excluded.report_revision,
+                report_revision = excluded.report_revision,task_artifact_paths=excluded.task_artifact_paths,
                 completion_delivery_state = COALESCE(
                   excluded.completion_delivery_state,
                   orchestration_v2_projection_subagents.completion_delivery_state
@@ -9473,6 +9490,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         goalDeliveriesAccepted(threadId, objective, reviews).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+        ),
+      getTimelineCard: (root, key) =>
+        sql<{
+          title: string;
+        }>`SELECT title FROM core_project_tasks WHERE root_thread_id=${root} AND card_id=${"task:" + key} AND status NOT IN ('deleted','closed','completed')`.pipe(
+          Effect.map((rows) => rows[0]?.title ?? null),
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
+        ),
+      getChildBindings: (root, child) =>
+        sql<{
+          key: string;
+          preferred: number;
+          status: string;
+        }>`SELECT substr(b.card_id,6) AS key,b.is_user_default AS preferred,t.status FROM core_task_thread_bindings b JOIN core_project_tasks t USING(card_id) WHERE b.root_thread_id=${root} AND b.child_thread_id=${child}`.pipe(
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
         ),
       getCoreTaskRouting: (threadId, runId) =>
         readCoreTaskRouting(threadId, runId).pipe(

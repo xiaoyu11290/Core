@@ -212,6 +212,8 @@ it.effect(
         ProjectionStore.ProjectionStoreV2.of({
           projectPermissionTargets: () => Effect.succeed([]),
           goalDeliveriesAccepted: () => Effect.die("unused goalDeliveriesAccepted"),
+          getTimelineCard: () => Effect.succeed(null),
+          getChildBindings: () => Effect.succeed([]),
           getCoreTaskRouting: () => Effect.succeed(null),
           apply: () => Effect.void,
           getPendingAccountContinuations: () => Effect.succeed([]),

@@ -5350,6 +5350,7 @@ describe("OrchestratorMcpService thread stop", () => {
     "components",
     "busy-router",
     "quoted-active-owner-reopen",
+    "discussion-timeline",
     "plan-queue",
   ] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
@@ -5649,6 +5650,39 @@ describe("OrchestratorMcpService thread stop", () => {
             clientRequestId: "core-task",
             mode: fastResult ? ("wait" as const) : ("async" as const),
           };
+          if (scenario === "discussion-timeline") {
+            const caller = { ...scope, coreProjectMain: true };
+            const first = yield* mcp.projectTask(caller, {
+              action: "create",
+              title: "Background",
+              excerpt: "Project background",
+            });
+            const second = yield* mcp.projectTask(caller, {
+              action: "split",
+              title: "Other",
+              excerpt: "private unrelated detail",
+            });
+            assert.notEqual(first[0]?.cardId, second[0]?.cardId);
+            const board = yield* gate.taskBoard({
+              projectId,
+              rootThreadId: threadId,
+              closedOffset: 0,
+              timeline: true,
+              activityTaskId: first[0]!.cardId,
+            });
+            assert.lengthOf(board.tasks!, 2);
+            assert.equal(board.nodes![0]?.messageId, "core:msg");
+            assert.lengthOf((yield* engine.getThreadProjection(threadId)).subagents, 0);
+            yield* mcp.projectTask(caller, { action: "complete", cardId: first[0]!.cardId });
+            assert.equal(
+              (yield* mcp.projectTask(caller, {
+                action: "lookup_archive",
+                cardId: first[0]!.cardId,
+              }))[0]?.status,
+              "completed",
+            );
+            return;
+          }
           if (scenario === "batch") {
             const request = {
               ...args,
