@@ -183,6 +183,7 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly taskChatOnly?: boolean;
   readonly projectTaskThreadId?: ThreadId;
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
@@ -834,6 +835,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         creationSource: input.creationSource ?? "web",
         threadId: input.threadId,
         messageId: input.message.messageId,
+        ...(input.taskChatOnly ? { taskChatOnly: true } : {}),
         ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
         ...(input.manualContinuationOfRunId === undefined
           ? {}
@@ -867,6 +869,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
       messageId: input.message.messageId,
+      ...(input.taskChatOnly ? { taskChatOnly: true } : {}),
       ...(input.projectTaskThreadId ? { projectTaskThreadId: input.projectTaskThreadId } : {}),
       text: input.message.text,
       ...(context ? { context } : {}),

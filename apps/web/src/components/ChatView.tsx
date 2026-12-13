@@ -18,6 +18,7 @@ import { CoreDispatchBanner } from "./sidebar/CoreDispatchBanner";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ChildPendingClaims } from "./chat/ChildTaskAttribution";
 import { ProjectRunningTasks } from "./chat/ProjectRunningTasks";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -324,7 +325,7 @@ import {
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
-import { useCitedHistory } from "./chat/citationProcedure";
+import { useCitedHistory, useTaskSourceHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ProjectPermissionContext } from "./chat/projectPermissionContext";
 import { projectReportActivity } from "./chat/coreProjectTimeline";
@@ -655,6 +656,10 @@ export default function ChatView(props: ChatViewProps) {
   ) as AssistantCitationRequest | null;
   useSideChatCitationReveal(embedded ? null : routeThreadRef, locationCitation, citationActivation);
   const citationHistory = useCitedHistory(citationRequest);
+  const source = useLocation({ select: (location) => location.state.taskSource });
+  const taskSource =
+    source?.environmentId === environmentId && source.threadId === threadId ? source : null;
+  const sourceHistory = useTaskSourceHistory(taskSource);
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
@@ -3896,6 +3901,17 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
+        {isProjectTask &&
+          activeThreadRef &&
+          activeProject &&
+          mainConversationId &&
+          canOperateThread && (
+            <ChildPendingClaims
+              root={scopeThreadRef(environmentId, mainConversationId)}
+              child={activeThreadRef}
+              projectId={activeProject.id}
+            />
+          )}
         <div data-chat-pane-body className="relative flex min-h-0 min-w-0 flex-1">
           <ConversationHighlight
             conversation={draftId ? `draft:${draftId}` : routeThreadKey}
@@ -3977,6 +3993,7 @@ export default function ChatView(props: ChatViewProps) {
                   activeThreadKey={activeThreadKey}
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
+                  taskSource={sourceHistory._tag === "found" ? taskSource : null}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
@@ -4155,7 +4172,10 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     {isMainConversation && activeThreadRef && activeProject && (
-                      <ProjectRunningTasks host={activeThreadRef} projectId={activeProject.id} />
+                      <ProjectRunningTasks
+                        host={activeThreadRef}
+                        assignments={serverProjection?.subagents ?? []}
+                      />
                     )}
                     <div className="relative has-[[data-companion-family]]:pt-12">
                       <ComposerSurface.Shell

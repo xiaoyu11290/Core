@@ -152,7 +152,7 @@ function WorkspacePaneBody(props: RightPanelSurfaceContentProps) {
   return (
     <>
       {visited.map((view) => (
-        <Activity key={view} mode={pinned === view ? "visible" : "hidden"}>
+        <Activity key={view} mode={pinned === view && props.visible ? "visible" : "hidden"}>
           <div data-project-panel={view} className="flex min-h-0 flex-1 flex-col">
             <ProjectPanel {...props} view={view} visible={props.visible && pinned === view} />
           </div>
@@ -208,6 +208,7 @@ function ProjectPanel(props: RightPanelSurfaceContentProps & { view: ProjectWork
     return (
       <Suspense fallback={null}>
         <ProjectTaskBoard
+          active={props.visible && props.activeSurfaceId === "project:tasks"}
           key={projectWorkspace.rootId}
           root={scopeThreadRef(props.environmentId, projectWorkspace.rootId)}
           host={threadRef}

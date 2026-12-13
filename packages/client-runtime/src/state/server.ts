@@ -1328,8 +1328,18 @@ export function createServerEnvironmentAtoms<R, E>(
   const taskBoardChanges = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "core:task-board-changes",
     tag: WS_METHODS.coreTaskBoardChanges,
+    transform: (stream) =>
+      stream.pipe(
+        Stream.filter((n) => n > 0),
+        Stream.debounce("80 millis"),
+      ),
     idleTtlMs: 0,
   });
+  const runningTaskSummary = Atom.family((key: string) =>
+    Atom.make<ReadonlyArray<{ id: string; number: number | null; title: string }>>([]).pipe(
+      Atom.withLabel("core:running-tasks:" + key),
+    ),
+  );
   const taskBoardRevision = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.withLabel("core:board:" + key)),
   );
@@ -1523,31 +1533,48 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "core:task-node-detail",
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.coreTaskNodeDetail>) =>
         requestGuarded(WS_METHODS.coreTaskNodeDetail, input),
-      staleTimeMs: 0,
+      staleTimeMs: 300,
       idleTtlMs: 0,
     }),
+    runningTaskSummary,
     coreTaskBoard: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "core:task-board",
       tag: WS_METHODS.coreTaskBoard,
-      staleTimeMs: 0,
-      idleTtlMs: 60_000,
+      onAnswer: ({ environmentId, input }, board, registry) =>
+        Effect.sync(() => {
+          if (!input.timeline || input.childThreadId || input.taskOffset || input.activityTaskId)
+            return;
+          const rows = board.tasks
+            ? board.tasks
+                .filter((t) => t.status === "in_progress")
+                .map((t) => ({ id: t.cardId, number: t.number, title: t.title }))
+            : board.open
+                .filter((t) => t.state === "active")
+                .map(({ id, number, title }) => ({ id, number, title }));
+          registry.set(runningTaskSummary(environmentId + "/" + input.rootThreadId), rows);
+        }),
+      staleTimeMs: 300,
+      idleTtlMs: 0,
       refreshTrigger: ({ environmentId, input }) =>
         Atom.make((get) => {
           const config = get(settingsValueAtom(environmentId))?.projectCoordinators[
             input.projectId
           ];
-          const live = input.timeline
-            ? get(
-                taskBoardChanges({
-                  environmentId,
-                  input: { projectId: input.projectId, rootThreadId: input.rootThreadId },
-                }),
-              )
-            : null;
+          const live =
+            input.timeline && !input.childThreadId
+              ? get(
+                  taskBoardChanges({
+                    environmentId,
+                    input: { projectId: input.projectId, rootThreadId: input.rootThreadId },
+                  }),
+                )
+              : null;
           return [
             live?._tag === "Success" ? live.value : 0,
             config,
-            get(taskBoardRevision(environmentId + "/" + input.rootThreadId)),
+            input.timeline && !input.childThreadId
+              ? null
+              : get(taskBoardRevision(environmentId + "/" + input.rootThreadId)),
             config?.reportReviews && Object.values(config.reportReviews).some((r) => r.fileRevision)
               ? get(reviewFileChangeAtom(environmentId))
               : null,

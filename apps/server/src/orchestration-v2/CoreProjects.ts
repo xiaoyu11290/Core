@@ -1054,11 +1054,10 @@ const make = Effect.gen(function* () {
       const mismatched = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
       WHERE thread_id=${input.rootThreadId} AND project_id!=${input.projectId}`;
       if (mismatched.length) return yield* err("项目主会话不属于当前项目。");
-      const checks = yield* reviewFiles.check(
-        input.projectId,
-        input.rootThreadId,
-        config.reportReviews,
-      );
+      const checks =
+        input.attributionOnly && input.childThreadId && input.timeline
+          ? new Map()
+          : yield* reviewFiles.check(input.projectId, input.rootThreadId, config.reportReviews);
       if (input.timeline)
         return yield* sql
           .withTransaction(Timeline.readTimeline(input, config, checks))

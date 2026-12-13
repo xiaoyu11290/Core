@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadFamilies } from "../../state/threads";
 import { useQuietThreadProjection, useTaskBoardProjectShells } from "../../state/entities";
@@ -9,28 +9,40 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
 
+function subscribeVisibility(change: () => void) {
+  document.addEventListener("visibilitychange", change);
+  return () => document.removeEventListener("visibilitychange", change);
+}
+const visible = () => document.visibilityState === "visible";
+export const useDocumentVisible = () =>
+  useSyncExternalStore(subscribeVisibility, visible, () => false);
 export function useProjectTaskBoard(
   root: ScopedThreadRef,
   projectId: ProjectId,
   offset = 0,
-  selected?: { id: string; offset: number } | null,
+  selected?: { id: string; offset: number; revision?: number } | null,
+  timeline = false,
+  active = true,
 ) {
+  const visible = useDocumentVisible();
   const { environmentId } = root;
   const enabled = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.coreProjectTasks,
   );
   const query = useEnvironmentQuery(
-    enabled
+    enabled && visible && active
       ? serverEnvironment.coreTaskBoard({
           environmentId,
           input: {
             projectId,
             rootThreadId: root.threadId,
+            ...(timeline ? { timeline: true, taskOffset: offset } : {}),
             closedOffset: offset,
             includeDiscussions: true,
             ...(selected
               ? {
+                  ...(timeline ? { revisionNum: selected.revision ?? 0 } : {}),
                   activityTaskId: selected.id,
                   activityOffset: selected.offset,
                   activityProgressOnly: true,
@@ -40,15 +52,19 @@ export function useProjectTaskBoard(
         })
       : null,
   );
-  const projection = useQuietThreadProjection(enabled ? root : null)?.projection;
+  const observeLegacy =
+    enabled && visible && active && (!timeline || (!!query.data && !query.data.tasks));
+  const projection = useQuietThreadProjection(observeLegacy ? root : null)?.projection;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the family shells available while the task board is visible.
   useEffect(
     () =>
-      enabled ? threadFamilies.mount(appAtomRegistry, environmentId, root.threadId) : undefined,
-    [enabled, environmentId, root.threadId],
+      observeLegacy
+        ? threadFamilies.mount(appAtomRegistry, environmentId, root.threadId)
+        : undefined,
+    [observeLegacy, environmentId, root.threadId],
   );
   const projectThreads = useTaskBoardProjectShells(
-    enabled ? scopeProjectRef(environmentId, projectId) : null,
+    observeLegacy ? scopeProjectRef(environmentId, projectId) : null,
   );
   const children = projectThreads.filter(
     (thread) =>
@@ -98,11 +114,11 @@ export function useProjectTaskBoard(
   const { refresh } = query;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- committed execution changes invalidate the durable paged history.
   useEffect(() => {
-    if (previous.current !== signature) {
+    if (observeLegacy && previous.current !== signature) {
       previous.current = signature;
       refresh();
     }
-  }, [signature, refresh]);
+  }, [signature, refresh, observeLegacy]);
   const tracksFiles = Boolean(
     query.data?.activityTask?.fileReview ||
     query.data?.open.some((task) => task.fileReview) ||

@@ -1,6 +1,11 @@
+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isOrchestrationV2WorkActive,
+  type CoreTaskIndexEntry,
+  type RunId,
+  type ThreadId,
   type CoreProjectTask,
   type CoreTaskActivity,
   type CoreTaskDiscussion,
@@ -536,5 +541,86 @@ export function TaskOverview({
         </div>
       </details>
     </div>
+  );
+}
+export function ClippedTitle({ text }: { text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="block min-w-0 truncate" />}>{text}</TooltipTrigger>
+      <TooltipPopup>{text}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+export function TimelineTaskOverview({
+  task: c,
+  zh,
+  claims,
+  writable,
+  onOpen,
+  jump,
+  pause,
+}: {
+  task: CoreTaskIndexEntry;
+  zh: boolean;
+  claims: number;
+  writable: boolean;
+  onOpen: (id: string) => void;
+  jump: (thread: string, cardId: string) => Promise<void>;
+  pause: (threadId: ThreadId, runId: RunId) => void;
+}) {
+  return (
+    <article className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+      <button
+        className="flex w-full min-w-0 items-center gap-2 text-start"
+
+        onClick={() => onOpen(c.cardId)}
+      >
+        <span className="text-xs text-muted-foreground">#{c.number}</span>
+        <strong className="min-w-0">
+          <ClippedTitle text={c.title} />
+        </strong>
+        <span className="ms-auto shrink-0 rounded bg-muted px-1.5 text-2xs">
+          v{c.revisionNum}
+          {c.revisionNum > 1 && (zh ? " 修订" : " revision")}
+        </span>
+      </button>
+      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground wrap-anywhere">
+        {c.latestPreview || c.summary}
+      </p>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {c.members?.map((m) => (
+          <span
+            key={m.threadId}
+            className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-2xs"
+          >
+            <button
+              aria-label={m.title}
+              className="flex min-w-0 items-center gap-1"
+              onClick={() => void jump(m.threadId, c.cardId)}
+            >
+              <WorkerStatusRing state={m.status} label={m.status} />
+              <ClippedTitle text={m.title} />
+            </button>
+            {m.activeRunId && writable && (
+              <button
+                aria-label={zh ? "暂停" : "Pause"}
+                onClick={() => pause(m.threadId, m.activeRunId!)}
+              >
+                Ⅱ
+              </button>
+            )}
+          </span>
+        ))}
+        {(c.pendingCount ?? claims) > 0 && (
+          <button
+            className="rounded bg-warning/15 px-2 text-2xs text-warning"
+            onClick={() => onOpen(c.cardId)}
+          >
+            {c.pendingCount ?? claims} {zh ? "条直聊待认领" : "unclaimed"}
+          </button>
+        )}
+      </div>
+    </article>
   );
 }

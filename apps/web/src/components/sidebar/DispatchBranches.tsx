@@ -1,5 +1,5 @@
-import type { CoreTaskActivity } from "@t3tools/contracts";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { CoreTaskActivity, CoreTaskTimelineNode } from "@t3tools/contracts";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 
@@ -205,3 +205,57 @@ export function DispatchBranches({
     </div>
   );
 }
+
+export const CausalBranches = memo(function Connectors({
+  nodes,
+}: {
+  nodes: readonly CoreTaskTimelineNode[];
+}) {
+  const svg = useRef<SVGSVGElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- position SVG endpoints on the measured DOM rows.
+  useLayoutEffect(() => {
+    const layer = svg.current,
+      stack = layer?.parentElement;
+    if (!stack || !layer) return;
+    const rows = Array.from(stack.querySelectorAll<HTMLElement>("[data-causal-node]"));
+    const draw = () => {
+      const positions = new Map(rows.map((el) => [el.dataset.causalNode, el.offsetTop + 17]));
+      for (const [i, node] of nodes.entries()) {
+        const y = positions.get(node.nodeId);
+        if (y === undefined) continue;
+        const parent = node.parentNodeId ? positions.get(node.parentNodeId) : undefined;
+        const lane = 3 + (i % 3) * 3;
+        const path = layer.children[i]?.firstElementChild;
+        path?.setAttribute(
+          "d",
+          node.parentNodeId
+            ? `M 18 ${parent ?? 0} H ${lane} V ${y - 6} Q ${lane} ${y} 18 ${y}`
+            : "",
+        );
+        if (node.sourceCardId || node.sourceNodeId)
+          layer.children[i]?.children[1]?.setAttribute("d", `M 0 ${y + 10} Q 7 ${y + 10} 17 ${y}`);
+        layer.children[i]?.lastElementChild?.setAttribute("cy", String(y));
+      }
+    };
+    draw();
+    return observeResize(rows, draw);
+  }, [nodes]);
+  return (
+    <svg
+      aria-hidden="true"
+      ref={svg}
+      width="20"
+      className="pointer-events-none absolute inset-y-0 start-0 h-full text-primary/55"
+    >
+      {nodes.map((n) => (
+        <g key={n.nodeId}>
+          <path fill="none" stroke="currentColor" />
+          {(n.sourceCardId || n.sourceNodeId) && (
+            <path fill="none" stroke="currentColor" strokeDasharray="2 2" />
+          )}
+          <circle cx="17" r="2.4" fill="currentColor" />
+        </g>
+      ))}
+    </svg>
+  );
+});

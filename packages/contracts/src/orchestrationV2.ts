@@ -767,6 +767,7 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  taskChatOnly: Schema.optional(Schema.Boolean),
   projectTaskThreadId: Schema.optional(ThreadId),
   /** The dispatch committed a handoff of this specific manager attempt to a child. */
   delegationYieldAttemptId: Schema.optional(RunAttemptId),
@@ -3421,6 +3422,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    taskChatOnly: Schema.optional(Schema.Boolean),
     sourceCardId: Schema.optional(TrimmedNonEmptyString),
     sourceNodeId: Schema.optional(TrimmedNonEmptyString),
     projectTaskThreadId: Schema.optional(ThreadId),

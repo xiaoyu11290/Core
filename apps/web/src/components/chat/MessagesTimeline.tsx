@@ -219,6 +219,7 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  taskSource?: { messageId: MessageId; key: string } | null;
   mainChatAvatars?: TimelineRowSharedState["mainChatAvatars"];
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
@@ -354,6 +355,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
   canOperateThread = false,
   onRespondToApproval,
+  taskSource = null,
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
@@ -656,7 +658,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     : findActive && preferredToolCallVisibility === "zen"
       ? "hideAll"
       : preferredToolCallVisibility;
-  const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  const revealedMessageId = taskSource?.messageId ?? citationRequest?.citation.messageId ?? null;
+  const revealKey = taskSource?.key ?? citationRequest?.key;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId({
@@ -687,20 +690,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [citationExpandedFor, setCitationExpandedFor] = useState<string | null>(null);
   // Back/Forward can restore an earlier activation key, so the marker clears
   // between activations and a revisit opens the fold again.
-  if (!citationRequest && citationExpandedFor !== null) setCitationExpandedFor(null);
+  if (!revealKey && citationExpandedFor !== null) setCitationExpandedFor(null);
   const citedEntry =
-    citationRequest &&
-    citationExpandedFor !== citationRequest.key &&
-    citationHistory._tag !== "failed"
+    revealKey && citationExpandedFor !== revealKey && citationHistory._tag !== "failed"
       ? timelineEntries.find(
           (entry) =>
             (entry.kind === "message" &&
-              entry.message.role === "assistant" &&
-              entry.message.id === citationRequest.citation.messageId) ||
-            (entry.kind === "sent-message" && entry.id === citationRequest.citation.messageId),
+              (taskSource || entry.message.role === "assistant") &&
+              entry.message.id === revealedMessageId) ||
+            (entry.kind === "sent-message" && entry.id === revealedMessageId),
         )
       : undefined;
-  if (citationRequest && citedEntry) {
+  if (revealKey && citedEntry) {
     const citedRunId = (
       findFoldRunIds ??
       timelineTurnFoldRunIdsByEntryId({
@@ -713,7 +714,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         revealedMessageId,
       })
     ).get(citedEntry.id);
-    setCitationExpandedFor(citationRequest.key);
+    setCitationExpandedFor(revealKey);
     if (citedRunId) {
       setExpandedRunIds((previous) =>
         previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),
@@ -926,6 +927,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onManualNavigation: navigateTimeline,
   });
   const [findListReady, setFindListReady] = useState(false);
+  const positionedSource = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- position the virtual list once the requested source message is loaded and unfolded.
+  useLayoutEffect(() => {
+    if (!taskSource) {
+      positionedSource.current = null;
+      return;
+    }
+    if (!findListReady || positionedSource.current === taskSource.key || !listRef.current) return;
+    const index = rows.findIndex(
+      (row) =>
+        (row.kind === "message" || row.kind === "assistant-meta") &&
+        row.message.id === taskSource.messageId,
+    );
+    if (index < 0) return;
+    positionedSource.current = taskSource.key;
+    viewportRef.current?.navigate({ releasesFollow: true });
+    void listRef.current.scrollToIndex({ index, animated: false, viewPosition: 0.35 });
+  }, [findListReady, taskSource, rows, listRef]);
   const handleListLoad = () => {
     onCitationListLoad();
     setFindListReady(true);

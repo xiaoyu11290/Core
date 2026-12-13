@@ -147,7 +147,7 @@ export interface ThreadRightPanelState {
   /** Explicitly picking a discussion while a document is open brings the discussion into view. */
   pairedDiscussionReveal?: number;
   projectTabsInitialized?: true;
-  taskActivity?: { id: string; offset: number } | null;
+  taskActivity?: { id: string; offset: number; revision?: number } | null;
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;

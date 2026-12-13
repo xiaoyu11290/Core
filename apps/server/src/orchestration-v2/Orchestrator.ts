@@ -7316,6 +7316,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       previous.forkedFrom?.type === "node"
         ? previous.forkedFrom.nodeId
         : undefined);
+    const taskChatOnly = command.taskChatOnly || continuedRun?.taskChatOnly;
     const continuedProjectTaskThreadId =
       continuedRun?.projectTaskThreadId ?? command.projectTaskThreadId;
 
@@ -8069,6 +8070,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
+        ...(taskChatOnly ? { taskChatOnly: true } : {}),
         ...(continuedProjectTaskThreadId
           ? { projectTaskThreadId: continuedProjectTaskThreadId }
           : {}),
@@ -8492,6 +8494,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
+        ...(taskChatOnly ? { taskChatOnly: true } : {}),
         ...(continuedProjectTaskThreadId
           ? { projectTaskThreadId: continuedProjectTaskThreadId }
           : {}),
@@ -9292,6 +9295,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
+      ...(taskChatOnly ? { taskChatOnly: true } : {}),
       ...(continuedProjectTaskThreadId
         ? { projectTaskThreadId: continuedProjectTaskThreadId }
         : {}),
@@ -16122,8 +16126,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         let routedAssignment: OrchestrationV2Subagent | undefined;
         let routedTaskId = coreChild && hasQuote ? undefined : command.projectTaskThreadId;
-        let chatOnly = false;
+        let chatOnly = coreChild && command.taskChatOnly === true && !hasQuote;
         if (
+          !chatOnly &&
           coreChild &&
           command.createdBy === "user" &&
           !hasQuote &&
@@ -16215,6 +16220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (hasQuote && coreChild) || routedTaskId || chatOnly
             ? {
                 ...attributed,
+                taskChatOnly: chatOnly && command.taskChatOnly,
                 projectTaskThreadId: routedTaskId,
                 dispatchMode: { type: "queue_after_active" as const },
                 deliveryIntent: undefined,

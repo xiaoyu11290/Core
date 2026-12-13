@@ -3289,6 +3289,18 @@ it.effect(
       assert.equal(reopened.tasks!.find((t) => t.cardId === report!.cardId)?.revisionNum, 2);
       assert.equal(reopened.revisions![0]?.revisionNum, 1);
       assert.equal(reopened.nodes!.at(-1)?.previewText, "add appendix");
+      for (const revisionNum of [0, 1]) {
+        const view = yield* core.taskBoard({
+          ...scope,
+          closedOffset: 0,
+          timeline: true,
+          activityTaskId: report!.cardId,
+          revisionNum,
+        });
+        assert.isAbove(view.nodes!.length, 0);
+        assert.equal(view.nodeTotal, view.nodes!.length);
+        assert.isTrue(view.nodes!.every((n) => n.revisionNum === (revisionNum || 2)));
+      }
     }).pipe(Effect.provide(testLayer([]))),
 );
 
@@ -3319,6 +3331,18 @@ it.effect(
       assert.lengthOf(board.tasks!, 2);
       assert.equal(board.nodes![0]?.sourceCardId, "task:project-task:v2:aaa");
       assert.equal(board.nodes![0]?.sourceNodeId, "delivery/a");
+      assert.isNumber(board.nodes![0]?.sourceNumber);
+      assert.equal(board.nodes![0]?.reusedWindow, 1);
+      assert.equal(board.selectedCard?.members?.[0]?.threadId, child);
+      assert.equal(board.selectedCard?.members?.[0]?.activeRunId, null);
+      const attribution = yield* core.taskBoard({ ...input, attributionOnly: true });
+      assert.lengthOf(attribution.tasks!, 0);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES('chat-only',${child},1,'codex','completed','1','{"taskChatOnly":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('private',${child},'chat-only','user',0,'c','c','{"text":"only in chat"}')`;
+      assert.equal(
+        (yield* core.taskBoard({ ...input, attributionOnly: true })).pendingClaimCount,
+        0,
+      );
       assert.lengthOf(yield* sql`SELECT * FROM core_task_backfills`, 1);
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json) VALUES('ambiguous',${child},'user',0,'c','c','{"text":"revise it"}')`;
       const pending = yield* core.taskBoard(input);

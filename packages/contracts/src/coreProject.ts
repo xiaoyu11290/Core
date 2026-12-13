@@ -199,6 +199,13 @@ export const CoreTaskTimelineNode = Schema.Struct({
   previewText: Schema.String,
   createdAt: Schema.String,
   cardId: Schema.NullOr(Schema.String),
+  anchorMessageId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reusedWindow: Schema.optionalKey(NonNegativeInt),
+  quotePreview: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sourceOffset: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  sourceRevision: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  sourceTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  sourceNumber: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   parentNodeId: Schema.NullOr(Schema.String),
   sourceCardId: Schema.NullOr(Schema.String),
   sourceNodeId: Schema.NullOr(Schema.String),
@@ -296,7 +303,16 @@ export const CoreProjectTaskAction = Schema.Struct({
   query: Schema.optionalKey(Schema.String),
 });
 export type CoreProjectTaskAction = typeof CoreProjectTaskAction.Type;
+const TimelineMember = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  status: OrchestrationV2Subagent.fields.status,
+  activeRunId: Schema.NullOr(RunId),
+});
 export const CoreTaskIndexEntry = Schema.Struct({
+  members: Schema.optionalKey(Schema.Array(TimelineMember)),
+  pendingCount: Schema.optionalKey(NonNegativeInt),
+  latestPreview: Schema.optionalKey(Schema.String),
   cardId: Schema.String,
   title: Schema.String,
   status: Schema.String,
@@ -312,6 +328,8 @@ export const CoreTaskBoardInput = Schema.Struct({
   timeline: Schema.optionalKey(Schema.Boolean),
   taskOffset: Schema.optionalKey(NonNegativeInt),
   pendingOffset: Schema.optionalKey(NonNegativeInt),
+  revisionNum: Schema.optionalKey(NonNegativeInt),
+  attributionOnly: Schema.optionalKey(Schema.Boolean),
   revisionOffset: Schema.optionalKey(NonNegativeInt),
   childThreadId: Schema.optionalKey(ThreadId),
   closedOffset: NonNegativeInt,
@@ -554,6 +572,12 @@ const CoreProjectTask = Schema.Struct({
 });
 export type CoreProjectTask = typeof CoreProjectTask.Type;
 export const CoreTaskBoard = Schema.Struct({
+  selectedCard: Schema.optionalKey(CoreTaskIndexEntry),
+  childCards: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ cardId: Schema.String, number: NonNegativeInt, title: Schema.String }),
+    ),
+  ),
   taskTotal: Schema.optionalKey(NonNegativeInt),
   nodeTotal: Schema.optionalKey(NonNegativeInt),
   tasks: Schema.optionalKey(Schema.Array(CoreTaskIndexEntry)),

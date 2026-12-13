@@ -1,0 +1,82 @@
+import type {
+  CoreTaskManageInput,
+  CoreTaskTimelineNode,
+  ScopedThreadRef,
+  ProjectId,
+} from "@t3tools/contracts";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+export type Action = Omit<CoreTaskManageInput, "projectId" | "rootThreadId">;
+export type Manage = (action: Action) => Promise<boolean>;
+export type Scope = { root: ScopedThreadRef; projectId: ProjectId };
+export const control =
+  "max-w-full min-w-0 rounded-md border border-border bg-background px-2 py-1 text-xs";
+export const subtle =
+  "rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground";
+export function useTaskManage({ root, projectId }: Scope) {
+  const run = useAtomCommand(serverEnvironment.coreTaskManage);
+  return useStableCallback(
+    async (action: Action) =>
+      (
+        await run({
+          environmentId: root.environmentId,
+          input: { projectId, rootThreadId: root.threadId, ...action },
+        })
+      )._tag === "Success",
+  );
+}
+export function ClaimActions({
+  node,
+  cards,
+  current,
+  manage,
+  zh,
+}: {
+  node: CoreTaskTimelineNode;
+  cards: ReadonlyArray<{ cardId: string; title: string; number: number }>;
+  current?: string | undefined;
+  manage: Manage;
+  zh: boolean;
+}) {
+  return (
+    <div className="my-1 rounded border border-warning/40 bg-warning/5 p-2 text-xs">
+      <p className="line-clamp-2">{node.previewText}</p>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {current && (
+          <button
+            type="button"
+            className={control}
+            onClick={() =>
+              void manage({ action: "claim_node", nodeId: node.nodeId, targetCardId: current })
+            }
+          >
+            {zh ? "认领到当前卡" : "Claim here"}
+          </button>
+        )}
+        <select
+          className={control}
+          aria-label={zh ? "选择目标卡" : "Choose task"}
+          value=""
+          onChange={(e) =>
+            void manage({ action: "claim_node", nodeId: node.nodeId, targetCardId: e.target.value })
+          }
+        >
+          <option value="">{zh ? "选择目标卡" : "Choose task"}</option>
+          {cards.map((c) => (
+            <option key={c.cardId} value={c.cardId}>
+              #{c.number} {c.title}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className={subtle}
+          onClick={() => void manage({ action: "ignore_claim", nodeId: node.nodeId })}
+        >
+          {zh ? "仅原聊不入卡" : "Keep in chat"}
+        </button>
+      </div>
+    </div>
+  );
+}

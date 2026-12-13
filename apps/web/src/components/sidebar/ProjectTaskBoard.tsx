@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { CausalTaskBoard } from "./CausalTaskBoard";
 import { useProjectTaskBoard } from "./useProjectTaskBoard";
 import { Alert, AlertTitle, AlertDescription, AlertAction } from "../ui/alert";
 import { useRightPanelStore, type ThreadRightPanelState } from "../../rightPanelStore";
@@ -253,12 +254,14 @@ function TaskRow({
 }
 
 export default function ProjectTaskBoard({
+  active = true,
   root,
   host,
   projectId,
   onReply,
   onDraft,
 }: {
+  active?: boolean;
   onReply?: Reply;
   onDraft?: ((prompt: string) => void) | undefined;
   root: ScopedThreadRef;
@@ -273,7 +276,7 @@ export default function ProjectTaskBoard({
   );
   const setSelected = (activity: ThreadRightPanelState["taskActivity"]) =>
     useRightPanelStore.getState().openProjectView(host, "tasks", activity);
-  const { enabled, query } = useProjectTaskBoard(root, projectId, offset, selected);
+  const { enabled, query } = useProjectTaskBoard(root, projectId, offset, selected, true, active);
   const refreshOverview = useAtomRefresh(
     serverEnvironment.coreTaskBoard({
       environmentId,
@@ -318,20 +321,28 @@ export default function ProjectTaskBoard({
     returnFocus.current = focus ? { scope: boardScopeKey, taskId } : null;
     setSelected(null);
   };
+  const pageKey = JSON.stringify([offset, selected]);
   const [retainedBoard, setRetainedBoard] = useState<{
     scope: string;
+    pageKey: string;
     activityOffset: number;
     data: NonNullable<typeof query.data>;
   } | null>(null);
   if (query.data && (retainedBoard?.scope !== boardScopeKey || retainedBoard.data !== query.data)) {
     setRetainedBoard({
       scope: boardScopeKey,
+      pageKey,
       activityOffset: selected?.offset ?? 0,
       data: query.data,
     });
   }
   const board =
-    query.data ?? (retainedBoard?.scope === boardScopeKey ? retainedBoard.data : undefined);
+    query.data ??
+    (retainedBoard?.scope === boardScopeKey
+      ? retainedBoard.data.tasks && retainedBoard.pageKey !== pageKey
+        ? { ...retainedBoard.data, nodes: [], revisions: [], nodeTotal: 0 }
+        : retainedBoard.data
+      : undefined);
   const change = (id: string, value: Disposition) =>
     update({
       environmentId,
@@ -375,6 +386,20 @@ export default function ProjectTaskBoard({
       <p role="status" className="p-4 text-xs text-muted-foreground">
         {t("projectTasks.loading")}
       </p>
+    );
+  if (board.tasks)
+    return (
+      <CausalTaskBoard
+        key={boardScopeKey}
+        root={root}
+        host={host}
+        projectId={projectId}
+        board={board}
+        selected={selected ?? null}
+        offset={offset}
+        onOffset={setOffset}
+        onSelect={setSelected}
+      />
     );
   if (selected) {
     const selectedTask =

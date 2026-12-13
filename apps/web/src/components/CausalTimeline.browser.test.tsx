@@ -1,0 +1,435 @@
+import "~/index.css";
+import { setAppearanceMode } from "~/hooks/useTheme";
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  type CoreTaskBoardInput,
+  type CoreTaskTimelineNode,
+  type CoreTaskManageInput,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { expect, it, vi } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import {
+  dispatchedCommands,
+  answerRpc,
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (original) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    original<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+it.each(["zh-CN", "en"] as const)(
+  "renders the task board and routes child replies in %s",
+  async (language) => {
+    const zh = language === "zh-CN";
+    const main = {
+      ...threadWithHistory("timeline-" + language, 1),
+      title: zh ? "项目主对话" : "Project conversation",
+    };
+    const worker = {
+      ...threadWithHistory("analysis-" + language, 1),
+      title: zh ? "数据分析" : "Data analysis",
+      workerOf: main.id,
+      coreTaskRole: "worker" as const,
+    };
+    const reviewer = {
+      ...worker,
+      id: threadWithHistory("review-" + language, 1).id,
+      title: zh ? "复核记录" : "Review notes",
+    };
+    using _env = installFakeEnvironment([main, worker, reviewer], {
+      acceptCommands: true,
+      projectOrganization: true,
+      coreProjectTasks: true,
+      projectRoots: { [PROJECT_ID]: main.id },
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      language,
+      onboardingCompletedAt: "2026-01-01T00:00:00Z",
+    });
+    const root = { environmentId: ENVIRONMENT_ID, threadId: main.id };
+    const cardId = "task:project-task:v2:review",
+      sourceId = "task:project-task:v2:data";
+    const cards = [
+      {
+        cardId,
+        title: zh ? "复核延迟测量结果" : "Review latency measurements",
+        number: 2,
+        revisionNum: 2,
+        status: "in_progress",
+        summary: zh
+          ? "已完成数据对齐，正在复核重复测量。"
+          : "Samples aligned. Reviewing the repeat measurements.",
+        updatedAt: "2026-12-13",
+        members: [
+          {
+            threadId: worker.id,
+            title: worker.title,
+            status: "running",
+            activeRunId: worker.runs[0]!.id,
+          },
+          { threadId: reviewer.id, title: reviewer.title, status: "completed", activeRunId: null },
+        ],
+      },
+      {
+        cardId: sourceId,
+        title: zh ? "整理基准数据" : "Prepare baseline data",
+        number: 1,
+        revisionNum: 1,
+        status: "completed",
+        summary: zh ? "交付基准数据与测量说明。" : "Delivered the dataset and measurement notes.",
+        updatedAt: "2026-12-12",
+        members: [],
+      },
+    ];
+    const rows: CoreTaskTimelineNode[] = (
+      [
+        "user_request",
+        "boss_decision",
+        "dispatch",
+        "child_followup_comment",
+        "child_delivery",
+      ] as const
+    ).map((kind, i) => ({
+      nodeId: "node-" + i,
+      cardId,
+      seq: i + 1,
+      revisionNum: 2,
+      kind,
+      parentNodeId: i ? "node-" + (i - 1) : null,
+      sourceCardId: i === 2 ? sourceId : null,
+      sourceNodeId: i === 2 ? "delivery/first" : null,
+      assignmentId: null,
+      threadId: i < 2 ? main.id : worker.id,
+      messageId: null,
+      turnId: null,
+      runId: null,
+      status: "completed",
+      syncState: i === 3 ? "pending_sync_to_boss" : "synced",
+      toolCount: i === 2 ? 2 : 0,
+      title: (zh
+        ? ["复核延迟数据", "统一采样区间", "复用基准数据", "补充长尾样本", "交付对照表"]
+        : [
+            "Review latency data",
+            "Align sampling intervals",
+            "Reuse baseline data",
+            "Include tail samples",
+            "Deliver comparison table",
+          ])[i]!,
+      previewText: (zh
+        ? [
+            "请对比两轮测量，并说明长尾差异。",
+            "先校准窗口，再比较同一批样本。",
+            "使用上一任务交付的数据集进行对照。",
+            "请把第 95 百分位的差异也列出来。",
+            "两轮测量的中位数相近，长尾仍有差异。",
+          ]
+        : [
+            "Compare both runs and explain tail latency.",
+            "Align the windows before comparing samples.",
+            "Compare against the dataset delivered earlier.",
+            "Please include the 95th percentile difference.",
+            "Similar median latency, with a longer tail in run two.",
+          ])[i]!,
+      createdAt: "2026-12-13",
+    }));
+    const snapshotNode = {
+      ...rows[0]!,
+      nodeId: "archived",
+      revisionNum: 1,
+      title: zh ? "第一轮测量" : "First measurement",
+      previewText: cards[1]!.summary,
+    };
+    const pending = {
+      ...rows[3]!,
+      nodeId: "claim",
+      previewText: zh ? "这条补充说明应归属哪组数据？" : "Which dataset should include this note?",
+      syncState: "pending_claim",
+      cardId: null,
+    };
+    let details = 0,
+      subs = 0,
+      reads = 0,
+      preferred: string | null = null;
+    const actions: CoreTaskManageInput[] = [];
+    const subscribers = new Set<Queue.Queue<number>>();
+    const burst = () => {
+      for (const listener of subscribers)
+        for (let i = 1; i <= 12; i++) Queue.offerUnsafe(listener, i);
+    };
+    using _changes = answerRpc("core.taskBoardChanges", () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const listener = yield* Queue.unbounded<number>();
+          subs++;
+          subscribers.add(listener);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              subs--;
+              subscribers.delete(listener);
+            }),
+          );
+          return Stream.fromQueue(listener);
+        }),
+      ),
+    );
+    using _read = answerRpc("core.taskBoard", (input: CoreTaskBoardInput) => {
+      if (input.timeline && !input.childThreadId) reads++;
+      return Effect.succeed({
+        open: [],
+        closed: [],
+        closedTotal: 1,
+        nextWakeAt: null,
+        ...(input.timeline
+          ? {
+              tasks: cards,
+              taskTotal: 2,
+              selectedCard: cards.find((c) => c.cardId === input.activityTaskId),
+              nodes: input.activityTaskId ? (input.revisionNum === 1 ? [snapshotNode] : rows) : [],
+              nodeTotal: rows.length,
+              revisions: [
+                { revisionNum: 1, completedAt: "2026-12-12", summary: cards[1]!.summary },
+              ],
+              pendingClaims: [pending],
+              pendingClaimCount: 1,
+              childCards: zh ? cards : [cards[0]],
+              childDefaultCard: preferred,
+            }
+          : {}),
+      });
+    });
+    using _detail = answerRpc("core.taskNodeDetail", () => {
+      details++;
+      return Effect.succeed({
+        node: rows[2],
+        body: zh
+          ? "使用原始记录重新计算两轮延迟分布。"
+          : "Recalculate both distributions from the original samples.",
+        toolTrace: [
+          { id: "1", type: "read", status: "completed", detail: "baseline.csv" },
+          { id: "2", type: "compare", status: "completed", detail: "measurements.csv" },
+        ],
+      });
+    });
+    using _manage = answerRpc("core.taskManage", (input: CoreTaskManageInput) => {
+      actions.push(input);
+      if (input.action === "set_child_default_card") preferred = input.cardId ?? null;
+      return Effect.succeed({ rootThreadId: main.id, cardId: input.cardId ?? null });
+    });
+    await page.viewport(1400, 960);
+    useRightPanelStore.getState().openProjectView(root, "tasks");
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+    );
+    await router.load();
+    await using screen = await render(<AppRoot router={router} />, { router: false });
+    const shot = async (name: string) => {
+      const panel = screen.container.querySelector<HTMLElement>('[data-project-panel="tasks"]');
+      if (panel && panel.clientWidth)
+        expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
+
+      if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+        await page.screenshot({
+          path: `node_modules/.cache/task-timeline/${language}-${name}.png`,
+        });
+    };
+    const board = screen.getByRole("button", { name: new RegExp(cards[0]!.title) });
+    await expect.element(board).toBeVisible();
+    await vi.waitFor(() => expect(subscribers.size).toBe(1));
+    const beforeBurst = reads;
+    burst();
+    await vi.waitFor(() => expect(reads).toBe(beforeBurst + 1));
+    setAppearanceMode(zh ? "dark" : "light");
+    await shot("board");
+    expect(details).toBe(0);
+    await board.click();
+    await expect.element(screen.getByText(rows[3]!.previewText)).toBeVisible();
+    expect(
+      screen.container.querySelector('[data-causal-node="node-3"]')?.getBoundingClientRect().width,
+    ).toBeGreaterThan(100);
+    expect(
+      screen.container
+        .querySelector("[data-causal-node]")
+        ?.parentElement?.querySelector("path[d^='M']"),
+    ).toBeTruthy();
+    await shot("timeline");
+    await screen
+      .getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" })
+      .selectOptions("focus");
+    await expect.element(screen.getByText(rows[2]!.previewText)).not.toBeInTheDocument();
+    await screen
+      .getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" })
+      .selectOptions("all");
+    const tools = screen.getByRole("button", { name: zh ? "工具 2" : "Tools 2" });
+    await tools.click();
+    await expect.element(screen.getByText("read · completed")).toBeVisible();
+    expect(details).toBe(1);
+    await shot("detail");
+    await tools.click();
+    await tools.click();
+    expect(details).toBe(1);
+    await screen
+      .getByRole("button", { name: zh ? "同步此结果给主对话" : "Sync result to main chat" })
+      .click();
+    await vi.waitFor(() =>
+      expect(actions.some((a) => a.action === "sync_child_to_boss")).toBe(true),
+    );
+    await screen.getByRole("combobox", { name: zh ? "版本" : "Version" }).selectOptions("1");
+    await expect.element(screen.getByText(snapshotNode.title)).toBeVisible();
+    await shot("snapshot");
+    if (!zh) {
+      await screen.getByRole("combobox", { name: "Version" }).selectOptions("");
+      await screen.getByText("1 unclaimed message").click();
+      await screen.getByRole("button", { name: "Claim here" }).click();
+      await screen.getByRole("button", { name: "Manage node" }).first().click();
+      let dialog = screen.getByRole("dialog");
+      await dialog.getByRole("textbox").fill("Follow-up analysis");
+      await dialog.getByRole("button", { name: "Confirm" }).click();
+      await vi.waitFor(() =>
+        expect(actions).toContainEqual(
+          expect.objectContaining({
+            action: "split_to_new_task",
+            nodeId: "node-0",
+            title: "Follow-up analysis",
+          }),
+        ),
+      );
+      await screen.getByRole("button", { name: "Manage node" }).first().click();
+      dialog = screen.getByRole("dialog");
+      await dialog.getByRole("combobox").first().selectOptions("move_node_to_task");
+      await dialog.getByRole("combobox").last().selectOptions(sourceId);
+      await dialog.getByRole("button", { name: "Confirm" }).click();
+      await vi.waitFor(() =>
+        expect(actions).toContainEqual(
+          expect.objectContaining({ action: "move_node_to_task", targetCardId: sourceId }),
+        ),
+      );
+      await screen.getByRole("button", { name: "Back to tasks" }).click();
+      await screen.getByRole("button", { name: new RegExp(cards[1]!.title) }).click();
+      await screen.getByRole("button", { name: "Manage task" }).click();
+      dialog = screen.getByRole("dialog");
+      await dialog.getByRole("textbox").fill("Add a comparison");
+      await dialog.getByRole("button", { name: "Confirm" }).click();
+      await vi.waitFor(() =>
+        expect(actions).toContainEqual(
+          expect.objectContaining({ action: "reopen_task", reason: "Add a comparison" }),
+        ),
+      );
+      await screen.getByRole("button", { name: "Manage task" }).click();
+      dialog = screen.getByRole("dialog");
+      await dialog.getByRole("combobox").first().selectOptions("merge_tasks");
+      await dialog.getByRole("combobox").last().selectOptions(cardId);
+      await dialog.getByRole("button", { name: "Confirm" }).click();
+      await vi.waitFor(() =>
+        expect(actions).toContainEqual(
+          expect.objectContaining({ action: "merge_tasks", targetCardId: cardId }),
+        ),
+      );
+    }
+    await screen.getByRole("button", { name: zh ? "返回列表" : "Back to tasks" }).click();
+    await vi.waitFor(() => expect(subs).toBe(1));
+    useRightPanelStore.getState().close(root);
+    await vi.waitFor(() => expect(subs).toBe(0));
+    const closedReads = reads;
+    burst();
+    expect(reads).toBe(closedReads);
+    useRightPanelStore.getState().openProjectView(root, "tasks");
+    await vi.waitFor(() => expect(subs).toBe(1));
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.waitFor(() => expect(subs).toBe(0));
+      const idleReads = reads;
+      burst();
+      expect(reads).toBe(idleReads);
+      if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+        const perf = cdp();
+        await perf.send("Performance.enable");
+        const snapshot = async () => {
+          const result = await perf.send("Performance.getMetrics");
+          return Object.fromEntries(result.metrics.map((m) => [m.name, m.value]));
+        };
+        const start = await snapshot();
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests -- fixed CDP sampling interval for opt-in renderer measurements after the unsubscribe assertion.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const end = await snapshot();
+        console.warn(
+          "task board hidden sample",
+          JSON.stringify({
+            language,
+            subscriptions: subs,
+            boardReads: reads - idleReads,
+            elapsedMs: 1000 * (end.Timestamp! - start.Timestamp!),
+            rendererTaskMs: 1000 * (end.TaskDuration! - start.TaskDuration!),
+            heapUsedBytes: end.JSHeapUsedSize,
+          }),
+        );
+        await perf.send("Performance.disable");
+      }
+    } finally {
+      Reflect.deleteProperty(document, "visibilityState");
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    await vi.waitFor(() => expect(subs).toBe(1));
+    await screen
+      .getByRole("button", { name: new RegExp(worker.title) })
+      .last()
+      .click();
+    const select = screen.getByRole("combobox", { name: zh ? "归属任务" : "Task attribution" });
+    await expect.element(select).toBeVisible();
+    if (zh) {
+      await select.selectOptions(sourceId);
+      await vi.waitFor(() => expect(preferred).toBe(sourceId));
+    } else {
+      await expect.element(screen.getByText("Reply will sync to")).toBeVisible();
+      const editor = screen.getByTestId("composer-editor").last();
+      await editor.fill("Check tail latency");
+      await editor.click();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(dispatchedCommands()).toContainEqual(
+          expect.objectContaining({
+            type: "message.dispatch",
+            text: "Check tail latency",
+            projectTaskThreadId: "project-task:v2:review",
+          }),
+        ),
+      );
+    }
+    await shot("composer");
+    await vi.waitFor(() => expect(subs).toBe(0));
+    const previous = reads;
+    await select.selectOptions("local");
+    expect(reads).toBe(previous);
+    if (zh) {
+      const editor = screen.getByTestId("composer-editor").last();
+      await editor.fill("仅在原聊记录");
+      await editor.click();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(dispatchedCommands()).toContainEqual(
+          expect.objectContaining({ type: "message.dispatch", taskChatOnly: true }),
+        ),
+      );
+    }
+  },
+);

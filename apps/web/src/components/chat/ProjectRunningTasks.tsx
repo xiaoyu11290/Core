@@ -1,24 +1,54 @@
-import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  coreTaskCardId,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { ChevronDownIcon, ListChecksIcon } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { useProjectTaskBoard } from "../sidebar/useProjectTaskBoard";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Button } from "../ui/button";
 import { ProjectTaskLink } from "./ProjectTaskLink";
 
 export function ProjectRunningTasks({
   host,
-  projectId,
+  assignments,
 }: {
   host: ScopedThreadRef;
-  projectId: ProjectId;
+  assignments: readonly OrchestrationV2Subagent[];
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
-  const { query } = useProjectTaskBoard(host, projectId);
-  const active = query.data?.open.filter((task) => task.state === "active");
-  if (!active?.length || query.error) return null;
+  const summaries = useAtomValue(
+    serverEnvironment.runningTaskSummary(host.environmentId + "/" + host.threadId),
+  );
+  const onBoard = useRightPanelStore((state) => {
+    const panel = state.byThreadKey[scopedThreadKey(host)];
+    return panel?.isOpen && panel.activeSurfaceId === "project:tasks";
+  });
+  const live = new Map<string, { id: string; title: string; number: number | null }>();
+  for (const a of assignments) {
+    if (a.origin !== "app_owned" || !isOrchestrationV2WorkActive(a.status)) continue;
+    const key = a.projectTaskThreadId ?? a.childThreadId;
+    if (!key) continue;
+    const id = coreTaskCardId(key);
+    live.set(
+      id,
+      summaries.find((s) => s.id === id) ?? {
+        id,
+        title: a.projectTaskTitle ?? a.title ?? key,
+        number: null,
+      },
+    );
+  }
+  const active = onBoard
+    ? Array.from(new Map([...summaries, ...live.values()].map((t) => [t.id, t])).values())
+    : Array.from(live.values());
+  if (!active.length) return null;
   const label = t(active.length === 1 ? "projectTasks.runningOne" : "projectTasks.runningCount", {
     count: active.length,
   });
