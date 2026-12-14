@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - stable content-derived card IDs use SHA-256.
+import { isTaskReceipt, taskInputText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { projectReportId } from "@t3tools/shared/coreProjectMemory";
 import type { ProjectCoordinator, CoreFileReview } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -66,11 +67,16 @@ const append = Effect.fnUntraced(function* (
   },
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const text =
+    n.kind === "user_request" || n.kind === "child_followup_comment"
+      ? taskInputText(n.text)
+      : n.text;
+  const title = n.kind === "task_lifecycle" ? n.title : taskNodeTitle(text, n.title);
   yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,revision_num,seq,kind,parent_node_id,source_card_id,source_node_id,assignment_id,thread_id,message_id,run_id,turn_id,turn_item_id,review_id,title,preview_text,sync_state,status,created_at,updated_at)
  SELECT ${n.id},${scope.rootThreadId},${n.card},coalesce((SELECT current_revision FROM core_project_tasks WHERE card_id=${n.card}),1),
- coalesce((SELECT max(seq) FROM core_task_timeline_nodes WHERE card_id=${n.card}),0)+1,${n.kind},${n.parent ?? null},${n.sourceCard ?? null},${n.sourceNode ?? null},${n.assignment ?? null},${n.thread ?? null},${n.message ?? null},${n.run ?? null},${n.turn ?? null},${n.item ?? null},${n.assignment && n.id === "dispatch/" + n.assignment ? projectReportId(n.assignment) : null},substr(${n.title},1,160),substr(${n.text},1,240),${n.state ?? "synced"},${n.status ?? null},${n.at},${n.at}
+ coalesce((SELECT max(seq) FROM core_task_timeline_nodes WHERE card_id=${n.card}),0)+1,${n.kind},${n.parent ?? null},${n.sourceCard ?? null},${n.sourceNode ?? null},${n.assignment ?? null},${n.thread ?? null},${n.message ?? null},${n.run ?? null},${n.turn ?? null},${n.item ?? null},${n.assignment && n.id === "dispatch/" + n.assignment ? projectReportId(n.assignment) : null},substr(${title},1,160),substr(${text},1,240),${n.state ?? "synced"},${n.status ?? null},${n.at},${n.at}
  WHERE ${n.card} IS NULL OR EXISTS(SELECT 1 FROM core_project_tasks WHERE card_id=${n.card} AND project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId})
- ON CONFLICT(node_id) DO UPDATE SET status=excluded.status,turn_item_id=coalesce(excluded.turn_item_id,turn_item_id),turn_id=coalesce(excluded.turn_id,turn_id),kind=excluded.kind,preview_text=excluded.preview_text,updated_at=excluded.updated_at WHERE core_task_timeline_nodes.root_thread_id=excluded.root_thread_id`;
+ ON CONFLICT(node_id) DO UPDATE SET status=excluded.status,turn_item_id=coalesce(excluded.turn_item_id,turn_item_id),turn_id=coalesce(excluded.turn_id,turn_id),kind=excluded.kind,title=excluded.title,preview_text=excluded.preview_text,updated_at=excluded.updated_at WHERE core_task_timeline_nodes.root_thread_id=excluded.root_thread_id`;
 });
 const ensureCard = Effect.fnUntraced(function* (scope: Scope, id: string | undefined) {
   const sql = yield* SqlClient.SqlClient;
@@ -81,6 +87,13 @@ const ensureCard = Effect.fnUntraced(function* (scope: Scope, id: string | undef
 });
 
 const toolTypes = "('dynamic_tool','command_execution','file_change','web_search','file_search')";
+const messagePreview = `substr(coalesce(json_extract(m.payload_json,'$.text'),''),1,
+ CASE WHEN m.role='user' AND instr(substr(json_extract(m.payload_json,'$.text'),1,240),'t3-citation://')>0 THEN 262144 ELSE 240 END)`;
+// Preserve the run input for causal attribution even when it is a wake, not a request.
+const userInput = `m.role='user' AND coalesce(json_extract(m.payload_json,'$.createdBy'),'user')='user'
+ AND json_extract(m.payload_json,'$.delegatedCompletion') IS NULL AND json_extract(m.payload_json,'$.notification') IS NULL
+ AND json_extract(m.payload_json,'$.senderThreadId') IS NULL AND m.message_id NOT GLOB 'core:sync:*'
+ AND m.message_id NOT GLOB 'message:delegated-task-*'`;
 // Older runs only have the input message's run_id, without a userMessageId in the run payload.
 const runInputId =
   "coalesce(json_extract(r.payload_json,'$.userMessageId'),(SELECT old.message_id FROM orchestration_v2_projection_messages old WHERE old.run_id=r.run_id AND old.thread_id=r.thread_id AND old.role='user' AND (coalesce(json_extract(old.payload_json,'$.createdBy'),'user')='user' OR json_type(old.payload_json,'$.delegatedCompletion')='object') ORDER BY old.created_at,old.rowid LIMIT 1))";
@@ -112,13 +125,13 @@ const projectMessages = Effect.fnUntraced(function* (scope: Scope) {
         preview: string;
         assignment: string | null;
         key: string | null;
-        createdBy: string | null;
+        userInput: number;
         question: string | null;
         phase: string | null;
         status: string | null;
         sentBy: string | null;
-      }>`SELECT m.thread_id AS thread,m.run_id AS run,m.role,m.created_at AS at,substr(json_extract(m.payload_json,'$.text'),1,240) AS preview,json_extract(r.payload_json,'$.delegatedTaskId') AS assignment,json_extract(r.payload_json,'$.projectTaskThreadId') AS key,json_extract(m.payload_json,'$.createdBy') AS createdBy,CASE WHEN m.message_id GLOB 'message:delegated-task-question:*' THEN json_extract(m.payload_json,'$.notification.source.taskIds[0]') END AS question,json_extract(m.payload_json,'$.phase') AS phase,r.status,json_extract(m.payload_json,'$.senderThreadId') AS sentBy FROM orchestration_v2_projection_messages m LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id WHERE m.message_id=${id} AND m.streaming=0 AND coalesce(json_extract(r.payload_json,'$.taskChatOnly'),0)=0 AND coalesce(r.status,'')!='rolled_back'`;
-      if (m?.preview) {
+      }>`SELECT m.thread_id AS thread,m.run_id AS run,m.role,m.created_at AS at,${sql.literal(messagePreview)} AS preview,json_extract(r.payload_json,'$.delegatedTaskId') AS assignment,json_extract(r.payload_json,'$.projectTaskThreadId') AS key,(${sql.literal(userInput)}) AS userInput,CASE WHEN m.message_id GLOB 'message:delegated-task-question:*' THEN json_extract(m.payload_json,'$.notification.source.taskIds[0]') END AS question,json_extract(m.payload_json,'$.phase') AS phase,r.status,json_extract(m.payload_json,'$.senderThreadId') AS sentBy FROM orchestration_v2_projection_messages m LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id WHERE m.message_id=${id} AND m.streaming=0 AND coalesce(json_extract(r.payload_json,'$.taskChatOnly'),0)=0 AND coalesce(r.status,'')!='rolled_back'`;
+      if (m?.preview && !isTaskReceipt(m.preview)) {
         const root = m.thread === scope.rootThreadId;
         let card: string | null = null;
         let parent: string | null = null;
@@ -148,8 +161,7 @@ const projectMessages = Effect.fnUntraced(function* (scope: Scope) {
         if (
           root
             ? (m.question || m.role === "assistant") && card
-            : !m.sentBy &&
-              (m.role === "assistant" || (m.role === "user" && m.createdBy !== "agent"))
+            : !m.sentBy && (m.role === "assistant" || !!m.userInput)
         ) {
           const kind = m.question
             ? "question_gate"
@@ -210,7 +222,7 @@ const projectItems = Effect.fnUntraced(function* (scope: Scope) {
         runStatus: string;
         ordinal: number;
       }>`SELECT i.thread_id AS thread,i.run_id AS run,i.provider_turn_id AS turn,i.type,i.status,i.updated_at AS at,i.ordinal,json_extract(i.payload_json,'$.messageId') AS message,substr(coalesce(json_extract(i.payload_json,'$.questionAnswer.answers'),json_extract(i.payload_json,'$.questions[0].question'),json_extract(i.payload_json,'$.text'),''),1,240) AS preview,json_extract(i.payload_json,'$.phase') AS phase,json_extract(r.payload_json,'$.delegatedTaskId') AS assignment,r.status AS runStatus FROM orchestration_v2_projection_turn_items i JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id WHERE i.turn_item_id=${id} AND coalesce(json_extract(r.payload_json,'$.taskChatOnly'),0)=0 AND r.status!='rolled_back'`;
-      if (item) {
+      if (item && !isTaskReceipt(item.preview)) {
         const root = item.thread === scope.rootThreadId;
         const nid = item.message ? "message/" + item.thread + "/" + item.message : "item/" + id;
         const owners = root
@@ -258,10 +270,7 @@ const projectItems = Effect.fnUntraced(function* (scope: Scope) {
     }
   }
 });
-export const refreshTimeline = Effect.fnUntraced(function* (
-  scope: Scope,
-  config?: ProjectCoordinator,
-) {
+const refreshTimeline = Effect.fnUntraced(function* (scope: Scope, config?: ProjectCoordinator) {
   const sql = yield* SqlClient.SqlClient;
   const [initialized] =
     yield* sql`SELECT 1 FROM core_task_backfills WHERE root_thread_id=${scope.rootThreadId}`;
@@ -286,6 +295,7 @@ export const refreshTimeline = Effect.fnUntraced(function* (
         run: string | null;
         message: string | null;
         userText: string;
+        userInput: number;
         status: string;
         at: string;
         updated: string;
@@ -296,18 +306,19 @@ export const refreshTimeline = Effect.fnUntraced(function* (
         previous: string | null;
       }>`
  WITH assignment AS (SELECT CASE WHEN s.thread_id!=${scope.rootThreadId} THEN 'manager:'||s.thread_id WHEN json_extract(child.payload_json,'$.lineage.coreTaskRole')='manager' THEN 'manager:'||s.child_thread_id ELSE 'task:'||coalesce(json_extract(s.payload_json,'$.projectTaskThreadId'),json_extract(child.payload_json,'$.lineage.projectTaskThreadId'),s.child_thread_id,s.subagent_id) END AS card,
- coalesce(json_extract(s.payload_json,'$.projectTaskTitle'),json_extract(s.payload_json,'$.title'),'项目任务') AS title,substr(coalesce(json_extract(s.payload_json,'$.prompt'),''),1,240) AS prompt,substr(coalesce(json_extract(s.payload_json,'$.result'),''),1,480) AS result,
- (SELECT cr.run_id FROM orchestration_v2_projection_runs cr WHERE cr.thread_id=s.child_thread_id AND (json_extract(cr.payload_json,'$.delegatedTaskId')=s.subagent_id OR (cr.ordinal=1 AND json_extract(child.payload_json,'$.forkedFrom.nodeId')=s.subagent_id)) ORDER BY cr.ordinal DESC LIMIT 1) AS childRun,s.child_thread_id AS child,s.run_id AS run,CASE WHEN s.thread_id=${scope.rootThreadId} THEN m.message_id END AS message,substr(coalesce(json_extract(m.payload_json,'$.text'),''),1,240) AS userText,s.status,s.task_artifact_paths AS paths,coalesce(s.started_at,s.updated_at) AS at,s.updated_at AS updated,
+ coalesce(json_extract(s.payload_json,'$.projectTaskTitle'),json_extract(s.payload_json,'$.title'),'项目任务') AS title,substr(coalesce(json_extract(s.payload_json,'$.prompt'),''),1,CASE WHEN json_extract(s.payload_json,'$.createdBy')='user' AND instr(substr(json_extract(s.payload_json,'$.prompt'),1,240),'t3-citation://')>0 THEN 262144 ELSE 240 END) AS prompt,substr(coalesce(json_extract(s.payload_json,'$.result'),''),1,480) AS result,
+ (SELECT cr.run_id FROM orchestration_v2_projection_runs cr WHERE cr.thread_id=s.child_thread_id AND (json_extract(cr.payload_json,'$.delegatedTaskId')=s.subagent_id OR (cr.ordinal=1 AND json_extract(child.payload_json,'$.forkedFrom.nodeId')=s.subagent_id)) ORDER BY cr.ordinal DESC LIMIT 1) AS childRun,s.child_thread_id AS child,s.run_id AS run,CASE WHEN s.thread_id=${scope.rootThreadId} THEN m.message_id END AS message,(${sql.literal(userInput)}) AS userInput,${sql.literal(messagePreview)} AS userText,s.status,s.task_artifact_paths AS paths,coalesce(s.started_at,s.updated_at) AS at,s.updated_at AS updated,
  coalesce(json_extract(s.payload_json,'$.createdBy')='user',0) AS discussion,json_extract(s.payload_json,'$.sourceCardId') AS sourceCard,json_extract(s.payload_json,'$.sourceNodeId') AS sourceNode,coalesce(json_extract(s.payload_json,'$.followupToAssignmentId'),json_extract(s.payload_json,'$.afterTaskId')) AS previous
  FROM orchestration_v2_projection_subagents s LEFT JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=s.run_id LEFT JOIN orchestration_v2_projection_messages m ON m.message_id=${sql.literal(runInputId)} AND m.thread_id=s.thread_id
  WHERE (child.project_id IS NULL OR child.project_id=${scope.projectId}) AND s.subagent_id=${id} AND (s.thread_id=${scope.rootThreadId} OR EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE b.root_thread_id=${scope.rootThreadId} AND b.child_thread_id=s.thread_id AND b.card_id='manager:'||s.thread_id)) AND coalesce(r.status,'')!='rolled_back' AND (s.thread_id!=${scope.rootThreadId} OR json_extract(s.payload_json,'$.projectTaskThreadId') IS NOT NULL OR json_extract(child.payload_json,'$.lineage.projectTaskThreadId') IS NOT NULL OR json_extract(child.payload_json,'$.lineage.coreTaskRole') IN ('manager','worker'))) SELECT * FROM assignment WHERE NOT EXISTS(SELECT 1 FROM core_project_tasks t WHERE t.card_id=assignment.card AND (t.root_thread_id!=${scope.rootThreadId} OR t.project_id!=${scope.projectId}))`;
-      if (s) {
-        yield* createCard(scope, s.card, s.title, s.prompt, s.at, s.run, s.message);
+      if (s && !isTaskReceipt(s.prompt)) {
+        const request = s.message && s.userInput && !isTaskReceipt(s.userText) ? s.message : null;
+        yield* createCard(scope, s.card, s.title, taskInputText(s.prompt), s.at, s.run, request);
         const [anchor] = yield* sql<{
           id: string;
         }>`SELECT id FROM core_task_root_anchors WHERE root_thread_id=${scope.rootThreadId} AND card_id=${s.card} AND run_id=${s.run} LIMIT 1`;
         const originId =
-          anchor?.id ?? (s.message && !s.discussion ? "origin/" + s.card + "/" + s.message : null);
+          anchor?.id ?? (request && !s.discussion ? "origin/" + s.card + "/" + request : null);
         if (originId && !anchor)
           yield* append(scope, {
             id: originId,
@@ -324,10 +335,18 @@ export const refreshTimeline = Effect.fnUntraced(function* (
           ? yield* sql<{
               card: string;
               id: string;
-            }>`SELECT card_id AS card,node_id AS id FROM core_task_timeline_nodes WHERE assignment_id=${s.previous} AND root_thread_id=${scope.rootThreadId} ORDER BY seq DESC LIMIT 1`
+              earlierRevision: number;
+            }>`SELECT card_id AS card,node_id AS id,revision_num < (SELECT current_revision FROM core_project_tasks WHERE card_id=${s.card}) AS earlierRevision FROM core_task_timeline_nodes WHERE assignment_id=${s.previous} AND root_thread_id=${scope.rootThreadId} ORDER BY seq DESC LIMIT 1`
           : [];
         if (s.card === "manager:" + s.child && inserted.length)
           yield* sql`INSERT OR IGNORE INTO core_task_dirty_assignments SELECT ${scope.rootThreadId},subagent_id FROM orchestration_v2_projection_subagents WHERE thread_id=${s.child} AND origin='app_owned' ORDER BY started_at,rowid`;
+        const wakeParent =
+          !originId && s.message && !request && !source
+            ? (yield* rootCause(scope, s.run)).find((cause) => cause.card === s.card)?.parent
+            : null;
+        const inlineSource =
+          source?.card === s.card &&
+          !(source.earlierRevision && originId && !s.sourceCard && !s.sourceNode && !s.discussion);
         const dispatch = "dispatch/" + id;
         yield* append(scope, {
           id: dispatch,
@@ -339,15 +358,15 @@ export const refreshTimeline = Effect.fnUntraced(function* (
           thread: s.child,
           run: s.childRun,
           assignment: id,
-          parent: source?.card === s.card ? source.id : originId,
-          sourceCard: s.sourceCard ?? (source?.card !== s.card ? (source?.card ?? null) : null),
-          sourceNode: s.sourceNode ?? (source?.card !== s.card ? (source?.id ?? null) : null),
+          parent: inlineSource ? source.id : (originId ?? wakeParent ?? null),
+          sourceCard: s.sourceCard ?? (inlineSource ? null : (source?.card ?? null)),
+          sourceNode: s.sourceNode ?? (inlineSource ? null : (source?.id ?? null)),
           state: s.discussion ? "pending_sync_to_boss" : "synced",
           status: s.status,
         });
         if (s.child)
           yield* sql`INSERT INTO core_task_thread_bindings(id,project_id,root_thread_id,child_thread_id,card_id,binding_mode,latest_assignment_id,last_active_at) VALUES(json_array(${scope.rootThreadId},${s.child},${s.card}),${scope.projectId},${scope.rootThreadId},${s.child},${s.card},CASE WHEN EXISTS(SELECT 1 FROM core_task_thread_bindings WHERE root_thread_id=${scope.rootThreadId} AND child_thread_id=${s.child} AND card_id!=${s.card}) THEN 'shared_window' ELSE 'exclusive' END,${id},${s.updated}) ON CONFLICT(root_thread_id,child_thread_id,card_id) DO UPDATE SET latest_assignment_id=excluded.latest_assignment_id,last_active_at=excluded.last_active_at WHERE last_active_at<=excluded.last_active_at`;
-        if (s.result) {
+        if (s.result && !isTaskReceipt(s.result)) {
           yield* append(scope, {
             id: "delivery/" + id,
             card: s.card,
@@ -498,15 +517,11 @@ export const readTimeline = Effect.fnUntraced(function* (
     }
     if (status !== entry.status || summary !== entry.summary)
       yield* sql`UPDATE core_project_tasks SET status=${status},goal_summary=substr(${summary},1,480) WHERE card_id=${entry.cardId}`;
-    const [last] = yield* sql<{
-      text: string;
-    }>`SELECT preview_text AS text FROM core_task_timeline_nodes WHERE card_id=${entry.cardId} ORDER BY seq DESC LIMIT 1`;
     page.push({
       ...entry,
       status,
       summary,
       ...(yield* readCardMembers(entry.cardId)),
-      latestPreview: last?.text ?? summary,
     });
   }
   const card = input.activityTaskId ?? null;
@@ -756,9 +771,11 @@ export const projectAction = Effect.fnUntraced(function* (
   if (input.action === "create" || input.action === "split" || input.action === "continue") {
     const excerpt = input.excerpt?.trim();
     if (!excerpt) return yield* invalid("请提供当前用户消息中的任务片段。");
-    const [anchor] =
-      yield* sql`SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id=${scope.rootThreadId} AND message_id=${message} AND role='user' AND instr(json_extract(payload_json,'$.text'),${excerpt})>0`;
-    if (!anchor) return yield* invalid("任务片段与当前用户消息不一致。");
+    const [anchor] = yield* sql<{
+      text: string;
+    }>`SELECT substr(json_extract(m.payload_json,'$.text'),1,240) AS text FROM orchestration_v2_projection_messages m WHERE m.thread_id=${scope.rootThreadId} AND m.message_id=${message} AND ${sql.literal(userInput)} AND instr(json_extract(m.payload_json,'$.text'),${excerpt})>0`;
+    if (!anchor || isTaskReceipt(anchor.text))
+      return yield* invalid("任务片段与当前用户消息不一致。");
     const hash = NodeCrypto.createHash("sha256")
       .update([scope.rootThreadId, message, excerpt].map((s) => s.length + ":" + s).join(""))
       .digest("hex");

@@ -1,5 +1,6 @@
 import { EnvironmentId, NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
+import { taskBodyText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { expect, it } from "vite-plus/test";
 import { dispatchSummary, projectBriefItems, publicDispatchCopy } from "./coreProjectTimeline";
 
@@ -34,6 +35,40 @@ it("summarizes dispatch goals without exposing templates or losing distinct foll
     dispatchSummary("Dispatch: Ask [[reviewer]] to compare to baseline.", "Thread review"),
   ).toBe("compare to baseline.");
   expect(dispatchSummary("实现".repeat(50), "修复楼宇遮挡", true)).toBe("修复楼宇遮挡");
+});
+
+it("keeps the point of a decision and hides markup, link destinations and clipped paths", () => {
+  expect(
+    taskNodeTitle(
+      "**主对话决策**\n**今天提交。** [赛程原文](/Users/example/files/2026/notes.md)",
+      "主对话决策",
+    ),
+  ).toBe("今天提交。");
+  expect(
+    taskNodeTitle(
+      "主对话决策：**核查[官方更新](https://example.org/updates/(v2))的截止日期。**",
+      "",
+    ),
+  ).toBe("核查官方更新的截止日期。");
+  expect(
+    taskBodyText(
+      "记录在 [复核文档](/Users/me/Notes/This path has spaces/file.md) 和 [赛程原文](https://example.org/a",
+    ),
+  ).toBe("记录在 复核文档 和 赛程原文");
+  expect(taskBodyText("完整版本见 /Users/me/papers/project/summary.md。")).toBe(
+    "完整版本见 summary.md。",
+  );
+  expect(
+    taskBodyText(
+      "[Assistant quote](t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&comment=Please+check+this)",
+    ),
+  ).toBe("Please check this");
+  expect(
+    taskNodeTitle(
+      "Act as a reviewer.\nTask: **Check the [schedule](https://example.org/)**. Then verify links.",
+      "worker",
+    ),
+  ).toBe("Check the schedule.");
 });
 
 it("suppresses quietChildReceipt bubbles for direct child discussions and user comments", () => {

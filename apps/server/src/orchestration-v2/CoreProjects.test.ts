@@ -3428,6 +3428,70 @@ it.effect(
 );
 
 it.effect(
+  "attributes wake-driven work to the delivery and keeps protocol messages out of the tree",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const core = yield* CoreProjects;
+      const scope = { projectId, rootThreadId: threadId };
+      const board = () =>
+        core.taskBoard({ ...scope, timeline: true, closedOffset: 0, activityTaskId: "task:guide" });
+      const wake =
+        "Delegated task node:delegated-task:command%3Amcp sourceThreadId=thread:delegated-1";
+      for (const [i, id, payload] of [
+        [1, "request", { text: "我想了解 Delegated task 的来源。", createdBy: "user" }],
+        [
+          2,
+          "wake",
+          {
+            text: "internal envelope",
+            createdBy: "agent",
+            delegatedCompletion: { taskIds: ["request"] },
+          },
+        ],
+        [3, "legacy", { text: wake }],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES(${id},${threadId},${i},'codex','completed','1',json_object('userMessageId',${id}))`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES(${id},${threadId},${id},'user',0,'1','1',${JSON.stringify(payload)})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,origin,status,started_at,updated_at,payload_json)
+        VALUES(${id},${threadId},${id},'parent','codex','app_owned','completed',${String(i)},'3',json_object('projectTaskThreadId','guide','title','提交说明','prompt',${"Act as the review sub-agent for this task.\n派单说明：请 [[worker]] **核对[赛程原文](/Users/demo/file.md)。** 再检查。"},'result','已核实。'))`;
+      }
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES('answer',${threadId},'wake','assistant',0,'4','4','{"text":"**建议今天就提交。** [原文](https://example.org)"}'),
+      ('ack',${threadId},'wake','assistant',0,'5','5',json_object('text',${quietChildReceipt}))`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+      VALUES('ack-item',${threadId},'wake',1,'assistant_message','completed','5',json_object('text',${quietChildReceipt},'phase','final_answer'))`;
+      const rows = (yield* board()).nodes!;
+      assert.deepEqual(
+        rows.filter((n) => n.kind === "user_request").map((n) => n.messageId),
+        ["request"],
+      );
+      assert.isFalse(rows.some((n) => n.previewText === quietChildReceipt));
+      assert.equal(
+        rows.find((n) => n.nodeId === "dispatch/wake")?.parentNodeId,
+        "delivery/request",
+      );
+      assert.equal(rows.find((n) => n.nodeId === "dispatch/wake")?.title, "核对赛程原文。");
+      assert.equal(rows.find((n) => n.messageId === "answer")?.title, "建议今天就提交。");
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json='{"text":"**更正提交日期。**"}' WHERE message_id='answer'`;
+      assert.equal(
+        (yield* board()).nodes!.find((n) => n.messageId === "answer")?.title,
+        "更正提交日期。",
+      );
+      yield* Effect.flip(
+        core.projectTask(
+          scope,
+          { action: "create", title: "invalid", excerpt: "internal envelope" },
+          "wake",
+          "wake",
+        ),
+      );
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
   "pages compact timeline metadata in SQL and reads only the selected reply's tool interval",
   () =>
     Effect.gen(function* () {

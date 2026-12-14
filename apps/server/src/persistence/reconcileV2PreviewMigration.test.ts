@@ -68,6 +68,7 @@ const expectedPreviewUpgrade: Array<readonly [number, string]> = [
   [107, "CoreReviewFiles"],
   [108, "CoreTaskTimeline"],
   [109, "CoreTaskTimelineIndexes"],
+  [110, "CoreTaskReadableTree"],
 ];
 
 const seedPreview = Effect.gen(function* () {
@@ -135,6 +136,61 @@ describe("V2 preview upgrade", () => {
       `;
       assert.strictEqual((yield* sql`SELECT * FROM pull_request_files_viewed`).length, 1);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "repairs projected receipts in 109 without resetting cards, revisions or manual nodes",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 109 });
+        yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,current_revision,created_at,updated_at) VALUES('c','p','root',1,'Edited title',2,'1','9')`;
+        yield* sql`INSERT INTO core_task_backfills VALUES('root','1')`;
+        yield* sql`INSERT INTO core_task_revisions VALUES('c',1,'Saved summary','7')`;
+        yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,kind,parent_node_id,title,preview_text,created_at,updated_at) VALUES
+        ('delivery/a','root','c',1,'child_delivery',null,'Edited title','**核对初赛时间。**','1','1'),
+        ('origin/c/wake','root','c',2,'user_request','delivery/a','Edited title','Delegated task node:delegated-task:command%3Amcp sourceThreadId=thread:delegated-1','2','2'),
+        ('message/root/a','root','c',3,'boss_decision','origin/c/wake','主对话决策','**主对话决策**：**更正初赛要求。** [赛程原文](/Users/demo/test.md)','3','3'),
+        ('message/root/b','root','c',4,'boss_delivery','delivery/a','主对话决策','[[core:acknowledged]]','4','4'),
+        ('manual','root','c',5,'dispatch',null,'Keep my title','**手工节点**','5','5')`;
+        const quote =
+          "[Assistant quote](t3-citation://v1/a/b/c?text=" +
+          "x".repeat(250) +
+          "&start=0&end=250&prefix=&suffix=&comment=Please+check+this)";
+        yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES('revised','root','follow','user',0,'6','6',json_object('text',${quote}))`;
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,origin,status,updated_at,payload_json)
+        VALUES('next','root','follow','root','codex','app_owned','completed','7','{}')`;
+        yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,revision_num,kind,parent_node_id,title,preview_text,created_at,updated_at,thread_id,message_id,run_id,assignment_id) VALUES
+        ('origin/c/revised','root','c',6,2,'user_request',null,'Edited title',substr(${quote},1,240),'6','6','root','revised','follow',null),
+        ('dispatch/next','root','c',7,2,'dispatch','delivery/a','Edited title','核对补充信息。','7','7','worker',null,null,'next')`;
+        assert.deepStrictEqual(yield* runMigrations(), [[110, "CoreTaskReadableTree"]]);
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(
+          yield* sql`SELECT seq,title,parent_node_id FROM core_task_timeline_nodes ORDER BY seq`,
+          [
+            { seq: 1, title: "核对初赛时间。", parent_node_id: null },
+            { seq: 3, title: "更正初赛要求。", parent_node_id: "delivery/a" },
+            { seq: 5, title: "Keep my title", parent_node_id: null },
+            { seq: 6, title: "Please check this", parent_node_id: null },
+            { seq: 7, title: "核对补充信息。", parent_node_id: "origin/c/revised" },
+          ],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT source_node_id FROM core_task_timeline_nodes WHERE seq=7`,
+          [{ source_node_id: "delivery/a" }],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT title,current_revision,updated_at FROM core_project_tasks`,
+          [{ title: "Edited title", current_revision: 2, updated_at: "9" }],
+        );
+        assert.deepStrictEqual(yield* sql`SELECT summary FROM core_task_revisions`, [
+          { summary: "Saved summary" },
+        ]);
+        assert.deepStrictEqual(yield* sql`SELECT completed_at FROM core_task_backfills`, [
+          { completed_at: "1" },
+        ]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect.each([false, true])(

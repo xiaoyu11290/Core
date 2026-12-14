@@ -12,6 +12,7 @@
     "./coreModelGuidance": "./src/coreModelGuidance.ts",
     "./chatChart": "./src/chatChart.ts",
     "./coreProjectQuestions": "./src/coreProjectQuestions.ts",
+    "./coreTaskText": "./src/coreTaskText.ts",
     "./coreProjectRole": "./src/coreProjectRole.ts",
     "./coreProjectMemory": "./src/coreProjectMemory.ts",
     "./codexPluginMentions": "./src/codexPluginMentions.ts",

@@ -78,7 +78,7 @@ it.each(["zh-CN", "en"] as const)(
         revisionNum: 2,
         status: "in_progress",
         summary: zh
-          ? "已完成数据对齐，正在复核重复测量。"
+          ? "**两轮结果已对齐。** [测量记录](/Users/demo/Documents/复核/延迟测量记录.md) 中保留了原始样本和采样时间。"
           : "Samples aligned. Reviewing the repeat measurements.",
         updatedAt: "2026-12-13",
         members: [
@@ -109,6 +109,8 @@ it.each(["zh-CN", "en"] as const)(
         "dispatch",
         "child_followup_comment",
         "child_delivery",
+        "dispatch",
+        "boss_delivery",
       ] as const
     ).map((kind, i) => ({
       nodeId: "node-" + i,
@@ -116,33 +118,45 @@ it.each(["zh-CN", "en"] as const)(
       seq: i + 1,
       revisionNum: 2,
       kind,
-      parentNodeId: i ? "node-" + (i - 1) : null,
+      parentNodeId: i ? "node-" + [0, 0, 1, 2, 2, 1, 4][i] : null,
       sourceCardId: i === 2 ? sourceId : null,
       sourceNodeId: i === 2 ? "delivery/first" : null,
-      assignmentId: null,
+      assignmentId: i === 4 ? "review-1" : null,
       threadId: i < 2 ? main.id : worker.id,
       messageId: null,
       turnId: null,
-      runId: null,
+      runId: i === 4 ? "run-1" : null,
       status: "completed",
       syncState: i === 3 ? "pending_sync_to_boss" : "synced",
       toolCount: i === 2 ? 2 : 0,
       title: (zh
-        ? ["复核延迟数据", "统一采样区间", "复用基准数据", "补充长尾样本", "交付对照表"]
+        ? [
+            "复核延迟数据",
+            "先统一采样区间，再对比两轮延迟。",
+            "复用基准数据，核对两轮分布。",
+            "补充长尾样本",
+            "交付对照表",
+            "独立核查采样上限。",
+            "延迟中位数持平。",
+          ]
         : [
             "Review latency data",
             "Align sampling intervals",
             "Reuse baseline data",
             "Include tail samples",
             "Deliver comparison table",
+            "Check sampling limits",
+            "Report the results",
           ])[i]!,
       previewText: (zh
         ? [
             "请对比两轮测量，并说明长尾差异。",
-            "先校准窗口，再比较同一批样本。",
-            "使用上一任务交付的数据集进行对照。",
+            "**先统一采样区间，再对比两轮延迟。** [赛程原文](/Users/demo/Documents/复核/赛程原文.md) 列出了新旧采样规则。",
+            "Act as the review sub-agent for this task.\n派单说明：请 [[worker]] 复用基准数据，核对两轮分布。",
             "请把第 95 百分位的差异也列出来。",
             "两轮测量的中位数相近，长尾仍有差异。",
+            "派单说明：请 [[worker]] 独立核查采样上限。",
+            "**延迟中位数持平。** 第 95 百分位降低了 8 毫秒，详见[对照表](https://example.org/report)。",
           ]
         : [
             "Compare both runs and explain tail latency.",
@@ -150,15 +164,19 @@ it.each(["zh-CN", "en"] as const)(
             "Compare against the dataset delivered earlier.",
             "Please include the 95th percentile difference.",
             "Similar median latency, with a longer tail in run two.",
+            "Check each sampling limit.",
+            "Median latency was unchanged.",
           ])[i]!,
-      createdAt: "2026-12-13",
+      createdAt: `2026-12-13T08:0${i}:02Z`,
     }));
+    if (!zh)
+      rows.push({ ...rows[4]!, nodeId: "reply-1", seq: 8, kind: "child_interim", toolCount: 3 });
     const snapshotNode = {
       ...rows[0]!,
       nodeId: "archived",
       revisionNum: 1,
       title: zh ? "第一轮测量" : "First measurement",
-      previewText: cards[1]!.summary,
+      previewText: zh ? "第一轮测量" : "First measurement",
     };
     const pending = {
       ...rows[3]!,
@@ -242,7 +260,7 @@ it.each(["zh-CN", "en"] as const)(
       return Effect.succeed({
         node: rows[2],
         body: zh
-          ? "使用原始记录重新计算两轮延迟分布。"
+          ? "**使用原始记录重新计算两轮延迟分布。**\n参考[赛程原文](/Users/demo/Documents/复核/赛程原文.md)和[数据说明](https://example.org/reference)。"
           : "Recalculate both distributions from the original samples.",
         toolTrace: [
           { id: "1", type: "read", status: "completed", detail: "baseline.csv" },
@@ -291,7 +309,40 @@ it.each(["zh-CN", "en"] as const)(
       }
       await screen.getByRole("button", { name: "Previous" }).click();
     }
-    await board.click();
+    const card = board.element().closest("article")!;
+    expect(card.textContent).not.toContain(cards[0]!.summary);
+    const initialBorder = getComputedStyle(card).borderColor;
+    await board.hover();
+    await vi.waitFor(() => expect(getComputedStyle(card).borderColor).not.toBe(initialBorder));
+    await shot("hover");
+    const opener = board.element() as HTMLButtonElement;
+    const hovered = getComputedStyle(card).backgroundColor;
+    opener.focus();
+    await userEvent.keyboard("{Space>}");
+    try {
+      await vi.waitFor(() => expect(opener.matches(":active")).toBe(true));
+      expect(getComputedStyle(card).backgroundColor).not.toBe(hovered);
+      await shot("pressed");
+    } finally {
+      opener.blur();
+      await userEvent.keyboard("{/Space}");
+    }
+    await page
+      .elementLocator(card)
+      .getByRole("button", { name: zh ? "暂停" : "Pause" })
+      .click();
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({ type: "run.interrupt", threadId: worker.id }),
+      ),
+    );
+    await expect.element(board).toBeVisible();
+    const point = { x: card.clientWidth - 9, y: card.clientHeight - 7 };
+    const box = card.getBoundingClientRect();
+    expect(
+      getComputedStyle(document.elementFromPoint(box.left + point.x, box.top + point.y)!).cursor,
+    ).toBe("pointer");
+    await page.elementLocator(card).click({ position: point });
     await expect.element(screen.getByText(rows[3]!.previewText)).toBeVisible();
     expect(
       screen.container.querySelector('[data-causal-node="node-3"]')?.getBoundingClientRect().width,
@@ -299,21 +350,99 @@ it.each(["zh-CN", "en"] as const)(
     expect(
       screen.container
         .querySelector("[data-causal-node]")
-        ?.parentElement?.querySelector("path[d^='M']"),
+        ?.closest("[data-dispatch-branches]")
+        ?.querySelector("path[d^='M']"),
     ).toBeTruthy();
+    const tree = screen.container.querySelector<HTMLElement>("[data-dispatch-branches]")!;
+    if (!zh) {
+      const duplicate = tree.querySelector('[data-causal-node="reply-1"]')!;
+      expect(duplicate.textContent).not.toContain(rows[4]!.title);
+      expect(duplicate.textContent).toContain("Tools 3");
+    }
+    const comment = tree.querySelector<HTMLElement>('[data-causal-node="node-3"]')!;
+    expect(getComputedStyle(comment).borderLeftWidth).toBe("1px");
+    expect(comment.closest("details")).toBeNull();
+    expect(tree.textContent).not.toContain(rows[1]!.previewText);
+    expect(tree.textContent).not.toContain(rows[2]!.previewText);
+    expect(tree.textContent).not.toMatch(/\*\*|\/Users\/|https?:\/\/|\[\[worker/);
+    expect(tree.querySelectorAll('[aria-expanded="true"]')).toHaveLength(0);
+    expect(details).toBe(0);
+    const assertBranches = () => {
+      const svg = tree.querySelector("svg[data-causal-branches]")!;
+      const bounds = svg.getBoundingClientRect();
+      const branches = svg.querySelectorAll("g[data-branch-from]");
+      for (const g of branches) {
+        const target = tree.querySelector(
+          `[data-causal-node="${g.getAttribute("data-branch-to")}"]`,
+        )!;
+        const arrow = g.lastElementChild!.getBoundingClientRect();
+        const row = target.getBoundingClientRect();
+        expect(Math.abs(row.left - arrow.right)).toBeLessThan(6);
+        expect(arrow.top).toBeGreaterThan(row.top + 5);
+        expect(arrow.bottom).toBeLessThan(row.top + 30);
+      }
+      expect(
+        new Set(Array.from(branches, (g) => getComputedStyle(g).stroke)).size,
+      ).toBeGreaterThanOrEqual(3);
+      expect(svg.querySelectorAll("path[stroke-dasharray]").length).toBeGreaterThan(0);
+      expect(svg.querySelectorAll('path:not([stroke-dasharray])[d*="Q"]').length).toBeGreaterThan(
+        0,
+      );
+      for (const edge of svg.querySelectorAll("path, circle")) {
+        const r = edge.getBoundingClientRect();
+        expect(r.left).toBeGreaterThanOrEqual(bounds.left + 1);
+        expect(r.right).toBeLessThanOrEqual(bounds.right - 1);
+        expect(r.top).toBeGreaterThanOrEqual(bounds.top + 1);
+        expect(r.bottom).toBeLessThanOrEqual(bounds.bottom - 1);
+      }
+      expect(tree.scrollWidth).toBeLessThanOrEqual(tree.clientWidth + 1);
+    };
+    await vi.waitFor(assertBranches);
     await shot("timeline");
+    useRightPanelStore.getState().setMaximized(root, true);
+    await vi.waitFor(() => expect(tree.clientWidth).toBeGreaterThan(800));
+    await vi.waitFor(assertBranches);
+    await shot("full");
+    useRightPanelStore.getState().setMaximized(root, false);
+    await vi.waitFor(() => expect(tree.clientWidth).toBeLessThan(800));
+    tree.style.width = "320px";
+    await vi.waitFor(assertBranches);
+    await shot("narrow");
+    tree.style.removeProperty("width");
     await screen
       .getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" })
       .selectOptions("focus");
-    await expect.element(screen.getByText(rows[2]!.previewText)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(rows[2]!.title)).not.toBeInTheDocument();
     await screen
       .getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" })
       .selectOptions("all");
+    const dispatchRow = screen.container.querySelector<HTMLElement>('[data-causal-node="node-2"]')!;
+    const disclosure = page
+      .elementLocator(dispatchRow)
+      .getByRole("button", { name: zh ? "展开细节" : "Expand details" });
+    await disclosure.click();
+    await expect
+      .element(
+        screen.getByText(
+          zh ? /使用原始记录重新计算两轮延迟分布/ : /Recalculate both distributions/,
+        ),
+      )
+      .toBeVisible();
+    expect(details).toBe(1);
+    expect(dispatchRow.textContent).not.toMatch(/\*\*|\/Users\/|https?:\/\//);
+    expect(dispatchRow.querySelector("details")?.open).toBe(false);
+    await vi.waitFor(assertBranches);
+    await shot("expanded");
+    tree.style.width = "320px";
+    await vi.waitFor(assertBranches);
+    await shot("narrow-expanded");
+    tree.style.removeProperty("width");
     const tools = screen.getByRole("button", { name: zh ? "工具 2" : "Tools 2" });
     await tools.click();
     await expect.element(screen.getByText("read · completed")).toBeVisible();
     expect(details).toBe(1);
     await shot("detail");
+    await vi.waitFor(assertBranches);
     await tools.click();
     await tools.click();
     expect(details).toBe(1);
@@ -377,6 +506,13 @@ it.each(["zh-CN", "en"] as const)(
     }
     await screen.getByRole("button", { name: zh ? "返回列表" : "Back to tasks" }).click();
     await vi.waitFor(() => expect(subs).toBe(1));
+    useRightPanelStore.getState().openProjectView(root, "context");
+    await vi.waitFor(() => expect(subs).toBe(0));
+    const filesReads = reads;
+    burst();
+    expect(reads).toBe(filesReads);
+    useRightPanelStore.getState().openProjectView(root, "tasks");
+    await vi.waitFor(() => expect(subs).toBe(1));
     useRightPanelStore.getState().close(root);
     await vi.waitFor(() => expect(subs).toBe(0));
     const closedReads = reads;
@@ -424,6 +560,9 @@ it.each(["zh-CN", "en"] as const)(
       .getByRole("button", { name: new RegExp(worker.title) })
       .last()
       .click();
+    await expect
+      .element(screen.getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" }))
+      .not.toBeInTheDocument();
     const select = screen.getByRole("combobox", { name: zh ? "归属任务" : "Task attribution" });
     await expect.element(select).toBeVisible();
     if (zh) {

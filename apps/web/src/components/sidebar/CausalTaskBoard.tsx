@@ -1,3 +1,5 @@
+import { ChevronRightIcon } from "lucide-react";
+import { taskBodyText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { TaskDetailCache } from "./taskDetailCache";
 import {
   ClaimActions,
@@ -11,7 +13,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { randomUUID } from "../../lib/utils";
 import { TimelineTaskOverview, ClippedTitle } from "./TaskOverview";
-import { CausalBranches } from "./DispatchBranches";
+import { DispatchBranches } from "./DispatchBranches";
 import {
   AuthOrchestrationOperateScope,
   CORE_TASK_ACTIVITY_PAGE_SIZE,
@@ -37,16 +39,22 @@ import { Button } from "../ui/button";
 type Choice = { id: string; offset: number; revision?: number };
 const closed = (task: CoreTaskIndexEntry) => ["closed", "completed"].includes(task.status);
 const names = {
-  user_request: ["用户诉求", "Request"],
+  user_request: ["用户提出要求", "Request"],
   boss_decision: ["主对话决策", "Decision"],
   dispatch: ["派单", "Dispatch"],
   child_interim: ["中途进展", "Progress"],
   question_gate: ["阻塞提问", "Question"],
-  child_followup_comment: ["用户追问", "Comment"],
+  child_followup_comment: ["用户评论", "Comment"],
   child_delivery: ["子对话交付", "Worker delivery"],
-  boss_delivery: ["最终答复", "Final delivery"],
+  boss_delivery: ["主对话最终汇总", "Final delivery"],
   task_lifecycle: ["生命周期", "Lifecycle"],
 } as const;
+const nodeTime = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
 const mainline = new Set([
   "user_request",
   "boss_decision",
@@ -91,12 +99,16 @@ function NodeDetail({
     <div className="mt-2 border-t border-border pt-2">
       {detail ? (
         <>
-          <p className="whitespace-pre-wrap wrap-anywhere">
-            {detail.body}
+          <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+            {taskBodyText(detail.body)}
             {detail.bodyTruncated && "…"}
           </p>
           {detail.toolTrace.length > 0 && (
-            <details key={String(tools)} open={tools}>
+            <details
+              key={String(tools)}
+              open={tools}
+              className="mt-2 rounded border border-border/60 px-2 py-1.5 text-muted-foreground [&_summary]:cursor-pointer"
+            >
               <summary>
                 {zh ? "工具记录" : "Tool trace"} · {detail.toolTrace.length}
                 {node.toolCount > detail.toolTrace.length && " / " + node.toolCount}
@@ -106,7 +118,7 @@ function NodeDetail({
                   <summary>
                     {t.type} · {t.status}
                   </summary>
-                  <pre className="whitespace-pre-wrap wrap-anywhere">{t.detail}</pre>
+                  <pre className="whitespace-pre-wrap wrap-anywhere">{taskBodyText(t.detail)}</pre>
                 </details>
               ))}
             </details>
@@ -122,6 +134,7 @@ const NodeCard = memo(function NodeCard({
   node,
   zh,
   source,
+  delivery,
   expanded,
   tools,
   onExpand,
@@ -136,6 +149,7 @@ const NodeCard = memo(function NodeCard({
   node: CoreTaskTimelineNode;
   zh: boolean;
   source: string;
+  delivery: CoreTaskTimelineNode | undefined;
   expanded: boolean;
   tools: boolean;
   onExpand: (id: string, tools: boolean) => void;
@@ -147,39 +161,97 @@ const NodeCard = memo(function NodeCard({
   cache: TaskDetailCache;
   writable: boolean;
 }) {
+  const { t } = useI18n();
   const comment = node.kind === "child_followup_comment";
+  const repeated =
+    delivery &&
+    node.kind === "child_interim" &&
+    node.runId &&
+    delivery.runId === node.runId &&
+    delivery.threadId === node.threadId &&
+    delivery.previewText === node.previewText;
+  const exposed = comment || node.kind === "user_request" || node.kind === "boss_delivery";
+  const title = taskBodyText(node.title) || taskNodeTitle(node.previewText, "");
+  const time = new Date(node.createdAt);
+  const status = node.status;
+  const state =
+    status === "completed" ||
+    status === "running" ||
+    status === "waiting" ||
+    status === "pending" ||
+    status === "cancelled" ||
+    status === "interrupted" ||
+    status === "idle" ||
+    status === "failed"
+      ? t(`projectTasks.${status}`)
+      : status;
+  const toggle = () => onExpand(node.nodeId, false);
   return (
     <article
       data-causal-node={node.nodeId}
-      className={`relative ms-5 min-w-0 rounded-md border bg-card p-2 text-xs ${node.kind === "task_lifecycle" ? "border-dashed bg-muted/40" : ""} ${comment ? "border-s-2 border-s-primary" : "border-border/70"}`}
+      data-user-comment={comment ? "" : undefined}
+      className={`relative min-w-0 px-3 py-2 text-xs ${comment ? "border-s border-primary bg-primary/5" : "rounded-lg border border-border/70 bg-card"} ${node.kind === "task_lifecycle" ? "border-dashed bg-muted/40" : ""}`}
     >
-      <div className="flex items-center gap-2 text-2xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
         <span className="tabular-nums">#{node.seq}</span>
-        <span className="font-medium text-primary">{names[node.kind][zh ? 0 : 1]}</span>
+        <span className={exposed ? "font-semibold text-foreground" : "font-medium text-primary"}>
+          {repeated
+            ? (zh ? "执行记录 · 交付 #" : "Execution · Delivery #") + delivery.seq
+            : names[node.kind][zh ? 0 : 1]}
+        </span>
         <span>v{node.revisionNum}</span>
-        {writable && (
-          <button
-            className={subtle + " ms-auto"}
-            type="button"
-            aria-label={zh ? "管理节点" : "Manage node"}
-            onClick={() => onEdit(node)}
+        {state && (
+          <span
+            className={
+              status === "failed" ? "text-destructive" : status === "running" ? "text-primary" : ""
+            }
           >
-            •••
-          </button>
+            {state}
+          </span>
         )}
+        <span className="ms-auto inline-flex items-center gap-1">
+          {Number.isFinite(time.getTime()) && (
+            <time
+              className="tabular-nums"
+              dateTime={node.createdAt}
+              aria-label={time.toLocaleString()}
+            >
+              {nodeTime.format(time)}
+            </time>
+          )}
+          {writable && (
+            <button
+              className={subtle + " cursor-pointer leading-none"}
+              type="button"
+              aria-label={zh ? "管理节点" : "Manage node"}
+              onClick={() => onEdit(node)}
+            >
+              •••
+            </button>
+          )}
+        </span>
       </div>
-      <button
-        className="block w-full truncate text-start font-semibold"
-        aria-label={node.title}
-        aria-expanded={expanded}
-        onClick={() => onExpand(node.nodeId, false)}
-      >
-        <ClippedTitle text={node.title} />
-      </button>
       {node.quotePreview && (
-        <blockquote className="border-s-2 ps-2 text-muted-foreground">
-          {node.quotePreview}
+        <blockquote className="my-1 border-s ps-2 text-muted-foreground wrap-anywhere">
+          {taskBodyText(node.quotePreview)}
         </blockquote>
+      )}
+      {repeated ? null : exposed ? (
+        !expanded && (
+          <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+            {taskBodyText(node.previewText) || title}
+            {Array.from(node.previewText).length === 240 && "…"}
+          </p>
+        )
+      ) : (
+        <button
+          type="button"
+          className="mt-1 block w-full cursor-pointer rounded text-start text-sm font-semibold hover:text-primary"
+          aria-expanded={expanded}
+          onClick={toggle}
+        >
+          <span className="line-clamp-2 wrap-anywhere">{title}</span>
+        </button>
       )}
       {!!node.reusedWindow && (
         <span className="text-2xs text-primary">{zh ? "同窗复用" : "Reused chat"}</span>
@@ -191,21 +263,27 @@ const NodeCard = memo(function NodeCard({
           disabled={!node.sourceCardId}
           className="my-1 block max-w-full truncate border-s border-dashed border-primary ps-2 text-2xs text-primary"
         >
-          ⑂ {zh ? "复用 · 引自任务" : "Reused from task"} {source} {node.sourceTitle ?? ""}
+          ⑂ {zh ? "复用 · 引自任务" : "Reused from task"} {source}{" "}
+          {node.sourceRevision ? "v" + node.sourceRevision + " · " : ""}
+          {taskBodyText(node.sourceTitle ?? "")}
         </button>
       )}
-      <p
-        className={
-          comment
-            ? "whitespace-pre-wrap wrap-anywhere"
-            : "line-clamp-3 whitespace-pre-wrap wrap-anywhere"
-        }
-      >
-        {node.previewText}
-      </p>
-      <div className="mt-1 flex flex-wrap gap-x-2 text-2xs">
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground [&_button]:cursor-pointer">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="inline-flex items-center gap-0.5 rounded py-0.5 hover:text-foreground"
+          onClick={toggle}
+        >
+          <ChevronRightIcon aria-hidden className={`size-3.5 ${expanded ? "rotate-90" : ""}`} />
+          {expanded ? (zh ? "收起细节" : "Collapse details") : zh ? "展开细节" : "Expand details"}
+        </button>
         {node.toolCount > 0 && (
-          <button className={control} onClick={() => onExpand(node.nodeId, true)}>
+          <button
+            type="button"
+            className="rounded bg-muted px-1.5 py-0.5 hover:text-foreground"
+            onClick={() => onExpand(node.nodeId, true)}
+          >
             {zh ? "工具" : "Tools"} {node.toolCount}
           </button>
         )}
@@ -267,7 +345,7 @@ function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) 
                 <pre key={label} className="whitespace-pre-wrap wrap-anywhere">
                   {label}
                   {"\n"}
-                  {typeof e === "string" ? e : JSON.stringify(e, null, 2)}
+                  {typeof e === "string" ? taskBodyText(e) : JSON.stringify(e, null, 2)}
                 </pre>
               ))
             : zh
@@ -280,7 +358,7 @@ function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) 
             {q.data.activity.entries.map((entry) => (
               <li key={entry.id}>
                 <span className="font-medium">{t(`projectActivity.${entry.kind}`)}</span>
-                <p className="whitespace-pre-wrap wrap-anywhere">{entry.text}</p>
+                <p className="whitespace-pre-wrap wrap-anywhere">{taskBodyText(entry.text)}</p>
               </li>
             ))}
           </ol>
@@ -485,8 +563,13 @@ function TimelineView({
       (n) =>
         (revision === undefined || n.revisionNum === revision) && (!focus || mainline.has(n.kind)),
     ) ?? [];
+  const deliveries = new Map(
+    nodes
+      .filter((n) => n.kind === "child_delivery" && n.assignmentId)
+      .map((n) => [n.assignmentId, n]),
+  );
   const expand = useStableCallback((id: string, tools: boolean) =>
-    setOpen((prev) => (prev?.id === id && prev.tools === tools ? null : { id, tools })),
+    setOpen((prev) => (prev?.id === id && (!tools || prev.tools) ? null : { id, tools })),
   );
   const onJump = useStableCallback((n: CoreTaskTimelineNode) => {
     if (n.threadId)
@@ -558,7 +641,7 @@ function TimelineView({
             ←
           </button>
           <strong className="min-w-0">
-            <ClippedTitle text={task ? "#" + task.number + " " + task.title : "…"} />
+            <ClippedTitle text={task ? "#" + task.number + " " + taskBodyText(task.title) : "…"} />
           </strong>
           {task && (
             <span className="ms-auto shrink-0 text-2xs text-muted-foreground">
@@ -717,38 +800,42 @@ function TimelineView({
             <b>
               v{snapshot.revisionNum} · {snapshot.completedAt.slice(0, 10)}
             </b>
-            <p>{snapshot.summary}</p>
+            <p className="whitespace-pre-wrap wrap-anywhere">{taskBodyText(snapshot.summary)}</p>
           </blockquote>
         )}
-        <div className="relative space-y-2">
-          <CausalBranches nodes={nodes} />
-          {nodes.map((n) => (
-            <NodeCard
-              key={n.nodeId}
-              node={n}
-              zh={zh}
-              source={
-                n.sourceNumber
-                  ? "#" + n.sourceNumber
-                  : n.sourceCardId || n.sourceNodeId
-                    ? cards.find((c) => c.cardId === n.sourceCardId)
-                      ? "#" + cards.find((c) => c.cardId === n.sourceCardId)?.number
-                      : (n.sourceCardId ?? n.sourceNodeId ?? "")
-                    : ""
-              }
-              expanded={open?.id === n.nodeId}
-              tools={open?.id === n.nodeId && open.tools}
-              onExpand={expand}
-              onSource={onSource}
-              onJump={onJump}
-              onEdit={onEdit}
-              manage={manage}
-              scope={scope}
-              cache={cache}
-              writable={writable && version === null}
-            />
-          ))}
-        </div>
+        <DispatchBranches nodes={nodes}>
+          <div className="space-y-2">
+            {nodes.map((n) => (
+              <NodeCard
+                key={n.nodeId}
+                node={n}
+                delivery={deliveries.get(n.assignmentId)}
+                zh={zh}
+                source={
+                  n.sourceNumber
+                    ? "#" + n.sourceNumber
+                    : n.sourceCardId || n.sourceNodeId
+                      ? cards.find((c) => c.cardId === n.sourceCardId)
+                        ? "#" + cards.find((c) => c.cardId === n.sourceCardId)?.number
+                        : zh
+                          ? "历史来源"
+                          : "Earlier source"
+                      : ""
+                }
+                expanded={open?.id === n.nodeId}
+                tools={open?.id === n.nodeId && open.tools}
+                onExpand={expand}
+                onSource={onSource}
+                onJump={onJump}
+                onEdit={onEdit}
+                manage={manage}
+                scope={scope}
+                cache={cache}
+                writable={writable && version === null}
+              />
+            ))}
+          </div>
+        </DispatchBranches>
         <Pager
           offset={selected.offset}
           size={30}

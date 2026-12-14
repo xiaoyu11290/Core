@@ -1,3 +1,4 @@
+import { taskBodyText } from "@t3tools/shared/coreTaskText";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { WorkerStatusRing } from "../chat/ProjectWorkerLink";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -565,34 +566,41 @@ export function TimelineTaskOverview({
   pause: (threadId: ThreadId, runId: RunId) => void;
 }) {
   return (
-    <article className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+    <article
+      data-task-card={c.cardId}
+      className="relative min-w-0 cursor-pointer rounded-lg border border-border bg-card px-3 py-3 transition-colors hover:border-primary/60 hover:bg-accent/65 focus-within:border-primary has-[button[data-task-opener]:active]:border-primary has-[button[data-task-opener]:active]:bg-primary/20 has-[button[data-task-opener]:active]:transition-none"
+    >
       <button
-        className="flex w-full min-w-0 items-center gap-2 text-start"
-
+        type="button"
+        data-task-opener={c.cardId}
+        className="flex w-full min-w-0 cursor-pointer items-start gap-2 text-start after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
         onClick={() => onOpen(c.cardId)}
       >
-        <span className="text-xs text-muted-foreground">#{c.number}</span>
-        <strong className="min-w-0">
-          <ClippedTitle text={c.title} />
+        <span className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums">
+          #{c.number}
+        </span>
+        <strong className="line-clamp-2 min-w-0 text-base leading-snug wrap-anywhere">
+          {taskBodyText(c.title) || c.title}
         </strong>
         <span className="ms-auto shrink-0 rounded bg-muted px-1.5 text-2xs">
           v{c.revisionNum}
           {c.revisionNum > 1 && (zh ? " 修订" : " revision")}
         </span>
       </button>
-      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground wrap-anywhere">
-        {c.latestPreview || c.summary}
-      </p>
-      <div className="mt-1 flex flex-wrap gap-1">
+      <div className="mt-2 flex flex-wrap gap-1.5 empty:hidden">
         {c.members?.map((m) => (
           <span
             key={m.threadId}
-            className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-2xs"
+            className="relative z-10 inline-flex min-w-0 max-w-full items-center rounded-full border bg-background text-2xs"
           >
             <button
               aria-label={m.title}
-              className="flex min-w-0 items-center gap-1"
-              onClick={() => void jump(m.threadId, c.cardId)}
+              type="button"
+              className="flex min-w-0 cursor-pointer items-center gap-1 rounded-full px-2 py-1 hover:bg-accent active:bg-primary/15"
+              onClick={(e) => {
+                e.stopPropagation();
+                void jump(m.threadId, c.cardId);
+              }}
             >
               <WorkerStatusRing state={m.status} label={m.status} />
               <ClippedTitle text={m.title} />
@@ -600,7 +608,12 @@ export function TimelineTaskOverview({
             {m.activeRunId && writable && (
               <button
                 aria-label={zh ? "暂停" : "Pause"}
-                onClick={() => pause(m.threadId, m.activeRunId!)}
+                type="button"
+                className="cursor-pointer rounded-full px-1.5 py-1 hover:bg-accent active:bg-primary/15"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  pause(m.threadId, m.activeRunId!);
+                }}
               >
                 Ⅱ
               </button>
@@ -609,7 +622,7 @@ export function TimelineTaskOverview({
         ))}
         {(c.pendingCount ?? claims) > 0 && (
           <button
-            className="rounded bg-warning/15 px-2 text-2xs text-warning"
+            className="relative z-10 cursor-pointer rounded bg-warning/15 px-2 text-2xs text-warning"
             onClick={() => onOpen(c.cardId)}
           >
             {c.pendingCount ?? claims} {zh ? "条直聊待认领" : "unclaimed"}
