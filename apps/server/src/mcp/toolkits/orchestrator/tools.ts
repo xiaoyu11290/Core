@@ -134,7 +134,7 @@ const ProjectChildStateTool = Tool.make("t3_project_child_state", {
 
 const ProjectReviewTool = Tool.make("t3_project_review", {
   description:
-    "Director only. Verify the deliverable, then record a verdict using the receipt's entryId and revision. Read t3_project_memory for missing or stale reports.",
+    "Director: verify, then record entryId, revision and verdict. Refresh stale or missing reports via t3_project_memory. Final reply: results, files, checks and limits.",
   parameters: Schema.Struct({
     entryId: TrimmedNonEmptyString,
     revision: TrimmedNonEmptyString,
@@ -143,7 +143,7 @@ const ProjectReviewTool = Tool.make("t3_project_review", {
     completeGoal: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "When this accepted review verifies the entire active project goal and no other worker is outstanding, set true to complete that project goal.",
+          "Complete the active goal only if this accepted review verifies it in full and no workers remain.",
       }),
     ),
   }),

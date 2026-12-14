@@ -404,3 +404,86 @@ it("replaces only the matching dispatch when the final sentence already names it
     text: expect.stringMatching(/t3-thread:.*worker.*projectTask=task%3Aa/u),
   });
 });
+
+it("keeps dispatches short, preserves the complete final and recovers evidence from silent completions", () => {
+  const root = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("main") };
+  const result = [
+    "已核对 48 份文件。",
+    "逐份校验通过。",
+    "核验细节。".repeat(100),
+    "清单 [源端清单](/data/archive/inventory.csv)",
+    "复验 sha256sum -c SHA256SUMS",
+    "待确认是否清理源文件。",
+  ].join("\n");
+  const task = {
+    status: "completed" as const,
+    childThreadId: ThreadId.make("child"),
+    title: "备份核对",
+    result,
+    projectTaskThreadId: ThreadId.make("card"),
+    projectTaskTitle: "资料迁移",
+  };
+  const short = "[执行](#core-worker-1) 已核对 48 份文件，详见 [记录](#core-task-1)。";
+  for (const options of [{ dispatch: true }, { stageOnly: true }, { partial: true }]) {
+    expect(projectReply(short, root, [task], true, options)).not.toContain("inventory.csv");
+  }
+  for (const text of ["", quietChildReceipt, short]) {
+    const final = projectReply(text, root, [task], true);
+    expect(final).toContain("/data/archive/inventory.csv");
+    expect(final).toContain("sha256sum -c SHA256SUMS");
+    expect(final).toContain("待确认是否清理源文件");
+    expect(final.match(/t3-thread:/gu)).toHaveLength(1);
+    expect(final.match(/projectTask=/gu)).toHaveLength(1);
+  }
+  const long = [
+    "**交付物**",
+    "- [清单](/data/archive/inventory.csv)",
+    "- 文件变更与校验日志。".repeat(90),
+    "待核实最后一项。",
+  ].join("\n\n");
+  expect(projectReply(long, root, [task], true)).toBe(long);
+});
+
+it("does not expand a stage into the final report while another required assignment is in progress", () => {
+  const f = makeStreamingTimelineFixture();
+  const env = EnvironmentId.make("local");
+  const first = {
+    id: NodeId.make("one"),
+    origin: "app_owned",
+    runId: f.runId,
+    childThreadId: ThreadId.make("child"),
+    status: "completed",
+    projectTaskThreadId: ThreadId.make("card"),
+    projectTaskTitle: "Review",
+    result: "Verified the archive.\n" + "A".repeat(165) + "\nReview pending.",
+  } as OrchestrationV2Subagent;
+  const second = { ...first, id: NodeId.make("two"), status: "running" as const, result: null };
+  const rows: Array<{ item: OrchestrationV2TurnItem }> = [
+    {
+      item: {
+        ...f.base("delivery", f.runId, 1),
+        type: "notification" as const,
+        summary: "Delivery",
+        outcome: "completed" as const,
+        source: { kind: "delegated_task" as const, taskIds: [first.id] },
+      },
+    },
+  ];
+  const history = projectTaskHistory(
+    rows,
+    undefined,
+    indexProjectAssignments([first, second]),
+    env,
+  );
+  const item = projectBriefItems(rows, null, env, "en", history.reports)[0]?.item;
+  expect(item?.type === "assistant_message" && item.text).not.toContain("Review pending.");
+  expect(item?.type === "assistant_message" && item.text).toContain("Verified the archive.");
+  const continuation = { ...second, runId: RunId.make("later") };
+  const later = projectTaskHistory(
+    rows,
+    undefined,
+    indexProjectAssignments([first, continuation]),
+    env,
+  );
+  expect(later.reports.get(f.runId)?.stageOnly).toBe(false);
+});

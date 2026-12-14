@@ -1,4 +1,4 @@
-import { projectReceiptSummary } from "@t3tools/shared/coreTaskText";
+import { projectReceiptSummary, projectDeliveryDetails } from "@t3tools/shared/coreTaskText";
 import { reviewFilePaths } from "./CoreReviewFiles.ts";
 import type { OrchestrationV2Subagent, ProjectCoordinator } from "@t3tools/contracts";
 import {
@@ -46,7 +46,7 @@ export function delegatedCompletionWakeDetail(
   project: ProjectCoordinator | undefined,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
-  return taskIds
+  const receipts = taskIds
     .map((taskId, index) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       const contact = task?.childConversation
@@ -113,10 +113,27 @@ export function delegatedCompletionWakeDetail(
             return detail;
           }
         }
-        if (source)
-          return `${label}. Read t3_project_memory with entryId=${entryId} for the report and revision.${showPage}`;
+        if (source) {
+          const excerpt = projectDeliveryDetails(task.result);
+          const preview = excerpt && Buffer.byteLength(excerpt) <= remainingBytes ? excerpt : "";
+          remainingBytes -= Buffer.byteLength(preview);
+          return `${label}. Read t3_project_memory with entryId=${entryId} for the report and revision.${showPage}${preview ? "\n交付摘录（验收前须读完整回报）\n" + preview : ""}`;
+        }
       }
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
+  const delivery =
+    project &&
+    tasks.some(
+      (task) =>
+        taskIds.includes(task.id) &&
+        task.origin === "app_owned" &&
+        task.status === "completed" &&
+        !isDirectProjectDiscussion(task),
+    );
+  return delivery
+    ? receipts +
+        "\n\n仍有必要分工未验收时只简报进展。最终交付先给结论，再逐项说明关键数据、文件路径、访问或复验步骤、遗留限制与待确认项。句内引用本次执行和任务，勿只报数量或链接。"
+    : receipts;
 }

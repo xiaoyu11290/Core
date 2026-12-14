@@ -523,7 +523,7 @@ function SubagentTimelineLink(props: {
         ).trimStart()
       : goal || (props.event ? "" : zh ? "跟进此项工作。" : "to follow up.");
     const fragment = (text: string) =>
-      !/[*_[~`]/u.test(text) ? (
+      !/[\n*_[~`]/u.test(text) ? (
         <span>{text}</span>
       ) : (
         <ChatMarkdown

@@ -218,6 +218,10 @@ describe("native project coordination", () => {
     );
     expect(returned).toContain("t3_project_review");
     expect(returned).toContain("worker result");
+    expect(main).toContain("派单和阶段进展只用一两句");
+    expect(returned).toContain("最终交付");
+    expect(returned).toContain("如何访问或复验");
+    expect(returned).toContain("不能只报文件数量");
     expect(returned).not.toContain("Polish speaker notes");
     expect(returned).not.toContain("independentWork.reason");
     expect(main).not.toContain("[[core:acknowledged]]");

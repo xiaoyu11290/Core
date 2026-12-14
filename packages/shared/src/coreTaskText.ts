@@ -118,11 +118,67 @@ function reportExcerpt(text: string | undefined | null) {
   return excerpt.replace(/[\\`*_[\]<>~|]/gu, "\\$&");
 }
 
+// Only worker evidence is excerpted here. The coordinator's final Markdown passes through unchanged.
+export function projectDeliveryDetails(result: string | null | undefined) {
+  const text = result?.trim().replace(/^Requested model [^\n]+\n\n/u, "");
+  if (
+    !text ||
+    isTaskReceipt(text) ||
+    /^Child task (?:ended with status|completed without)/iu.test(text)
+  )
+    return "";
+  const lines = Array.from(
+    new Set(
+      text
+        .split(/\r?\n|(?<=[。！？])(?=\S)/u)
+        .map((line) =>
+          line
+            .replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/u, "")
+            .replace(/!?\[([^\][\n]*)\]\(([^)\n]*)\)/gu, (_, label: string, path: string) =>
+              /^(?:https?:\/\/|\.?\.?\/|~\/)/iu.test(path) ? label + " (" + path + ")" : label,
+            )
+            .replace(/\[\[core:[^\]]+\]\]/gu, "")
+            .replace(/\*\*|`/gu, "")
+            .trim(),
+        )
+        .filter(
+          (line) =>
+            line &&
+            !/^(?:已完成|完成|已更新任务结果|执行者已更新任务结果|done|completed|the worker has updated its result)[。.!]?$|^[-: |]+$/iu.test(
+              line,
+            ),
+        ),
+    ),
+  );
+  const keep = new Set([...lines.slice(0, 2), ...lines.slice(-2)]);
+  for (const line of lines) {
+    if (keep.size >= 10) break;
+    if (
+      /\d|\/|交付|校验|验证|访问|确认|遗留|未完成|限制|风险|复现|verify|test|pending|limit/iu.test(
+        line,
+      )
+    )
+      keep.add(line);
+  }
+  for (const line of lines) {
+    if (keep.size >= 10) break;
+    keep.add(line);
+  }
+  return lines
+    .filter((line) => keep.has(line))
+    .map((line) => {
+      const clipped = line.length > 480 ? line.slice(0, 320) + "…" + line.slice(-150) : line;
+      return "- " + clipped.replace(/[\\`*_[\]<>~|]/gu, "\\$&");
+    })
+    .join("\n");
+}
+
 export function projectReceiptSummary(
   task: { status: string; result?: string | null | undefined; progress?: string | undefined },
   worker: string,
   card: string | undefined,
   zh: boolean,
+  stageOnly = false,
 ) {
   const result = reportExcerpt(task.result);
   const progress = reportExcerpt(task.progress);
@@ -154,10 +210,19 @@ export function projectReceiptSummary(
       return zh
         ? `${subject} 正在等待确认。${detail}请打开子对话核对待处理事项后继续。`
         : `${subject} is waiting for input. ${detail} Check the pending request in the chat to continue.`;
-    case "completed":
+    case "completed": {
+      if (!stageOnly) {
+        const details = projectDeliveryDetails(task.result);
+        if (details)
+          return (
+            (zh ? `${subject} 已提交以下结果。\n\n` : `${subject} reported these results.\n\n`) +
+            details
+          );
+      }
       return zh
         ? `${subject} 已结束。${result ? detail : "未收到最终结论。" + detail + "请核对交付物后再验收。"}`
         : `${subject} finished. ${result ? "Reported result: " + detail : "No final result was supplied. " + detail + " Verify the deliverable before acceptance."}`;
+    }
     default:
       return zh
         ? `${subject} 尚未确认完成。${detail}请在子对话核对当前进度。`

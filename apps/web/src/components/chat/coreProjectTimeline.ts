@@ -57,6 +57,7 @@ type ProjectReport = {
   evidence?: ReadonlyArray<OrchestrationV2Subagent | undefined>;
   pending?: boolean;
   question?: boolean;
+  stageOnly?: boolean;
 };
 type ProjectTaskHistory = {
   reported?: ReadonlySet<NodeId>;
@@ -70,18 +71,30 @@ export const emptyProjectTaskHistory: ProjectTaskHistory = {
 };
 export const ProjectTaskHistoryContext = createContext(emptyProjectTaskHistory);
 
+// A later continuation of the same card must not turn a past final reply into a stage update.
+function dispatchGroup(task: OrchestrationV2Subagent) {
+  return JSON.stringify([task.runId, task.projectTaskThreadId]);
+}
+
 export function indexProjectAssignments(
   subagents: OrchestrationV2ThreadProjection["subagents"] | undefined,
 ) {
   const agents = new Map(subagents?.map((agent) => [agent.id, agent]));
   const discussions = new Set<NodeId>();
+  const cohortEnd = new Map<string, number>();
   const firstAssignments = new Map<string, { at: number; runId: RunId | null }>();
   for (const agent of agents.values()) {
     if (agent.origin === "app_owned" && isDirectProjectDiscussion(agent)) {
       discussions.add(agent.id);
       continue;
     }
-    if (agent.origin !== "app_owned" || !agent.projectTaskThreadId || !agent.startedAt) continue;
+    if (agent.origin !== "app_owned" || !agent.projectTaskThreadId) continue;
+    const key = dispatchGroup(agent);
+    const end =
+      agent.completedAt?.epochMilliseconds ??
+      (["completed", "interrupted", "cancelled", "failed"].includes(agent.status) ? 0 : Infinity);
+    cohortEnd.set(key, Math.max(cohortEnd.get(key) ?? 0, end));
+    if (!agent.startedAt) continue;
     const first = firstAssignments.get(agent.projectTaskThreadId);
     if (!first || agent.startedAt.epochMilliseconds < first.at)
       firstAssignments.set(agent.projectTaskThreadId, {
@@ -108,7 +121,7 @@ export function indexProjectAssignments(
         (agent.startedAt === null || first.at < agent.startedAt.epochMilliseconds),
     });
   }
-  return { agents, assignments, discussions };
+  return { agents, assignments, discussions, cohortEnd };
 }
 
 export function projectTaskHistory(
@@ -120,17 +133,19 @@ export function projectTaskHistory(
 ) {
   const pending = new Set(runs?.filter((run) => !run.completedAt).map((run) => run.id));
   const questions = new Set<RunId>();
+  const wakeTime = new Map<RunId, number>();
   const userRuns = new Set<RunId>();
   const sources = new Map<RunId, ReportSource>();
   const answers = new Map<string, UserInputAttachmentAnswerPayload>();
   for (const message of messages ?? []) {
     if (!message.runId || message.role !== "user") continue;
-    if (message.delegatedCompletion)
+    if (message.delegatedCompletion) {
+      wakeTime.set(message.runId, message.createdAt.epochMilliseconds);
       sources.set(message.runId, {
         kind: "delegated_task",
         taskIds: message.delegatedCompletion.taskIds,
       });
-    else if (
+    } else if (
       message.notification?.source.kind === "delegated_task" &&
       message.notification.outcome !== "unknown"
     )
@@ -212,7 +227,14 @@ export function projectTaskHistory(
       const agent = index.agents.get(id);
       return agent?.origin === "app_owned" ? agent : undefined;
     });
+    const at =
+      wakeTime.get(run) ??
+      Math.max(0, ...evidence.map((task) => task?.completedAt?.epochMilliseconds ?? 0));
+    const stageOnly =
+      questions.has(run) ||
+      evidence.some((task) => task && (index.cohortEnd.get(dispatchGroup(task)) ?? 0) > at);
     reports.set(run, {
+      stageOnly,
       evidence,
       pending: pending.has(run),
       question: questions.has(run),
@@ -372,89 +394,20 @@ function withoutWorkerPreviews(item: Reply) {
   return result;
 }
 
-function legacyReportBody(text: string) {
-  // Earlier coordinators pasted their acceptance notes, deliverable inventory and screenshots.
-  const paragraphs = text.trim().split(/\n\s*\n/u);
-  let hasAppendix = false;
-  let deliverable = "";
-  let observation = "";
-  let visibleChange = "";
-  let hasInteraction = false;
-  const summary: string[] = [];
-  for (const paragraph of paragraphs) {
-    const plain = paragraph.replace(/^(?:#{1,6}\s+)?\*{0,2}/u, "");
-    const label = plain.split(/[:：*（(\n]/u, 1)[0]!.trim();
-    if (/^(?:交付物|主产物|deliverable)$/iu.test(label)) {
-      hasAppendix = true;
-      const match = /\[([^\]\n]+)\]\([^\n]*?\)\s*[–—-]\s*([^（(，,。\n]+)/u.exec(plain);
-      if (match) deliverable = match[2]!.trim();
-    } else if (/^(?:内容与交互|实现与交互|交互|interactions?)$/iu.test(label)) {
-      hasAppendix = true;
-      const actions = plain.split(/\n[-*]\s+/u).slice(1);
-      const interaction = actions.find(
-        (line) =>
-          /^(?:click|drag|press|scroll|tap|switch|you can)\b/iu.test(line) ||
-          /^(?:可|支持|点击|拖|按|滑动|滚轮|切换|打开)/u.test(line),
-      );
-      if (interaction) {
-        const actions = interaction.trim().split("；");
-        summary.push(
-          actions.length > 2 ? actions.slice(0, 2).join("；") + "。" : interaction.trim(),
-        );
-        hasInteraction = true;
-      }
-    } else if (/^(?:视觉提升|v\d+\s*的改进)$/iu.test(label)) {
-      visibleChange = plain.split(/\n[-*]\s+/u)[1]?.trim() ?? "";
-      if (!visibleChange) summary.push(paragraph);
-    } else if (/^(?:分工|分工与原因)$/u.test(label)) {
-      hasAppendix = true;
-    } else if (/^验收[（(]/u.test(plain)) {
-      observation = plain.replace(/^验收[（(][^）)]*[）)]\*{0,2}[：:]\s*/u, "");
-    } else if (
-      /^(?:截图|文件变更|改动文件|实现概要|技术实现|验证日志|screenshots?)$/iu.test(label) ||
-      /^(?:implementation and file changes|internal file changes)\b/iu.test(plain)
-    ) {
-      hasAppendix = true;
-    } else if (
-      !/^(?:已(?:派\s*[^，。\s]+\s*)?完成[，。\s]*(?:验收通过[。.]?)?|done[.!]?)$/iu.test(
-        plain.trim(),
-      )
-    ) {
-      summary.push(paragraph);
-    }
-  }
-  if (!hasAppendix) return null;
-  if (observation && !hasInteraction) summary.unshift(observation);
-  if (visibleChange && !summary.includes(visibleChange)) summary.unshift(visibleChange);
-  return summary.join("\n\n").trim() || deliverable || paragraphs[0];
-}
-
 function completionReply(
   text: string,
   targets: ReadonlyMap<string, ProjectReportTarget>,
   environmentId: EnvironmentId,
   locale: string,
-  useLegacyFormat: boolean,
 ) {
   const linked = new Set(threadLinkRefs(text, environmentId).map(scopedThreadKey));
-  let body = text;
-  if (useLegacyFormat && targets.size === 1 && [...linked].every((key) => targets.has(key))) {
-    const stripped = replaceThreadLinks(text, () => "")
-      .replace(/(?:详情见|Details in)\s*[。.!]?\s*$/iu, "")
-      .trim();
-    const legacy = legacyReportBody(stripped);
-    if (legacy) {
-      body = legacy;
-      linked.clear();
-    }
-  }
   const links: string[] = [];
   for (const [key, { ref, title }] of targets) {
     if (!linked.has(key)) links.push(formatThreadLink(ref, title));
   }
-  if (!links.length) return body;
+  if (!links.length) return text;
   const zh = locale === "zh-CN";
-  return [body.trim(), (zh ? "详情见 " : "Details in ") + links.join(zh ? "、" : ", ")]
+  return [text.trim(), (zh ? "详情见 " : "Details in ") + links.join(zh ? "、" : ", ")]
     .filter(Boolean)
     .join("\n\n");
 }
@@ -723,7 +676,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           const ref = { environmentId, threadId: receipt.childThreadId };
           targets.set(scopedThreadKey(ref), { ref });
         }
-        const body = withoutWorkerPreviews(item);
+        const body = withoutWorkerPreviews(item).trim() ? item.text : "";
         const attachedPreview = item.attachments?.some((file) => file.type === "image");
         const onlyPreview = !body.trim() && (body !== item.text || attachedPreview);
         const summary =
@@ -736,11 +689,11 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
                 { environmentId, threadId: item.threadId },
                 evidence,
                 locale === "zh-CN",
-                { source: item },
+                { source: item, stageOnly: report?.stageOnly },
               );
         const text = report?.taskCards?.length
           ? summary
-          : completionReply(summary, targets, environmentId, locale, report === undefined);
+          : completionReply(summary, targets, environmentId, locale);
         return text === item.text && !attachedPreview
           ? [row]
           : [
@@ -810,6 +763,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
                 { environmentId, threadId: item.threadId },
                 report.evidence,
                 locale === "zh-CN",
+                { stageOnly: report.stageOnly },
               ),
             };
             return [{ ...row, item: reply }];

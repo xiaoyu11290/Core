@@ -101,3 +101,26 @@ it.each([
   expect(text).not.toContain("执行者已更新任务结果");
   if (result) expect(text).toContain(result);
 });
+
+it("keeps verification, paths and limitations when a delivery exceeds the inline budget", () => {
+  const delivery = {
+    ...task,
+    createdBy: "agent" as const,
+    followupToAssignmentId: undefined,
+    result: [
+      "48 份文件已核验。",
+      "日常日志".repeat(2000),
+      "清单 /tmp/backup/sha256.txt",
+      "复验 sha256sum -c sha256.txt",
+      "尚未确认源端清理。",
+    ].join("\n"),
+  };
+  const text = delegatedCompletionWakeDetail([delivery.id], [delivery], project);
+  expect(text).toContain("t3_project_memory");
+  expect(text).toContain("48 份文件");
+  expect(text).toContain("/tmp/backup/sha256.txt");
+  expect(text).toContain("sha256sum -c");
+  expect(text).toContain("尚未确认源端清理");
+  expect(text).toContain("最终交付先给结论");
+  expect(Buffer.byteLength(text)).toBeLessThan(16000);
+});

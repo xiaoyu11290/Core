@@ -293,8 +293,8 @@ describe("V2 session presentation", () => {
       expect(report?.type === "assistant_message" && report.text).toContain(
         "t3-thread://v2/local/child",
       );
-      expect(report?.type === "assistant_message" && report.text).not.toMatch(
-        /Internal file changes|800 lines/,
+      expect(report?.type === "assistant_message" && report.text).toContain(
+        longReport(suffix).text.trimEnd(),
       );
     }
     const user = f.visibleTurnItems.find(({ item }) => item.type === "user_message")?.item;
@@ -376,9 +376,7 @@ describe("V2 session presentation", () => {
     expect(projected?.type === "assistant_message" && projected.text).toContain(
       "拖动可以旋转，点击可以拆开查看各层",
     );
-    expect(projected?.type === "assistant_message" && projected.text).not.toMatch(
-      /800|Headless|screen.png/,
-    );
+    expect(projected?.type === "assistant_message" && projected.text).toContain(legacyModel.text);
     expect(brief([notice])).toEqual([notice]);
     expect(brief([{ ...task, result: null }, notice])).toEqual([{ ...task, result: null }]);
     expect(brief([reply("dispatch aside", "final_answer"), tool, task])).toEqual([task]);

@@ -3062,10 +3062,19 @@ it.each([
   ["failed", "连接目标服务器超时。", "执行失败", "重试", ""],
   [
     "completed",
-    "已核对 48 份文件。",
-    "核对 48 份文件",
-    "详见",
-    "[执行](#core-worker-1) 已核对 48 份文件，校验全部通过，详见 [记录](#core-task-1)。",
+    "48 份文件校验通过，未清理源端。",
+    "48 份文件",
+    "待确认",
+    [
+      "**备份已完成，源端文件全部保留。** [执行](#core-worker-1) 已将资料从 3090 复制到 2080Ti，完整记录见 [记录](#core-task-1)。",
+      "**交付与校验**",
+      "- 核对了 48 份文件，共 12.6 GiB。逐份比对 SHA-256，48 份一致，缺失 0 份。",
+      "- 备份目录为 `/data/backup/b02/`，`SHA256SUMS` 记录校验值，`inventory.csv` 列出路径和大小。",
+      "**如何复验**",
+      "在 2080Ti 上进入备份目录，执行 `sha256sum -c SHA256SUMS`。每份文件应显示 `OK`。",
+      "**待确认**",
+      "本次只验证了文件内容，尚未做整机恢复演练。确认备份可用后，再决定是否清理 3090 上的重复文件。",
+    ].join("\n\n"),
   ],
 ] as const)(
   "weaves the exact %s assignment into the main reply",
@@ -3075,7 +3084,7 @@ it.each([
     const host = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") };
     const runId = RunId.make("delivery");
     const id = NodeId.make("backup");
-    const title = "官方提交入口与截止时间核实";
+    const title = status === "completed" ? "比赛资料备份与校验" : "官方提交入口与截止时间核实";
     const card = "3090 比赛资料备份至 2080Ti 并清理重复内容";
     const childThreadId = ThreadId.make("execution");
     const task = {
@@ -3161,6 +3170,18 @@ it.each([
       await page.screenshot({ path: `node_modules/.cache/task-timeline/report-${status}.png` });
     const reply = container.querySelector('[data-assistant-stage="reply"]')!;
     if (status !== "completed") expect(reply.textContent).toContain(result);
+    if (status === "completed") {
+      expect(reply.querySelectorAll("li")).toHaveLength(2);
+      expect(reply.textContent).toContain("sha256sum -c SHA256SUMS");
+      expect(reply.textContent).toContain("尚未做整机恢复演练");
+      expect(reply.textContent).toContain("/data/backup/b02/");
+      expect(container.querySelector(".core-project-dispatch")?.textContent).not.toContain(
+        "SHA256SUMS",
+      );
+      expect(reply.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        container.getBoundingClientRect().bottom,
+      );
+    }
     expect(reply.textContent).toContain(state);
     expect(reply.textContent).toContain(action);
     expect(reply.querySelector(`[data-worker-status="${status}"]`)).toBeVisible();

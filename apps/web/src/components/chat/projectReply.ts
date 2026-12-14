@@ -3,7 +3,7 @@ import {
   type ScopedThreadRef,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
-import { projectReceiptSummary } from "@t3tools/shared/coreTaskText";
+import { projectReceiptSummary, projectDeliveryDetails } from "@t3tools/shared/coreTaskText";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { formatThreadLink, parseThreadLinkHref, threadLinkRefs } from "@t3tools/shared/threadLinks";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -85,7 +85,12 @@ export function projectReply(
   root: ScopedThreadRef,
   evidence: ReadonlyArray<Evidence | undefined>,
   zh: boolean,
-  options?: { dispatch?: boolean; source?: object; partial?: boolean },
+  options?: {
+    dispatch?: boolean;
+    source?: object;
+    partial?: boolean;
+    stageOnly?: boolean | undefined;
+  },
 ) {
   let cursor = 0,
     body = "",
@@ -174,9 +179,25 @@ export function projectReply(
         return false;
     }
   });
-  if (!hollow && !missingState) return body.trim();
+  if (!hollow && !missingState) {
+    const only = evidence.length === 1 ? evidence[0] : undefined;
+    if (
+      !options?.stageOnly &&
+      only?.status === "completed" &&
+      !body.trim().includes("\n") &&
+      prose.length < 90 &&
+      /已完成|已核对|已校验|验收通过|详见|详情见|verified|completed|detailsin/iu.test(prose)
+    ) {
+      const details = projectDeliveryDetails(only.result);
+      if (details.includes("\n")) return body.trim() + "\n\n" + details;
+    }
+    return body.trim();
+  }
   const retained =
-    !hollow && !/^(?:完成|已完成|成功|done|completed|success)/iu.test(prose) ? body.trim() : "";
+    !hollow &&
+    (body.includes("\n") || !/^(?:完成|已完成|成功|done|completed|success)/iu.test(prose))
+      ? body.trim()
+      : "";
   const cards = new Set<string>();
   const workers = new Set<string>();
   const summary = evidence
@@ -193,7 +214,7 @@ export function projectReply(
             : "The same worker"
           : ref.worker;
       workers.add(ref.worker);
-      return [projectReceiptSummary(task, worker, card, zh)];
+      return [projectReceiptSummary(task, worker, card, zh, options?.stageOnly)];
     })
     .join("\n\n");
   return (
