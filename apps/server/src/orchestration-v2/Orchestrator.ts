@@ -16158,23 +16158,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .map((b) => b.key),
             );
             const preferred = bindings.find((b) => b.preferred && !closed.has(b.key));
+            // Board links are hints. Only an assignment in this child can receive the
+            // message, and a named task or stage takes precedence over a stale link.
             const routing = resolveCoreChildFollowup(
-              routedTaskId
-                ? subagents
-                : subagents.filter((a) => !closed.has(a.projectTaskThreadId ?? thread.id)),
+              subagents.filter((a) => !closed.has(a.projectTaskThreadId ?? thread.id)),
               thread.id,
               command.text,
-              routedTaskId,
               undefined,
-              preferred ? ThreadId.make(preferred.key) : undefined,
+              undefined,
+              routedTaskId ?? (preferred ? ThreadId.make(preferred.key) : undefined),
             );
-            if (routedTaskId && !routing.taskId) {
-              return yield* new OrchestratorDispatchError({
-                commandId: command.commandId,
-                commandType: command.type,
-                cause: "找不到这条消息所属的派单，或指定的阶段不唯一。请检查任务或引用对应回复。",
-              });
-            }
+            // Ambiguous text still sends normally. The timeline keeps it available for a board claim.
             chatOnly = !routing.assignment;
             routedAssignment = routing.assignment;
             routedTaskId = routing.taskId;

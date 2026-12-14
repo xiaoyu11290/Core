@@ -1,4 +1,3 @@
-import { ChildTaskAttribution } from "./ChildTaskAttribution";
 import { ComposerHeightHandle } from "./ComposerHeightHandle";
 import { ProjectPermissionContext } from "./projectPermissionContext";
 import {
@@ -347,7 +346,6 @@ export interface ChatComposerHandle {
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
   getSendContext: () => {
-    attribution?: string | null;
     answeringPendingUserInput: boolean;
     prompt: string;
     images: ComposerImageAttachment[];
@@ -990,10 +988,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     getAntigravitySendBlockReason(selectedProviderEntry?.snapshot, selectedModel);
   const codexPluginPicker =
     selectedProviderEntry?.driverKind === "codex" && multipleModelSelections === null;
-  const attribution = useRef<string | null>(null);
-  const setAttribution = useStableCallback((card: string | null) => {
-    attribution.current = card;
-  });
   const isTaskChild =
     props.projectRole === "task" || (!!activeThread && isCoreExecutionChild(activeThread.lineage));
   const childMode =
@@ -3510,7 +3504,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       getSendContext: () => ({
-        attribution: attribution.current,
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
           .map((approval) => approval.requestId)
@@ -3867,16 +3860,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
-      {isTaskChild && activeProjectId && props.projectRootId && routeKind === "server" && (
-        <ChildTaskAttribution
-          key={composerDraftTargetKey}
-          root={{ environmentId, threadId: props.projectRootId }}
-          child={props.routeThreadRef}
-          projectId={activeProjectId}
-          messageId={activeThread?.source.latestVisibleMessage?.id ?? null}
-          onChoice={setAttribution}
-        />
-      )}
       {settings.composerCompanionsEnabled && (
         <ComposerCompanions
           key={composerDraftTargetKey}

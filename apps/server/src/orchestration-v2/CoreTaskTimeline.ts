@@ -126,23 +126,37 @@ const projectMessages = Effect.fnUntraced(function* (scope: Scope) {
         assignment: string | null;
         key: string | null;
         userInput: number;
+        runInput: string | null;
         question: string | null;
         phase: string | null;
         status: string | null;
         sentBy: string | null;
-      }>`SELECT m.thread_id AS thread,m.run_id AS run,m.role,m.created_at AS at,${sql.literal(messagePreview)} AS preview,json_extract(r.payload_json,'$.delegatedTaskId') AS assignment,json_extract(r.payload_json,'$.projectTaskThreadId') AS key,(${sql.literal(userInput)}) AS userInput,CASE WHEN m.message_id GLOB 'message:delegated-task-question:*' THEN json_extract(m.payload_json,'$.notification.source.taskIds[0]') END AS question,json_extract(m.payload_json,'$.phase') AS phase,r.status,json_extract(m.payload_json,'$.senderThreadId') AS sentBy FROM orchestration_v2_projection_messages m LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id WHERE m.message_id=${id} AND m.streaming=0 AND coalesce(json_extract(r.payload_json,'$.taskChatOnly'),0)=0 AND coalesce(r.status,'')!='rolled_back'`;
+      }>`SELECT m.thread_id AS thread,m.run_id AS run,m.role,m.created_at AS at,${sql.literal(messagePreview)} AS preview,json_extract(r.payload_json,'$.delegatedTaskId') AS assignment,json_extract(r.payload_json,'$.projectTaskThreadId') AS key,(${sql.literal(userInput)}) AS userInput,json_extract(r.payload_json,'$.userMessageId') AS runInput,CASE WHEN m.message_id GLOB 'message:delegated-task-question:*' THEN json_extract(m.payload_json,'$.notification.source.taskIds[0]') END AS question,json_extract(m.payload_json,'$.phase') AS phase,r.status,json_extract(m.payload_json,'$.senderThreadId') AS sentBy FROM orchestration_v2_projection_messages m LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id WHERE m.message_id=${id} AND m.streaming=0 AND coalesce(json_extract(r.payload_json,'$.taskChatOnly'),0)=0 AND coalesce(r.status,'')!='rolled_back'`;
       if (m?.preview && !isTaskReceipt(m.preview)) {
         const root = m.thread === scope.rootThreadId;
         let card: string | null = null;
         let parent: string | null = null;
         const assignment = m.question ?? m.assignment;
+        let followupInput = false;
         if (assignment) {
           const [anchor] = yield* sql<{
             id: string;
             card: string;
-          }>`SELECT node_id AS id,card_id AS card FROM core_task_timeline_nodes WHERE root_thread_id=${scope.rootThreadId} AND node_id=${"dispatch/" + assignment}`;
+            kind: string;
+            run: string | null;
+          }>`SELECT node_id AS id,card_id AS card,kind,run_id AS run FROM core_task_timeline_nodes WHERE root_thread_id=${scope.rootThreadId} AND node_id=${"dispatch/" + assignment}`;
           card = anchor?.card ?? null;
           parent = anchor?.id ?? null;
+          // A routed follow-up is already projected from its assignment. Attach the
+          // original message for navigation without creating a second user comment.
+          followupInput =
+            !root &&
+            !!m.userInput &&
+            m.runInput === id &&
+            anchor?.kind === "child_followup_comment" &&
+            anchor.run === m.run;
+          if (followupInput)
+            yield* sql`UPDATE core_task_timeline_nodes SET message_id=${id} WHERE node_id=${parent} AND message_id IS NULL`;
         }
         if (!card && root && m.role === "assistant") {
           const anchors = yield* rootCause(scope, m.run);
@@ -161,7 +175,7 @@ const projectMessages = Effect.fnUntraced(function* (scope: Scope) {
         if (
           root
             ? (m.question || m.role === "assistant") && card
-            : !m.sentBy && (m.role === "assistant" || !!m.userInput)
+            : !followupInput && !m.sentBy && (m.role === "assistant" || !!m.userInput)
         ) {
           const kind = m.question
             ? "question_gate"

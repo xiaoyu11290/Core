@@ -1,11 +1,7 @@
 import * as Schema from "effect/Schema";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "@t3tools/client-runtime/rpc";
 import { retainLocalSendFiles } from "../../lib/saveUnconfirmedAttachments";
-import {
-  coreTaskKeyFromCard,
-  usesCoreChildMode,
-  isCoreProjectModeCommand,
-} from "@t3tools/contracts";
+import { usesCoreChildMode, isCoreProjectModeCommand } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { readThreadTurnItems } from "../../state/entities";
 import { collectCodexPluginMentions } from "@t3tools/shared/codexPluginMentions";
@@ -114,6 +110,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
+  childTaskHint,
   composerDraftContentChanged,
   loadBalancingSendWarning,
   multipleModelSendBlock,
@@ -476,9 +473,6 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     const sendCtx = composerRef.current?.getSendContext();
-    const taskChoice = sendCtx?.attribution;
-    const taskKey =
-      taskChoice == null ? input.projectTaskThreadId : coreTaskKeyFromCard(taskChoice);
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !goalMode && !directAnnotation && !queuedRunEdit.isEditing
@@ -1522,8 +1516,7 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode,
           dispatchMode: turnDispatchMode,
-          ...(executionChild && taskChoice === "local" ? { taskChatOnly: true } : {}),
-          ...(executionChild && taskKey ? { projectTaskThreadId: taskKey } : {}),
+          ...childTaskHint(executionChild, input.projectTaskThreadId, !!sourceReply),
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,

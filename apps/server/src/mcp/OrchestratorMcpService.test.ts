@@ -5349,6 +5349,7 @@ describe("OrchestratorMcpService thread stop", () => {
     "batch",
     "components",
     "busy-router",
+    "silent-router",
     "quoted-active-owner-reopen",
     "discussion-timeline",
     "plan-queue",
@@ -5358,7 +5359,8 @@ describe("OrchestratorMcpService thread stop", () => {
       Effect.gen(function* () {
         const fastResult = scenario === true;
         const checkQuotedRestart = scenario === "quoted-active-owner-reopen";
-        const usesBusyRouter = checkQuotedRestart || scenario === "busy-router";
+        const usesBusyRouter =
+          checkQuotedRestart || scenario === "busy-router" || scenario === "silent-router";
         const correction =
           "A-only correction: revise the original evidence figure; leave paper B untouched.";
         const delivered = "A-only verified delivery: corrected evidence figure in evidence-A.md.";
@@ -6040,21 +6042,79 @@ describe("OrchestratorMcpService thread stop", () => {
               assert.isDefined(quotedItem);
               if (quotedItem?.type !== "assistant_message" && quotedItem?.type !== "user_message")
                 throw new Error("Missing fixture response");
-              const refused = yield* Effect.flip(
-                engine.dispatch({
-                  type: "message.dispatch",
-                  commandId: CommandId.make("core:unassigned-task"),
-                  threadId: firstAck.childThreadId!,
-                  messageId: MessageId.make("core:unassigned-task"),
-                  projectTaskThreadId: lastAck.childThreadId!,
-                  text: "Try to attach to another worker's task",
-                  attachments: [],
-                  dispatchMode: { type: "start_immediately" },
-                  createdBy: "user",
-                  creationSource: "web",
-                }),
-              );
-              assert.include(String(refused.cause), "找不到这条消息所属的派单");
+              if (scenario === "silent-router") {
+                const direct = (id: string, text: string, hint?: ThreadId) =>
+                  Effect.gen(function* () {
+                    const messageId = MessageId.make(id);
+                    yield* engine.dispatch({
+                      type: "message.dispatch",
+                      commandId: CommandId.make(id),
+                      threadId: firstAck.childThreadId!,
+                      messageId,
+                      ...(hint ? { projectTaskThreadId: hint } : {}),
+                      text,
+                      attachments: [],
+                      dispatchMode: { type: "start_immediately" },
+                      createdBy: "user",
+                      creationSource: "web",
+                    });
+                    const history = yield* engine.getThreadProjection(firstAck.childThreadId!);
+                    const run = history.runs.find((run) => run.userMessageId === messageId);
+                    assert.isDefined(run);
+                    return run!;
+                  });
+                const plain = yield* direct("core:plain", "Recheck the notes");
+                assert.equal(plain.projectTaskThreadId, firstAck.projectTaskThreadId);
+                yield* worker.drain();
+                yield* Fiber.join(continuing);
+                const reuse = yield* mcp.sendToThread(
+                  { ...scope, coreProjectMain: true },
+                  {
+                    threadId: firstAck.childThreadId!,
+                    message: "Research for paper",
+                    newProjectTaskTitle: "Write paper",
+                    stageTitle: "Research sources",
+                    continueDispatch: true,
+                    clientRequestId: "silent-reuse",
+                  },
+                );
+                const named = yield* direct(
+                  "core:named",
+                  "Check Research sources",
+                  firstAck.projectTaskThreadId,
+                );
+                assert.isDefined(reuse.projectTaskThreadId);
+                assert.equal(named.projectTaskThreadId, reuse.projectTaskThreadId);
+                // Stale links must never attach a message to another worker's card.
+                const stale = yield* direct(
+                  "core:stale",
+                  "Recheck the outline",
+                  lastAck.childThreadId!,
+                );
+                assert.isUndefined(stale.projectTaskThreadId);
+                const board = yield* gate.taskBoard({ ...boardInput, timeline: true });
+                assert.isTrue(board.pendingClaims?.some((n) => n.messageId === "core:stale"));
+                const comments = board.nodes!.filter(
+                  (node) => node.kind === "child_followup_comment",
+                );
+                assert.deepEqual(
+                  comments.map((node) => node.previewText),
+                  ["Recheck the notes"],
+                );
+                assert.equal(comments[0]?.messageId, "core:plain");
+                const secondBoard = yield* gate.taskBoard({
+                  ...boardInput,
+                  timeline: true,
+                  activityTaskId: `task:${reuse.projectTaskThreadId}`,
+                });
+                assert.deepEqual(
+                  secondBoard
+                    .nodes!.filter((node) => node.kind === "child_followup_comment")
+                    .map((node) => node.previewText),
+                  ["Check Research sources"],
+                );
+                return;
+              }
               yield* engine.dispatch({
                 type: "message.dispatch",
                 commandId: CommandId.make("core:worker-follow-up"),

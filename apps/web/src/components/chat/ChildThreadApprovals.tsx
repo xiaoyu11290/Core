@@ -12,27 +12,18 @@ import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { RuntimeApprovalCard } from "./RuntimeApprovalCard";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | { readonly code: "submitFailed" } | null>(null);
   const { approval } = entry;
   return (
-    <section
-      aria-label={t("chat.v017.childApprovalFrom", { title: entry.title })}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
-    >
-      <p className="mb-2 font-medium">
-        {t("chat.v017.childApprovalNeeded", { title: entry.title })}
-      </p>
-      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">
-        {approval.detail || approval.requestKind}
-      </pre>
-      {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
+    <RuntimeApprovalCard approval={approval} source={entry.title}>
       {approval.responseCapability !== "live" ? (
         <p className="mt-2 text-warning">
           {translateChatSource(
@@ -41,15 +32,13 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           )}
         </p>
       ) : null}
-      {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
       {approval.fullAccessOverride ? (
         <p className="mt-2 text-muted-foreground">
           {translateChatSource(locale, fullAccessOverrideExplanation(approval.fullAccessOverride))}
         </p>
       ) : null}
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <ComposerPendingApprovalActions
-          presentation="inline"
           requestId={approval.requestId}
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
@@ -79,7 +68,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
             : translateChatSource(locale, "Failed to submit approval decision.")}
         </p>
       ) : null}
-    </section>
+    </RuntimeApprovalCard>
   );
 }
 
@@ -87,7 +76,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
   if (approvals.length === 0) return null;
   return (
-    <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
+    <div className="mb-2 flex max-h-[clamp(20rem,50dvh,26rem)] min-w-0 flex-col gap-1 overflow-auto overscroll-contain [scrollbar-width:thin]">
       {approvals.map((entry) => (
         <ChildApproval
           key={JSON.stringify([

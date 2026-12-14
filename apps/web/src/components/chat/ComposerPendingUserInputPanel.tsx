@@ -217,7 +217,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
   const optionRowClass = cn(
     questionTextAlign,
-    "flex w-full gap-2.5 rounded-md px-2 py-1.5 sm:ps-1.5 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+    "flex w-full min-h-9 gap-2.5 rounded-lg border border-input bg-background px-2 py-2 outline-none transition-colors hover:border-primary/50 enabled:active:bg-primary/15 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     "enabled:cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
   );
 
@@ -232,7 +232,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       {dialog ? (
         <div className="flex items-center justify-between gap-2 px-4 py-1">
           <span
-            className="min-w-0 text-sm font-medium wrap-anywhere"
+            className="min-w-0 text-sm font-semibold wrap-anywhere"
             dir={textDirection(activeQuestion.header)}
           >
             {activeQuestion.header}
@@ -325,7 +325,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
             />
             {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
-            <div className="-ms-2 mt-1.5 sm:-ms-1.5">
+            <div className="-ms-2 mt-2 space-y-1.5 pb-1 sm:-ms-1.5">
               {activeQuestion.options.map((option, index) => {
                 const optionValue = option.value ?? option.label;
                 const isOptimisticallySelected =
@@ -337,8 +337,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   optionRowClass,
                   "group items-start",
                   isSelected
-                    ? dialog && "bg-accent text-accent-foreground"
-                    : "text-foreground/70 enabled:hover:bg-muted/30",
+                    ? "border-primary/60 bg-primary/10 text-foreground"
+                    : "text-foreground enabled:hover:bg-muted/70",
                 );
                 // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
                 const content = (
@@ -408,8 +408,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       optionRowClass,
                       "items-center text-sm",
                       dialog.customReplyOpen
-                        ? "bg-accent text-accent-foreground"
-                        : "text-foreground/70 enabled:hover:bg-muted/30",
+                        ? "border-primary/60 bg-primary/10 text-foreground"
+                        : "text-foreground enabled:hover:bg-muted/70",
                     )}
                     aria-expanded={dialog.customReplyOpen}
                     disabled={responseDisabled}

@@ -22,7 +22,7 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { setTheme } from "~/hooks/useTheme";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { getRouter } from "~/router";
@@ -139,6 +139,21 @@ it("edits conversations and notifications directly and retains the environment a
     expect(screen.container.querySelectorAll("[data-settings-page-scroll]")).toHaveLength(1);
   });
   expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
+  const motion = screen.container.querySelector("#motion-mode")!;
+  expect(motion).toBeTruthy();
+  motion.scrollIntoView({ block: "center" });
+  const performanceMode = screen.getByRole("button", { name: "性能", exact: true });
+  const saver = screen.getByRole("button", { name: "节能", exact: true });
+  await expect.element(performanceMode).toHaveAttribute("aria-pressed", "true");
+  await saver.click();
+  await expect.element(saver).toHaveAttribute("aria-pressed", "true");
+  await vi.waitFor(() => expect(document.documentElement.dataset.motionMode).toBe("power-saver"));
+  expect(getClientSettings().motionMode).toBe("power-saver");
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/motion-settings.png" });
+  await performanceMode.click();
+  await vi.waitFor(() => expect(document.documentElement.dataset.motionMode).toBe("performance"));
+  expect(getClientSettings().motionMode).toBe("performance");
   await screen.getByRole("button", { name: "记忆库", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/memory");
 

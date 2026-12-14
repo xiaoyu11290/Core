@@ -2,7 +2,7 @@ import "~/index.css";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
@@ -26,6 +26,38 @@ const prompt: PendingUserInput = {
     },
   ],
 };
+
+it("shows outlined, responsive user decision options", async () => {
+  await page.viewport(340, 420);
+  const onToggleOption = vi.fn();
+  await using screen = await render(
+    <div className="min-h-screen bg-background p-3">
+      <ComposerPendingUserInputPanel
+        dialog={{ customReplyOpen: false, onOpenCustomReply: vi.fn() }}
+        pendingUserInputs={[prompt]}
+        cwd={undefined}
+        threadRef={threadRef}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={onToggleOption}
+        onAdvance={vi.fn()}
+        onDismiss={vi.fn()}
+      />
+    </div>,
+  );
+  const option = screen.getByRole("button", { name: /Incremental/ });
+  for (const button of [option, screen.getByRole("button", { name: "Write your own answer" })]) {
+    await expect.element(button).toBeEnabled();
+    expect(getComputedStyle(button.element()).borderTopWidth).toBe("1px");
+    expect(button.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(32);
+  }
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/question.png" });
+  await option.click();
+  expect(onToggleOption).toHaveBeenCalledOnce();
+});
 
 it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   { focus: "a page button", control: <button type="button" aria-label="Focused" />, toggles: true },

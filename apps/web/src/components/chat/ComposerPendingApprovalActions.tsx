@@ -6,14 +6,13 @@ import {
   type RuntimeRequestId,
 } from "@t3tools/contracts";
 import { memo } from "react";
-import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
-import { Button, InlineButton } from "../ui/button";
+import { CheckIcon, ChevronDownIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
 
 interface ComposerPendingApprovalActionsProps {
-  presentation?: "composer" | "inline";
   requestId: RuntimeRequestId;
   isResponding: boolean;
   canRespond: boolean;
@@ -33,7 +32,6 @@ const DEFAULT_APPROVAL_OPTIONS = [
 ] satisfies ReadonlyArray<ProviderApprovalOption>;
 
 export const ComposerPendingApprovalActions = memo(function ComposerPendingApprovalActions({
-  presentation = "composer",
   requestId,
   isResponding,
   canRespond,
@@ -41,9 +39,20 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   options = DEFAULT_APPROVAL_OPTIONS,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
-  const { locale } = useI18n();
-  const optionLabel = (option: ProviderApprovalOption) =>
-    options === DEFAULT_APPROVAL_OPTIONS ? translateChatSource(locale, option.label) : option.label;
+  const { locale, t } = useI18n();
+  const optionLabel = (option: ProviderApprovalOption) => {
+    if (options !== DEFAULT_APPROVAL_OPTIONS) return option.label;
+    switch (option.decision) {
+      case "accept":
+        return t("composer.approval.approveOnce");
+      case "acceptForSession":
+        return t("composer.approval.allowSession");
+      case "decline":
+        return t("composer.approval.decline");
+      default:
+        return t("composer.approval.cancelTurn");
+    }
+  };
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
@@ -63,33 +72,21 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             }
           },
         };
-        const content = (
-          <>
-            {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
-            <span className={presentation === "inline" ? "whitespace-normal" : "max-w-40 truncate"}>
-              {optionLabel(option)}
-            </span>
-          </>
+        const allow = option.decision === "accept";
+        const Icon = option.warning ? TriangleAlertIcon : allow ? CheckIcon : XIcon;
+        const button = (
+          <Button
+            key={option.decision}
+            {...buttonProps}
+            type="button"
+            size="sm-multiline"
+            className="min-h-8 max-w-full sm:min-h-8"
+            variant={allow ? "default" : "destructive-outline"}
+          >
+            <Icon aria-hidden className="size-3.5" />
+            <span className="min-w-0 wrap-anywhere">{optionLabel(option)}</span>
+          </Button>
         );
-        const button =
-          presentation === "inline" ? (
-            <InlineButton
-              key={option.decision}
-              {...buttonProps}
-              tone={option.decision === "accept" ? "default" : "muted"}
-            >
-              {content}
-            </InlineButton>
-          ) : (
-            <Button
-              key={option.decision}
-              {...buttonProps}
-              size="xs"
-              variant={option.decision === "accept" ? "default" : "outline"}
-            >
-              {content}
-            </Button>
-          );
         return option.warning ? (
           <Tooltip key={option.decision}>
             <TooltipTrigger render={button} />
@@ -104,27 +101,30 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              presentation === "inline" ? (
-                <InlineButton
-                  tone="muted"
-                  aria-label={translateChatSource(locale, "More approval options")}
-                />
-              ) : (
-                <Button
-                  size="icon-xs"
-                  variant="outline"
-                  aria-label={translateChatSource(locale, "More approval options")}
-                />
-              )
+              <Button
+                type="button"
+                size="sm"
+                className="sm:h-8"
+                variant="outline"
+                aria-label={translateChatSource(locale, "More approval options")}
+              />
             }
           >
-            {presentation === "inline" ? translateChatSource(locale, "More") : <EllipsisIcon />}
+            {translateChatSource(locale, "More")}{" "}
+            <ChevronDownIcon aria-hidden className="size-3.5" />
           </MenuTrigger>
-          <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
+          <MenuPopup
+            {...composerFloatingLayerProps}
+            side="top"
+            align="end"
+            width="content"
+            className="max-w-[min(22rem,calc(100vw-2rem))]"
+          >
             {moreOptions.map((option) => {
               const item = (
                 <MenuItem
                   key={option.decision}
+                  className="min-h-8 cursor-pointer"
                   disabled={disabled || isResponding || !canRespond}
                   aria-description={option.warning}
                   onClick={() => {

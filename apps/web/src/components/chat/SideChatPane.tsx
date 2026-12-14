@@ -155,13 +155,6 @@ export default function SideChatPane(props: {
         ) : null
       ) : (
         <BackgroundThreadContext value>
-          {props.task &&
-            (shell.lineage.coreTaskRole === "worker" ||
-              shell.lineage.coreTaskRole === "manager") && (
-              <p className="truncate border-b px-3 py-1 text-xs text-muted-foreground">
-                {t("projectTasks.discussing", { title: props.task.title })}
-              </p>
-            )}
           <ComposerHandleContext value={null}>
             <ChatView
               environmentId={environmentId}

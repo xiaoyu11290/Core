@@ -9,6 +9,7 @@ import { threadContextReference } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   approvalRedirectNotice,
+  childTaskHint,
   composerDraftContentChanged,
   loadBalancingSendWarning,
   multipleModelSendBlock,
@@ -19,6 +20,14 @@ const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
 const remoteThread = threadContextRecord(scopeThreadRef(remote, ThreadId.make("b")), "Remote");
+
+it("uses a board hint only for a direct child message and leaves citations to the server", () => {
+  const hint = ThreadId.make("opened-from-task");
+  expect(childTaskHint(true, undefined, false)).toEqual({});
+  expect(childTaskHint(true, hint, false)).toEqual({ projectTaskThreadId: hint });
+  expect(childTaskHint(false, hint, false)).toEqual({});
+  expect(childTaskHint(true, hint, true)).toEqual({});
+});
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
   const draft: ComposerThreadDraftState = {

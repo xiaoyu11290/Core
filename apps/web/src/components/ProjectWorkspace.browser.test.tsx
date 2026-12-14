@@ -25,7 +25,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import { applyThemeCss } from "~/themeCss";
 import "~/components/ChatView";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { __setClientSettingsForTests, persistClientSettingsPatch } from "~/hooks/useSettings";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useUiStateStore } from "~/uiStateStore";
 import { getRouter } from "~/router";
@@ -209,6 +209,30 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     .getByRole("button", { name: /Analyze results/ })
     .getByRole("img", { name: /working/i });
   await expect.element(busy).toBeVisible();
+  const ring = busy.element();
+  await vi.waitFor(() => {
+    const style = getComputedStyle(ring);
+    expect(style.animationName).toBe("spin");
+    expect(style.animationIterationCount).toBe("infinite");
+    expect(style.animationPlayState).toBe("running");
+  });
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/sidebar-running.png" });
+  await persistClientSettingsPatch({ motionMode: "power-saver" });
+  await vi.waitFor(() => expect(getComputedStyle(ring).animationName).toBe("none"));
+  expect(ring.getAnimations()).toHaveLength(0);
+  await persistClientSettingsPatch({ motionMode: "performance" });
+  await vi.waitFor(() => expect(getComputedStyle(ring).animationPlayState).toBe("running"));
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  try {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(getComputedStyle(ring).animationName).toBe("none"));
+    expect(ring.getAnimations()).toHaveLength(0);
+  } finally {
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+  await vi.waitFor(() => expect(ring.getAnimations()[0]?.playState).toBe("running"));
 
   const idle = left.getByRole("button", { name: /^Plan next experiment,/ });
   const idleTitle = idle.getByText(second.title, { exact: true }).element();

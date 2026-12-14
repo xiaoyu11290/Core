@@ -453,7 +453,7 @@ it.each(["assignment history", "linked chats"] as const)(
         .toBeVisible();
       await expect
         .element(screen.getByText("Discussing task · Check the measurements"))
-        .toBeVisible();
+        .not.toBeInTheDocument();
       const workerEditor = screen.getByTestId("composer-editor").last();
       await workerEditor.fill("Please check the units");
       await workerEditor.click();

@@ -480,6 +480,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "appearance",
   },
   {
+    id: "motion-mode",
+    title: "Motion mode",
+    to: "/settings/appearance",
+    scope: "client",
+    searchTerms: [
+      "performance power saver animation pulse spinner running",
+      "动效 动画 性能 节能 旋转 运行",
+    ],
+  },
+  {
     // Prefixed because the slider control already owns the `appearance-contrast` id.
     id: "setting-appearance-contrast",
     title: "Contrast",
@@ -1552,6 +1562,7 @@ export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
 
 const SETTINGS_SEARCH_TITLE_MESSAGES: Readonly<Record<string, string>> = {
+  "motion-mode": "动画效果",
   "core-default-model-notes": "默认模型备注",
   "core-enabled-models": "可用模型",
   "core-model-notes": "项目模型备注",

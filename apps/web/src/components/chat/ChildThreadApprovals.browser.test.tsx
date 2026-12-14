@@ -1,4 +1,6 @@
 import "~/index.css";
+import { page } from "vite-plus/test/browser";
+import { setAppearanceMode } from "~/hooks/useTheme";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
@@ -27,7 +29,7 @@ vi.mock("../../state/threads", () => ({
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 
-function setup(live = true) {
+function setup(live = true, script?: string) {
   state.allowed = true;
   state.respond.mockReset();
   state.respond
@@ -40,11 +42,11 @@ function setup(live = true) {
   state.approvalsAtom = Atom.make<ReadonlyArray<ChildThreadApproval>>([
     {
       thread,
-      title: "Compile task",
+      title: script ? "赛题附件与现有提交材料核对" : "Compile task",
       approval: {
         requestId: RuntimeRequestId.make("approval"),
         requestKind: "command",
-        detail: "Run compiler",
+        detail: script || "Run compiler",
         createdAt: "2026-11-01T00:00:00.000Z",
         responseCapability: live ? "live" : "not_resumable",
       },
@@ -89,6 +91,68 @@ function surface(locale: "en" | "zh-CN", thread: ReturnType<typeof setup>) {
     </WebI18nContext>
   );
 }
+
+it.each(["dark", "light"] as const)(
+  "renders visible approval controls in %s, including narrow panes",
+  async (theme) => {
+    const script = [
+      "python3 - <<'PY'",
+      "from pathlib import Path",
+      "from zipfile import ZipFile",
+      "",
+      'with ZipFile("附件/赛题要求.zip") as archive:',
+      '    submitted = Path("现有提交材料")',
+      "    for name in archive.namelist():",
+      "        print(name, (submitted / name).exists())",
+      "PY",
+      "# " + "long-argument-".repeat(30),
+    ].join("\n");
+    const thread = setup(true, script);
+    setAppearanceMode(theme);
+    const wide = theme === "dark";
+    await page.viewport(wide ? 800 : 320, wide ? 440 : 720);
+    await using screen = await render(
+      <div className="min-h-screen bg-background p-3">{surface("zh-CN", thread)}</div>,
+    );
+    const card = screen.container.querySelector("section")!;
+    for (const name of ["拒绝", "仅允许一次", "更多审批选项"]) {
+      const button = screen.getByRole("button", { name, exact: true });
+      await expect.element(button).toBeEnabled();
+      const element = button.element();
+      const style = getComputedStyle(element);
+      expect(element.tagName).toBe("BUTTON");
+      expect(parseFloat(style.borderTopWidth)).toBeGreaterThanOrEqual(1);
+      expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      expect(element.getBoundingClientRect().height).toBeGreaterThanOrEqual(28);
+      expect(element.getBoundingClientRect().width).toBeGreaterThanOrEqual(50);
+    }
+    await expect.element(screen.getByText("需要审批")).toBeVisible();
+    const code = card.querySelector<HTMLElement>("[data-approval-detail]")!;
+    expect(code.textContent).toBe(script);
+    expect(code.scrollHeight).toBeGreaterThan(code.clientHeight);
+    expect(code.scrollWidth).toBeLessThanOrEqual(code.clientWidth + 1);
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    const shot = async (name: string) => {
+      if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+        await page.screenshot({
+          path: `node_modules/.cache/task-timeline/approval-${theme}${name}.png`,
+        });
+    };
+    await shot("");
+    await screen.getByRole("button", { name: "更多审批选项" }).click();
+    const session = page.getByRole("menuitem", { name: "本次会话始终允许" });
+    await expect.element(session).toBeVisible();
+    await vi.waitFor(() =>
+      expect(session.element().closest('[data-slot="menu-popup"]')?.getAnimations().length).toBe(0),
+    );
+    await shot("-menu");
+    await session.click();
+    expect(state.respond).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ decision: "acceptForSession" }) }),
+    );
+  },
+);
 
 it("keeps owned approval failure current without repeating a decision", async () => {
   const thread = setup();

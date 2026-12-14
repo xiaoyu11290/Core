@@ -18,7 +18,6 @@ import { CoreDispatchBanner } from "./sidebar/CoreDispatchBanner";
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
-import { ChildPendingClaims } from "./chat/ChildTaskAttribution";
 import { ProjectRunningTasks } from "./chat/ProjectRunningTasks";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -3901,17 +3900,6 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        {isProjectTask &&
-          activeThreadRef &&
-          activeProject &&
-          mainConversationId &&
-          canOperateThread && (
-            <ChildPendingClaims
-              root={scopeThreadRef(environmentId, mainConversationId)}
-              child={activeThreadRef}
-              projectId={activeProject.id}
-            />
-          )}
         <div data-chat-pane-body className="relative flex min-h-0 min-w-0 flex-1">
           <ConversationHighlight
             conversation={draftId ? `draft:${draftId}` : routeThreadKey}

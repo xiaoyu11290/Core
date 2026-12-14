@@ -35,6 +35,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { threadEnvironment } from "../../state/threads";
 import { Button } from "../ui/button";
+import { WorkerStatusRing } from "../chat/ProjectWorkerLink";
 
 type Choice = { id: string; offset: number; revision?: number };
 const closed = (task: CoreTaskIndexEntry) => ["closed", "completed"].includes(task.status);
@@ -203,10 +204,15 @@ const NodeCard = memo(function NodeCard({
         {state && (
           <span
             className={
-              status === "failed" ? "text-destructive" : status === "running" ? "text-primary" : ""
+              status === "failed"
+                ? "text-destructive"
+                : status === "running"
+                  ? "inline-flex items-center gap-1 text-primary"
+                  : ""
             }
           >
-            {state}
+            {status === "running" && <WorkerStatusRing state="running" label={state} />}
+            <span aria-hidden={status === "running"}>{state}</span>
           </span>
         )}
         <span className="ms-auto inline-flex items-center gap-1">

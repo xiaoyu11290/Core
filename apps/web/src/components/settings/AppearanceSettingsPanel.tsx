@@ -24,6 +24,7 @@ import {
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Switch } from "../ui/switch";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -161,6 +162,27 @@ export function AppearanceSettingsPanel() {
         id="appearance-interface"
         title={translateWebSource(locale, "Interface")}
       >
+        <SettingsRow
+          {...searchableSetting("motion-mode", locale)}
+          description={t("appearance.motion.description")}
+          control={
+            <ToggleGroup
+              aria-label={searchableSetting("motion-mode", locale).title}
+              value={[settings.motionMode]}
+              onValueChange={([next]) => {
+                if (next === "performance" || next === "power-saver")
+                  updateSettings({ motionMode: next });
+              }}
+            >
+              <Toggle value="performance" className="min-w-16">
+                {t("appearance.motion.performance")}
+              </Toggle>
+              <Toggle value="power-saver" className="min-w-16">
+                {t("appearance.motion.powerSaver")}
+              </Toggle>
+            </ToggleGroup>
+          }
+        />
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={translateWebSource(

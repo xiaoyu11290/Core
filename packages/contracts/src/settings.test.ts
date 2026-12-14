@@ -48,6 +48,24 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+describe("ClientSettings motion mode", () => {
+  it("keeps running indicators enabled for existing installations", () => {
+    expect(decodeClientSettings({}).motionMode).toBe("performance");
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("motionMode");
+  });
+  it.each(["performance", "power-saver"])(
+    "persists %s and accepts a partial update",
+    (motionMode) => {
+      const settings = decodeClientSettings({ motionMode });
+      expect(decodeClientSettings(encodeClientSettings(settings)).motionMode).toBe(motionMode);
+      expect(decodeClientSettingsPatch({ motionMode })).toEqual({ motionMode });
+    },
+  );
+  it("rejects unsupported modes", () => {
+    expect(() => decodeClientSettingsPatch({ motionMode: "unknown" })).toThrow();
+  });
+});
+
 describe("ClientSettings app locale", () => {
   it("defaults to the system locale for legacy settings", () => {
     expect(decodeClientSettings({}).appLocale).toBe(DEFAULT_APP_LOCALE_PREFERENCE);

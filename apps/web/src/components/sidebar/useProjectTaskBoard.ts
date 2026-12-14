@@ -14,8 +14,7 @@ function subscribeVisibility(change: () => void) {
   return () => document.removeEventListener("visibilitychange", change);
 }
 const visible = () => document.visibilityState === "visible";
-export const useDocumentVisible = () =>
-  useSyncExternalStore(subscribeVisibility, visible, () => false);
+const useDocumentVisible = () => useSyncExternalStore(subscribeVisibility, visible, () => false);
 export function useProjectTaskBoard(
   root: ScopedThreadRef,
   projectId: ProjectId,

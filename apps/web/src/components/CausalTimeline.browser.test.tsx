@@ -15,7 +15,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { __setClientSettingsForTests, persistClientSettingsPatch } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
@@ -126,7 +126,7 @@ it.each(["zh-CN", "en"] as const)(
       messageId: null,
       turnId: null,
       runId: i === 4 ? "run-1" : null,
-      status: "completed",
+      status: i === 5 ? "running" : "completed",
       syncState: i === 3 ? "pending_sync_to_boss" : "synced",
       toolCount: i === 2 ? 2 : 0,
       title: (zh
@@ -188,6 +188,7 @@ it.each(["zh-CN", "en"] as const)(
     let details = 0,
       subs = 0,
       reads = 0,
+      childReads = 0,
       preferred: string | null = null;
     const actions: CoreTaskManageInput[] = [];
     const subscribers = new Set<Queue.Queue<number>>();
@@ -218,6 +219,7 @@ it.each(["zh-CN", "en"] as const)(
     });
     using _read = answerRpc("core.taskBoard", (input: CoreTaskBoardInput) => {
       if (input.timeline && !input.childThreadId) reads++;
+      if (input.attributionOnly || input.childThreadId) childReads++;
       if (input.taskOffset === 20) {
         pageRequested = true;
         return Effect.promise(async () => {
@@ -298,6 +300,25 @@ it.each(["zh-CN", "en"] as const)(
     await vi.waitFor(() => expect(reads).toBe(beforeBurst + 1));
     setAppearanceMode(zh ? "dark" : "light");
     await shot("board");
+    const ring = screen.container.querySelector('[data-worker-status="running"] > svg')!;
+    expect(ring).toBeTruthy();
+    const assertMotion = async () => {
+      await vi.waitFor(() => {
+        const style = getComputedStyle(ring);
+        expect(style.animationName).toBe("spin");
+        expect(style.animationIterationCount).toBe("infinite");
+        expect(style.animationPlayState).toBe("running");
+        expect(ring.getAnimations()[0]?.playState).toBe("running");
+      });
+      const before = getComputedStyle(ring).transform;
+      await vi.waitFor(() => expect(getComputedStyle(ring).transform).not.toBe(before));
+    };
+    await assertMotion();
+    await persistClientSettingsPatch({ motionMode: "power-saver" });
+    await vi.waitFor(() => expect(getComputedStyle(ring).animationName).toBe("none"));
+    expect(ring.getAnimations()).toHaveLength(0);
+    await persistClientSettingsPatch({ motionMode: "performance" });
+    await assertMotion();
     expect(details).toBe(0);
     if (!zh) {
       await screen.getByRole("button", { name: "Load more" }).click();
@@ -398,6 +419,10 @@ it.each(["zh-CN", "en"] as const)(
       expect(tree.scrollWidth).toBeLessThanOrEqual(tree.clientWidth + 1);
     };
     await vi.waitFor(assertBranches);
+    const branchRing = tree.querySelector(
+      '[data-causal-node="node-5"] [data-worker-status="running"] > svg',
+    )!;
+    expect(getComputedStyle(branchRing).animationIterationCount).toBe("infinite");
     await shot("timeline");
     useRightPanelStore.getState().setMaximized(root, true);
     await vi.waitFor(() => expect(tree.clientWidth).toBeGreaterThan(800));
@@ -524,6 +549,9 @@ it.each(["zh-CN", "en"] as const)(
     try {
       document.dispatchEvent(new Event("visibilitychange"));
       await vi.waitFor(() => expect(subs).toBe(0));
+      await vi.waitFor(() =>
+        expect(document.documentElement.hasAttribute("data-motion-paused")).toBe(true),
+      );
       const idleReads = reads;
       burst();
       expect(reads).toBe(idleReads);
@@ -563,42 +591,30 @@ it.each(["zh-CN", "en"] as const)(
     await expect
       .element(screen.getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" }))
       .not.toBeInTheDocument();
-    const select = screen.getByRole("combobox", { name: zh ? "归属任务" : "Task attribution" });
-    await expect.element(select).toBeVisible();
-    if (zh) {
-      await select.selectOptions(sourceId);
-      await vi.waitFor(() => expect(preferred).toBe(sourceId));
-    } else {
-      await expect.element(screen.getByText("Reply will sync to")).toBeVisible();
-      const editor = screen.getByTestId("composer-editor").last();
-      await editor.fill("Check tail latency");
-      await editor.click();
-      await userEvent.keyboard("{Enter}");
-      await vi.waitFor(() =>
-        expect(dispatchedCommands()).toContainEqual(
-          expect.objectContaining({
-            type: "message.dispatch",
-            text: "Check tail latency",
-            projectTaskThreadId: "project-task:v2:review",
-          }),
-        ),
-      );
-    }
-    await shot("composer");
+    const editor = screen.getByTestId("composer-editor").last();
+    await expect.element(editor).toBeVisible();
+    const pane = editor.element().closest("[data-side-chat-pane]");
+    expect(pane).not.toBeNull();
+    expect(pane?.textContent).not.toMatch(
+      /当前回复将同步至|归属任务|仅原聊|待认领|当前任务 ·|Task attribution|Reply will sync|Keep in chat|unclaimed message|Discussing task/,
+    );
+    expect(
+      pane?.querySelector('select[aria-label="归属任务"],select[aria-label="Task attribution"]'),
+    ).toBeNull();
     await vi.waitFor(() => expect(subs).toBe(0));
     const previous = reads;
-    await select.selectOptions("local");
+    const text = zh ? "请核对两轮采样结果" : "Check tail latency";
+    await editor.fill(text);
+    await editor.click();
+    await shot("composer");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      const sent = dispatchedCommands().findLast((command) => command.type === "message.dispatch");
+      expect(sent).toMatchObject({ type: "message.dispatch", threadId: worker.id, text });
+      expect(sent).not.toHaveProperty("taskChatOnly", true);
+    });
+    burst();
     expect(reads).toBe(previous);
-    if (zh) {
-      const editor = screen.getByTestId("composer-editor").last();
-      await editor.fill("仅在原聊记录");
-      await editor.click();
-      await userEvent.keyboard("{Enter}");
-      await vi.waitFor(() =>
-        expect(dispatchedCommands()).toContainEqual(
-          expect.objectContaining({ type: "message.dispatch", taskChatOnly: true }),
-        ),
-      );
-    }
+    expect(childReads).toBe(0);
   },
 );

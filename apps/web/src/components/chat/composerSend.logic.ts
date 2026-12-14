@@ -1,8 +1,17 @@
 import { readWebI18n } from "~/i18n/readWebI18n";
 import { translateWebSource } from "~/i18n/messages";
-import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadContextRecord, ThreadId } from "@t3tools/contracts";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+
+/** A link opened from the board can provide context. A quoted reply always carries its own source. */
+export function childTaskHint(
+  executionChild: boolean,
+  linkedTask: ThreadId | undefined,
+  hasReply: boolean,
+) {
+  return executionChild && linkedTask && !hasReply ? { projectTaskThreadId: linkedTask } : {};
+}
 
 /** Compare immutable user content without copying image bytes or upload metadata. */
 export function composerDraftContentChanged(

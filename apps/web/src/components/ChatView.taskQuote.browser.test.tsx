@@ -113,6 +113,10 @@ it("sends ordinary messages in task chats and preserves optional passage citatio
   await send.click();
   await vi.waitFor(() => {
     const command = dispatchedCommands().findLast((command) => command.type === "message.dispatch");
+    expect(command).not.toHaveProperty("taskChatOnly", true);
+    expect(
+      command?.type === "message.dispatch" ? command.projectTaskThreadId : undefined,
+    ).toBeUndefined();
     expect(command?.type === "message.dispatch" ? command.context?.records : []).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
