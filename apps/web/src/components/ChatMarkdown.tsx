@@ -110,7 +110,8 @@ import { parseComposerContextHref } from "@t3tools/shared/composerContextReferen
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
-import { ProjectTaskLink, readProjectTaskHref } from "./chat/ProjectTaskLink";
+import { readProjectTaskHref } from "./chat/projectTaskHref";
+import { ProjectTaskLink } from "./chat/ProjectTaskLink";
 import { mathKind } from "@t3tools/shared/markdownMath";
 import remarkMath from "remark-math";
 import {

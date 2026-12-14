@@ -92,3 +92,75 @@ export function dispatchSummary(prompt: string, assignee: string, distinctTitle 
   const result = (conciseTitle && sentence.length > 56 ? title : sentence) || title;
   return result.length > 56 ? result.slice(0, 55).trimEnd() + "…" : result;
 }
+
+function reportExcerpt(text: string | undefined | null) {
+  if (
+    !text ||
+    isTaskReceipt(text) ||
+    /^Child task (?:ended with status|completed without)/iu.test(text.trim())
+  )
+    return "";
+  const plain = taskBodyText(text.slice(0, 2048).replace(/^Requested model [^\n]+\n\n/u, ""))
+    .replace(/Last assistant message before the run failed:/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (
+    /^(?:已完成|完成|已更新任务结果|执行者已更新任务结果|done|completed|the worker has updated its result)[。.!]?$/iu.test(
+      plain,
+    )
+  )
+    return "";
+  const excerpt =
+    plain.length <= 140
+      ? plain
+      : (plain.slice(0, 140).match(/^.{35,}[。！？.!?]/u)?.[0] ??
+        Array.from(plain).slice(0, 137).join("") + "…");
+  return excerpt.replace(/[\\`*_[\]<>~|]/gu, "\\$&");
+}
+
+export function projectReceiptSummary(
+  task: { status: string; result?: string | null | undefined; progress?: string | undefined },
+  worker: string,
+  card: string | undefined,
+  zh: boolean,
+) {
+  const result = reportExcerpt(task.result);
+  const progress = reportExcerpt(task.progress);
+  const evidence = result || progress;
+  const detail =
+    evidence && (/[。！？.!?…]$/u.test(evidence) ? evidence : evidence + (zh ? "。" : "."));
+  const subject = card
+    ? zh
+      ? `${worker} 负责的 ${card}`
+      : `${worker}’s assignment for ${card}`
+    : worker;
+  switch (task.status) {
+    case "cancelled":
+    case "interrupted": {
+      const stopped = task.status === "cancelled";
+      const cause =
+        /超时|额度|因为|由于|手动|原因|用户取消|用户停止|timeout|timed out|quota|because|cancelled by/iu.test(
+          evidence,
+        );
+      return zh
+        ? `${subject} ${stopped ? "已取消" : "已中断"}${cause ? "。" : "，未记录具体原因。"}${detail ? "停止前，" + detail : "没有可核实的阶段结果。"}请确认是否从上次进度继续。`
+        : `${subject} was ${stopped ? "cancelled" : "interrupted"}${cause ? "." : " without a recorded reason."} ${detail ? "Last update: " + detail : "No partial result was recorded."} Please confirm whether to resume.`;
+    }
+    case "failed":
+      return zh
+        ? `${subject} 执行失败，尚未通过验收。${result ? detail : "未记录失败原因。" + detail}请先核对错误再重试。`
+        : `${subject} failed and remains unverified. ${result ? detail : "No cause was recorded. " + detail} Check the failure before retrying.`;
+    case "waiting":
+      return zh
+        ? `${subject} 正在等待确认。${detail}请打开子对话核对待处理事项后继续。`
+        : `${subject} is waiting for input. ${detail} Check the pending request in the chat to continue.`;
+    case "completed":
+      return zh
+        ? `${subject} 已结束。${result ? detail : "未收到最终结论。" + detail + "请核对交付物后再验收。"}`
+        : `${subject} finished. ${result ? "Reported result: " + detail : "No final result was supplied. " + detail + " Verify the deliverable before acceptance."}`;
+    default:
+      return zh
+        ? `${subject} 尚未确认完成。${detail}请在子对话核对当前进度。`
+        : `${subject} has no confirmed outcome yet. ${detail} Check the chat for progress.`;
+  }
+}

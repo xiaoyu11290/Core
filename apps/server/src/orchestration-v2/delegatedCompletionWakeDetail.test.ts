@@ -58,3 +58,46 @@ describe("parent completion wake", () => {
     expect(delegatedCompletionWakeDetail([task.id], [task], undefined)).toContain(task.result);
   });
 });
+
+it("binds the main response to receipt order, including reused workers and missing results", () => {
+  const first = {
+    ...task,
+    createdBy: "agent" as const,
+    followupToAssignmentId: undefined,
+    status: "interrupted" as const,
+    projectTaskTitle: "核对备份",
+    result: "Child task ended with status interrupted.",
+    progress: "已核对 45 份文件。",
+  };
+  const second = {
+    ...first,
+    id: NodeId.make("other"),
+    status: "completed" as const,
+    projectTaskThreadId: ThreadId.make("other"),
+    projectTaskTitle: "审阅指南",
+    result: "已修订附录。",
+  };
+  const wake = delegatedCompletionWakeDetail([first.id, second.id], [second, first], project);
+  expect(wake).toMatch(/核对备份.*#core-worker-1.*#core-task-1.*已中断.*已核对 45 份文件.*确认/u);
+  expect(wake).toMatch(/审阅指南.*#core-worker-2.*#core-task-2/u);
+  expect(wake).toContain("已修订附录");
+  expect(delegatedCompletionWakeDetail([first.id], [first], undefined)).not.toContain("#core-");
+});
+it.each([
+  ["failed", "网络超时", "尚未通过验收"],
+  ["cancelled", null, "已取消"],
+  ["waiting", "请选择输出格式", "正在等待确认"],
+  ["completed", null, "未收到最终结论"],
+] as const)("explains %s without claiming acceptance", (status, result, expected) => {
+  const delivery = {
+    ...task,
+    createdBy: "agent" as const,
+    followupToAssignmentId: undefined,
+    status,
+    result,
+  };
+  const text = delegatedCompletionWakeDetail([task.id], [delivery], project);
+  expect(text).toContain(expected);
+  expect(text).not.toContain("执行者已更新任务结果");
+  if (result) expect(text).toContain(result);
+});

@@ -54,7 +54,10 @@ export function ThreadTimeline({
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   projectMode?: CoreTimelineMode | null;
-  projectProjection?: Pick<OrchestrationV2ThreadProjection, "messages" | "subagents"> | null;
+  projectProjection?: Pick<
+    OrchestrationV2ThreadProjection,
+    "messages" | "subagents" | "runs"
+  > | null;
   quotaScope?: ProjectQuotaScope | null;
   ownQuota?: ComposerBannerStackItem | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
@@ -76,7 +79,13 @@ export function ThreadTimeline({
   const index = indexProjectAssignments(projectedAgents);
   const history =
     projectMode === "brief"
-      ? projectTaskHistory(visibleTurnItems, projectedMessages, index, environmentId)
+      ? projectTaskHistory(
+          visibleTurnItems,
+          projectedMessages,
+          index,
+          environmentId,
+          projectProjection?.runs,
+        )
       : emptyProjectTaskHistory;
   const { reports } = history;
   const thoughtRuns =
@@ -105,7 +114,15 @@ export function ThreadTimeline({
       : visibleTurnItems.flatMap(({ item }) => {
           if (item.type !== "subagent" || item.origin !== "app_owned") return [];
           const ref = workerTarget(item, environmentId);
-          return ref ? [[scopedThreadKey(ref), item] as const] : [];
+          const live = index.agents.get(item.subagentId);
+          return ref
+            ? [
+                [
+                  scopedThreadKey(ref),
+                  live && live.status !== item.status ? { ...item, status: live.status } : item,
+                ] as const,
+              ]
+            : [];
         }),
   );
   const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {

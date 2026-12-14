@@ -3,7 +3,8 @@ import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { stripDispatchRole } from "@t3tools/shared/coreTaskText";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { coreTaskCardId } from "@t3tools/contracts";
+import { projectReply } from "./projectReply";
+import { coreTaskCardId, MessageId } from "@t3tools/contracts";
 import type {
   CoreTimelineMode,
   UserInputAttachmentAnswerPayload,
@@ -37,6 +38,7 @@ type ReportSource = Extract<
 >;
 export type ProjectReportTarget = {
   ref: ScopedThreadRef;
+  assignment?: { id: ScopedThreadRef["threadId"]; title: string } | undefined;
   title?: string | undefined;
   status?: OrchestrationV2Subagent["status"] | undefined;
   driver?: OrchestrationV2Subagent["driver"] | undefined;
@@ -52,8 +54,12 @@ type ProjectReport = {
   targets: ProjectReportTarget[];
   taskCards?: ProjectReportTask[];
   userCommentOnly?: boolean;
+  evidence?: ReadonlyArray<OrchestrationV2Subagent | undefined>;
+  pending?: boolean;
+  question?: boolean;
 };
 type ProjectTaskHistory = {
+  reported?: ReadonlySet<NodeId>;
   answers?: ReadonlyMap<string, UserInputAttachmentAnswerPayload>;
   reports: ReadonlyMap<RunId, ProjectReport>;
   assignments: ReadonlyMap<NodeId, { taskId: string; title: string; continuing: boolean }>;
@@ -110,7 +116,11 @@ export function projectTaskHistory(
   messages: OrchestrationV2ThreadProjection["messages"] | undefined,
   index: ReturnType<typeof indexProjectAssignments>,
   environmentId: EnvironmentId,
+  runs?: OrchestrationV2ThreadProjection["runs"],
 ) {
+  const pending = new Set(runs?.filter((run) => !run.completedAt).map((run) => run.id));
+  const questions = new Set<RunId>();
+  const userRuns = new Set<RunId>();
   const sources = new Map<RunId, ReportSource>();
   const answers = new Map<string, UserInputAttachmentAnswerPayload>();
   for (const message of messages ?? []) {
@@ -122,25 +132,43 @@ export function projectTaskHistory(
       });
     else if (
       message.notification?.source.kind === "delegated_task" &&
-      message.notification.outcome === "completed"
+      message.notification.outcome !== "unknown"
     )
       sources.set(message.runId, message.notification.source);
-    else if (message.createdBy === "user") sources.delete(message.runId);
+    else if (message.createdBy === "user") {
+      sources.delete(message.runId);
+      userRuns.add(message.runId);
+    }
   }
   for (const { item } of rows) {
+    if (
+      item.runId &&
+      item.type === "notification" &&
+      item.outcome === "updated" &&
+      item.source.kind === "delegated_task"
+    )
+      questions.add(item.runId);
     if (item.type === "user_input_request" && item.questionAnswer) {
       answers.set(`async-answer:${item.requestId}`, item.questionAnswer);
     }
     if (
       item.runId &&
       item.type === "notification" &&
-      item.outcome === "completed" &&
+      !sources.has(item.runId) &&
+      !userRuns.has(item.runId) &&
+      item.outcome !== "unknown" &&
       item.source.kind === "delegated_task"
     )
       sources.set(item.runId, item.source);
   }
+  const reported = new Set<NodeId>();
   const reports = new Map<RunId, ProjectReport>();
   for (const [run, source] of sources) {
+    if (
+      !questions.has(run) ||
+      source.taskIds.some((id) => index.agents.get(id)?.status === "waiting")
+    )
+      for (const id of source.taskIds) reported.add(id);
     const taskCards = new Map<string, ProjectReportTask>();
     const targets = source.taskIds.flatMap((id): ProjectReportTarget[] => {
       const agent = index.agents.get(id);
@@ -157,6 +185,10 @@ export function projectTaskHistory(
               ref,
               title: agent.remoteChild?.title || agent.title || undefined,
               status: agent.status,
+              assignment:
+                agent.projectTaskThreadId && agent.projectTaskTitle
+                  ? { id: agent.projectTaskThreadId, title: agent.projectTaskTitle }
+                  : undefined,
               driver: agent.driver,
               providerInstanceId: agent.modelSelection?.instanceId ?? agent.providerInstanceId,
               model: agent.executedModel ?? agent.modelSelection?.model ?? agent.model ?? undefined,
@@ -170,20 +202,27 @@ export function projectTaskHistory(
         const agent = index.agents.get(id);
         return (
           agent?.status === "completed" &&
-          (agent.createdBy === "user" ||
+          (isDirectProjectDiscussion(agent) ||
             agent.quote !== undefined ||
             agent.childConversation === "direct" ||
             agent.childConversation === "active_exchange")
         );
       });
+    const evidence = source.taskIds.map((id) => {
+      const agent = index.agents.get(id);
+      return agent?.origin === "app_owned" ? agent : undefined;
+    });
     reports.set(run, {
+      evidence,
+      pending: pending.has(run),
+      question: questions.has(run),
       source,
       targets,
       taskCards: [...taskCards.values()],
       ...(userCommentOnly ? { userCommentOnly: true } : {}),
     });
   }
-  return { reports, assignments: index.assignments, answers };
+  return { reported, reports, assignments: index.assignments, answers };
 }
 
 export function projectReportFooter(text: string, environmentId: EnvironmentId) {
@@ -218,7 +257,7 @@ export function projectReportActivity(
       !wake?.delegatedCompletion &&
       !(
         wake?.notification?.source.kind === "delegated_task" &&
-        ["completed", "failed", "cancelled"].includes(wake.notification.outcome)
+        ["completed", "failed", "cancelled", "updated"].includes(wake.notification.outcome)
       )
     )
       continue;
@@ -427,11 +466,15 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   locale = "zh-CN",
   reports?: ReadonlyMap<RunId, ProjectReport>,
   discussions?: ReadonlySet<NodeId>,
-  agents?: ReadonlyMap<NodeId, Pick<OrchestrationV2Subagent, "projectTaskThreadId" | "stageTitle">>,
+  agents?: ReadonlyMap<
+    NodeId,
+    Pick<OrchestrationV2Subagent, "projectTaskThreadId" | "stageTitle" | "projectTaskTitle">
+  >,
 ) {
   const tasks = new Map<NodeId, Task>();
   type Dispatch = { first: number; latest: Task };
   const dispatches = new Map<NodeId, Dispatch>();
+  const byRun = new Map<RunId, Dispatch[]>();
   const lastByWorker = new Map<string, Dispatch>();
   const requests = new Map<RunId, string>();
   const echoed = new Set<TurnItemId>();
@@ -439,7 +482,10 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   const candidates = new Map<RunId | null, TurnItemId>();
   const replies = new Set<TurnItemId>();
   const finalAnswers = new Map<RunId | null, TurnItemId>();
-  const latestReport = new Map<string, { index: number; id: TurnItemId }>();
+  const latestReport = new Map<
+    string,
+    { index: number; id: TurnItemId; tasks: readonly NodeId[] }
+  >();
   for (const [index, { item }] of rows.entries()) {
     if (item.type === "user_message") {
       if (
@@ -474,14 +520,20 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
       if (item.phase === "final_answer") finalAnswers.set(item.runId, item.id);
       if (item.phase === undefined || item.phase === "final_answer") {
         candidates.set(item.runId, item.id);
-        const cards = item.runId && reports?.get(item.runId)?.taskCards;
+        const report = item.runId && reports?.get(item.runId);
+        const cards = report?.taskCards;
         if (
           cards &&
           !item.streaming &&
           item.text.trim() &&
           item.text.trim() !== quietChildReceipt
         ) {
-          for (const card of cards) latestReport.set(card.id, { index, id: item.id });
+          for (const card of cards)
+            latestReport.set(card.id, {
+              index,
+              id: item.id,
+              tasks: report.source.taskIds,
+            });
         }
       }
     } else if (item.type === "subagent" && item.origin === "app_owned") {
@@ -515,7 +567,14 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
       )
         dispatch = lastByWorker.get(key);
       if (dispatch) dispatch.latest = item;
-      else dispatch = { first: index, latest: item };
+      else {
+        dispatch = { first: index, latest: item };
+        if (item.runId) {
+          const group = byRun.get(item.runId);
+          if (group) group.push(dispatch);
+          else byRun.set(item.runId, [dispatch]);
+        }
+      }
       dispatches.set(item.subagentId, dispatch);
       if (key) lastByWorker.set(key, dispatch);
       const request = item.runId && requests.get(item.runId);
@@ -528,7 +587,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
       candidates.delete(item.runId);
       finalAnswers.delete(item.runId);
     } else if (item.type === "notification") {
-      if (item.runId && item.outcome === "completed" && item.source.kind === "delegated_task")
+      if (item.runId && item.outcome !== "unknown" && item.source.kind === "delegated_task")
         completions.set(item.runId, item.source);
     } else if (
       item.type === "dynamic_tool" ||
@@ -547,6 +606,44 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
 
   for (const id of finalAnswers.values()) replies.add(id);
 
+  const answered = new Set<RunId>();
+  const dispatchCopy = new Map<TurnItemId, string>();
+  const inlineWorkers = new Map<RunId, Set<string>>();
+  for (const { item } of rows) {
+    if (
+      item.type !== "assistant_message" ||
+      !item.runId ||
+      !replies.has(item.id) ||
+      item.streaming ||
+      item.phase === "partial_answer"
+    )
+      continue;
+    answered.add(item.runId);
+    const dispatched = byRun.get(item.runId);
+    if (
+      environmentId &&
+      dispatched &&
+      !reports?.has(item.runId) &&
+      !completions.has(item.runId) &&
+      (item.text.includes("#core-") ||
+        item.text.includes("?projectTask=") ||
+        item.text.includes("t3-thread:") ||
+        item.text.includes("/threads/"))
+    ) {
+      const text = projectReply(
+        item.text,
+        { environmentId, threadId: item.threadId },
+        dispatched.map(({ latest }) => ({ ...latest, ...agents?.get(latest.subagentId) })),
+        locale === "zh-CN",
+        { dispatch: true, source: item },
+      );
+      dispatchCopy.set(item.id, text);
+      inlineWorkers.set(
+        item.runId,
+        new Set(threadLinkRefs(text, environmentId).map(scopedThreadKey)),
+      );
+    }
+  }
   return rows.flatMap((row, index): T[] => {
     const { item } = row;
     switch (item.type) {
@@ -559,19 +656,48 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
             quietChildReceipt.startsWith(item.text.trim()))
         )
           return [];
-        if (item.phase === "partial_answer") return [row];
+        if (item.phase === "partial_answer") {
+          const report = item.runId && reports?.get(item.runId);
+          if (!report?.evidence || !environmentId || !item.text.includes("#core-")) return [row];
+          const text = projectReply(
+            item.text,
+            { environmentId, threadId: item.threadId },
+            report.evidence,
+            locale === "zh-CN",
+            { source: item, partial: true },
+          );
+          return [{ ...row, item: { ...item, text } }];
+        }
+        const copy = dispatchCopy.get(item.id);
+        if (copy !== undefined) return copy ? [{ ...row, item: { ...item, text: copy } }] : [];
         const report = item.runId ? reports?.get(item.runId) : undefined;
-        const receipt = item.runId && (completions.get(item.runId) ?? report?.source);
-        if (!environmentId || !receipt || receipt.kind !== "delegated_task") return [row];
+        const receipt =
+          item.runId && (report?.source ?? (!reports ? completions.get(item.runId) : undefined));
+        if (!environmentId || !receipt || receipt.kind !== "delegated_task")
+          return item.text.trim() === quietChildReceipt ? [] : [row];
+        const evidence = receipt.taskIds.map((id, i) => report?.evidence?.[i] ?? tasks.get(id));
         if (
-          item.text.trim() === quietChildReceipt &&
+          report?.question &&
+          !evidence.some((task) => task?.status === "waiting") &&
+          (!item.text.trim() || item.text.trim() === quietChildReceipt)
+        )
+          return [];
+        const abnormal = evidence.some((task) => task && task.status !== "completed");
+        if (
+          !abnormal &&
+          (!item.text.trim() || item.text.trim() === quietChildReceipt) &&
           !item.attachments?.length &&
           receipt.taskIds.length &&
           (report?.userCommentOnly ||
             (report?.taskCards?.length &&
               report.taskCards.every((card) => {
                 const last = latestReport.get(card.id);
-                return last && last.index > index && replies.has(last.id);
+                return (
+                  last &&
+                  last.index > index &&
+                  replies.has(last.id) &&
+                  receipt.taskIds.every((id) => last.tasks.includes(id))
+                );
               })) ||
             receipt.taskIds.every((id) => {
               const task = tasks.get(id);
@@ -597,20 +723,21 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           const ref = { environmentId, threadId: receipt.childThreadId };
           targets.set(scopedThreadKey(ref), { ref });
         }
-        if (!targets.size) return [row];
-        const body =
-          item.text.trim() === quietChildReceipt
-            ? locale === "zh-CN"
-              ? "执行者已更新任务结果。"
-              : "The worker has updated its result."
-            : withoutWorkerPreviews(item);
+        const body = withoutWorkerPreviews(item);
         const attachedPreview = item.attachments?.some((file) => file.type === "image");
         const onlyPreview = !body.trim() && (body !== item.text || attachedPreview);
-        const summary = onlyPreview
-          ? locale === "zh-CN"
-            ? "预览图已生成。"
-            : "The preview is ready."
-          : body;
+        const summary =
+          onlyPreview && !abnormal && !report?.taskCards?.length
+            ? locale === "zh-CN"
+              ? "预览图已生成。"
+              : "The preview is ready."
+            : projectReply(
+                body,
+                { environmentId, threadId: item.threadId },
+                evidence,
+                locale === "zh-CN",
+                { source: item },
+              );
         const text = report?.taskCards?.length
           ? summary
           : completionReply(summary, targets, environmentId, locale, report === undefined);
@@ -633,6 +760,9 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         const dispatch = dispatches.get(item.subagentId);
         if (dispatch?.first !== index) return [];
         const { latest } = dispatch;
+        const ref = environmentId && workerTarget(latest, environmentId);
+        if (ref && item.runId && inlineWorkers.get(item.runId)?.has(scopedThreadKey(ref)))
+          return [];
         const prompt = echoed.has(item.id) ? "" : item.prompt;
         if (latest === item && prompt === item.prompt) return [row];
         // Keep the first row's position and React key, but subscribe to the latest execution.
@@ -652,7 +782,40 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
       }
       case "dynamic_tool":
         return hasVisibleToolResult(item) ? [row] : [];
-      case "notification":
+      case "notification": {
+        const report = item.runId && reports?.get(item.runId);
+        if (
+          environmentId &&
+          item.runId &&
+          report &&
+          item.source.kind === "delegated_task" &&
+          report.evidence?.some(Boolean)
+        ) {
+          if (
+            answered.has(item.runId) ||
+            report.userCommentOnly ||
+            (report.question && !report.evidence.some((task) => task?.status === "waiting"))
+          )
+            return [];
+          if (item.runId !== activeRunId && !report.pending) {
+            answered.add(item.runId);
+            const reply: Reply = {
+              ...item,
+              type: "assistant_message",
+              messageId: MessageId.make("receipt:" + item.id),
+              streaming: false,
+              phase: "final_answer",
+              text: projectReply(
+                "",
+                { environmentId, threadId: item.threadId },
+                report.evidence,
+                locale === "zh-CN",
+              ),
+            };
+            return [{ ...row, item: reply }];
+          }
+          return [];
+        }
         if (
           item.source.kind === "delegated_task" &&
           item.outcome === "completed" &&
@@ -661,6 +824,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         )
           return [];
         return item.outcome === "failed" || item.source.kind === "delegated_task" ? [row] : [];
+      }
       case "user_input_request":
         return [];
       case "approval_request":

@@ -4,6 +4,8 @@ import {
   CoreProjectTimeline,
   ProjectTaskHistoryContext,
   projectBriefItems,
+  projectTaskHistory,
+  indexProjectAssignments,
 } from "./coreProjectTimeline";
 import { WebI18nContext } from "~/i18n/WebI18nContext";
 import { translateWebMessage } from "~/i18n/messages";
@@ -72,7 +74,7 @@ import {
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { projectTaskHref } from "./ProjectTaskLink";
+import { projectTaskHref } from "./projectTaskHref";
 import { useRightPanelStore } from "../../rightPanelStore";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -3048,3 +3050,138 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .element(screen.getByRole("button", { name: "Open the current tab", exact: true }))
     .toBeVisible();
 });
+
+it.each([
+  [
+    "interrupted",
+    "已完成源端清单，正在核算备份所需空间。",
+    "已中断",
+    "请确认",
+    "[[core:acknowledged]]",
+  ],
+  ["failed", "连接目标服务器超时。", "执行失败", "重试", ""],
+  [
+    "completed",
+    "已核对 48 份文件。",
+    "核对 48 份文件",
+    "详见",
+    "[执行](#core-worker-1) 已核对 48 份文件，校验全部通过，详见 [记录](#core-task-1)。",
+  ],
+] as const)(
+  "weaves the exact %s assignment into the main reply",
+  async (status, result, state, action, text) => {
+    setup();
+    await page.viewport(930, 640);
+    const host = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") };
+    const runId = RunId.make("delivery");
+    const id = NodeId.make("backup");
+    const title = "官方提交入口与截止时间核实";
+    const card = "3090 比赛资料备份至 2080Ti 并清理重复内容";
+    const childThreadId = ThreadId.make("execution");
+    const task = {
+      id,
+      threadId: host.threadId,
+      runId: RunId.make("dispatch"),
+      childThreadId,
+      title,
+      origin: "app_owned",
+      driver: "codex",
+      providerInstanceId: "codex",
+      status,
+      projectTaskThreadId: ThreadId.make("backup"),
+      projectTaskTitle: card,
+      prompt: "派单说明：请 [[worker]] 盘点 3090 上的比赛资料并校验备份。\nPrivate checklist",
+      result,
+      startedAt: null,
+    } as OrchestrationV2Subagent;
+    const source = { kind: "delegated_task" as const, taskIds: [id] };
+    const rows: Parameters<typeof projectBriefItems>[0] = [
+      v2Item("subagent", { ...task, id: "task", subagentId: id }),
+      v2Item("notification", {
+        id: "notice",
+        runId,
+        source,
+        outcome: status === "interrupted" ? "cancelled" : status,
+      }),
+      v2Item("assistant_message", {
+        runId,
+        text,
+        phase: "final_answer",
+        streaming: false,
+      }),
+    ];
+    const history = projectTaskHistory(
+      rows,
+      undefined,
+      indexProjectAssignments([task]),
+      ENVIRONMENT_ID,
+    );
+    const entries: Entry[] = projectBriefItems(
+      rows,
+      null,
+      ENVIRONMENT_ID,
+      "zh-CN",
+      history.reports,
+    ).map(({ item }) =>
+      item.type === "assistant_message"
+        ? message(item.text, { role: "assistant", runId }, item.id)
+        : {
+            id: item.id,
+            kind: "event",
+            createdAt: CREATED_AT,
+            projectedItem: v2Item(item.type, item),
+          },
+    );
+    const container = document.createElement("div");
+    container.style.cssText = "height: 580px; width: 900px; display: flex; flex-direction: column;";
+    const locale = "zh-CN";
+    await using screen = await render(
+      <WebI18nContext
+        value={{
+          locale,
+          appLocale: locale,
+          setAppLocale: () => {},
+          t: (key, values) => translateWebMessage(locale, key, values),
+        }}
+      >
+        <CoreProjectTimeline value="brief">
+          <ProjectTaskHistoryContext value={history}>
+            <MessagesTimeline
+              {...baseProps()}
+              routeThreadKey={scopedThreadKey(host)}
+              timelineEntries={entries}
+            />
+          </ProjectTaskHistoryContext>
+        </CoreProjectTimeline>
+      </WebI18nContext>,
+      { container },
+    );
+    await expect.element(screen.getByRole("link", { name: card }).first()).toBeVisible();
+    if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+      await page.screenshot({ path: `node_modules/.cache/task-timeline/report-${status}.png` });
+    const reply = container.querySelector('[data-assistant-stage="reply"]')!;
+    if (status !== "completed") expect(reply.textContent).toContain(result);
+    expect(reply.textContent).toContain(state);
+    expect(reply.textContent).toContain(action);
+    expect(reply.querySelector(`[data-worker-status="${status}"]`)).toBeVisible();
+    expect(reply.textContent).not.toContain("#core-");
+    expect(reply.querySelectorAll(".project-chat-thread-link")).toHaveLength(1);
+    expect(reply.querySelectorAll("[data-project-task-link]")).toHaveLength(1);
+    const worker = reply.querySelector(".project-chat-thread-link")!;
+    expect(worker.closest("p")).toBe(reply.querySelector("[data-project-task-link]")!.closest("p"));
+    await page.elementLocator(worker).click();
+    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.activeSurfaceId).toBe(
+      `side-chat:${childThreadId}`,
+    );
+    expect(
+      useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.surfaces,
+    ).toContainEqual(
+      expect.objectContaining({ threadId: childThreadId, task: { id: "backup", title: card } }),
+    );
+    await page.elementLocator(reply.querySelector("[data-project-task-link]")!).click();
+    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)]?.taskActivity?.id).toBe(
+      "task:backup",
+    );
+    useRightPanelStore.getState().closeAllSurfaces(host);
+  },
+);

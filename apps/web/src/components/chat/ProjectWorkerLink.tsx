@@ -101,6 +101,7 @@ export function ProjectWorkerLink({
   providerInstanceId,
   model,
   activityAuthor,
+  assignment,
   managerAvatar,
   copyMarkdown,
   dispatchSummary,
@@ -117,6 +118,7 @@ export function ProjectWorkerLink({
   providerInstanceId?: OrchestrationV2Subagent["providerInstanceId"] | undefined;
   model?: string | undefined;
   activityAuthor?: ActivityAuthor;
+  assignment?: ProjectTaskContext | undefined;
   managerAvatar?: ScopedThreadRef | undefined;
   copyMarkdown?: string;
   dispatchSummary?: string | null;
@@ -125,7 +127,8 @@ export function ProjectWorkerLink({
   size?: "compact" | "default" | undefined;
 }) {
   const { locale } = useI18n();
-  const task = useContext(WorkerLinkTask);
+  const inheritedTask = useContext(WorkerLinkTask);
+  const task = assignment ?? inheritedTask;
   const compact = appearance === "plain" && size === "compact";
   const waitingForUser =
     shell?.hasPendingUserInput ||

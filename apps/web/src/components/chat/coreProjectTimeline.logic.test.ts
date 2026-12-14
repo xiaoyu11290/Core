@@ -1,5 +1,7 @@
 import {
   EnvironmentId,
+  MessageId,
+  type OrchestrationV2Subagent,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -12,7 +14,14 @@ import { makeStreamingTimelineFixture } from "../../test-fixtures";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { taskBodyText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { expect, it } from "vite-plus/test";
-import { dispatchSummary, projectBriefItems, publicDispatchCopy } from "./coreProjectTimeline";
+import { linkedTaskIds, projectReply } from "./projectReply";
+import {
+  dispatchSummary,
+  indexProjectAssignments,
+  projectTaskHistory,
+  projectBriefItems,
+  publicDispatchCopy,
+} from "./coreProjectTimeline";
 
 it("summarizes dispatch goals without exposing templates or losing distinct follow-ups", () => {
   expect(publicDispatchCopy("派单说明：请 [[gemini-4-hydrogen]] 调研矩阵论。")).toEqual({
@@ -252,4 +261,146 @@ it("suppresses quietChildReceipt bubbles for direct child discussions and user c
     expect(reply.text.match(/Review/g)).toHaveLength(1);
     expect(reply.text.match(/Remote/g)).toHaveLength(1);
   }
+});
+
+it("keeps receipt order across reused chats and ignores references in code and external destinations", () => {
+  const root = { threadId: ThreadId.make("main"), environmentId: EnvironmentId.make("local") };
+  const current = {
+    childThreadId: ThreadId.make("chat"),
+    title: "Old name",
+    status: "completed" as const,
+    result: "核对了 12 份文件。",
+    projectTaskThreadId: ThreadId.make("backup"),
+    projectTaskTitle: "备份",
+  };
+  const other = {
+    ...current,
+    projectTaskThreadId: ThreadId.make("guide"),
+    projectTaskTitle: "指南",
+  };
+  const example =
+    "`[任务](#core-task-1)` [网站](https://example.org/#core-task-1)\n\n~~~md\n[执行](#core-worker-1)\n~~~";
+  const text = projectReply(
+    "已由 [执行](#core-worker-2) 核对 12 份文件，见 [详情](#core-task-2)。" + example,
+    root,
+    [other, current],
+    true,
+  );
+  expect(text).toContain("[Old name](t3-thread://v2/local/chat)");
+  expect(text).toContain("[备份](/local/main?projectTask=task%3Abackup)");
+  expect(text).toContain(example);
+  expect(text).not.toContain("guide");
+  expect(linkedTaskIds("`[任务](/local/main?projectTask=task%3Aguide)`", root).size).toBe(0);
+  const stale = projectReply("[旧卡](/local/main?projectTask=task%3Aguide)", root, [current], true);
+  expect(stale).toContain("核对了 12 份文件");
+  expect(stale).not.toContain("guide");
+  expect(
+    projectReply("可查看 [链接](#core-task-1)", root, [undefined, current], true),
+  ).not.toContain("backup");
+});
+
+it("replaces a silent, stripped or tool-only wake once, after the run settles", () => {
+  const f = makeStreamingTimelineFixture();
+  const env = EnvironmentId.make("local");
+  const task = {
+    id: NodeId.make("part"),
+    title: "校验",
+    origin: "app_owned",
+    status: "interrupted",
+    startedAt: null,
+    childThreadId: ThreadId.make("child"),
+    projectTaskThreadId: ThreadId.make("card"),
+    projectTaskTitle: "资料备份",
+    result: "已校验 48 份文件。",
+  } as OrchestrationV2Subagent;
+  const rows = [
+    {
+      item: {
+        ...f.base("wake", f.runId, 1),
+        type: "notification" as const,
+        summary: "Stopped",
+        outcome: "cancelled" as const,
+        source: { kind: "delegated_task" as const, taskIds: [task.id] },
+      },
+    },
+  ];
+  const history = projectTaskHistory(rows, undefined, indexProjectAssignments([task]), env);
+  expect(projectBriefItems(rows, f.runId, env, "zh-CN", history.reports)).toHaveLength(0);
+  for (const value of [
+    null,
+    "",
+    quietChildReceipt,
+    "执行者已更新任务结果。",
+    "[详情](#core-task-1)",
+    "![](preview.png)",
+  ]) {
+    const item: OrchestrationV2TurnItem =
+      value === null
+        ? {
+            ...f.base("tool", f.runId, 2),
+            type: "dynamic_tool",
+            toolName: "task_status",
+            input: {},
+          }
+        : {
+            ...f.base("reply", f.runId, 2),
+            type: "assistant_message",
+            messageId: MessageId.make("reply"),
+            streaming: false,
+            phase: "final_answer",
+            text: value,
+          };
+    const visible = projectBriefItems([...rows, { item }], null, env, "zh-CN", history.reports);
+    expect(visible).toHaveLength(1);
+    expect(visible[0]?.item).toMatchObject({
+      type: "assistant_message",
+      text: expect.stringMatching(/已中断.*已校验 48 份文件.*确认/u),
+    });
+  }
+});
+
+it("replaces only the matching dispatch when the final sentence already names its worker", () => {
+  const f = makeStreamingTimelineFixture();
+  const env = EnvironmentId.make("local");
+  const task: OrchestrationV2TurnItem = {
+    ...f.base("dispatch", f.runId, 1),
+    type: "subagent",
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    subagentId: NodeId.make("a"),
+    prompt: "派单说明：请 [[worker]] 校验。",
+    childThreadId: ThreadId.make("worker"),
+    result: null,
+    status: "running",
+  };
+  const other = {
+    ...task,
+    subagentId: NodeId.make("b"),
+    id: TurnItemId.make("other"),
+    childThreadId: ThreadId.make("second"),
+  };
+  const reply: OrchestrationV2TurnItem = {
+    ...f.base("reply", f.runId, 3),
+    type: "assistant_message",
+    phase: "final_answer",
+    streaming: false,
+    messageId: MessageId.make("reply"),
+    text: "已安排 [执行](#core-worker-1) 校验文件。",
+  };
+  const visible = projectBriefItems(
+    [{ item: task }, { item: other }, { item: reply }],
+    null,
+    env,
+    "zh-CN",
+    undefined,
+    undefined,
+    new Map([
+      [task.subagentId, { projectTaskThreadId: ThreadId.make("a"), projectTaskTitle: "校验文件" }],
+    ]),
+  );
+  expect(visible.map((row) => row.item.id)).toEqual([other.id, reply.id]);
+  expect(visible[1]?.item).toMatchObject({
+    text: expect.stringMatching(/t3-thread:.*worker.*projectTask=task%3Aa/u),
+  });
 });

@@ -93,6 +93,7 @@ export function MarkdownThreadLink(props: {
       <ProjectWorkerLink
         {...(host ? { host } : {})}
         target={ref}
+        assignment={report?.assignment}
         title={title}
         status={report?.status ?? worker?.status ?? "idle"}
         appearance={projectConversation ? "plain" : "chip"}

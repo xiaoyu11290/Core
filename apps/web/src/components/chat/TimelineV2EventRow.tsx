@@ -23,7 +23,7 @@ import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
   const brief = use(CoreProjectTimeline) === "brief";
-  const { t } = useI18n();
+  const { locale } = useI18n();
   const { item, visibility } = row.projectedItem;
   if (item.type === "subagent" && brief && item.origin === "app_owned") {
     const assignments = row.subagents ?? [row.projectedItem];
@@ -47,25 +47,24 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
             first.type === "subagent" ? history.assignments.get(first.subagentId) : undefined;
           return (
             <div key={first.id}>
-              <div className="mb-1 flex flex-wrap items-center gap-1.5 text-sm font-medium">
-                {t(
-                  task
-                    ? task.continuing
-                      ? "projectTasks.continuingTask"
-                      : "projectTasks.startingTask"
-                    : "projectTasks.assignedTask",
-                )}
-                {task && id && (
-                  <ProjectTaskLink
-                    root={root}
-                    host={ctx.threadRef}
-                    id={coreTaskCardId(id)}
-                    title={task.title}
-                  />
-                )}
-              </div>
-              {members.map(({ item: assignment }) => (
+              {members.map(({ item: assignment }, position) => (
                 <V2LifecycleRow
+                  taskLink={
+                    task && id && position === members.length - 1 ? (
+                      <span className="ms-1 inline-flex max-w-full items-center gap-1 align-middle">
+                        <span className="shrink-0">
+                          {locale === "zh-CN" ? "详情见" : "Details in"}
+                        </span>
+                        <ProjectTaskLink
+                          root={root}
+                          host={ctx.threadRef}
+                          id={coreTaskCardId(id)}
+                          title={task.title}
+                        />
+                        {locale === "zh-CN" ? "。" : "."}
+                      </span>
+                    ) : null
+                  }
                   key={assignment.id}
                   item={assignment}
                   environmentId={ctx.activeThreadEnvironmentId}

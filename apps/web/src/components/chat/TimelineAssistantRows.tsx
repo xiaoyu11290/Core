@@ -47,7 +47,8 @@ import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts"
 import { type ModelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
 import { VendorAvatar } from "./VendorAvatar";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
-import { ProjectTaskLink, projectTaskHref } from "./ProjectTaskLink";
+import { ProjectTaskLink } from "./ProjectTaskLink";
+import { linkedTaskIds } from "./projectReply";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -88,6 +89,7 @@ function ProjectReportThreadLink({
     <ProjectWorkerLink
       {...(host ? { host } : {})}
       target={target.ref}
+      assignment={target.assignment}
       title={thread?.title.trim() || target.title || fallbackTitle}
       shell={thread}
       driver={target.driver ?? worker?.driver}
@@ -126,7 +128,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     readResponseSubagents(threadRef, itemId).length > 0;
   const { reports } = use(ProjectTaskHistoryContext);
   const report =
-    brief && row.message.runId && !interim && !row.message.streaming
+    brief && row.message.runId && (!interim || phase === "partial_answer") && !row.message.streaming
       ? reports.get(row.message.runId)
       : undefined;
   const environmentId = ctx.activeThreadEnvironmentId;
@@ -134,11 +136,10 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     brief && !interim && !row.message.streaming
       ? projectReportFooter(messageText, environmentId)
       : null;
-  const taskCards = report?.taskCards ?? [];
+  const taskCards = interim ? [] : (report?.taskCards ?? []);
   const body = footer?.body ?? messageText;
-  const missingTaskLinks = threadRef
-    ? taskCards.filter((task) => !body.includes(projectTaskHref(threadRef, task.id)))
-    : [];
+  const linkedCards = threadRef && taskCards.length ? linkedTaskIds(body, threadRef) : null;
+  const missingTaskLinks = linkedCards ? taskCards.filter((task) => !linkedCards.has(task.id)) : [];
   const reportTargets =
     report?.targets.length || footer
       ? new Map(
@@ -151,14 +152,17 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const bodyTargets = reportTargets
     ? new Set(threadLinkRefs(body, environmentId).map(scopedThreadKey))
     : null;
-  const remainingTargets = reportTargets
-    ? [...reportTargets.values()].filter(
-        ({ ref }) =>
-          !bodyTargets?.has(scopedThreadKey(ref)) &&
-          (taskCards.length === 0 ||
-            footer?.targets.some((target) => scopedThreadKey(target.ref) === scopedThreadKey(ref))),
-      )
-    : [];
+  const remainingTargets =
+    reportTargets && !interim
+      ? [...reportTargets.values()].filter(
+          ({ ref }) =>
+            !bodyTargets?.has(scopedThreadKey(ref)) &&
+            (taskCards.length === 0 ||
+              footer?.targets.some(
+                (target) => scopedThreadKey(target.ref) === scopedThreadKey(ref),
+              )),
+        )
+      : [];
   const showStage = interim || reviewing;
   const stage = reviewing
     ? "review"

@@ -1,3 +1,4 @@
+import { projectReceiptSummary } from "@t3tools/shared/coreTaskText";
 import { reviewFilePaths } from "./CoreReviewFiles.ts";
 import type { OrchestrationV2Subagent, ProjectCoordinator } from "@t3tools/contracts";
 import {
@@ -46,7 +47,7 @@ export function delegatedCompletionWakeDetail(
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
   return taskIds
-    .map((taskId) => {
+    .map((taskId, index) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       const contact = task?.childConversation
         ? ` [user participation in child: ${task.childConversation}]`
@@ -58,7 +59,17 @@ export function delegatedCompletionWakeDetail(
         project && task && isDirectProjectDiscussion(task)
           ? ` [direct discussion; projectTaskThreadId=${task.projectTaskThreadId}; stageAssignmentId=${task.followupToAssignmentId ?? task.quote?.delegatedTaskId}; stageTitle=${JSON.stringify(compact && task.stageTitle ? shortExcerpt(task.stageTitle, 100) : (task.stageTitle ?? null))}; user message=${JSON.stringify(compact ? shortExcerpt(task.prompt, 240) : task.prompt.slice(0, 500))}]`
           : "";
-      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${compact ? shortExcerpt(task.title, 120) : task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}${contact}${discussion}`;
+      const worker =
+        task?.childThreadId || task?.remoteChild ? `[执行](#core-worker-${index + 1})` : "本次执行";
+      const card = task?.projectTaskThreadId ? `[记录](#core-task-${index + 1})` : undefined;
+      const guidance =
+        !compact && project && task?.origin === "app_owned"
+          ? ` [本次分工 ${JSON.stringify(shortExcerpt(task.projectTaskTitle || task.stageTitle || "", 160))}，句内引用 ${worker} ${card ?? ""}]` +
+            (task.status === "completed" && task.result?.trim()
+              ? ""
+              : " 请核实并据实说明，勿静默。" + projectReceiptSummary(task, worker, card, true))
+          : "";
+      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${compact ? shortExcerpt(task.title, 120) : task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}${contact}${discussion}${guidance}`;
       if (compact && task) {
         const pointer = `task_status(taskId=${taskId})`;
         const result = shortExcerpt(task.result ?? "", 600);

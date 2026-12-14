@@ -1,8 +1,13 @@
 import ChatMarkdown from "../ChatMarkdown";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { useContext } from "react";
+import { use, useContext } from "react";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
-import { CoreProjectTimeline, publicDispatchCopy } from "./coreProjectTimeline";
+import { projectReceiptSummary } from "@t3tools/shared/coreTaskText";
+import {
+  CoreProjectTimeline,
+  publicDispatchCopy,
+  ProjectTaskHistoryContext,
+} from "./coreProjectTimeline";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
@@ -83,6 +88,7 @@ import { CoreMark } from "../CoreMark";
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
 export function V2LifecycleRow(props: {
+  readonly taskLink?: ReactNode;
   readonly item: OrchestrationV2TurnItem;
   readonly environmentId: EnvironmentId;
   readonly resourceSummary?: boolean | undefined;
@@ -182,6 +188,7 @@ export function V2LifecycleRow(props: {
     return (
       <SubagentTimelineLink
         parentRef={scopeThreadRef(props.environmentId, item.threadId)}
+        taskLink={props.taskLink}
         subagentId={item.subagentId}
         providerInstanceId={item.providerInstanceId}
         origin={item.origin}
@@ -426,6 +433,7 @@ export function SubagentNotificationLink(props: {
 }
 
 function SubagentTimelineLink(props: {
+  readonly taskLink?: ReactNode;
   readonly parentRef: ScopedThreadRef;
   readonly subagentId: NodeId;
   readonly providerInstanceId: ProviderInstanceId;
@@ -489,39 +497,70 @@ function SubagentTimelineLink(props: {
       child?.title || (threadId === null && remote?.title) || props.title,
     );
     const copy = props.event ? null : publicDispatchCopy(props.prompt);
-    const before = copy?.before.trim();
-    const description = !copy?.after
-      ? before
-      : !before || /^(?:请|让|由|已?派|交给|ask|have|by|assigned to)$/iu.test(before)
-        ? copy.after.trim().replace(/^to\s+/iu, "")
-        : `${copy.before}${owner}${copy.after}`.trim();
+    const zh = locale === "zh-CN";
+    const history = use(ProjectTaskHistoryContext);
+    const needsUpdate =
+      !props.event &&
+      !history.reported?.has(props.subagentId) &&
+      (["cancelled", "failed", "interrupted", "waiting"].includes(liveStatus) ||
+        (liveStatus === "completed" && agent?.completionDelivery?.state === "disposed"));
+    const goal = copy?.after ? copy.after.trim() : copy?.before.trim();
+    const prefix = copy?.after ? copy.before.trim() : "";
+    const before =
+      props.event || needsUpdate
+        ? ""
+        : !prefix || /^(?:请|让|已派|ask|have)$/iu.test(prefix)
+          ? zh
+            ? "已安排"
+            : "I asked"
+          : prefix;
+    const after = needsUpdate
+      ? projectReceiptSummary(
+          { status: liveStatus, result, progress },
+          "",
+          undefined,
+          zh,
+        ).trimStart()
+      : goal || (props.event ? "" : zh ? "跟进此项工作。" : "to follow up.");
+    const fragment = (text: string) =>
+      !/[*_[~`]/u.test(text) ? (
+        <span>{text}</span>
+      ) : (
+        <ChatMarkdown
+          text={text}
+          threadRef={props.parentRef}
+          cwd={undefined}
+          parseRawHtml={false}
+        />
+      );
     return (
       <div
         data-v2-item-type="subagent"
         className="core-project-dispatch min-w-0 py-1 text-foreground"
       >
+        {fragment(before)}{" "}
         <ProjectWorkerLink
           host={props.parentRef}
           target={open ? target : null}
           title={owner}
+          assignment={
+            agent?.projectTaskThreadId && agent.projectTaskTitle
+              ? { id: agent.projectTaskThreadId, title: agent.projectTaskTitle }
+              : undefined
+          }
           shell={child}
           status={status ?? liveStatus}
           driver={props.driver}
           providerInstanceId={agent?.modelSelection?.instanceId ?? props.providerInstanceId}
           model={agent?.executedModel ?? agent?.modelSelection?.model ?? agent?.model ?? undefined}
-          dispatchSummary={subagentCardDetail(description ?? "")}
+          dispatchSummary={subagentCardDetail(after)}
           appearance="plain"
           size="compact"
           {...(target ? { copyMarkdown: formatThreadLink(target, owner) } : {})}
-        />
-        {description && (
-          <ChatMarkdown
-            text={description}
-            threadRef={props.parentRef}
-            cwd={undefined}
-            parseRawHtml={false}
-          />
-        )}
+        />{" "}
+        {before === "I asked" && !/^to\s/iu.test(after) ? "to " : null}
+        {fragment(after)}
+        {props.taskLink}
       </div>
     );
   }

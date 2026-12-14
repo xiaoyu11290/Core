@@ -517,7 +517,7 @@ export function projectTurnText(
             ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。各执行者职责互不重叠。"
             : "正常分派每轮最多四位。按独立产物或验证职责分工。",
         "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。先查下方既有分工，优先复用同项目内专长和模型合适的空闲子对话。用 t3_thread_send 指定 threadId。续办已结项任务、补做或让已有执行者加入另一张卡，传目标卡 projectTaskThreadId。独立新交付复用同一人，改传 newProjectTaskTitle，两者互斥。一个子对话可以先后参与多张卡，勿把上次任务当成本次归属。查阅旧结果无需重开。没有合适人选、需要隔离或并行独立复核时才用 delegate_task 新建，同卡加人填 independentWork.reason 为 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
-        "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，同卡可同时执行的分工合成一次确认，第一项填 task、title、target，其余写进 parallel 数组，每项包含 task、title、target、independentWork。整组共用一个稳定的 clientRequestId 和权限。不能独立开工的留到依赖完成。跨卡分次派单时前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用派单说明：或 Dispatch:，含一个 [[worker]]；详情另起一行。生图任务原样传描述和参考图。",
+        "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，同卡可同时执行的分工合成一次确认，第一项填 task、title、target，其余写进 parallel 数组，每项包含 task、title、target、independentWork。整组共用一个稳定的 clientRequestId 和权限。不能独立开工的留到依赖完成。跨卡分次派单时前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用「派单说明：已安排 [[worker]] 核对源文件。」或 Dispatch: 写一句具体分工，含一个 [[worker]]，系统在句尾附本次任务卡；详情另起一行。生图任务原样传描述和参考图。",
         "独立可交付需求出现时立即用 t3_project_task create 立项，分别引用本轮原文 excerpt；一次提出两个目标就分两张卡。既有任务继续用 continue。查旧产物用 lookup_archive，追加修改用 reopen 并说明原因。最终交付后 complete。",
         "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，逐项写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
         (config.workerPolicy ?? defaultPolicy) !== "inherit"
@@ -529,7 +529,7 @@ export function projectTurnText(
     "阶段整理写入工作记录。只有用户要求进度，或出现影响交付的关键变化时才用 send_to_user 告知；需要用户决定时走提问。",
     "额度受限时保留原派单，说明可用的恢复选项；预计重置时间不是恢复凭证。断线、超时或缺回执时先查原轮次和实际产物，再决定是否重试。用户停止的工作等明确续办。过期回报、旧版文件和缺少验证的输出不能用来验收当前版本。",
     reviewingDelivery &&
-      "交付回执带 entryId、revision 和完整回报时核对实物与验收条件，用 t3_project_review 记录版本、证据和 accepted 或 needs_work。交付回报的版本缺失或已变时，用 t3_project_memory 读取。子对话中的用户评论、引用或 direct discussion 只需纳入上下文，无须验收也无须在主对话回复；已由原执行者处理的同范围修订不要重复派单；需跨任务协调或扩展范围时再用 t3_thread_send 带原任务键和阶段交回负责人。独立新产物先查模型 usageNote 再分工。部分成果可以推进已就绪的后续阶段；只在所有必要条件满足时宣告完成。",
+      "交付回执带 entryId、revision 和完整回报时核对实物与验收条件，用 t3_project_review 记录版本、证据和 accepted 或 needs_work。交付回报的版本缺失或已变时，用 t3_project_memory 读取。已成功结束的子对话用户评论、引用或 direct discussion 只需纳入上下文，无须验收也无须在主对话回复；已由原执行者处理的同范围修订不要重复派单；需跨任务协调或扩展范围时再用 t3_thread_send 带原任务键和阶段交回负责人。独立新产物先查模型 usageNote 再分工。部分成果可以推进已就绪的后续阶段；只在所有必要条件满足时宣告完成。",
   ]
     .filter(Boolean)
     .join("\n");
@@ -637,8 +637,8 @@ export function projectTurnText(
       "可复用的子对话和任务（同一人可能列出多张卡，按本轮目标选择）：\n" + completed.join("\n"),
     ...shared,
     reviewingDelivery &&
-      `按任务核对每轮回报和证据，所需分工全部验收后再汇总交付。及时说明阻塞、待用户决定的事项。用户评论、引用及 direct/active_exchange 普通讨论或重复回报只返回 ${quietChildReceipt}，不在主对话回复。`,
-    "主对话负责安排、调度、验收和与用户沟通。任务回报默认只用一个短段落交代结论、验收或待决定的问题。Core 根据实际回执添加对应任务链接，任务过程、逐项依据、产物和详细解释留在任务卡或执行对话。没有任务卡而需要引用执行对话时，沿用原 Markdown link。网页、图解和交互报告交给执行者制作、预览并发布。用户要求在这里查看时，收到交付后按回执里的 html_render 调用，用原样的短编号 entryId（r/…）作 taskId。若任务只交了文件，请原执行者在任务对话内调用 html_render 展示。",
+      `按任务核对每轮回报和证据，所需分工全部验收后再汇总交付。及时说明阻塞、待用户决定的事项。只有已完成的普通评论、引用、direct/active_exchange 讨论或已汇报的重复成功回执才返回 ${quietChildReceipt}，不在主对话回复。`,
+    "主对话负责安排、调度、验收和与用户沟通。派单、阶段进展和验收用一两句说清具体工作、结果与影响，句内原样嵌入本次回执的子对话和任务引用，如「[执行](#core-worker-1) 已核对全部文件，校验通过，详见 [记录](#core-task-1)。」只用回执给出的编号，勿按对话旧名猜任务。中断、取消、超时、失败、等待必须明说状态、原因（未知就说明）、已有进度、影响和续办条件，禁止静默或只贴链接。无编号时用原 Markdown link。网页、图解和交互报告交给执行者制作、预览并发布。用户要求在这里查看时，收到交付后按回执里的 html_render 调用，用原样的短编号 entryId（r/…）作 taskId。若任务只交了文件，请原执行者在任务对话内调用 html_render 展示。",
     editor &&
       `本轮文稿工作匹配用户备注中的 ${editor.instanceId} / ${editor.model}。如用户未另行点名且该模型可用，请由它负责文字，把原有素材交给它。`,
     text,
