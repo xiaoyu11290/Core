@@ -443,7 +443,9 @@ const make = Effect.gen(function* () {
         yield* mutatorOpt.value.rebuild([instanceId]).pipe(Effect.ignoreCause);
       }
       if (Option.isSome(providerRegistryOpt)) {
-        yield* providerRegistryOpt.value.refreshInstance(instanceId).pipe(Effect.ignoreCause);
+        yield* providerRegistryOpt.value
+          .refreshInstance(instanceId, { afterRebuild: Option.isSome(mutatorOpt) })
+          .pipe(Effect.ignoreCause);
       }
     },
   );
@@ -567,6 +569,10 @@ const make = Effect.gen(function* () {
     }
 
     const includeQuotas = input.includeQuotas !== false;
+    const binding =
+      input.threadId === undefined
+        ? undefined
+        : Option.getOrUndefined(yield* store.getThreadBinding(input.threadId));
     const instances: Array<ProviderAccountsInstanceSummary> = [];
     for (const entry of entries) {
       // Listing a ChatGPT-only instance must never create a competing CLI account route.
@@ -610,6 +616,10 @@ const make = Effect.gen(function* () {
 
       instances.push({
         instanceId: entry.instanceId,
+        ...(binding?.providerInstanceId === entry.instanceId &&
+        binding.driverKind === entry.driverKind
+          ? { threadAccountId: binding.accountId }
+          : {}),
         driverKind: entry.driverKind,
         providerKind: entry.providerKind,
         capabilities: capabilitiesForProvider(
@@ -1419,11 +1429,14 @@ const make = Effect.gen(function* () {
           version: currentRoute.version + 1,
           updatedAt: now,
         };
-        yield* store.upsertRoute(nextRoute);
-
-        // Rebuild instance so new turns/sessions receive the switched account's isolated environment.
-        // Already running threads keep their pinned binding in `provider_account_thread_bindings`.
-        yield* rebuildAndRefreshInstance(resolved.instanceId);
+        // Commit and install the route before another send can acquire the account lock.
+        yield* store
+          .upsertRoute(nextRoute)
+          .pipe(
+            Effect.andThen(rebuildAndRefreshInstance(resolved.instanceId)),
+            Effect.andThen(PubSub.publish(changes, undefined)),
+            Effect.uninterruptible,
+          );
 
         return {
           previousAccountId,

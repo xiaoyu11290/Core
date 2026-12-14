@@ -59,6 +59,10 @@ export const isCachedProviderCorrelated = (input: {
   readonly fallbackProvider: ServerProvider;
 }): boolean =>
   input.cachedProvider.instanceId === input.fallbackProvider.instanceId &&
+  input.cachedProvider.accountBinding?.accountId ===
+    input.fallbackProvider.accountBinding?.accountId &&
+  input.cachedProvider.accountBinding?.credentialRevision ===
+    input.fallbackProvider.accountBinding?.credentialRevision &&
   input.cachedProvider.driver === input.fallbackProvider.driver;
 
 export const hydrateCachedProvider = (input: {

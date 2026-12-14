@@ -28,6 +28,7 @@ import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ProviderOptionDescriptor } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderAccountId } from "./providerAccounts.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { ServerSettings } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
@@ -311,6 +312,13 @@ export const ServerProvider = Schema.Struct({
    * changed. Clients holding fetched workspace snapshots for this provider fetch them again.
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
+  /** Identifies the local credentials that produced this snapshot, independent of the active route. */
+  accountBinding: Schema.optionalKey(
+    Schema.Struct({
+      accountId: ProviderAccountId,
+      credentialRevision: PositiveInt,
+    }),
+  ),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
   supportsImagePrompts: Schema.optionalKey(Schema.Boolean),
   accountUsage: ForwardCompatibleOptional(ProviderAccountUsage),

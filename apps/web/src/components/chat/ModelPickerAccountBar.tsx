@@ -4,8 +4,11 @@ import type {
   ProviderAccountWithQuota,
   ProviderInstanceId,
   ProviderAccountFailoverEvent,
+  RunId,
+  ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import { coreRoutingQuotaWindows } from "@t3tools/shared/coreRoutingQuota";
 import {
   AlertTriangleIcon,
   ArrowRightLeftIcon,
@@ -17,9 +20,11 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { useNowAfter } from "../../hooks/useDeadline";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { cn } from "../../lib/utils";
 import {
+  activeCooldownUntilMs,
   classifyAccountHealth,
   extractAccountCommandError,
   formatAccountHealthLabel,
@@ -60,33 +65,43 @@ function accountOptionBadgeVariant(
 function AccountFailoverNotice({
   event,
   onResume,
+  switchedTo,
 }: {
-  readonly event: ProviderAccountFailoverEvent;
+  readonly event: ProviderAccountFailoverEvent | undefined;
   readonly onResume?: (() => void) | undefined;
+  readonly switchedTo?: string | undefined;
 }) {
   const { locale } = useI18n();
+  if (!event && !switchedTo) return null;
   const needsCheckpoint =
-    event.requiresConfirmation ||
-    event.resumedMode === "checkpoint" ||
-    event.resumedMode === "refreshed" ||
-    event.blockedBy === "historyCannotMove";
+    switchedTo !== undefined ||
+    event?.requiresConfirmation ||
+    event?.resumedMode === "checkpoint" ||
+    event?.resumedMode === "refreshed" ||
+    event?.blockedBy === "historyCannotMove";
   return (
     <div
       role="status"
       data-testid="provider-account-failover-notice"
       className={cn(
         "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs",
-        event.toAccountId
+        event?.toAccountId || switchedTo
           ? "border-border bg-accent/50"
           : "border-warning/30 bg-warning/10 text-warning-foreground",
       )}
     >
-      {event.toAccountId ? (
+      {event?.toAccountId || switchedTo ? (
         <ArrowRightLeftIcon className="size-3.5 shrink-0" />
       ) : (
         <AlertTriangleIcon className="size-3.5 shrink-0" />
       )}
-      <span className="min-w-0 flex-1">{formatAccountFailover(event, locale)}</span>
+      <span className="min-w-0 flex-1">
+        {switchedTo
+          ? locale === "zh-CN"
+            ? `已切换至 ${switchedTo}。`
+            : `Switched to ${switchedTo}.`
+          : event && formatAccountFailover(event, locale)}
+      </span>
       {needsCheckpoint && onResume ? (
         <Button type="button" size="xs" variant="outline" onClick={onResume}>
           {locale === "zh-CN" ? "从断点继续" : "Resume from checkpoint"}
@@ -96,46 +111,84 @@ function AccountFailoverNotice({
   );
 }
 
-export function ComposerAccountFailoverNotice({
+export function useComposerAccountFailover({
   environmentId,
   instanceId,
   threadId,
-  onResume,
+  runId,
+  limited,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly instanceId: ProviderInstanceId;
+  readonly instanceId: ProviderInstanceId | null;
   readonly threadId: ThreadId;
+  readonly runId: RunId | undefined;
+  readonly limited: boolean;
+}) {
+  const query = useEnvironmentProviderAccounts(environmentId, {
+    ...(instanceId ? { instanceId } : {}),
+    ...(limited ? { threadId } : {}),
+    includeQuotas: true,
+    enabled: instanceId !== null && runId !== undefined,
+  });
+  const summary = query.data?.instances.find((item) => item.instanceId === instanceId);
+  const event = summary?.recentFailovers?.find(
+    (item) => item.threadId === threadId && item.runId === runId,
+  );
+  const active = summary?.accounts.find(
+    (item) => item.account.id === summary.route.activeAccountId,
+  );
+  const now = useNowAfter(limited && active ? activeCooldownUntilMs(active, 0) : null);
+  if (!active) return null;
+  const failedId = event?.fromAccountId ?? summary?.threadAccountId;
+  const health = classifyAccountHealth(active, now);
+  const switchedTo =
+    limited &&
+    failedId &&
+    failedId !== active.account.id &&
+    (health === "healthy" || health === "unknown") &&
+    event?.toAccountId !== active.account.id
+      ? active.account.label
+      : undefined;
+  if (!switchedTo && (!event || (event.toAccountId ?? event.fromAccountId) !== active.account.id))
+    return null;
+  return { event, switchedTo, activeAccountId: active.account.id };
+}
+
+export function ComposerAccountFailoverNotice({
+  failover,
+  onResume,
+}: {
+  readonly failover: NonNullable<ReturnType<typeof useComposerAccountFailover>>;
   readonly onResume?: (() => void) | undefined;
 }) {
-  const query = useEnvironmentProviderAccounts(environmentId, { instanceId, includeQuotas: true });
-  const event = query.data?.instances[0]?.recentFailovers?.find(
-    (item) => item.threadId === threadId,
-  );
-  const activeAccountId = query.data?.instances[0]?.route.activeAccountId;
-  return event ? (
+  const { event, switchedTo, activeAccountId } = failover;
+  return (
     <AccountFailoverNotice
       event={event}
+      switchedTo={switchedTo}
       onResume={
-        event.blockedBy === "historyCannotMove" && activeAccountId === event.fromAccountId
+        event?.blockedBy === "historyCannotMove" && activeAccountId === event.fromAccountId
           ? undefined
           : onResume
       }
     />
-  ) : null;
+  );
 }
 
 export function ModelPickerAccountBar({
   environmentId,
   instanceId,
   initialSummary,
+  usageLimits,
   defaultOpen = false,
   nowOverride,
   onSwitched,
 }: {
   readonly environmentId: EnvironmentId | null;
   readonly instanceId: ProviderInstanceId | null;
-  /** Optional summary injection for isolated previews/tests. */
+  /** The picker shares its account query and identity-checked model limits with the header. */
   readonly initialSummary?: ProviderAccountsInstanceSummary | null | undefined;
+  readonly usageLimits?: ServerProvider["usageLimits"];
   readonly defaultOpen?: boolean;
   readonly nowOverride?: number | undefined;
   readonly onSwitched?: (account: ProviderAccountWithQuota) => void;
@@ -164,7 +217,30 @@ export function ModelPickerAccountBar({
   if (!summary || summary.accounts.length === 0) return null;
 
   const now = nowOverride ?? mountNow;
-  const ordered = orderProviderAccounts(summary);
+  const ordered = orderProviderAccounts(summary).map((entry): ProviderAccountWithQuota => {
+    if (
+      !entry.isActive ||
+      summary.driverKind !== "codex" ||
+      !usageLimits ||
+      entry.quota?.state === "stale-token" ||
+      entry.quota?.windows === usageLimits.windows ||
+      activeCooldownUntilMs(entry, now) !== null
+    )
+      return entry;
+    // A later, account-wide Codex probe can supersede the saved quota in either direction.
+    const windows = coreRoutingQuotaWindows({ driver: summary.driverKind, usageLimits }, "", now);
+    if (!windows.length) return entry;
+    return {
+      ...entry,
+      quota: {
+        accountId: entry.account.id,
+        credentialRevision: entry.account.credentialRevision,
+        checkedAt: usageLimits.checkedAt,
+        state: "ok",
+        windows: usageLimits.windows.filter((window) => windows.includes(window)),
+      },
+    };
+  });
   const activeEntry = ordered.find((entry) => entry.isActive) ?? ordered[0] ?? null;
   if (!activeEntry) return null;
 
@@ -181,6 +257,7 @@ export function ModelPickerAccountBar({
   );
   const activeMasked = formatMaskedIdentity(activeEntry.account);
 
+  const latest = summary.recentFailovers?.[0];
   const handleSelectAccount = async (target: ProviderAccountWithQuota) => {
     if (target.isActive || switchingId !== null) {
       setExpanded(false);
@@ -228,9 +305,9 @@ export function ModelPickerAccountBar({
         activeAlert ? "bg-warning/10" : "bg-background/60",
       )}
     >
-      {summary.recentFailovers?.[0] ? (
+      {latest && (latest.toAccountId ?? latest.fromAccountId) === activeEntry.account.id ? (
         <div className="pb-1.5">
-          <AccountFailoverNotice event={summary.recentFailovers[0]} />
+          <AccountFailoverNotice event={latest} />
         </div>
       ) : null}
       <div className="flex min-w-0 items-center gap-1.5">

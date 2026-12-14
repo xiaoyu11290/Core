@@ -273,6 +273,7 @@ export class ProviderAccountError extends Schema.TaggedError<ProviderAccountErro
 
 export const ProviderAccountsListInput = Schema.Struct({
   instanceId: Schema.optional(ProviderInstanceId),
+  threadId: Schema.optional(ThreadId),
   driverKind: Schema.optional(ProviderDriverKind),
   includeQuotas: Schema.optional(Schema.Boolean),
 });
@@ -280,6 +281,8 @@ export type ProviderAccountsListInput = typeof ProviderAccountsListInput.Type;
 
 export const ProviderAccountsInstanceSummary = Schema.Struct({
   instanceId: ProviderInstanceId,
+  /** Only returned for a matching thread and instance. The last turn can predate the active route. */
+  threadAccountId: Schema.optionalKey(ProviderAccountId),
   driverKind: ProviderDriverKind,
   providerKind: ProviderAccountProviderKind,
   capabilities: ProviderAccountCapabilities,

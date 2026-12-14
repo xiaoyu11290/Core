@@ -34,6 +34,7 @@ import {
 } from "react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerAccountBar } from "./ModelPickerAccountBar";
+import { accountUsageLimits, useEnvironmentProviderAccounts } from "../../state/providerAccounts";
 import { ProviderCreditsLink } from "../usage/ProviderCreditsLink";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -553,8 +554,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     });
   };
 
-  // Expire cached readings while the picker stays open, even if a provider goes offline.
-  const now = useQuotaClock(instanceEntries, props.environmentId);
+  const accountInstanceId =
+    allInstances || selectedInstanceId === "favorites"
+      ? props.activeInstanceId
+      : selectedInstanceId;
+  const accountQuery = useEnvironmentProviderAccounts(props.environmentId, {
+    instanceId: accountInstanceId,
+    includeQuotas: true,
+  });
+  const accountSummary = accountQuery.data?.instances.find(
+    (item) => item.instanceId === accountInstanceId,
+  );
+  const quotaEntries = instanceEntries.map((entry) => {
+    const usageLimits = accountUsageLimits(entry.snapshot, accountSummary);
+    return usageLimits === entry.snapshot.usageLimits
+      ? entry
+      : { ...entry, snapshot: { ...entry.snapshot, usageLimits } };
+  });
+  const now = useQuotaClock(quotaEntries, props.environmentId);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -567,12 +584,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     {
       enabled: props.environmentId !== null,
       key: "model-picker-limits:" + props.environmentId,
-      intervalMs: 60_000,
+      intervalMs: null,
       refreshOnShow: true,
     },
   );
   const quotas = new Map<string, ReturnType<typeof coreRoutingQuotaWindows>>();
-  for (const entry of instanceEntries) {
+  for (const entry of quotaEntries) {
     for (const model of modelOptionsByInstance.get(entry.instanceId) ?? []) {
       const windows = coreRoutingQuotaWindows(entry.snapshot, model.slug, now);
       if (windows.length) quotas.set(modelPickerModelKey(entry.instanceId, model.slug), windows);
@@ -886,6 +903,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       .map((entry) => entry.instanceId),
   );
   const modelListExtraData = {
+    quotas,
     badgedInstanceIds,
     favoritesSet,
     modelJumpLabelByKey,
@@ -1135,7 +1153,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             {!isSearching ? (
               <ModelPickerAccountBar
                 environmentId={props.environmentId}
-                instanceId={selectedEntry?.instanceId ?? props.activeInstanceId}
+                instanceId={accountInstanceId}
+                initialSummary={accountSummary ?? null}
+                usageLimits={
+                  quotaEntries.find((entry) => entry.instanceId === accountInstanceId)?.snapshot
+                    .usageLimits
+                }
+                nowOverride={now}
               />
             ) : null}
 

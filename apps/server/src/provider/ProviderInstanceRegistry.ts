@@ -327,6 +327,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   let effectiveEnvironment = secrets.environment;
   let effectiveConfig = baseConfig;
   let accountProfilePath: string | undefined;
+  let accountBinding: ServerProvider["accountBinding"];
   let scopedHostEnvironment: NodeJS.ProcessEnv | undefined;
 
   const accountResolverOpt = yield* Effect.serviceOption(ProviderAccountRuntimeResolver);
@@ -355,7 +356,9 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         config: baseConfig,
         injection: activeOverrideOpt.value.injection,
       });
-      accountProfilePath = activeOverrideOpt.value.account.profilePath ?? undefined;
+      const { account } = activeOverrideOpt.value;
+      accountProfilePath = account.profilePath ?? undefined;
+      accountBinding = { accountId: account.id, credentialRevision: account.credentialRevision };
       effectiveEnvironment = applied.environment;
       effectiveConfig = applied.config;
       const currentHostEnv = yield* HostProcess.Environment;
@@ -403,10 +406,24 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     };
   }
 
+  const instance = createResult.success;
+  const binding = accountBinding;
+  const stamp = (snapshot: ServerProvider): ServerProvider =>
+    binding ? { ...snapshot, accountBinding: binding } : snapshot;
   return {
     kind: "live" as const,
     live: {
-      instance: createResult.success,
+      instance: binding
+        ? {
+            ...instance,
+            snapshot: {
+              ...instance.snapshot,
+              getSnapshot: Effect.map(instance.snapshot.getSnapshot, stamp),
+              refresh: Effect.map(instance.snapshot.refresh, stamp),
+              streamChanges: Stream.map(instance.snapshot.streamChanges, stamp),
+            },
+          }
+        : instance,
       scope: childScope,
       entry,
       secrets,

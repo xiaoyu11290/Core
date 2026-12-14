@@ -30,6 +30,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -1195,6 +1196,70 @@ describe("ProviderAccountService integration", () => {
         const switched = yield* service.failover({ ...second, runId: RunId.make("third-run") });
         assert.strictEqual(switched?.resumedMode, "checkpoint");
         assert.strictEqual(switched?.toAccountId, backup);
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            hooks: {
+              probeCodex: () => Effect.succeed({ rateLimits: fakeLimits }),
+            },
+          }),
+        ),
+      ),
+  );
+
+  it.effect(
+    "publishes a manual switch and binds the next send to the backup without moving the failed run",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* setupFailover(["primary", "backup"]);
+        const backup = ProviderAccountId.make("backup");
+        const bind = service.bindThreadExecution({ instanceId: codex, threadId });
+        const binding = Option.getOrThrow(yield* bind);
+        const retryAtMs = (yield* Clock.currentTimeMillis) + 60_000;
+        const failure = yield* service.failover({
+          threadId,
+          runId: rootRunId,
+          rootRunId,
+          binding,
+          reason: "quota-exhausted",
+          retryAtMs,
+          hasNativeHistory: true,
+          safeToResume: false,
+        });
+        assert.strictEqual(failure?.blockedBy, "historyCannotMove");
+        yield* service.refreshQuota({ instanceId: codex, accountId: backup });
+        const changed = yield* service.changes.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const switched = yield* service.switchAccount({ instanceId: codex, accountId: backup });
+        yield* Fiber.join(changed);
+        const summary = (yield* service.listAccounts({ instanceId: codex, threadId }))
+          .instances[0]!;
+        assert.strictEqual(summary.threadAccountId, binding.accountId);
+        assert.isUndefined(
+          (yield* service.listAccounts({ instanceId: codex })).instances[0]?.threadAccountId,
+        );
+        assert.strictEqual(
+          summary.accounts.find((row) => row.account.id === binding.accountId)?.account
+            .cooldownUntilMs,
+          retryAtMs,
+        );
+        assert.strictEqual(
+          summary.accounts.find((row) => row.isActive)?.quota?.windows[0]?.usedPercent,
+          20,
+        );
+        assert.strictEqual(
+          Option.getOrThrow(yield* service.getThreadExecutionBinding(threadId)).accountId,
+          binding.accountId,
+        );
+        const next = Option.getOrThrow(yield* bind);
+        assert.strictEqual(next.accountId, backup);
+        assert.strictEqual(next.routeVersion, switched.route.version);
+        assert.strictEqual(
+          Option.getOrThrow(yield* service.resolveActiveInjection(codex)).account.id,
+          backup,
+        );
       }).pipe(
         Effect.provide(
           makeIntegrationLayer({

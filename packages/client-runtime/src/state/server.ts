@@ -831,6 +831,7 @@ export function resolveServerConfigValue(
  */
 const snapshotBasis = (provider: ServerProviderEntry | undefined) =>
   provider && {
+    accountBinding: provider.accountBinding,
     enabled: provider.enabled,
     models: provider.models,
     // The digest stands for the lists, which load with a snapshot and must not unseat it.

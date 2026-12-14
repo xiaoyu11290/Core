@@ -20,6 +20,8 @@ import {
   type ProviderAccountUsage,
   type ProviderDriverKind,
   type ProviderInstanceId,
+  type ServerProvider,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import { formatDuration, remainingPercent } from "@t3tools/shared/usageLimits";
@@ -141,6 +143,34 @@ export function withHarnessBalance(
       windows: [],
     },
   };
+}
+
+/** The account query and the debounced provider subscription can arrive in either order. */
+export function accountUsageLimits(
+  provider: Pick<ServerProvider, "instanceId" | "accountBinding" | "usageLimits">,
+  summary: ProviderAccountsInstanceSummary | undefined,
+): ServerProvider["usageLimits"] {
+  if (!summary || summary.instanceId !== provider.instanceId) return provider.usageLimits;
+  const active = summary.accounts.find(
+    (entry) => entry.account.id === summary.route.activeAccountId,
+  );
+  if (!active) return undefined;
+  const { account, quota } = active;
+  const binding = provider.accountBinding;
+  const sameAccount = binding
+    ? binding.accountId === account.id && binding.credentialRevision === account.credentialRevision
+    : account.isDefaultMigrated && !account.profilePath && !account.secretRef;
+  const live = sameAccount ? provider.usageLimits : undefined;
+  if (
+    !quota ||
+    quota.accountId !== account.id ||
+    quota.credentialRevision !== account.credentialRevision ||
+    (quota.state !== "ok" && quota.state !== "rate-limited") ||
+    !quota.windows.length ||
+    (live && !live.unavailable && Date.parse(live.checkedAt) >= Date.parse(quota.checkedAt))
+  )
+    return live;
+  return { checkedAt: quota.checkedAt, windows: quota.windows };
 }
 
 export function activeCooldownUntilMs(entry: ProviderAccountWithQuota, now: number): number | null {
@@ -442,6 +472,7 @@ export function useEnvironmentProviderAccounts(
   environmentId: EnvironmentId | null,
   options?: {
     readonly instanceId?: ProviderInstanceId;
+    readonly threadId?: ThreadId;
     readonly includeQuotas?: boolean;
     readonly enabled?: boolean;
   },
@@ -455,6 +486,7 @@ export function useEnvironmentProviderAccounts(
         environmentId,
         input: {
           ...(options?.instanceId !== undefined ? { instanceId: options.instanceId } : {}),
+          ...(options?.threadId !== undefined ? { threadId: options.threadId } : {}),
           includeQuotas: options?.includeQuotas ?? true,
         },
       })

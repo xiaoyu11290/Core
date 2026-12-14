@@ -371,7 +371,10 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
-import { ComposerAccountFailoverNotice } from "./chat/ModelPickerAccountBar";
+import {
+  ComposerAccountFailoverNotice,
+  useComposerAccountFailover,
+} from "./chat/ModelPickerAccountBar";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -2871,8 +2874,22 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const accountFailover = useComposerAccountFailover({
+    environmentId,
+    threadId,
+    instanceId: composerMounted && isServerThread ? activeProviderInstanceId : null,
+    runId: activeThreadShell?.latestRun?.runId,
+    limited: limitRecoveryRun !== null,
+  });
+  // Preserve controls for an existing recovery schedule, even after an explicit switch.
+  const replacedLimitedAccount =
+    accountFailover?.switchedTo !== undefined &&
+    canOperateThread &&
+    canResume &&
+    !limitRecoveryHoldsSnooze &&
+    !activeThreadShell?.limitRecovery?.autoResume;
   const limitRecoveryBanner =
-    limitRecoveryRun !== null && activeThreadShell !== null
+    limitRecoveryRun !== null && activeThreadShell !== null && !replacedLimitedAccount
       ? usageLimitRecoveryBannerItem({
           ...(canOperateThread &&
           (activeThreadShell.lineage.relationshipToParent === "subagent" ||
@@ -4208,11 +4225,9 @@ export default function ChatView(props: ChatViewProps) {
                                   threadId={mainConversationId}
                                 />
                               )}
-                            {composerMounted && isServerThread && activeProviderInstanceId ? (
+                            {accountFailover ? (
                               <ComposerAccountFailoverNotice
-                                environmentId={environmentId}
-                                instanceId={activeProviderInstanceId}
-                                threadId={threadId}
+                                failover={accountFailover}
                                 onResume={
                                   canOperateThread && canResume && !isResuming
                                     ? onComposerResumeStable

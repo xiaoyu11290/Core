@@ -67,6 +67,7 @@ export class ProviderRegistry extends Context.Service<
     /** Unknown instance ids return the cached list without error. */
     readonly refreshInstance: (
       instanceId: ProviderInstanceId,
+      options?: { readonly afterRebuild: boolean },
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
@@ -785,11 +786,13 @@ export const layer = Layer.effect(
 
     const refreshInstance = Effect.fn("refreshInstance")(function* (
       instanceId: ProviderInstanceId,
+      options?: { readonly afterRebuild: boolean },
     ) {
-      yield* refreshHostPath;
+      if (!options?.afterRebuild) yield* refreshHostPath;
       yield* syncLiveSourcesAndContinue;
       const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-      if (!instance) {
+      // Managed instances start their own first probe. A second one would hold the account lock.
+      if (!instance || (options?.afterRebuild && instance.snapshot.isAwaitingFirstCheck)) {
         return yield* Ref.get(providersRef);
       }
       return yield* refreshOneSource(instance);
@@ -807,7 +810,7 @@ export const layer = Layer.effect(
       value: string,
     ) {
       const instanceIds = yield* instanceRegistryMutator.applySecret(reference, value);
-      yield* Effect.forEach(instanceIds, refreshInstance, { discard: true });
+      yield* Effect.forEach(instanceIds, (id) => refreshInstance(id), { discard: true });
       return yield* Ref.get(providersRef);
     });
 
@@ -967,7 +970,12 @@ export const layer = Layer.effect(
         for (const [, instance] of newlyAdded) {
           const source = buildSnapshotSource(instance);
           yield* Stream.runForEach(source.streamChanges, (provider) =>
-            correlateSnapshotWithSource(source, provider).pipe(Effect.flatMap(syncProvider)),
+            Effect.gen(function* () {
+              if (!(yield* isCurrentInstance(instance))) return;
+              yield* correlateSnapshotWithSource(source, provider).pipe(
+                Effect.flatMap(syncProvider),
+              );
+            }),
           ).pipe(Effect.forkScoped);
           if (instance.workspaceRescans) {
             yield* Stream.runForEach(instance.workspaceRescans, (cwd) =>
@@ -984,11 +992,32 @@ export const layer = Layer.effect(
               const source = buildSnapshotSource(instance);
               const provider = yield* source.getSnapshot;
               // Boot shows the cached status until this instance's first check publishes a result.
-              if (
-                awaitingBootInstances.has(instance) &&
-                (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false))
-              ) {
+              const pending = yield* (
+                instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)
+              );
+              if (awaitingBootInstances.has(instance) && pending) {
                 return yield* refreshCompatibility;
+              }
+              if (pending && provider.driver === "codex" && provider.enabled) {
+                const previous = (yield* Ref.get(providersRef)).find(
+                  (row) => row.instanceId === instance.instanceId,
+                );
+                if (
+                  previous?.driver === provider.driver &&
+                  previous.status === "ready" &&
+                  previous.installed &&
+                  !Equal.equals(previous.accountBinding, provider.accountBinding)
+                ) {
+                  // Only the CLI and its catalog survive the switch. Authentication and usage belong to the new home.
+                  const { message: _pending, ...next } = provider;
+                  return yield* syncProvider({
+                    ...next,
+                    installed: true,
+                    status: "ready",
+                    version: previous.version,
+                    models: mergeProviderModels(provider, previous.models, provider.models),
+                  });
+                }
               }
               yield* correlateSnapshotWithSource(source, provider).pipe(
                 Effect.flatMap(syncProvider),
@@ -1291,8 +1320,8 @@ export const layer = Layer.effect(
       getProviders: Ref.get(providersRef),
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
-      refreshInstance: (instanceId: ProviderInstanceId) =>
-        refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refreshInstance: (instanceId, options) =>
+        refreshInstance(instanceId, options).pipe(Effect.catchCause(recoverRefreshFailure)),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
         reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       applySecretAndRefresh: (reference: SecretReference, value: string) =>

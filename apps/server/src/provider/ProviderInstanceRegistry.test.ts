@@ -15,6 +15,7 @@ import {
   type CodexSettings,
   ProviderDriverKind,
   ProviderAccountError,
+  ProviderAccountId,
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
@@ -347,6 +348,50 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* registry.getInstance(siblingId)).toBe(sibling);
         expect(closed).toBe(1);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("binds Codex snapshots to the credential used when the driver was created", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      const binding = {
+        accountId: ProviderAccountId.make("backup"),
+        credentialRevision: 3,
+      };
+      const { registry } = yield* makeProviderInstanceRegistry({
+        drivers: [CodexDriver],
+        configMap: { [instanceId]: { driver, config: makeCodexConfig({ enabled: false }) } },
+      }).pipe(
+        Effect.provideService(ProviderAccountRuntimeResolver, {
+          resolveActiveOverride: () =>
+            Effect.succeedSome({
+              account: {
+                id: binding.accountId,
+                credentialRevision: binding.credentialRevision,
+                driverKind: driver,
+                providerKind: "codex",
+                providerInstanceId: instanceId,
+                environmentId: EnvironmentId.make("local"),
+                label: "Backup",
+                authMethod: "oauth",
+                status: "active",
+                createdAt: "2026-12-09T12:00:00.000Z",
+                updatedAt: "2026-12-09T12:00:00.000Z",
+              },
+              injection: {
+                providerKind: "codex",
+                envSet: {},
+                envUnset: [],
+                configPatch: {},
+                disableGlobalFallback: true,
+              },
+            }),
+        }),
+      );
+      const instance = yield* registry.getInstance(instanceId);
+      expect((yield* instance!.snapshot.getSnapshot).accountBinding).toEqual(binding);
+      expect((yield* instance!.snapshot.refresh).accountBinding).toEqual(binding);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("treats an explicit in-config enabled:false as disabling despite the envelope", () =>

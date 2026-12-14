@@ -30,6 +30,7 @@ import {
   CodexSettings,
   DEFAULT_SERVER_SETTINGS,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
+  ProviderAccountId,
   ProviderDriverKind,
   ProviderInstanceId,
   ServerSettings,
@@ -2677,6 +2678,77 @@ it.layer(
         yield* h.drainRescans;
         assert.deepEqual(yield* h.skillsOf("/workspace"), ["fresh"]);
       }),
+    );
+
+    it.effect(
+      "drops a retired account's quota and late reports while the new Codex check runs",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const { instanceId } = h.first.instance;
+          const driver = ProviderDriverKind.make("codex");
+          const first = {
+            ...(yield* h.first.instance.snapshot.getSnapshot),
+            driver,
+            accountBinding: { accountId: ProviderAccountId.make("first"), credentialRevision: 1 },
+            models: [{ slug: "astra", name: "Astra", isCustom: false, capabilities: {} }],
+            usageLimits: {
+              checkedAt: "2026-12-10T00:00:00.000Z",
+              windows: [{ id: "primary", label: "5h", kind: "session", usedPercent: 100 }],
+            },
+          } satisfies ServerProvider;
+          const late = yield* Deferred.make<void>();
+          const drained = yield* Deferred.make<void>();
+          const initial = {
+            ...h.first.instance,
+            driverKind: driver,
+            snapshot: {
+              ...h.first.instance.snapshot,
+              getSnapshot: Effect.succeed(first),
+              refresh: Effect.succeed(first),
+              streamChanges: Stream.fromEffect(Deferred.await(late).pipe(Effect.as(first))).pipe(
+                Stream.ensuring(Deferred.succeed(drained, undefined)),
+              ),
+            },
+          };
+          yield* Ref.set(h.instances, [initial]);
+          yield* h.registry.refreshInstance(instanceId);
+          const pending = {
+            ...first,
+            accountBinding: { accountId: ProviderAccountId.make("backup"), credentialRevision: 1 },
+            installed: false,
+            status: "warning",
+            auth: { status: "unknown" },
+            models: [],
+            usageLimits: undefined,
+          } satisfies ServerProvider;
+          let redundantProbes = 0;
+          yield* Ref.set(h.instances, [
+            {
+              ...initial,
+              snapshot: {
+                ...initial.snapshot,
+                getSnapshot: Effect.succeed(pending),
+                isAwaitingFirstCheck: Effect.succeed(true),
+                refresh: Effect.sync(() => {
+                  redundantProbes++;
+                  return pending;
+                }),
+                streamChanges: Stream.empty,
+              },
+            },
+          ]);
+          const [switched] = yield* h.registry.refreshInstance(instanceId, { afterRebuild: true });
+          assert.strictEqual(redundantProbes, 0);
+          assert.strictEqual(switched?.status, "ready");
+          assert.strictEqual(switched?.models[0]?.slug, "astra");
+          assert.isUndefined(switched?.usageLimits);
+          yield* Deferred.succeed(late, undefined);
+          yield* Deferred.await(drained);
+          const [current] = yield* h.registry.getProviders;
+          assert.strictEqual(current?.accountBinding?.accountId, "backup");
+          assert.isUndefined(current?.usageLimits);
+        }),
     );
 
     it.effect("ignores a queued rescan from a replaced instance", () =>

@@ -66,7 +66,7 @@ const probeCodex = Effect.fn("ProviderAccountProbe.probeCodex")(function* (
         return {
           ...identity,
           verified: true,
-          rateLimits: limits.success.rateLimits,
+          rateLimits: limits.success.rateLimitsByLimitId?.codex ?? limits.success.rateLimits,
           ...(limits.success.accountId ? { accountId: limits.success.accountId } : {}),
         };
       if (limits.failure._tag === "CodexAppServerRequestError") {

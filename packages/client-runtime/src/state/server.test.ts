@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  ProviderAccountId,
   EnvironmentId,
   ProviderDriverKind,
   ServerSelfUpdateError,
@@ -1403,6 +1404,17 @@ describe("server state projection", () => {
       fetched,
     );
     expect(merged.providers[0]?.workspaceSnapshots).toEqual([claudeA]);
+    expect(
+      withFetchedWorkspaceSnapshots(
+        configWith(true, [
+          {
+            ...provider(codex),
+            accountBinding: { accountId: ProviderAccountId.make("backup"), credentialRevision: 1 },
+          },
+        ]),
+        fetched,
+      ).providers[0]?.workspaceSnapshots,
+    ).toBeUndefined();
     // An unchanged answer keeps the cache, so config readers do not re-render.
     expect(
       record(fetched, claude, false, [

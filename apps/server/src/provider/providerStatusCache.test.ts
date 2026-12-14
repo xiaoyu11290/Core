@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   defaultInstanceIdForDriver,
+  ProviderAccountId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -178,6 +179,18 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     const mismatchedCachedCodex = makeProvider(CODEX_DRIVER, {
       instanceId: ProviderInstanceId.make("codex_personal"),
     });
+    const binding = { accountId: ProviderAccountId.make("backup"), credentialRevision: 2 };
+    for (const cached of [
+      { ...binding, accountId: ProviderAccountId.make("first") },
+      { ...binding, credentialRevision: 1 },
+    ]) {
+      assert.isFalse(
+        isCachedProviderCorrelated({
+          cachedProvider: { ...fallbackCodex, accountBinding: cached },
+          fallbackProvider: { ...fallbackCodex, accountBinding: binding },
+        }),
+      );
+    }
 
     assert.strictEqual(
       isCachedProviderCorrelated({

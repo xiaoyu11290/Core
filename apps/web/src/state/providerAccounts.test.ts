@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  accountUsageLimits,
   classifyAccountHealth,
   classifyMultiAccountProviderKind,
   formatAccountBalanceList,
@@ -106,6 +107,53 @@ function makeSummary(
 }
 
 describe("providerAccounts state helpers", () => {
+  it("only accepts model quota from the active credential revision and keeps other providers independent", () => {
+    const entry = makeEntry("backup", { isActive: true });
+    const summary = makeSummary([entry], ["backup"]);
+    const old = {
+      accountBinding: { accountId: entry.account.id, credentialRevision: 2 },
+      instanceId: INSTANCE_ID,
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [{ id: "primary", label: "5h", kind: "session" as const, usedPercent: 100 }],
+      },
+    };
+    expect(accountUsageLimits(old, summary)?.windows[0]?.usedPercent).toBe(30);
+    expect(
+      accountUsageLimits(old, makeSummary([{ ...entry, quota: null }], ["backup"])),
+    ).toBeUndefined();
+    expect(
+      accountUsageLimits({ ...old, instanceId: ProviderInstanceId.make("other") }, summary),
+    ).toBe(old.usageLimits);
+    expect(
+      accountUsageLimits(
+        { ...old, accountBinding: { ...old.accountBinding, credentialRevision: 1 } },
+        summary,
+      ),
+    ).toBe(old.usageLimits);
+  });
+  it("only trusts unbound usage for a migrated account with no managed credentials", () => {
+    const entry = makeEntry("default", { isActive: true, quota: null });
+    const usageLimits = {
+      checkedAt: new Date(NOW).toISOString(),
+      windows: [{ id: "primary", label: "5h", kind: "session" as const, usedPercent: 100 }],
+    };
+    const provider = { instanceId: INSTANCE_ID, usageLimits };
+    const account = { ...entry.account, isDefaultMigrated: true };
+    expect(accountUsageLimits(provider, makeSummary([{ ...entry, account }], ["default"]))).toBe(
+      usageLimits,
+    );
+    expect(
+      accountUsageLimits(
+        provider,
+        makeSummary(
+          [{ ...entry, account: { ...account, profilePath: "/profiles/other" } }],
+          ["default"],
+        ),
+      ),
+    ).toBeUndefined();
+  });
+
   it("classifies all 6 supported multi-account provider kinds", () => {
     expect(classifyMultiAccountProviderKind("antigravity")).toBe("antigravity");
     expect(classifyMultiAccountProviderKind("codex")).toBe("codex");
