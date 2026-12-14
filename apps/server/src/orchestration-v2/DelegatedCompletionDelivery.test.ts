@@ -4170,9 +4170,13 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           assert.isDefined(resumed?.delegatedTaskId);
           assert.deepEqual(resumed?.modelSelection, childRun.modelSelection);
-          const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-            (task) => task.id === resumed?.delegatedTaskId,
+          const replay = yield* orchestrator.getThreadProjection(parentThreadId);
+          const followup = replay.subagents.find((task) => task.id === resumed?.delegatedTaskId);
+          const resumedItem = replay.turnItems.find(
+            (item) => item.type === "subagent" && item.subagentId === resumed?.delegatedTaskId,
           );
+          assert.notEqual(resumed?.delegatedTaskId, childRun.delegatedTaskId);
+          assert.include(resumedItem, { continuationOfSubagentId: childRun.delegatedTaskId });
           assert.equal(followup?.childThreadId, child.childThreadId);
           assert.isNull(followup?.result);
           assert.equal(followup?.projectTaskThreadId, childRun.projectTaskThreadId);

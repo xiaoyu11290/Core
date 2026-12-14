@@ -96,6 +96,7 @@ export function ThreadTimeline({
           locale,
           reports,
           index.discussions,
+          index.agents,
         )
       : visibleTurnItems;
   const workers = new Map(

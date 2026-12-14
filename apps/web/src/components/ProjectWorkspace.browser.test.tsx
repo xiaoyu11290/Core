@@ -14,6 +14,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   TurnItemId,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ import {
   answerRpc,
   assistantItem,
   dispatchedCommands,
+  emitThreadEvent,
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
@@ -537,6 +539,120 @@ it("keeps the draft and destination separate across project and standalone chat 
     );
   expect(launch.mock.calls.at(-1)![0].threadId).not.toBe(main.id);
   expect(openProject).toHaveBeenCalledTimes(1);
+});
+
+it("updates one dispatch pill in place across replay, retries and live status changes", async () => {
+  await page.viewport(1280, 800);
+  const main = threadWithHistory("dispatch-main", 1);
+  const child = {
+    ...threadWithHistory("migration", 1),
+    title: "2080Ti 比赛资料迁移至 3090 与校验",
+  };
+  type Task = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+  const attempt = (ordinal: number, status: Task["status"]): Task => ({
+    ...assistantItem(main.id, main.runs[0]!.id, `attempt-${ordinal}`, ordinal, ""),
+    type: "subagent",
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    subagentId: NodeId.make(`worker-${ordinal}`),
+    childThreadId: child.id,
+    title: child.title,
+    status,
+    prompt: ordinal === 1 ? "Dispatch: [[worker]] verify the files." : "",
+    result: null,
+  });
+  const running = attempt(3, "running");
+  using _env = installFakeEnvironment(
+    [
+      {
+        ...main,
+        items: [main.items[0]!, attempt(1, "failed"), attempt(2, "interrupted"), running],
+      },
+      child,
+    ],
+    { projectRoots: { [PROJECT_ID]: main.id } },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "en",
+    motionMode: "performance",
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(screen.getByText("verify the files.")).toBeVisible();
+  const pills = () =>
+    screen.container.querySelectorAll(".core-project-dispatch .project-chat-thread-link");
+  const pill = pills()[0]!;
+  const check = async (status: string, label: string, icon: string) => {
+    await vi.waitFor(() => {
+      expect(pills()).toHaveLength(1);
+      expect(pills()[0]).toBe(pill);
+      expect(pill).toHaveAccessibleName(`${child.title} ${label}`);
+      expect(
+        pill.querySelector(`[data-worker-status="${status}"] svg.lucide-circle-${icon}`),
+      ).toBeVisible();
+    });
+    if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+      await page.screenshot({ path: `node_modules/.cache/task-timeline/dispatch-${status}.png` });
+    return [
+      getComputedStyle(pill.querySelector("[data-worker-status]")!).color,
+      getComputedStyle(pill).borderColor,
+    ];
+  };
+  const active = await check("running", "In progress", "dashed");
+  const ring = pill.querySelector("[data-worker-status] svg")!;
+  await vi.waitFor(() => {
+    expect(getComputedStyle(ring).animationName).toBe("spin");
+    expect(ring.getAnimations()[0]?.playState).toBe("running");
+  });
+  await persistClientSettingsPatch({ motionMode: "power-saver" });
+  await vi.waitFor(() => expect(ring.getAnimations()).toHaveLength(0));
+  await persistClientSettingsPatch({ motionMode: "performance" });
+  await vi.waitFor(() => expect(ring.getAnimations()[0]?.playState).toBe("running"));
+  const update = (payload: Task) =>
+    emitThreadEvent(main.id, { type: "turn-item.updated", payload });
+  await update({ ...running, status: "interrupted" });
+  const stopped = await check("interrupted", "Interrupted", "minus");
+  const retry = {
+    ...attempt(4, "failed"),
+    continuationOfSubagentId: running.subagentId,
+    prompt: "Continue",
+  };
+  await update(retry);
+  const failed = await check("failed", "Failed", "x");
+  const resumed = { ...attempt(5, "pending"), continuationOfSubagentId: retry.subagentId };
+  await update(resumed);
+  await vi.waitFor(() => {
+    expect(pills()).toHaveLength(1);
+    expect(pills()[0]).toBe(pill);
+    expect(pill).toHaveAccessibleName(`${child.title} Queued`);
+  });
+  const live = (status: OrchestrationV2Subagent["status"]) =>
+    emitThreadEvent(main.id, {
+      type: "subagent.updated",
+      payload: {
+        ...resumed,
+        id: resumed.subagentId,
+        parentNodeId: NodeId.make("parent"),
+        nativeTaskRef: null,
+        createdBy: "user",
+        model: null,
+        status,
+      } satisfies OrchestrationV2Subagent,
+    });
+  await live("running");
+  await check("running", "In progress", "dashed");
+  await live("completed");
+  const done = await check("completed", "Completed", "check");
+  expect(pill.querySelector("[data-worker-status] svg")!.getAnimations()).toHaveLength(0);
+  const colors = [active, stopped, failed, done];
+  expect(new Set(colors.map(([icon]) => icon)).size).toBe(4);
+  expect(new Set(colors.map(([, border]) => border)).size).toBe(4);
 });
 
 it("shows the dispatch and legacy completion as sentences linking to the worker", async () => {

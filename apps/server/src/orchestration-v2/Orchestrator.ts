@@ -10488,6 +10488,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       updatedAt: now,
       type: "subagent",
       subagentId: taskId,
+      ...(sourceTaskId && sourceAssignment?.id === sourceTaskId && !quote && !routedAssignment
+        ? { continuationOfSubagentId: sourceTaskId }
+        : {}),
       origin: "app_owned",
       driver: task.driver,
       providerInstanceId: task.providerInstanceId,

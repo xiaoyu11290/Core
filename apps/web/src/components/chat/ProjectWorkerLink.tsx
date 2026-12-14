@@ -135,7 +135,7 @@ export function ProjectWorkerLink({
     shell?.source.pendingRuntimeRequest?.kind === "auth_refresh";
   const active = status === "running" || status === "waiting" || status === "pending";
   const state = waitingForUser && active ? "input" : status;
-  const [, , chinese, english] = states[state];
+  const [, color, chinese, english] = states[state];
   const label = locale === "zh-CN" ? chinese : english;
   const instanceId = providerInstanceId ?? shell?.providerInstanceId;
   const modelName = model ?? shell?.modelSelection?.model;
@@ -198,7 +198,7 @@ export function ProjectWorkerLink({
         >
           {icon}
         </span>
-        <span className="min-w-0 truncate">{title}</span>
+        <span className="min-w-0 truncate text-foreground">{title}</span>
         {showStatus && (
           <span className="inline-flex shrink-0">
             <WorkerStatusRing state={state} label={label} />
@@ -206,8 +206,7 @@ export function ProjectWorkerLink({
         )}
       </>
     );
-    const className =
-      "project-chat-thread-link font-semibold text-foreground focus-visible:outline-ring";
+    const className = `project-chat-thread-link font-semibold focus-visible:outline-ring ${showStatus ? color : "text-foreground"}`;
     const link = target ? (
       <Link
         to="/$environmentId/$threadId"

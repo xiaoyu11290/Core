@@ -1,4 +1,14 @@
-import { EnvironmentId, NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import { makeStreamingTimelineFixture } from "../../test-fixtures";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { taskBodyText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { expect, it } from "vite-plus/test";
@@ -69,6 +79,96 @@ it("keeps the point of a decision and hides markup, link destinations and clippe
       "worker",
     ),
   ).toBe("Check the schedule.");
+});
+
+it("replays retries at the original dispatch without hiding independent work on the same thread", () => {
+  const f = makeStreamingTimelineFixture();
+  const env = EnvironmentId.make("local");
+  type Task = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+  const task = (ordinal: number, status: Task["status"], prompt = ""): Task => ({
+    ...f.base(`dispatch-${ordinal}`, f.runId, ordinal),
+    type: "subagent",
+    origin: "app_owned",
+    subagentId: NodeId.make(`worker-${ordinal}`),
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    title: "Migration",
+    childThreadId: ThreadId.make("child"),
+    result: null,
+    status,
+    prompt,
+  });
+  const brief = (...items: Task[]) =>
+    projectBriefItems(
+      items.map((item) => ({ item })),
+      null,
+      env,
+    ).map(({ item }) => item);
+  const original = task(1, "failed", "Dispatch: [[worker]] verify the migration.");
+  const retry = task(2, "failed");
+  const stopped = task(3, "interrupted");
+  const running = task(4, "running");
+  const other = { ...task(5, "running"), childThreadId: ThreadId.make("other") };
+  expect(brief(original, retry, stopped, running, other)).toEqual([
+    expect.objectContaining({
+      id: original.id,
+      ordinal: original.ordinal,
+      prompt: original.prompt,
+      subagentId: running.subagentId,
+      status: "running",
+    }),
+    other,
+  ]);
+  expect(brief(retry, stopped, running)).toMatchObject([{ id: retry.id, status: "running" }]);
+  const newRun = { ...running, runId: RunId.make("next") };
+  const next = task(6, "completed", "A separate assignment");
+  expect(brief(original, next, newRun)).toEqual([original, next, newRun]);
+  const omitted = { ...retry, promptOmitted: true as const };
+  expect(brief(original, omitted)).toEqual([original, omitted]);
+  const resumed = {
+    ...task(7, "completed", "Continue where you left off."),
+    continuationOfSubagentId: original.subagentId,
+  };
+  expect(brief(original, next, resumed)).toMatchObject([
+    { id: original.id, subagentId: resumed.subagentId, status: "completed" },
+    next,
+  ]);
+  const discussion = [
+    original,
+    resumed,
+    { ...running, continuationOfSubagentId: resumed.subagentId },
+  ];
+  expect(
+    projectBriefItems(
+      discussion.map((item) => ({ item })),
+      null,
+      env,
+      "en",
+      undefined,
+      new Set([original.subagentId]),
+    ),
+  ).toEqual([]);
+  expect(brief(original, { ...original, status: "cancelled" })).toMatchObject([
+    { id: original.id, status: "cancelled" },
+  ]);
+  const scheduled = {
+    ...task(8, "pending", "Continue where you left off."),
+    id: TurnItemId.make("turn-item:delegated-task:limit-resume%3Achild"),
+  };
+  expect(brief(original, scheduled)).toMatchObject([{ id: original.id, status: "pending" }]);
+  const card = ThreadId.make("card");
+  const agents = new Map([
+    [original.subagentId, { projectTaskThreadId: card, stageTitle: "First" }],
+    [retry.subagentId, { projectTaskThreadId: ThreadId.make("different"), stageTitle: "First" }],
+    [stopped.subagentId, { projectTaskThreadId: card, stageTitle: "Second" }],
+    [running.subagentId, { projectTaskThreadId: card, stageTitle: "First" }],
+  ]);
+  const rows = [original, retry, stopped, running].map((item) => ({ item }));
+  expect(projectBriefItems(rows, null, env, "en", undefined, undefined, agents)).toMatchObject([
+    { item: { id: original.id, status: "running" } },
+    { item: retry },
+    { item: stopped },
+  ]);
 });
 
 it("suppresses quietChildReceipt bubbles for direct child discussions and user comments", () => {

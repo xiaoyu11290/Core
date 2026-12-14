@@ -427,11 +427,12 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
   locale = "zh-CN",
   reports?: ReadonlyMap<RunId, ProjectReport>,
   discussions?: ReadonlySet<NodeId>,
+  agents?: ReadonlyMap<NodeId, Pick<OrchestrationV2Subagent, "projectTaskThreadId" | "stageTitle">>,
 ) {
   const tasks = new Map<NodeId, Task>();
-  const dispatches = new Map<string, Task>();
-  const superseded = new Set<TurnItemId>();
-  let requestId: TurnItemId | undefined;
+  type Dispatch = { first: number; latest: Task };
+  const dispatches = new Map<NodeId, Dispatch>();
+  const lastByWorker = new Map<string, Dispatch>();
   const requests = new Map<RunId, string>();
   const echoed = new Set<TurnItemId>();
   const completions = new Map<RunId, Extract<Item, { type: "notification" }>["source"]>();
@@ -448,7 +449,6 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         !item.linkedSender &&
         !item.idleCompaction
       ) {
-        requestId = item.id;
         requests.set(item.runId, normalizedCopy(item.text.slice(0, 500)));
       }
       const prior = candidates.get(item.runId);
@@ -487,23 +487,37 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
     } else if (item.type === "subagent" && item.origin === "app_owned") {
       tasks.set(item.subagentId, item);
       if (discussions?.has(item.subagentId)) continue;
-      const target = environmentId && workerTarget(item, environmentId);
+      const source = item.continuationOfSubagentId;
+      const prior = source ? dispatches.get(source) : undefined;
+      // A retry of a hidden discussion is still a discussion, even after multiple resumes.
+      if (source && !prior && (discussions?.has(source) || tasks.has(source))) continue;
+      const agent = agents?.get(item.subagentId);
+      const worker = item.childThreadId ?? item.remoteChild?.threadId;
+      const key =
+        worker && item.runId
+          ? JSON.stringify([
+              item.threadId,
+              item.runId,
+              item.childThreadId ? environmentId : item.remoteChild?.environmentId,
+              worker,
+              agent?.projectTaskThreadId,
+              agent?.stageTitle,
+            ])
+          : undefined;
+      let dispatch = dispatches.get(item.subagentId) ?? prior;
+      // Older manual resumes had an empty prompt. Scheduled retries had a server-issued command ID.
       if (
-        target &&
-        item.runId &&
-        item.status !== "failed" &&
-        item.status !== "cancelled" &&
-        item.status !== "interrupted"
-      ) {
-        const key = JSON.stringify([requestId ?? item.runId, scopedThreadKey(target)]);
-        const previous = dispatches.get(key);
-        if (previous && !publicDispatchCopy(item.prompt)) {
-          superseded.add(item.id);
-        } else {
-          if (previous) superseded.add(previous.id);
-          dispatches.set(key, item);
-        }
-      }
+        !dispatch &&
+        !source &&
+        key &&
+        ((!item.prompt && !item.promptOmitted) ||
+          item.id.startsWith("turn-item:delegated-task:limit-resume%3A"))
+      )
+        dispatch = lastByWorker.get(key);
+      if (dispatch) dispatch.latest = item;
+      else dispatch = { first: index, latest: item };
+      dispatches.set(item.subagentId, dispatch);
+      if (key) lastByWorker.set(key, dispatch);
       const request = item.runId && requests.get(item.runId);
       const copy = request && publicDispatchCopy(item.prompt);
       if (request && copy) {
@@ -615,14 +629,27 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
               },
             ];
       }
-      case "subagent":
-        if (
-          item.origin !== "app_owned" ||
-          superseded.has(item.id) ||
-          discussions?.has(item.subagentId)
-        )
-          return [];
-        return echoed.has(item.id) ? [{ ...row, item: { ...item, prompt: "" } }] : [row];
+      case "subagent": {
+        const dispatch = dispatches.get(item.subagentId);
+        if (dispatch?.first !== index) return [];
+        const { latest } = dispatch;
+        const prompt = echoed.has(item.id) ? "" : item.prompt;
+        if (latest === item && prompt === item.prompt) return [row];
+        // Keep the first row's position and React key, but subscribe to the latest execution.
+        return [
+          {
+            ...row,
+            item: {
+              ...latest,
+              id: item.id,
+              ordinal: item.ordinal,
+              runId: item.runId,
+              startedAt: item.startedAt,
+              prompt,
+            },
+          },
+        ];
+      }
       case "dynamic_tool":
         return hasVisibleToolResult(item) ? [row] : [];
       case "notification":

@@ -2779,6 +2779,10 @@ html:root[data-interface-accent] {
 .core-project-dispatch > .chat-markdown {
   margin-block-start: 0.3em;
 }
+.core-project-dispatch .project-chat-thread-link {
+  border-color: color-mix(in oklab, currentColor 45%, var(--input));
+  transition-property: background-color;
+}
 .project-report-links {
   display: flex;
   flex-wrap: wrap;
