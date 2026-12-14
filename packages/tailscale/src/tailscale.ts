@@ -241,6 +241,31 @@ export const parseTailscaleStatus = (
     }),
   );
 
+// The macOS installer can leave its shell launcher behind. A missing app alone says
+// nothing about the network extension, which may still be serving after removal.
+const macAppBinary = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+const missingMacApp = `/usr/local/bin/tailscale: line 2: ${macAppBinary}: No such file or directory`;
+const macTailscaleDisconnected = Effect.fn("tailscale.macTailscaleDisconnected")(
+  function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    if (Number(yield* spawner.exitCode(ChildProcess.make("/bin/test", ["-e", macAppBinary]))) !== 1)
+      return false;
+    if (
+      Number(yield* spawner.exitCode(ChildProcess.make("/usr/bin/pgrep", ["-x", "tailscaled"]))) !==
+      1
+    )
+      return false;
+    const child = yield* spawner.spawn(ChildProcess.make("/usr/sbin/scutil", ["--nc", "list"]));
+    const output = yield* collectStdout(child.stdout);
+    if (Number(yield* child.exitCode) !== 0) return false;
+    const services = output.split("\n").filter((line) => line.includes("VPN (io.tailscale.ipn."));
+    return (
+      services.length > 0 && services.every((line) => /^\s*\*?\s*\(Disconnected\)\s/.test(line))
+    );
+  },
+  Effect.orElseSucceed(() => false),
+);
+
 const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function* (
   subcommand: "status" | "serve" | "debug",
   args: readonly string[],
@@ -277,14 +302,20 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
       Effect.mapError((cause) => new TailscaleCommandOutputError({ ...commandContext, cause })),
     );
     if (exitCode !== 0) {
+      const disconnected =
+        hostPlatform === "darwin" &&
+        subcommand === "serve" &&
+        exitCode === 127 &&
+        stdout === "" &&
+        stderr.trim() === missingMacApp &&
+        (yield* macTailscaleDisconnected());
+      const diagnostic = disconnected ? "not-running" : stderrDiagnosticOf(stderr);
       return yield* new TailscaleCommandExitError({
         ...commandContext,
         exitCode,
         stdoutLength: stdout.length,
         stderrLength: stderr.length,
-        ...(stderrDiagnosticOf(stderr) !== undefined
-          ? { stderrDiagnostic: stderrDiagnosticOf(stderr) }
-          : {}),
+        ...(diagnostic !== undefined ? { stderrDiagnostic: diagnostic } : {}),
       });
     }
     return stdout;

@@ -22,6 +22,7 @@ import {
   probeTailscaleHttpsEndpoint,
   readTailscaleSshEnabled,
   readTailscaleStatus,
+  readTailscaleServeRoutesTo,
   TailscaleCommandExitError,
   TailscaleCommandSpawnError,
   TailscaleStatusParseError,
@@ -77,10 +78,13 @@ function mockHandle(result: { stdout?: string; stderr?: string; code?: number })
 
 // The executable name depends on the host platform (`tailscale.exe` on
 // Windows), so pin it: these tests assert the posix spelling.
-function layerSpawner(spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) {
+function layerSpawner(
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  platform: NodeJS.Platform = "linux",
+) {
   return Layer.merge(
     Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Layer.succeed(HostProcess.Platform, "linux"),
+    Layer.succeed(HostProcess.Platform, platform),
   );
 }
 
@@ -89,6 +93,7 @@ function layerMockSpawner(
     command: string,
     args: ReadonlyArray<string>,
   ) => { stdout?: string; stderr?: string; code?: number },
+  platform: NodeJS.Platform = "linux",
 ) {
   return layerSpawner(
     ChildProcessSpawner.make((command) => {
@@ -98,6 +103,7 @@ function layerMockSpawner(
       };
       return Effect.succeed(mockHandle(handler(childProcess.command, childProcess.args)));
     }),
+    platform,
   );
 }
 
@@ -382,6 +388,58 @@ describe("tailscale", () => {
       assert.equal(degraded, null);
     });
   });
+
+  it.effect(
+    "requires a missing macOS launcher target and disconnected VPN before treating 127 as stopped",
+    () =>
+      Effect.gen(function* () {
+        const missing =
+          "/usr/local/bin/tailscale: line 2: /Applications/Tailscale.app/Contents/MacOS/Tailscale: No such file or directory\n";
+        const down = '* (Disconnected) UUID VPN (io.tailscale.ipn.macsys) "Tailscale 2"';
+        const check = (options: {
+          platform?: NodeJS.Platform;
+          stderr?: string;
+          code?: number;
+          app?: number;
+          daemon?: number;
+          services?: string;
+          scutil?: number;
+        }) =>
+          readTailscaleServeRoutesTo({ host: "127.0.0.1", port: 13926 }).pipe(
+            Effect.flip,
+            Effect.provide(
+              layerMockSpawner((command) => {
+                switch (command) {
+                  case "/bin/test":
+                    return { code: options.app ?? 1 };
+                  case "/usr/bin/pgrep":
+                    return { code: options.daemon ?? 1 };
+                  case "/usr/sbin/scutil":
+                    return { code: options.scutil ?? 0, stdout: options.services ?? down };
+                  default:
+                    return { code: options.code ?? 127, stderr: options.stderr ?? missing };
+                }
+              }, options.platform ?? "darwin"),
+            ),
+            Effect.map((error) =>
+              error._tag === "TailscaleCommandExitError" ? error.stderrDiagnostic : "unexpected",
+            ),
+          );
+        assert.equal(yield* check({}), "not-running");
+        for (const options of [
+          { platform: "linux" as const },
+          { code: 1 },
+          { stderr: "No such file or directory" },
+          { app: 0 },
+          { daemon: 0 },
+          { daemon: 2 },
+          { services: "" },
+          { scutil: 1 },
+          { services: down + "\n" + down.replace("Disconnected", "Connected") },
+        ])
+          assert.equal(yield* check(options), "unknown");
+      }),
+  );
 
   it.effect("keeps nonzero exit diagnostics structured", () => {
     const layer = layerMockSpawner(() => ({
