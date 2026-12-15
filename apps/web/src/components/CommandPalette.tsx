@@ -2655,6 +2655,7 @@ function OpenCommandPaletteDialog(props: {
     return (
       <CreateProjectForm
         environmentId={host}
+        newProjectsRoot={newProjectsRootFor(host)}
         supportsInstructions={
           browseEnvironment?.serverConfig?.environment.capabilities.projectCreationInstructions ===
           true

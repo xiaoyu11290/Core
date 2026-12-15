@@ -81,10 +81,12 @@ export function foldLatinDiacritics(text: string): string {
 
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)
+    .normalize("NFC")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-+/, "")
     .slice(0, 64)
+    .replace(/[\uD800-\uDBFF]$/u, "")
     .replace(/-+$/, "");
   if (slug.length === 0) return "project";
   return WINDOWS_RESERVED_NAME.test(slug) ? `${slug}-project` : slug;

@@ -400,7 +400,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const namedProjectsRoot = path.resolve(config.baseDir, "projects");
+  const namedProjectsRoot =
+    config.newProjectsRoot && path.isAbsolute(config.newProjectsRoot)
+      ? path.normalize(config.newProjectsRoot)
+      : path.resolve(config.baseDir, "projects");
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,

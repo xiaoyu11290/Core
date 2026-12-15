@@ -147,9 +147,11 @@ from GitHub keep their pull requests on GitHub; open those from the GitHub remot
 
 To start from nothing on desktop or web, choose **New project** below **New chat** in the sidebar
 and type a name. You can also open **New project** from the command palette (`Cmd/Ctrl+K`) or
-under **Add Project**. T3 Code makes a Git
-repository in `~/.t3/projects` (the `projects` folder of your T3 data directory) with a README,
-an icon, and a first commit, then opens a new thread in it. Until the project has a thread, new
+under **Add Project**. Check the suggested location before creating it. The Windows desktop app
+uses **Documents → Core**, including when Windows has moved Documents to OneDrive. Other hosts
+and custom Core data directories use the `projects` folder under the server's data directory.
+Existing projects stay in place. Core makes a Git repository with a README, an icon, and a
+first commit, then opens a new thread in it. Until the project has a thread, new
 threads work in its folder, even when your default is a new worktree. The folder is named after the project,
 like `pinball-stats` for "Pinball Stats". Turn on **Create private repository on GitHub** to also
 publish it. If Git has no name or email on that machine, the project is created without the
