@@ -4,6 +4,7 @@ import type {
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
 } from "@t3tools/contracts";
+import { isDesktopDevVersion } from "@t3tools/shared/releaseResource";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -93,7 +94,7 @@ function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
 }): DesktopAppStageLabel {
-  if (input.isDevelopment) {
+  if (input.isDevelopment || isDesktopDevVersion(input.appVersion)) {
     return "Dev";
   }
 
@@ -105,10 +106,11 @@ export function resolveDesktopAppBranding(input: {
   readonly appVersion: string;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
+  const name = isDesktopDevVersion(input.appVersion) ? "Core Dev" : APP_BASE_NAME;
   return {
-    baseName: APP_BASE_NAME,
+    baseName: name,
     stageLabel,
-    displayName: APP_BASE_NAME,
+    displayName: name,
   };
 }
 
@@ -150,6 +152,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
+  const devBuild = isDesktopDevVersion(input.appVersion);
   // Windows Known Folders can point at another drive or OneDrive. Keep custom profiles isolated.
   const newProjectsRoot =
     input.platform === "win32" && input.isPackaged && !isDevelopment && Option.isNone(config.t3Home)
@@ -166,7 +169,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const baseDir = resolveDesktopBaseDir({
     homeDirectory,
     joinPath: path.join,
-    t3Home: config.t3Home,
+    t3Home: devBuild
+      ? Option.orElse(config.t3Home, () => Option.some(path.join(homeDirectory, ".core-dev")))
+      : config.t3Home,
   });
   const rootDir = path.resolve(input.dirname, "../../..");
   const appRoot = input.isPackaged ? input.appPath : rootDir;
@@ -202,7 +207,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     appPath: input.appPath,
     resourcesPath,
     homeDirectory,
-    appDataDirectory: Option.isSome(config.t3Home) ? baseDir : appDataDirectory,
+    appDataDirectory: devBuild || Option.isSome(config.t3Home) ? baseDir : appDataDirectory,
     newProjectsRoot,
     baseDir,
     stateDir,
@@ -236,7 +241,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     branding,
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "io.coreworkbench.desktop.dev" : "io.coreworkbench.desktop",
+      isDevelopment || devBuild ? "io.coreworkbench.desktop.dev" : "io.coreworkbench.desktop",
     ),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,

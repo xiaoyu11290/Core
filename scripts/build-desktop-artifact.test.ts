@@ -700,6 +700,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
+      const dev = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.3.9-dev.20261215.18",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(dev.productName, "Core Dev");
+      assert.equal(dev.appId, "io.coreworkbench.desktop.dev");
+      assert.isNull(dev.publish);
+      assert.deepInclude(dev.nsis, {
+        oneClick: false,
+        allowToChangeInstallationDirectory: true,
+        differentialPackage: false,
+      });
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",

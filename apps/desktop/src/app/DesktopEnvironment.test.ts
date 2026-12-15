@@ -77,6 +77,18 @@ describe("DesktopEnvironment", () => {
 
       assert.equal(development.stateDir, "/Users/alice/.core/dev");
       assert.equal(production.stateDir, "/Users/alice/.core/userdata");
+      const candidate = yield* makeEnvironment({
+        platform: "win32",
+        isPackaged: true,
+        appVersion: "0.3.9-dev.20261215.18",
+      });
+      assert.equal(candidate.displayName, "Core Dev");
+      assert.equal(candidate.branding.stageLabel, "Dev");
+      assert.equal(candidate.isDevelopment, false);
+      assert.equal(candidate.appUserModelId, "io.coreworkbench.desktop.dev");
+      assert.equal(candidate.stateDir, "/Users/alice/.core-dev/userdata");
+      assert.equal(candidate.appDataDirectory, "/Users/alice/.core-dev");
+      assert.equal(candidate.newProjectsRoot, "/Users/alice/Documents/Core");
     }),
   );
 });

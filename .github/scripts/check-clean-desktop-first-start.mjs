@@ -21,7 +21,13 @@ const { _electron } = await import(NodeURL.pathToFileURL(values["playwright-modu
 const artifacts = NodePath.resolve(values["artifacts-dir"]);
 NodeFS.mkdirSync(artifacts, { recursive: true });
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clean-first-start-"));
-const t3Home = NodePath.join(home, "t3");
+const windowsDev = values.platform === "Windows" && process.env.CORE_WINDOWS_DEV === "true";
+if (windowsDev) {
+  NodeAssert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+  NodeAssert.equal(process.env.RUNNER_OS, "Windows");
+  NodeFS.mkdirSync(NodePath.join(home, "temp"));
+}
+const t3Home = NodePath.join(home, windowsDev ? ".core-dev" : "t3");
 NodeAssert.ok(!NodeFS.existsSync(t3Home));
 const macProfile =
   values.platform === "macOS"
@@ -95,7 +101,7 @@ async function waitForWelcome(page) {
 }
 const windowsHistory =
   values.platform === "Windows" && process.env.CORE_TEST_WINDOWS_HISTORY === "1";
-const fixtureWorkspace = NodePath.join(home, "Windows history project");
+const fixtureWorkspace = NodePath.join(home, "Windows history project 论文");
 const fixtureCodex = NodePath.join(home, ".codex");
 if (windowsHistory) {
   NodeFS.mkdirSync(NodePath.join(fixtureWorkspace, ".git"), { recursive: true });
@@ -135,15 +141,19 @@ if (windowsHistory) {
 let app;
 let page;
 try {
+  const launchedAt = performance.now();
   app = await _electron.launch({
     executablePath: report.executable,
     chromiumSandbox: true,
     args: [`--user-data-dir=${NodePath.join(home, "electron-profile")}`],
     env: {
       ...process.env,
-      CORE_HOME: t3Home,
+      CORE_HOME: windowsDev ? undefined : t3Home,
       ...(windowsHistory ? { CODEX_HOME: fixtureCodex, USERPROFILE: home, HOME: home } : {}),
-      T3CODE_HOME: t3Home,
+      T3CODE_HOME: windowsDev ? undefined : t3Home,
+      ...(windowsDev
+        ? { TEMP: NodePath.join(home, "temp"), TMP: NodePath.join(home, "temp") }
+        : {}),
       XDG_CONFIG_HOME: NodePath.join(home, "config"),
       XDG_DATA_HOME: NodePath.join(home, "data"),
       ...(values.platform === "Windows"
@@ -183,6 +193,12 @@ try {
     userData: app.getPath("userData"),
   }));
   NodeAssert.ok(report.packaged.isPackaged);
+  if (windowsDev) {
+    NodeAssert.equal(
+      NodePath.relative(NodePath.join(t3Home, "CoreWorkbench"), report.packaged.userData),
+      "",
+    );
+  }
   if (macProfile) {
     NodeAssert.equal(
       NodeFS.realpathSync(report.packaged.userData),
@@ -207,6 +223,7 @@ try {
     },
   );
   await waitForWelcome(page);
+  report.launchToWelcomeMs = Math.round(performance.now() - launchedAt);
   report.firstRender = {
     bodyText: await page.locator("body").innerText(),
     windowUrl: page.url(),
@@ -431,7 +448,9 @@ try {
       route.hash = `/${environment}/${encodeURIComponent(child.thread_id)}`;
       await page.goto(route.href);
       const threadKey = `${decodeURIComponent(environment)}:${child.thread_id}`;
-      const conversation = page.locator(`[data-chat-column-thread-key=${JSON.stringify(threadKey)}]`);
+      const conversation = page.locator(
+        `[data-chat-column-thread-key=${JSON.stringify(threadKey)}]`,
+      );
       await conversation
         .getByRole("button", { name: /^(?:Open parent thread(?::|$)|打开父任务：)/ })
         .first()
@@ -450,6 +469,62 @@ try {
       path: NodePath.join(artifacts, "windows-history.png"),
       animations: "disabled",
     });
+    if (windowsDev) {
+      const documents = await app.evaluate(({ app }) => app.getPath("documents"));
+      const title = "文稿 验收 " + process.env.GITHUB_RUN_ID;
+      const expected = NodePath.join(documents, "Core", title.replaceAll(" ", "-"));
+      NodeAssert.ok(!NodeFS.existsSync(expected));
+      await page
+        .getByRole("button", { name: /^(New project|新建项目|新项目|创建项目)$/ })
+        .first()
+        .click();
+      const form = page.locator("[data-create-project]");
+      await form.getByRole("textbox", { name: /^(Project name|项目名称)$/ }).fill(title);
+      await form.getByText(expected, { exact: true }).waitFor();
+      await page.screenshot({
+        path: NodePath.join(artifacts, "document-location.png"),
+        animations: "disabled",
+      });
+      await form.getByRole("button", { name: /^(Create project|创建项目)$/ }).click();
+      await form.waitFor({ state: "hidden" });
+      const readme = NodePath.join(expected, "README.md");
+      NodeAssert.ok(NodeFS.readFileSync(readme, "utf8").includes(title));
+      await page
+        .locator('[data-project-heading] button[aria-current="page"]')
+        .filter({ hasText: title })
+        .waitFor();
+      const navigation = page.getByTestId("workspace-navigation");
+      await navigation.getByRole("button", { name: /^(Files|文件)$/ }).click();
+      const files = page.getByRole("region", { name: /^(Source files|源文件)$/ });
+      await files.getByRole("button", { name: "README.md", exact: true }).waitFor();
+      await files.getByRole("button", { name: "assets", exact: true }).click();
+      await files.getByRole("button", { name: "icon.svg", exact: true }).waitFor();
+      await page.screenshot({
+        path: NodePath.join(artifacts, "document-files.png"),
+        animations: "disabled",
+      });
+      await files.getByRole("button", { name: "README.md", exact: true }).click();
+      await page.getByText("Created in Core.", { exact: true }).first().waitFor();
+      await page.screenshot({
+        path: NodePath.join(artifacts, "document-preview.png"),
+        animations: "disabled",
+      });
+      const entries = NodeFS.readdirSync(expected).sort();
+      NodeAssert.deepEqual(entries, [".git", "README.md", "assets"]);
+      NodeAssert.ok(!NodeFS.existsSync(NodePath.join(home, ".core")));
+      NodeAssert.deepEqual(errors, []);
+      report.devProject = {
+        root: expected,
+        entries,
+        preview: "README.md",
+        child: "assets/icon.svg",
+      };
+      report.electronProcesses = await app.evaluate(({ app }) =>
+        app
+          .getAppMetrics()
+          .map(({ type, memory }) => ({ type, workingSetKiB: memory.workingSetSize })),
+      );
+    }
   }
   // Inspect before our own graceful close: a recovered crash is still a failure.
   report.backendSignalExits = readBackendSignalExits();
