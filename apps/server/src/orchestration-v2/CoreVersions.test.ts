@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 import { ServerConfig } from "../config.ts";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -258,7 +259,7 @@ it.effect(
   "pins acknowledged bytes, pages binary data and refuses recombining two live versions",
   () =>
     Effect.gen(function* () {
-      const { fs, file, sql, versionsQuery: get } = yield* setup();
+      const { fs, file, sql, root, path, server, versionsQuery: get } = yield* setup();
       const reviews = yield* Reviews.CoreReviewFiles;
       const owner = ThreadId.make("worker");
       yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
@@ -275,6 +276,24 @@ it.effect(
       const saved = yield* get({ ...target, kind: "list" });
       if (saved.kind !== "list") throw Error();
       assert.equal(saved.files[0]?.latest.reason, "图表已校对");
+      const store = yield* Store.CoreVersionsStore;
+      const hash = saved.files[0]!.latest.hash;
+      const recheck = store.captureGroup(
+        projectId,
+        rootThreadId,
+        root,
+        [{ path: "chart.png", sha256: hash }],
+        { source: "review", reason: "复核", author: "lead" },
+      );
+      {
+        using allocations = vi.spyOn(Buffer, "alloc");
+        yield* recheck;
+        assert.isFalse(allocations.mock.calls.some(([size]) => size >= bytes.length));
+      }
+      const blob = path.join(server.stateDir, "core-versions", Files.digest(projectId), hash);
+      yield* fs.writeFileString(blob, "damaged");
+      yield* recheck;
+      assert.equal(Files.digest(Buffer.from(yield* fs.readFile(blob))), hash);
       const query = { ...target, kind: "read" as const, path: "chart.png" };
       const first = yield* get(query);
       if (first.kind !== "read") throw Error();
@@ -290,6 +309,7 @@ it.effect(
         bytes.subarray(CORE_VERSION_PAGE_BYTES),
       );
       yield* fs.writeFile(file("chart.png"), Buffer.alloc(bytes.length, 1));
+      assert.isTrue(yield* Effect.isFailure(recheck));
       assert.isTrue(
         yield* Effect.isFailure(
           get({ ...query, offset: first.nextOffset!, expectedHash: first.hash }),

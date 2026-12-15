@@ -156,7 +156,17 @@ const make = Effect.gen(function* () {
     expectedHash?: string,
   ) {
     const path = yield* resolve(work, name);
-    const file = yield* fileOperation(() => Files.readContent(work.canonical, path));
+    // Without a previous stamp, an empty range still hashes the entire file but retains no payload.
+    const verifyOnly = { offset: 0, length: 0 };
+    const reuse =
+      expectedHash !== undefined &&
+      current.hashes.has(expectedHash) &&
+      (yield* Effect.isSuccess(
+        fileOperation(() => Files.readBlob(work, expectedHash, verifyOnly)),
+      ));
+    const file = yield* fileOperation(() =>
+      Files.readContent(work.canonical, path, reuse ? verifyOnly : undefined),
+    );
     if ("state" in file)
       return yield* error(
         file.state === "missing"
@@ -165,6 +175,8 @@ const make = Effect.gen(function* () {
       );
     if (expectedHash !== undefined && file.sha256 !== expectedHash)
       return yield* error("文件在验收过程中有变化，请重新核对。");
+    if (reuse)
+      return { path: file.path, sha256: file.sha256, stamp: file.stamp, size: file.size, ...meta };
     return yield* stageBytes(work, current, file, file.bytes, meta);
   });
   const record = Effect.fn("CoreVersionsStore.record")(function* (
