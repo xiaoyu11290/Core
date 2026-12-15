@@ -19,6 +19,7 @@ import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
 
 export interface MakeDesktopEnvironmentInput {
+  readonly documentsDirectory?: string | undefined;
   readonly dirname: string;
   readonly homeDirectory: string;
   readonly platform: NodeJS.Platform;
@@ -44,6 +45,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly resourcesPath: string;
     readonly homeDirectory: string;
     readonly appDataDirectory: string;
+    readonly newProjectsRoot?: string | undefined;
     readonly baseDir: string;
     readonly stateDir: string;
     readonly desktopSettingsPath: string;
@@ -148,6 +150,11 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
+  // Windows Known Folders can point at another drive or OneDrive. Keep custom profiles isolated.
+  const newProjectsRoot =
+    input.platform === "win32" && input.isPackaged && !isDevelopment && Option.isNone(config.t3Home)
+      ? path.join(input.documentsDirectory || path.join(homeDirectory, "Documents"), "Core")
+      : undefined;
   const appDataDirectory =
     input.platform === "win32"
       ? Option.getOrElse(config.appDataDirectory, () =>
@@ -196,6 +203,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     resourcesPath,
     homeDirectory,
     appDataDirectory: Option.isSome(config.t3Home) ? baseDir : appDataDirectory,
+    newProjectsRoot,
     baseDir,
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
