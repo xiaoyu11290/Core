@@ -93,6 +93,7 @@ jobs:
           apps/web/src/components/Sidebar.drag.browser.test.tsx
           apps/web/src/components/Sidebar.locale.browser.test.tsx
           apps/web/src/components/files/ProjectWorkspaceFiles.browser.test.tsx
+          apps/web/src/hooks/useNewProject.browser.test.tsx
       - name: Install MSVC Spectre libraries
         shell: pwsh
         run: |
