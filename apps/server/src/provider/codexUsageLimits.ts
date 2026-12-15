@@ -116,6 +116,23 @@ function codexResetCreditsToContract(
   };
 }
 
+export function codexAllowance(
+  fallback: CodexRateLimitSnapshot,
+  buckets?: Readonly<Record<string, CodexRateLimitSnapshot>> | null,
+): CodexRateLimitSnapshot {
+  const main = buckets?.codex;
+  if (!main) return fallback;
+  if (fallback.limitId && fallback.limitId !== "codex") return main;
+  // Some CLI versions split the main allowance between the legacy field and the bucket.
+  return {
+    ...fallback,
+    ...main,
+    primary: main.primary ?? fallback.primary ?? null,
+    secondary: main.secondary ?? fallback.secondary ?? null,
+    individualLimit: main.individualLimit ?? fallback.individualLimit ?? null,
+  };
+}
+
 export function codexRateLimitsToLimits(input: {
   readonly snapshot: CodexRateLimitSnapshot;
   readonly rateLimitsByLimitId?:
@@ -126,7 +143,9 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const windows = codexRateLimitsToWindows(
+    codexAllowance(input.snapshot, input.rateLimitsByLimitId),
+  );
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,

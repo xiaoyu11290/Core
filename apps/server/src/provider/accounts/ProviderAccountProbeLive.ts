@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { probeClaudeCapabilities } from "../ClaudeProvider.ts";
+import { codexAllowance } from "../codexUsageLimits.ts";
 import { withCodexAppServerClient } from "../CodexProvider.ts";
 import { claudeUsageResponseToLimits } from "../claudeUsageLimits.ts";
 import { ProviderAccountProbeHooks } from "./ProviderAccountAdapters.ts";
@@ -46,6 +47,8 @@ const probeCodex = Effect.fn("ProviderAccountProbe.probeCodex")(function* (
     ): Effect.fn.Return<Effect.Success<ReturnType<CodexProbe>>> {
       const read = yield* Effect.result(client.request("account/read", { refreshToken: refresh }));
       if (read._tag === "Failure") {
+        if (read.failure._tag === "CodexAppServerRequestError" && read.failure.code === 429)
+          return { rateLimited: true, ...probeUnavailable };
         return read.failure._tag === "CodexAppServerRequestError" && read.failure.code === 401
           ? { unauthorized: true }
           : probeUnavailable;
@@ -66,7 +69,7 @@ const probeCodex = Effect.fn("ProviderAccountProbe.probeCodex")(function* (
         return {
           ...identity,
           verified: true,
-          rateLimits: limits.success.rateLimitsByLimitId?.codex ?? limits.success.rateLimits,
+          rateLimits: codexAllowance(limits.success.rateLimits, limits.success.rateLimitsByLimitId),
           ...(limits.success.accountId ? { accountId: limits.success.accountId } : {}),
         };
       if (limits.failure._tag === "CodexAppServerRequestError") {

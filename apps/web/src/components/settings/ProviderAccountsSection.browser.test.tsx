@@ -6,14 +6,18 @@ import {
   ProviderInstanceId,
   type ProviderAccountsInstanceSummary,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { WebI18nContext } from "../../i18n/WebI18nContext";
 import { translateWebMessage } from "../../i18n/messages";
+import { serverEnvironment } from "../../state/server";
+import { ModelPickerAccountBar } from "../chat/ModelPickerAccountBar";
+import { UsageProviderAccountsLimits } from "../usage/UsageProviderAccountsLimits";
 import { ProviderAccountsSection } from "./ProviderAccountsSection";
 
 const mocks = vi.hoisted(() => ({
@@ -491,6 +495,168 @@ describe("ProviderAccountsSection", () => {
     await expect.element(row.getByText("当前生效", { exact: true })).toBeVisible();
     await expect.element(row.getByText("Work Pro", { exact: true })).toBeVisible();
     await expect.element(row.getByRole("button", { name: /重新登录/ })).not.toBeInTheDocument();
+  });
+
+  it("shares usage, cooldown validation, refresh and reset across settings, limits and the picker", async () => {
+    resetAccountMocks();
+    const base = makeCodexSummary();
+    const work = base.accounts[0]!;
+    const snapshot = (session: number, weekly: number, minute: number, expired = false) => {
+      const limited = session === 100 || expired;
+      const reset = NOW + (expired ? -60_000 : 227 * 60_000);
+      const checkedAt = new Date(NOW + minute * 60_000).toISOString();
+      const summary: ProviderAccountsInstanceSummary = {
+        ...base,
+        accounts: [
+          {
+            ...work,
+            account: {
+              ...work.account,
+              label: "Account a31eec",
+              accountIdentity: { plan: "Pro" },
+              cooldownUntilMs: limited ? NOW + 227 * 60_000 : null,
+            },
+            quota: {
+              accountId: work.account.id,
+              credentialRevision: 1,
+              state: limited && !expired ? "rate-limited" : "ok",
+              checkedAt,
+              resetAt: new Date(reset).toISOString(),
+              windows: [
+                {
+                  id: "primary",
+                  kind: "session",
+                  label: "Session",
+                  labelDescriptor: { code: "session" },
+                  windowDurationMins: 300,
+                  usedPercent: session,
+                  resetsAt: new Date(reset).toISOString(),
+                },
+                {
+                  id: "secondary",
+                  kind: "weekly",
+                  label: "Weekly",
+                  labelDescriptor: { code: "weekly" },
+                  windowDurationMins: 10080,
+                  usedPercent: weekly,
+                  resetsAt: new Date(NOW + 468000000).toISOString(),
+                },
+              ],
+            },
+          },
+          {
+            ...base.accounts[1]!,
+            quota: {
+              ...base.accounts[1]!.quota!,
+              windows: [
+                {
+                  ...base.accounts[1]!.quota!.windows[0]!,
+                  label: "Session",
+                  labelDescriptor: { code: "session" },
+                  windowDurationMins: 300,
+                },
+              ],
+            },
+          },
+        ],
+      };
+      return AsyncResult.success({ instances: [summary] });
+    };
+    const registry = AtomRegistry.make();
+    using _dispose = { [Symbol.dispose]: () => registry.dispose() };
+    const accounts = Atom.make(snapshot(0, 6, -120, true));
+    using _list = vi.spyOn(serverEnvironment, "providerAccountsList").mockReturnValue(accounts);
+    const update = (session: number, weekly: number, minute: number) =>
+      registry.set(accounts, snapshot(session, weekly, minute));
+    let finishValidation!: () => void;
+    const validate = new Promise<void>((resolve) => {
+      finishValidation = resolve;
+    });
+    mocks.validateAccount.mockImplementationOnce(async () => {
+      await validate;
+      update(100, 24, -2);
+      return AsyncResult.success({ valid: true, account: work.account });
+    });
+    mocks.refreshQuota.mockImplementationOnce(async () => {
+      update(100, 26, -1);
+      return AsyncResult.success({ quotas: [] });
+    });
+    await page.viewport(1000, 710);
+    await using screen = await render(
+      wrapI18n(
+        "zh-CN",
+        <RegistryContext value={registry}>
+          <div className="mx-auto max-w-4xl space-y-5 bg-background p-6 text-foreground">
+            <ProviderAccountsSection
+              environmentId={ENV_ID}
+              instanceId={base.instanceId}
+              driverKind={base.driverKind}
+              providerKind="codex"
+              instanceDisplayName="Codex"
+              readOnly={false}
+              nowOverride={NOW}
+            />
+            <UsageProviderAccountsLimits
+              environments={[{ environmentId: ENV_ID, providers: [] }]}
+              hiddenDrivers={new Set()}
+              now={NOW}
+            />
+            <ModelPickerAccountBar
+              environmentId={ENV_ID}
+              instanceId={base.instanceId}
+              nowOverride={NOW}
+            />
+          </div>
+        </RegistryContext>,
+      ),
+    );
+    const row = screen.getByTestId("provider-account-row-codex-work");
+    const usage = screen.getByTestId("usage-account-row-codex-work");
+    const bar = screen.getByTestId("model-picker-account-trigger");
+    const shot = async (name: string) => {
+      if (import.meta.env.VITE_CAPTURE_QUOTA === "1") {
+        await page.screenshot({ path: `node_modules/.cache/quota-refresh/${name}.png` });
+      }
+    };
+    const expectUsage = async (session: number, weekly: number) => {
+      for (const surface of [row, usage]) {
+        await expect.element(surface.getByText(`剩余 ${session}%`, { exact: true })).toBeVisible();
+        await expect.element(surface.getByText(`剩余 ${weekly}%`, { exact: true })).toBeVisible();
+      }
+      await expect
+        .element(bar.getByText(`5h ${session}% · 7d ${weekly}%`, { exact: false }))
+        .toBeVisible();
+    };
+    await expect.element(row.getByText("立即重置")).not.toBeInTheDocument();
+    await expect.element(usage.getByText("剩余 100%")).not.toBeInTheDocument();
+    update(60, 16, -4);
+    await expectUsage(40, 84);
+    await shot("01-consumption");
+    update(100, 22, -3);
+    await expectUsage(0, 78);
+    await shot("01b-limited");
+    const button = row.getByRole("button", { name: /校验/ });
+    await button.click();
+    await expect.element(row.getByRole("status")).toBeVisible();
+    finishValidation();
+    await expect.element(button).toBeEnabled();
+    await expect.element(row.getByRole("status")).not.toBeInTheDocument();
+    await expectUsage(0, 76);
+    await expect.element(row.getByText("冷却中 3h 47m")).toBeVisible();
+    await shot("02-validated");
+    await usage.getByRole("button", { name: "刷新" }).click();
+    await expectUsage(0, 74);
+    const time = new Date(NOW - 60_000).toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    await expect.element(row.getByText(`最近检查 ${time}`)).toBeVisible();
+    await expect.element(usage.getByText(`更新于 ${time}`)).toBeVisible();
+    await shot("03-refreshed");
+    update(2, 27, 0);
+    await expectUsage(98, 73);
+    await expect.element(row.getByText("限流")).not.toBeInTheDocument();
+    await shot("04-reset");
   });
 
   it("supports renaming and removing an account with confirmation", async () => {

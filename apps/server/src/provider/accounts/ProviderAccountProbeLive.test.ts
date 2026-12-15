@@ -74,7 +74,7 @@ describe("managed Codex credential probe", () => {
           return result === 200
             ? Effect.succeed({
                 accountId: "fixture-workspace",
-                rateLimits: { primary: { usedPercent: 100 } },
+                rateLimits: { primary: { usedPercent: 100 }, secondary: { usedPercent: 49 } },
                 rateLimitsByLimitId: { codex: { primary: { usedPercent: 21 } } },
               })
             : Effect.fail({ _tag: "CodexAppServerRequestError", code: result });
@@ -101,6 +101,7 @@ describe("managed Codex credential probe", () => {
           assert.isTrue(result.verified);
           assert.strictEqual(result.accountId, "fixture-workspace");
           assert.strictEqual(result.rateLimits?.primary?.usedPercent, 21);
+          assert.strictEqual(result.rateLimits?.secondary?.usedPercent, 49);
         } else if (last === 401) {
           assert.isTrue(result.unauthorized);
           assert.isNotTrue(result.verified);

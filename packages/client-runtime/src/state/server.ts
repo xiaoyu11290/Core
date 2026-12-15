@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   type ProjectId,
+  ProviderAccountError,
   type ProviderInstanceId,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -1704,6 +1705,19 @@ export function createServerEnvironmentAtoms<R, E>(
     validateProviderAccount: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:accounts-validate",
       tag: WS_METHODS.providerAccountsValidate,
+      execute: (input) =>
+        requestGuarded(WS_METHODS.providerAccountsValidate, input).pipe(
+          Effect.timeoutOrElse({
+            duration: "22 seconds",
+            orElse: () =>
+              Effect.fail(
+                new ProviderAccountError({
+                  code: "validation-failed",
+                  detail: "The server did not finish account verification. Please retry.",
+                }),
+              ),
+          }),
+        ),
       onSuccess: ({ environmentId }, registry) =>
         bumpProviderAccountsRevision(environmentId, registry),
       concurrency: {
@@ -1738,6 +1752,19 @@ export function createServerEnvironmentAtoms<R, E>(
     refreshProviderAccountQuota: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:accounts-refresh-quota",
       tag: WS_METHODS.providerAccountsRefreshQuota,
+      execute: (input) =>
+        requestGuarded(WS_METHODS.providerAccountsRefreshQuota, input).pipe(
+          Effect.timeoutOrElse({
+            duration: "50 seconds",
+            orElse: () =>
+              Effect.fail(
+                new ProviderAccountError({
+                  code: "quota-probe-failed",
+                  detail: "The server did not finish the quota check. Please retry.",
+                }),
+              ),
+          }),
+        ),
       onSuccess: ({ environmentId }, registry) =>
         bumpProviderAccountsRevision(environmentId, registry),
       concurrency: {

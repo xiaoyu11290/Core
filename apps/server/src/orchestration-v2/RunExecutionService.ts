@@ -656,6 +656,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly prepareAccountFailure?: (
     failure: OrchestrationV2ProviderFailure,
   ) => Effect.Effect<OrchestrationV2ProviderFailure>;
+  readonly onAccountUsed?: () => Effect.Effect<void>;
   readonly onAccountFailure?: (
     failure: OrchestrationV2ProviderFailure,
     providerThread: OrchestrationV2ProviderThread,
@@ -1328,11 +1329,13 @@ export const layer: Layer.Layer<
             terminal.status === "interrupted" &&
             ((input.hasYieldedToChild !== undefined && (yield* input.hasYieldedToChild())) ||
               (yield* workspaceHandedOff));
-          if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            const committed = yield* writeTerminal(terminal);
-            if (committed && terminal.status === "failed" && !terminal.childTurnsContinue) {
-              yield* input.onAccountFailure?.(terminal.failure, providerThread) ?? Effect.void;
-            }
+          const committed =
+            (handedOff && (yield* writeTerminal({ ...terminal, status: "completed" }))) ||
+            (yield* writeTerminal(terminal));
+          if (committed && terminal.status === "failed" && !terminal.childTurnsContinue) {
+            yield* input.onAccountFailure?.(terminal.failure, providerThread) ?? Effect.void;
+          } else if (committed) {
+            yield* input.onAccountUsed?.() ?? Effect.void;
           }
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());

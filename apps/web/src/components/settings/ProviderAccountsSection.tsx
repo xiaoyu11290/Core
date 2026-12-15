@@ -10,6 +10,7 @@ import type {
   ProviderAccountUsage,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerProvider,
 } from "@t3tools/contracts";
 import {
   ArrowDownIcon,
@@ -41,6 +42,9 @@ import { cn } from "../../lib/utils";
 import {
   type AccountHealthBadgeState,
   activeCooldownUntilMs,
+  accountUsageLimits,
+  withAccountUsage,
+  currentAccountWindows,
   classifyAccountHealth,
   autoSwitchOnExhausted,
   formatAccountFailover,
@@ -153,7 +157,7 @@ function ProviderAccountRow({
   const cooldownText = formatAccountCooldown(activeCooldownUntilMs(entry, now), now, locale);
   const checkedAt = formatCheckedAt(entry.quota?.checkedAt, locale);
   const balanceText = formatAccountBalanceList(entry.quota?.balances, locale);
-  const windows = entry.quota?.windows ?? [];
+  const windows = currentAccountWindows(entry, now);
   const isCopilot = summary.providerKind === "copilot";
   const isExternalOpaque = summary.capabilities.isolationMode === "external-opaque";
   const isRowBusy = busyKey !== null && busyKey.endsWith(`:${entry.account.id}`);
@@ -545,7 +549,7 @@ function ProviderAccountRow({
                   : "Quota status: Unknown (GitHub Copilot CLI does not expose a reliable subscription quota API; account isolation and switching remain supported).")}
             </span>
           </div>
-        ) : entry.quota?.errorMessage && windows.length === 0 && !balanceText ? (
+        ) : entry.quota?.errorMessage && !balanceText ? (
           <p className="text-xs text-muted-foreground">
             {zh &&
             entry.quota.source === "deepseek-harness" &&
@@ -571,6 +575,7 @@ export function ProviderAccountsSection({
   readOnly,
   initialSummary,
   harnessUsage,
+  liveProvider,
   nowOverride,
 }: {
   readonly environmentId: EnvironmentId;
@@ -582,6 +587,7 @@ export function ProviderAccountsSection({
   readonly readOnly: boolean;
   /** Optional injected summary for isolated previews/tests without live RPC. */
   readonly initialSummary?: ProviderAccountsInstanceSummary | undefined;
+  readonly liveProvider?: ServerProvider | undefined;
   readonly harnessUsage?: ProviderAccountUsage | undefined;
   readonly nowOverride?: number | undefined;
 }) {
@@ -606,10 +612,11 @@ export function ProviderAccountsSection({
 
   const nowTick = useNowMinute();
   const now = nowOverride ?? Date.parse(`${nowTick}:00.000Z`);
+  const limits = liveProvider && summary ? accountUsageLimits(liveProvider, summary) : undefined;
   const orderedAccounts = summary
     ? orderProviderAccounts(summary).map((entry) =>
         withHarnessBalance(
-          entry,
+          withAccountUsage(entry, limits, now),
           harnessUsage?.kind === "money" && harnessUsage.checkedAt >= summary.route.updatedAt
             ? harnessUsage
             : undefined,
@@ -677,8 +684,9 @@ export function ProviderAccountsSection({
 
   const handleValidate = async (accountId: ProviderAccountId) => {
     setBusyKey(`validate:${accountId}`);
-    const result = await actions.validateAccount({ instanceId, accountId });
-    setBusyKey(null);
+    const result = await actions
+      .validateAccount({ instanceId, accountId })
+      .finally(() => setBusyKey(null));
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -705,11 +713,12 @@ export function ProviderAccountsSection({
 
   const handleRefreshQuota = async (accountId?: ProviderAccountId) => {
     setBusyKey(accountId ? `refresh:${accountId}` : "refresh:all");
-    const result = await actions.refreshQuota({
-      instanceId,
-      ...(accountId !== undefined ? { accountId } : {}),
-    });
-    setBusyKey(null);
+    const result = await actions
+      .refreshQuota({
+        instanceId,
+        ...(accountId !== undefined ? { accountId } : {}),
+      })
+      .finally(() => setBusyKey(null));
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -718,6 +727,17 @@ export function ProviderAccountsSection({
           result.cause,
           zh ? "未能获取最新额度。" : "Could not refresh quota.",
         ),
+      });
+      return;
+    }
+    if (
+      result.value.quotas.some(
+        (q) => q.state === "usage-unavailable" || q.state === "stale-token" || q.errorMessage,
+      )
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: zh ? "部分账号额度暂不可用" : "Some quotas are unavailable",
       });
       return;
     }

@@ -121,6 +121,7 @@ import {
 } from "../antigravityCallback.ts";
 import { makeAntigravityAcpRuntime } from "../acp/AntigravityAcpSupport.ts";
 import { runAccountSignInProcess } from "./ProviderAccountSignInProcess.ts";
+import { executionQuota, needsQuotaRead, windowQuota } from "./ProviderAccountQuota.ts";
 import * as ProviderAccountStore from "./ProviderAccountStore.ts";
 
 export interface ProviderAccountServiceShape {
@@ -168,6 +169,7 @@ export interface ProviderAccountServiceShape {
     input: ProviderAccountsSwitchInput,
   ) => Effect.Effect<ProviderAccountsSwitchResult, ProviderAccountError>;
 
+  readonly refreshAfterTurn: (binding: ProviderAccountExecutionBinding) => Effect.Effect<void>;
   readonly refreshQuota: (
     input: ProviderAccountsRefreshQuotaInput,
   ) => Effect.Effect<ProviderAccountsRefreshQuotaResult, ProviderAccountError>;
@@ -218,6 +220,7 @@ export interface ProviderAccountServiceShape {
     readonly binding: ProviderAccountExecutionBinding;
     readonly reason: ProviderAccountFailoverReason;
     readonly retryAtMs?: number | null;
+    readonly exhaustedWindow?: "weekly" | "session" | undefined;
     readonly hasNativeHistory: boolean;
     readonly safeToResume: boolean;
   }) => Effect.Effect<ProviderAccountFailoverEvent | undefined, ProviderAccountError>;
@@ -549,6 +552,228 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  type Probe = Effect.Success<ReturnType<typeof probeProviderAccountQuota>>;
+  type ProbeResult = {
+    account: ProviderAccount;
+    quota: ProviderAccountQuotaSnapshot;
+    verified: boolean;
+  };
+  const probes = new Map<string, Fiber.Fiber<ProbeResult, ProviderAccountError>>();
+  const probeSlots = yield* Semaphore.make(3);
+  const isWindowAccount = (account: ProviderAccount) =>
+    account.providerKind === "codex" || account.providerKind === "claude";
+
+  const commitProbe = Effect.fn("ProviderAccountService.commitProbe")(function* (
+    original: ProviderAccount,
+    result: Probe,
+    automatic: boolean,
+  ) {
+    const account = Option.getOrUndefined(yield* store.getAccountById(original.id));
+    if (
+      !account ||
+      account.createdAt !== original.createdAt ||
+      account.credentialRevision !== original.credentialRevision ||
+      account.providerInstanceId !== original.providerInstanceId ||
+      account.cooldownUntilMs !== original.cooldownUntilMs
+    ) {
+      return yield* new ProviderAccountError({
+        code: "quota-probe-failed",
+        detail: "The account changed while its quota was being checked. Please retry.",
+      });
+    }
+    let quota = result.quota;
+    const previous = Option.getOrUndefined(
+      yield* store.getQuotaForRevision(account.id, account.credentialRevision),
+    );
+    const cooling = (account.cooldownUntilMs ?? 0) > Date.parse(quota.checkedAt);
+    // A failed or partial read cannot refute a window the provider just exhausted.
+    if (cooling && previous?.state === "rate-limited" && quota.state !== "stale-token") {
+      const missing = previous.windows.filter(
+        (w) =>
+          w.usedPercent >= 100 &&
+          w.resetsAt &&
+          Date.parse(w.resetsAt) > Date.parse(quota.checkedAt) &&
+          !quota.windows.some((next) => next.kind === w.kind),
+      );
+      if (
+        missing.length ||
+        (automatic && previous.source === "execution" && !quota.windows.length)
+      ) {
+        quota = windowQuota(
+          account,
+          quota.checkedAt,
+          [...missing, ...quota.windows],
+          previous.source ?? "execution",
+          {
+            rateLimited: true,
+            retryAtMs: account.cooldownUntilMs!,
+            ...(quota.errorMessage ? { errorMessage: quota.errorMessage } : {}),
+          },
+        );
+      }
+    }
+    const updated: ProviderAccount = {
+      ...account,
+      ...(result.statusHint && account.status !== "paused" ? { status: result.statusHint } : {}),
+      ...(result.identityUpdate
+        ? { accountIdentity: { ...account.accountIdentity, ...result.identityUpdate } }
+        : {}),
+      ...(quota.state === "rate-limited" && quota.retryAtMs != null
+        ? { cooldownUntilMs: quota.retryAtMs }
+        : quota.state === "ok" && isWindowAccount(account) && (!automatic || !cooling)
+          ? { cooldownUntilMs: null }
+          : {}),
+      updatedAt: quota.checkedAt,
+    };
+    yield* store.transaction(
+      Effect.gen(function* () {
+        yield* store.pruneStaleQuotas(account.id, account.credentialRevision);
+        yield* store.upsertQuota(quota);
+        yield* store.upsertAccount(updated);
+      }),
+    );
+    yield* PubSub.publish(changes, undefined);
+    return { account: updated, quota, verified: result.statusHint === "active" };
+  });
+
+  const runtimeQuota = Effect.fn("ProviderAccountService.runtimeQuota")(function* (
+    account: ProviderAccount,
+    binding: ProviderAccountExecutionBinding,
+  ) {
+    if (Option.isNone(providerRegistryOpt)) return;
+    const provider = (yield* providerRegistryOpt.value.getProviders).find(
+      (p) =>
+        p.instanceId === account.providerInstanceId &&
+        p.accountBinding?.accountId === account.id &&
+        p.accountBinding.credentialRevision === account.credentialRevision,
+    );
+    const limits = provider?.usageLimits;
+    if (
+      !limits ||
+      limits.unavailable ||
+      limits.checkedAt <= binding.boundAt ||
+      limits.checkedAt <= account.updatedAt ||
+      !limits.windows.some((w) => w.kind === "session") ||
+      !limits.windows.some((w) => w.kind === "weekly")
+    )
+      return;
+    const quota = windowQuota(account, limits.checkedAt, limits.windows, "provider-runtime");
+    if (
+      quota.windows.length === limits.windows.length &&
+      quotaIsFresh(quota, yield* Clock.currentTimeMillis)
+    )
+      return quota;
+  });
+
+  const probeAccount = Effect.fn("ProviderAccountService.probeAccount")(function* (
+    account: ProviderAccount,
+    instanceConfig: ProviderInstanceConfig,
+    trigger?: "reset" | ProviderAccountExecutionBinding,
+  ) {
+    const key = `${account.id}:${account.credentialRevision}:${account.cooldownUntilMs}`;
+    const pending = probes.get(key);
+    if (pending) {
+      const shared = yield* Fiber.join(pending);
+      // A passive runtime update cannot verify credentials for a concurrent manual check.
+      if (trigger || shared.quota.source !== "provider-runtime") return shared;
+      const followUp = probes.get(key);
+      if (followUp) return yield* Fiber.join(followUp);
+    }
+    const work = Effect.gen(function* () {
+      const read = provideAdapterServices(probeProviderAccountQuota({ account, instanceConfig }));
+      if (!isWindowAccount(account)) {
+        return yield* read.pipe(
+          Effect.timeoutOrElse({
+            duration: "14 seconds",
+            orElse: () =>
+              Effect.fail(
+                new ProviderAccountError({
+                  code: "quota-probe-failed",
+                  detail: "Account quota check timed out. Please retry.",
+                }),
+              ),
+          }),
+          Effect.flatMap((result) => commitProbe(account, result, false)),
+          mutationLock.withPermit,
+        );
+      }
+      const runtime =
+        trigger && trigger !== "reset" ? yield* runtimeQuota(account, trigger) : undefined;
+      const result: Probe | undefined = runtime ? { quota: runtime } : undefined;
+      const response =
+        result ??
+        (yield* read.pipe(
+          Effect.timeoutOrElse({
+            duration: "14 seconds",
+            orElse: () =>
+              DateTime.now.pipe(
+                Effect.map((at) => ({
+                  quota: windowQuota(account, DateTime.formatIso(at), [], "timeout", {
+                    errorMessage: "Quota check timed out.",
+                  }),
+                })),
+              ),
+          }),
+          probeSlots.withPermit,
+        ));
+      return yield* commitProbe(
+        account,
+        response,
+        trigger !== undefined && trigger !== "reset",
+      ).pipe(mutationLock.withPermit);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          probes.delete(key);
+        }),
+      ),
+      Effect.forkIn(serviceScope, { uninterruptible: false }),
+    );
+    const fiber = yield* work;
+    probes.set(key, fiber);
+    return yield* Fiber.join(fiber);
+  });
+
+  const inBackground = <A>(work: Effect.Effect<A, ProviderAccountError>) =>
+    work.pipe(
+      Effect.catch(() => Effect.logWarning("Could not refresh provider account quota.")),
+      Effect.forkIn(serviceScope, { uninterruptible: false }),
+      Effect.asVoid,
+    );
+
+  const readIfExpired = Effect.fn("ProviderAccountService.readIfExpired")(function* (
+    account: ProviderAccount,
+    config: ProviderInstanceConfig,
+    quota: ProviderAccountQuotaSnapshot | undefined,
+  ) {
+    if (
+      isWindowAccount(account) &&
+      account.profilePath &&
+      account.status !== "paused" &&
+      needsQuotaRead(quota, account, yield* Clock.currentTimeMillis)
+    ) {
+      yield* inBackground(probeAccount(account, config, "reset"));
+    }
+  });
+
+  const refreshAfterTurn: ProviderAccountServiceShape["refreshAfterTurn"] = (binding) =>
+    inBackground(
+      Effect.gen(function* () {
+        const account = Option.getOrUndefined(yield* store.getAccountById(binding.accountId));
+        if (
+          !account ||
+          !isWindowAccount(account) ||
+          !account.profilePath ||
+          account.status === "paused" ||
+          account.providerInstanceId !== binding.providerInstanceId ||
+          account.credentialRevision !== binding.credentialRevision
+        )
+          return;
+        const config = (yield* getConfigMap())[binding.providerInstanceId];
+        if (config) yield* probeAccount(account, config, binding);
+      }),
+    );
+
   const listAccounts: ProviderAccountServiceShape["listAccounts"] = Effect.fn(
     "ProviderAccountService.listAccounts",
   )(function* (input) {
@@ -606,6 +831,8 @@ const make = Effect.gen(function* () {
         const quotaOpt = includeQuotas
           ? yield* store.getQuotaForRevision(account.id, account.credentialRevision)
           : Option.none<ProviderAccountQuotaSnapshot>();
+        if (Option.isSome(quotaOpt) && !pausedSet.has(account.id))
+          yield* readIfExpired(account, entry.config, quotaOpt.value);
         withQuota.push({
           account,
           quota: Option.getOrNull(quotaOpt),
@@ -1008,55 +1235,96 @@ const make = Effect.gen(function* () {
 
   const validateAccount: ProviderAccountServiceShape["validateAccount"] = Effect.fn(
     "ProviderAccountService.validateAccount",
-  )(function* (input) {
-    const resolved = yield* resolveInstanceEntry(input.instanceId);
-    const accountOpt = yield* store.getAccountById(input.accountId);
-    if (Option.isNone(accountOpt) || accountOpt.value.providerInstanceId !== input.instanceId) {
-      return yield* new ProviderAccountError({
-        code: "account-not-found",
-        instanceId: input.instanceId,
-        accountId: input.accountId,
-        detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
-      });
-    }
-    const account = accountOpt.value;
-    const outcome = yield* provideAdapterServices(
-      validateProviderAccount({
-        account,
-        instanceConfig: resolved.config,
-        ...(managedCodexOAuth(account) ? { verifyAccount: true } : {}),
-      }),
-    );
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const updated: ProviderAccount = {
-      ...account,
-      status:
-        (outcome.status === "unknown" && !outcome.quota) || account.status === "paused"
-          ? account.status
-          : outcome.status,
-      accountIdentity: outcome.identity
-        ? { ...account.accountIdentity, ...outcome.identity }
-        : account.accountIdentity,
-      updatedAt: now,
-    };
-    yield* store.transaction(
-      Effect.gen(function* () {
-        yield* store.upsertAccount(updated);
-        if (outcome.quota) yield* store.upsertQuota(outcome.quota);
-        if (managedCodexOAuth(account) && outcome.valid && outcome.status === "active") {
-          const oldQuota = yield* store.getQuotaForRevision(account.id, account.credentialRevision);
-          if (Option.isSome(oldQuota) && oldQuota.value.state === "stale-token") {
-            yield* store.deleteAllQuotasForAccount(account.id);
+  )(
+    function* (input) {
+      const resolved = yield* resolveInstanceEntry(input.instanceId);
+      const accountOpt = yield* store.getAccountById(input.accountId);
+      if (Option.isNone(accountOpt) || accountOpt.value.providerInstanceId !== input.instanceId) {
+        return yield* new ProviderAccountError({
+          code: "account-not-found",
+          instanceId: input.instanceId,
+          accountId: input.accountId,
+          detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
+        });
+      }
+      const account = accountOpt.value;
+      if (
+        (account.providerKind === "codex" && probeHooks.probeCodex) ||
+        (account.providerKind === "claude" && probeHooks.probeClaude)
+      ) {
+        const checked = yield* probeAccount(account, resolved.config);
+        return {
+          account: checked.account,
+          valid: checked.verified,
+          ...(!checked.verified
+            ? { reason: checked.quota.errorMessage ?? "Account verification was unavailable." }
+            : {}),
+        };
+      }
+      return yield* mutationLock.withPermit(
+        Effect.gen(function* () {
+          const current = yield* store.getAccountById(input.accountId);
+          if (Option.isNone(current) || current.value.providerInstanceId !== input.instanceId) {
+            return yield* new ProviderAccountError({
+              code: "account-not-found",
+              detail: "Account no longer available.",
+            });
           }
-        }
-      }),
-    );
-    return {
-      account: updated,
-      valid: outcome.valid,
-      ...(outcome.reason ? { reason: outcome.reason } : {}),
-    };
-  }, mutationLock.withPermit);
+          const account = current.value;
+          const outcome = yield* provideAdapterServices(
+            validateProviderAccount({
+              account,
+              instanceConfig: resolved.config,
+              ...(managedCodexOAuth(account) ? { verifyAccount: true } : {}),
+            }),
+          );
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const updated: ProviderAccount = {
+            ...account,
+            status:
+              (outcome.status === "unknown" && !outcome.quota) || account.status === "paused"
+                ? account.status
+                : outcome.status,
+            accountIdentity: outcome.identity
+              ? { ...account.accountIdentity, ...outcome.identity }
+              : account.accountIdentity,
+            updatedAt: now,
+          };
+          yield* store.transaction(
+            Effect.gen(function* () {
+              yield* store.upsertAccount(updated);
+              if (outcome.quota) yield* store.upsertQuota(outcome.quota);
+              if (managedCodexOAuth(account) && outcome.valid && outcome.status === "active") {
+                const oldQuota = yield* store.getQuotaForRevision(
+                  account.id,
+                  account.credentialRevision,
+                );
+                if (Option.isSome(oldQuota) && oldQuota.value.state === "stale-token") {
+                  yield* store.deleteAllQuotasForAccount(account.id);
+                }
+              }
+            }),
+          );
+          yield* PubSub.publish(changes, undefined);
+          return {
+            account: updated,
+            valid: outcome.valid,
+            ...(outcome.reason ? { reason: outcome.reason } : {}),
+          };
+        }),
+      );
+    },
+    Effect.timeoutOrElse({
+      duration: "18 seconds",
+      orElse: () =>
+        Effect.fail(
+          new ProviderAccountError({
+            code: "validation-failed",
+            detail: "Account verification timed out. Please retry.",
+          }),
+        ),
+    }),
+  );
 
   const updateAccount: ProviderAccountServiceShape["updateAccount"] = (input) =>
     withPerson(
@@ -1449,72 +1717,54 @@ const make = Effect.gen(function* () {
 
   const refreshQuota: ProviderAccountServiceShape["refreshQuota"] = Effect.fn(
     "ProviderAccountService.refreshQuota",
-  )(function* (input) {
-    const environmentId = yield* getEnvironmentId;
-    const resolved = yield* resolveInstanceEntry(input.instanceId);
-    const { accounts, route } = yield* ensureInstanceSeeded({
-      environmentId,
-      instanceId: resolved.instanceId,
-      config: resolved.config,
-      driverKind: resolved.driverKind,
-      providerKind: resolved.providerKind,
-    });
-
-    const pausedSet = new Set(route.pausedAccountIds);
-    const targets =
-      input.accountId !== undefined
-        ? accounts.filter((account) => account.id === input.accountId)
-        : accounts.filter((account) => !pausedSet.has(account.id));
-
-    if (input.accountId !== undefined && targets.length === 0) {
-      return yield* new ProviderAccountError({
-        code: "account-not-found",
-        instanceId: input.instanceId,
-        accountId: input.accountId,
-        detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
-      });
-    }
-
-    const quotas: Array<ProviderAccountQuotaSnapshot> = [];
-    for (const account of targets) {
-      const result = yield* provideAdapterServices(
-        probeProviderAccountQuota({
-          account,
-          instanceConfig: resolved.config,
+  )(
+    function* (input) {
+      const environmentId = yield* getEnvironmentId;
+      const resolved = yield* resolveInstanceEntry(input.instanceId);
+      const { accounts, route } = yield* mutationLock.withPermit(
+        ensureInstanceSeeded({
+          environmentId,
+          instanceId: resolved.instanceId,
+          config: resolved.config,
+          driverKind: resolved.driverKind,
+          providerKind: resolved.providerKind,
         }),
       );
-      yield* store.pruneStaleQuotas(account.id, account.credentialRevision);
-      yield* store.upsertQuota(result.quota);
-      quotas.push(result.quota);
 
-      if (result.identityUpdate || result.statusHint || result.quota.retryAtMs != null) {
-        const now = DateTime.formatIso(yield* DateTime.now);
-        yield* store.upsertAccount({
-          ...account,
-          ...(result.statusHint && account.status !== "paused"
-            ? { status: result.statusHint }
-            : {}),
-          ...(result.identityUpdate
-            ? {
-                accountIdentity: {
-                  ...account.accountIdentity,
-                  ...result.identityUpdate,
-                },
-              }
-            : {}),
-          ...(result.quota.state === "rate-limited" && result.quota.retryAtMs != null
-            ? { cooldownUntilMs: result.quota.retryAtMs }
-            : {}),
-          updatedAt: now,
+      const pausedSet = new Set(route.pausedAccountIds);
+      const targets =
+        input.accountId !== undefined
+          ? accounts.filter((account) => account.id === input.accountId)
+          : accounts.filter((account) => !pausedSet.has(account.id));
+
+      if (input.accountId !== undefined && targets.length === 0) {
+        return yield* new ProviderAccountError({
+          code: "account-not-found",
+          instanceId: input.instanceId,
+          accountId: input.accountId,
+          detail: `Account '${input.accountId}' not found on instance '${input.instanceId}'.`,
         });
       }
-    }
 
-    return {
-      instanceId: resolved.instanceId,
-      quotas,
-    };
-  }, mutationLock.withPermit);
+      const quotas = yield* Effect.forEach(
+        targets,
+        (account) =>
+          probeAccount(account, resolved.config).pipe(Effect.map((result) => result.quota)),
+        { concurrency: 3 },
+      );
+      return { instanceId: resolved.instanceId, quotas };
+    },
+    Effect.timeoutOrElse({
+      duration: "45 seconds",
+      orElse: () =>
+        Effect.fail(
+          new ProviderAccountError({
+            code: "quota-probe-failed",
+            detail: "Account quota refresh timed out. Please retry.",
+          }),
+        ),
+    }),
+  );
 
   const resolveActiveInjection: ProviderAccountServiceShape["resolveActiveInjection"] = Effect.fn(
     "ProviderAccountService.resolveActiveInjection",
@@ -1598,6 +1848,13 @@ const make = Effect.gen(function* () {
       });
     }
 
+    if (isWindowAccount(activeAccount) && activeAccount.profilePath) {
+      const quota = yield* store.getQuotaForRevision(
+        activeAccount.id,
+        activeAccount.credentialRevision,
+      );
+      yield* readIfExpired(activeAccount, instanceConfig, Option.getOrUndefined(quota));
+    }
     const binding: ProviderAccountExecutionBinding = {
       accountId: activeAccount.id,
       credentialRevision: activeAccount.credentialRevision,
@@ -1685,6 +1942,17 @@ const make = Effect.gen(function* () {
           const priorQuota = Option.getOrUndefined(
             yield* store.getQuotaForRevision(failed.id, failed.credentialRevision),
           );
+          const runtime =
+            !stale && isWindowAccount(failed)
+              ? yield* runtimeQuota(failed, input.binding)
+              : undefined;
+          const exhausted =
+            runtime?.state === "rate-limited" &&
+            runtime.retryAtMs != null &&
+            (!input.exhaustedWindow ||
+              runtime.windows.some((w) => w.kind === input.exhaustedWindow && w.usedPercent >= 100))
+              ? runtime
+              : undefined;
           const resetAtMs =
             priorQuota?.state === "rate-limited"
               ? (priorQuota.retryAtMs ??
@@ -1694,7 +1962,11 @@ const make = Effect.gen(function* () {
             ? null
             : Math.max(
                 failed.cooldownUntilMs ?? 0,
-                computeCooldownUntilMs({ nowMs, retryAtMs: input.retryAtMs ?? resetAtMs, policy }),
+                computeCooldownUntilMs({
+                  nowMs,
+                  retryAtMs: exhausted?.retryAtMs ?? input.retryAtMs ?? resetAtMs,
+                  policy,
+                }),
               );
           const routeMoved = () =>
             personHasPriority() ||
@@ -1880,6 +2152,18 @@ const make = Effect.gen(function* () {
                     source: "execution",
                   });
                 }
+                if (cooldownUntilMs !== null && isWindowAccount(failed)) {
+                  yield* store.upsertQuota(
+                    exhausted ??
+                      executionQuota(
+                        failed,
+                        priorQuota,
+                        createdAt,
+                        cooldownUntilMs,
+                        input.exhaustedWindow,
+                      ),
+                  );
+                }
                 if (routeMoved()) {
                   target = undefined;
                   blockedBy = "manualPriority";
@@ -1928,6 +2212,8 @@ const make = Effect.gen(function* () {
               Effect.tap(() => PubSub.publish(changes, undefined)),
               Effect.uninterruptible,
             );
+          if (!stale && !exhausted && isWindowAccount(failed))
+            yield* refreshAfterTurn(input.binding);
           return event;
         }),
       );
@@ -2337,6 +2623,7 @@ const make = Effect.gen(function* () {
     removeAccount,
     switchAccount,
     refreshQuota,
+    refreshAfterTurn,
     resolveActiveInjection,
     bindThreadExecution,
     getThreadExecutionBinding,

@@ -40,6 +40,7 @@ import {
   antigravityAccountFingerprint,
   antigravitySummaryWindows,
 } from "../antigravityUsageLimits.ts";
+import { windowQuota } from "./ProviderAccountQuota.ts";
 import { codexRateLimitsToLimits, type CodexRateLimitSnapshot } from "../codexUsageLimits.ts";
 import {
   assertNotGlobalUserConfigPath,
@@ -1318,32 +1319,15 @@ export const probeProviderAccountQuota = Effect.fn(
             statusHint: "needs-reauth",
           };
         }
+        const at = DateTime.formatIso(yield* DateTime.now);
         const limits = res.rateLimits
-          ? codexRateLimitsToLimits({ snapshot: res.rateLimits, checkedAt })
+          ? codexRateLimitsToLimits({ snapshot: res.rateLimits, checkedAt: at })
           : undefined;
-        const windows = limits?.windows ?? [];
-        const exhausted =
-          res.rateLimited === true || windows.some((window) => window.usedPercent >= 100);
-        const resetAt = deriveResetAtFromWindows(windows);
-        const retryAtMs =
-          res.retryAtMs ??
-          (exhausted && resetAt && Number.isFinite(Date.parse(resetAt))
-            ? Date.parse(resetAt)
-            : null);
         return {
-          quota: makeSnapshot({
-            state: exhausted
-              ? "rate-limited"
-              : windows.length > 0
-                ? "ok"
-                : res.errorMessage
-                  ? "usage-unavailable"
-                  : "unknown",
-            windows,
-            resetAt,
-            retryAtMs,
-            errorMessage: res.errorMessage ?? null,
-            source: "codex-app-server",
+          quota: windowQuota(account, at, limits?.windows ?? [], "codex-app-server", {
+            rateLimited: res.rateLimited === true || !!res.rateLimits?.rateLimitReachedType,
+            ...(res.retryAtMs !== undefined ? { retryAtMs: res.retryAtMs } : {}),
+            ...(res.errorMessage ? { errorMessage: redactSecretsFromText(res.errorMessage) } : {}),
           }),
           ...(identityUpdate ? { identityUpdate } : {}),
           ...(res.verified
@@ -1382,32 +1366,21 @@ export const probeProviderAccountQuota = Effect.fn(
             statusHint: "needs-reauth",
           };
         }
-        const windows = res.windows ?? [];
-        const exhausted =
-          res.rateLimited === true || windows.some((window) => window.usedPercent >= 100);
-        const resetAt = deriveResetAtFromWindows(windows);
-        const retryAtMs =
-          res.retryAtMs ??
-          (exhausted && resetAt && Number.isFinite(Date.parse(resetAt))
-            ? Date.parse(resetAt)
-            : null);
         return {
-          quota: makeSnapshot({
-            state: exhausted
-              ? "rate-limited"
-              : windows.length > 0
-                ? "ok"
-                : res.errorMessage
-                  ? "usage-unavailable"
-                  : "unknown",
-            windows,
-            resetAt,
-            retryAtMs,
-            errorMessage: res.errorMessage ?? null,
-            source: "claude-sdk",
-          }),
+          quota: windowQuota(
+            account,
+            DateTime.formatIso(yield* DateTime.now),
+            res.windows ?? [],
+            "claude-sdk",
+            {
+              ...res,
+              ...(res.errorMessage
+                ? { errorMessage: redactSecretsFromText(res.errorMessage) }
+                : {}),
+            },
+          ),
           ...(identityUpdate ? { identityUpdate } : {}),
-          statusHint: "active",
+          ...(!res.errorMessage ? { statusHint: "active" as const } : {}),
         };
       }
       return {

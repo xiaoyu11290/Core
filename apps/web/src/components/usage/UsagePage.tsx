@@ -262,6 +262,9 @@ export function UsagePage() {
     reportFailure: false,
   });
 
+  const refreshQuota = useAtomCommand(serverEnvironment.refreshProviderAccountQuota, {
+    reportFailure: false,
+  });
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -287,23 +290,27 @@ export function UsagePage() {
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
       Promise.all(
-        Array.from(presentations, ([environmentId, presentation]) => {
+        Array.from(presentationsWithProviders, ([environmentId, presentation]) => {
           if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
-            if (
-              !automatic &&
-              typeof serverEnvironment.providerAccountsRevisionAtom === "function"
-            ) {
-              appAtomRegistry.update(
-                serverEnvironment.providerAccountsRevisionAtom(environmentId),
-                (revision) => revision + 1,
-              );
-            }
-            return refreshUsageLimits(
-              environmentId,
-              () => refreshProviders({ environmentId, input: {} }),
-              automatic,
-            );
+            const windows = automatic
+              ? []
+              : presentation.serverConfig.providers.filter(
+                  (provider) =>
+                    provider.enabled &&
+                    !usesChatGptSharing(provider) &&
+                    (provider.driver === "codex" || provider.driver === "claudeAgent"),
+                );
+            return Promise.all([
+              refreshUsageLimits(
+                environmentId,
+                () => refreshProviders({ environmentId, input: {} }),
+                automatic,
+              ),
+              ...windows.map((provider) =>
+                refreshQuota({ environmentId, input: { instanceId: provider.instanceId } }),
+              ),
+            ]);
           }
         }),
       ),
@@ -388,7 +395,7 @@ export function UsagePage() {
       windowDays,
       showingLimits,
     ]),
-    intervalMs: showingLimits ? 60_000 : 30_000,
+    intervalMs: showingLimits ? null : 30_000,
     refreshOnShow: showingLimits,
   });
 

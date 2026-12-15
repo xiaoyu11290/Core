@@ -9,6 +9,7 @@ import {
   ServerProviderUsageWindow,
   UsageProviderKind,
 } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -28,6 +29,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
+import { accountUsageLimits } from "../../state/providerAccounts";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -435,6 +437,27 @@ export function ResetCredits({
   );
 }
 
+// The pooled chart and the account cards subscribe to the same environment query.
+const accountSummaries = Atom.family((selected: ReadonlySet<EnvironmentId> | null) =>
+  Atom.make((get) => {
+    const presentations = get(environmentPresentations.presentationsWithProvidersAtom);
+    return new Map(
+      [...presentations].flatMap(([environmentId, presentation]) => {
+        if (
+          (selected && !selected.has(environmentId)) ||
+          !presentation.serverConfig ||
+          typeof serverEnvironment.providerAccountsList !== "function"
+        )
+          return [];
+        const result = get(
+          serverEnvironment.providerAccountsList({ environmentId, input: { includeQuotas: true } }),
+        );
+        return [[environmentId, AsyncResult.getOrElse(result, () => null)?.instances] as const];
+      }),
+    );
+  }),
+);
+
 /** Advance now only on explicit refresh to avoid page repaints from ticking. */
 export function UsageLimitsSection({
   selectedEnvironmentIds,
@@ -447,6 +470,7 @@ export function UsageLimitsSection({
 }) {
   const { locale } = useI18n();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const summaries = useAtomValue(accountSummaries(selectedEnvironmentIds));
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
@@ -455,7 +479,7 @@ export function UsageLimitsSection({
     [...presentations].flatMap(([id, presentation]) => {
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
       const config = presentation.serverConfig;
-      if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
+      if (config === null) return [[id, presentation] as const];
       return [
         [
           id,
@@ -463,7 +487,19 @@ export function UsageLimitsSection({
             ...presentation,
             serverConfig: {
               ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
+              providers: config.providers
+                .filter((provider) => isVisible(provider.driver))
+                .map((provider) => {
+                  const summary = summaries
+                    .get(id)
+                    ?.find((item) => item.instanceId === provider.instanceId);
+                  if (!summary || !["codex", "claude"].includes(summary.providerKind))
+                    return provider;
+                  const usageLimits = accountUsageLimits(provider, summary);
+                  return usageLimits === provider.usageLimits
+                    ? provider
+                    : { ...provider, usageLimits };
+                }),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
                 return accounts.length === 0 && source.accounts.length > 0

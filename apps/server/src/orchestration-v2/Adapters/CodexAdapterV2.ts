@@ -29,6 +29,7 @@ import {
   codexDefaultReasoningEffortOverride,
 } from "../../provider/CodexProvider.ts";
 import {
+  codexAllowance,
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
   codexMessageResetAt,
@@ -5026,11 +5027,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const response = yield* client
             .request("account/rateLimits/read", null)
             .pipe(Effect.timeout("10 seconds"));
-          const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
+          const read = codexAllowance(response.rateLimits, response.rateLimitsByLimitId);
           // A notification that landed during the read is newer than it.
-          yield* Ref.update(rateLimitSnapshot, (current) =>
+          const previous = yield* Ref.getAndUpdate(rateLimitSnapshot, (current) =>
             current === sent ? mergeCodexRateLimits(current, read) : current,
           );
+          if (previous === sent && adapterOptions.onUsageLimits) {
+            const update = codexRateLimitsToUpdate(read, previous);
+            if (update)
+              yield* adapterOptions.onUsageLimits({
+                ...update,
+                checkedAt: DateTime.formatIso(yield* DateTime.now),
+              });
+          }
         }).pipe(
           // The terminal waits on this read, so no failure may skip it; interruption ends both.
           Effect.catchCauseIf(

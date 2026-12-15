@@ -8,7 +8,6 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
-import { coreRoutingQuotaWindows } from "@t3tools/shared/coreRoutingQuota";
 import {
   AlertTriangleIcon,
   ArrowRightLeftIcon,
@@ -36,6 +35,7 @@ import {
   selectHealthyBackupAccount,
   useEnvironmentProviderAccounts,
   useProviderAccountActions,
+  withAccountUsage,
 } from "../../state/providerAccounts";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -217,30 +217,9 @@ export function ModelPickerAccountBar({
   if (!summary || summary.accounts.length === 0) return null;
 
   const now = nowOverride ?? mountNow;
-  const ordered = orderProviderAccounts(summary).map((entry): ProviderAccountWithQuota => {
-    if (
-      !entry.isActive ||
-      summary.driverKind !== "codex" ||
-      !usageLimits ||
-      entry.quota?.state === "stale-token" ||
-      entry.quota?.windows === usageLimits.windows ||
-      activeCooldownUntilMs(entry, now) !== null
-    )
-      return entry;
-    // A later, account-wide Codex probe can supersede the saved quota in either direction.
-    const windows = coreRoutingQuotaWindows({ driver: summary.driverKind, usageLimits }, "", now);
-    if (!windows.length) return entry;
-    return {
-      ...entry,
-      quota: {
-        accountId: entry.account.id,
-        credentialRevision: entry.account.credentialRevision,
-        checkedAt: usageLimits.checkedAt,
-        state: "ok",
-        windows: usageLimits.windows.filter((window) => windows.includes(window)),
-      },
-    };
-  });
+  const ordered = orderProviderAccounts(summary).map((entry) =>
+    withAccountUsage(entry, usageLimits, now),
+  );
   const activeEntry = ordered.find((entry) => entry.isActive) ?? ordered[0] ?? null;
   if (!activeEntry) return null;
 
@@ -293,8 +272,13 @@ export function ModelPickerAccountBar({
   const handleRefresh = async () => {
     if (refreshing || !summary.capabilities.canProbeQuota) return;
     setRefreshing(true);
-    await actions.refreshQuota({ instanceId });
-    setRefreshing(false);
+    const result = await actions.refreshQuota({ instanceId }).finally(() => setRefreshing(false));
+    if (result._tag === "Failure" || result.value.quotas.some((q) => q.errorMessage)) {
+      toastManager.add({
+        type: "warning",
+        title: zh ? "部分账号额度暂不可用" : "Some quotas are unavailable",
+      });
+    }
   };
 
   return (

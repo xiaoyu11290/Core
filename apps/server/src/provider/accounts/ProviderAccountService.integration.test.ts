@@ -31,6 +31,7 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -40,6 +41,8 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import * as ServerSettingsService from "../../serverSettings.ts";
+import { codexRateLimitsToLimits } from "../codexUsageLimits.ts";
+import * as ProviderRegistryMock from "../testUtils/providerRegistryMock.ts";
 import * as ProviderInstanceRegistryMutator from "../ProviderInstanceRegistryMutator.ts";
 import {
   applyAccountOverrideToInstanceInputs,
@@ -47,7 +50,7 @@ import {
   ProviderAccountRuntimeResolver,
 } from "./ProviderAccountRuntimeResolver.ts";
 import { ProviderAccountProbeHooks } from "./ProviderAccountAdapters.ts";
-import { classifyAccountFailure } from "./ProviderAccountFailover.ts";
+import { classifyAccountFailure, exhaustedWindow } from "./ProviderAccountFailover.ts";
 import { makeProviderAccountSecretRef } from "./ProviderAccountSecretVault.ts";
 import * as ProviderAccountService from "./ProviderAccountService.ts";
 import * as ProviderAccountStore from "./ProviderAccountStore.ts";
@@ -514,7 +517,7 @@ describe("ProviderAccountService integration", () => {
           const rows = (yield* service.listAccounts({ instanceId: codex })).instances[0]!.accounts;
           const restored = rows.find((row) => row.account.id === account.id)!;
           assert.strictEqual(restored.account.status, "active");
-          assert.notStrictEqual(restored.quota?.state, "stale-token");
+          assert.strictEqual(restored.quota?.windows[0]?.usedPercent, 20);
           assert.strictEqual(restored.account.credentialRevision, account.credentialRevision);
         }).pipe(Effect.provide(layer));
       }),
@@ -1207,6 +1210,319 @@ describe("ProviderAccountService integration", () => {
       ),
   );
 
+  it.effect("saves a same-revision 429 runtime snapshot without starting a second CLI", () =>
+    Effect.gen(function* () {
+      let probes = 0;
+      const checkedAt = "1970-01-01T00:00:30.000Z";
+      const usageLimits = codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {
+          primary: { usedPercent: 100, resetsAt: 7200, windowDurationMins: 300 },
+          secondary: { usedPercent: 21, resetsAt: 604800, windowDurationMins: 10080 },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* setupFailover(["primary"]);
+        const binding = Option.getOrThrow(
+          yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* service.failover({
+          threadId,
+          runId: rootRunId,
+          rootRunId,
+          binding,
+          reason: "rate-limited",
+          retryAtMs: 7200000,
+          hasNativeHistory: true,
+          safeToResume: false,
+        });
+        yield* TestClock.adjust("1 second");
+        const row = (yield* service.listAccounts({
+          instanceId: codex,
+        })).instances[0]!.accounts.find((item) => item.isActive)!;
+        assert.deepEqual(
+          row.quota?.windows.map((w) => w.usedPercent),
+          [100, 21],
+        );
+        assert.equal(row.quota?.source, "provider-runtime");
+        assert.equal(row.quota?.checkedAt, checkedAt);
+        assert.equal(probes, 0);
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            hooks: {
+              probeCodex: () =>
+                Effect.sync(() => {
+                  probes++;
+                  return { verified: true };
+                }),
+            },
+          }).pipe(
+            Layer.provide(
+              ProviderRegistryMock.layer([
+                {
+                  driver: ProviderDriverKind.make("codex"),
+                  instanceId: codex,
+                  enabled: true,
+                  installed: true,
+                  version: null,
+                  status: "ready",
+                  checkedAt,
+                  auth: { status: "authenticated" },
+                  models: [],
+                  skills: [],
+                  slashCommands: [],
+                  accountBinding: {
+                    accountId: ProviderAccountId.make("primary"),
+                    credentialRevision: 1,
+                  },
+                  usageLimits,
+                },
+              ]),
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "refreshes the launch account after a turn and coalesces expired reads without polling",
+    () =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          const service = yield* setupFailover(["primary", "backup"]);
+          const bind = service.bindThreadExecution({ instanceId: codex, threadId });
+          const binding = Option.getOrThrow(yield* bind);
+          const target = { instanceId: codex, accountId: binding.accountId };
+          const rows = service
+            .listAccounts({ instanceId: codex })
+            .pipe(Effect.map((result) => result.instances[0]!.accounts));
+          const change = service.changes.pipe(
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* service.refreshQuota(target);
+          yield* TestClock.adjust("1 minute");
+          yield* service.switchAccount({
+            instanceId: codex,
+            accountId: ProviderAccountId.make("backup"),
+          });
+          const updated = yield* change;
+          yield* service.refreshAfterTurn(binding);
+          yield* Fiber.join(updated);
+          const accounts = yield* rows;
+          const quota = accounts.find((item) => item.account.id === binding.accountId)?.quota;
+          assert.deepStrictEqual(
+            quota?.windows.map((w) => w.usedPercent),
+            [47, 18],
+          );
+          assert.strictEqual(quota?.checkedAt, "1970-01-01T00:01:00.000Z");
+          assert.isNull(accounts.find((item) => item.isActive)?.quota);
+          yield* service.switchAccount(target);
+          yield* TestClock.adjust("6 hours");
+          assert.strictEqual(reads, 2);
+          const calibrated = yield* change;
+          yield* rows;
+          yield* Deferred.await(started);
+          yield* bind;
+          yield* rows;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(calibrated);
+          const fresh = (yield* rows).find((item) => item.isActive)?.quota;
+          assert.deepStrictEqual(
+            fresh?.windows.map((w) => w.usedPercent),
+            [3, 19],
+          );
+          assert.strictEqual(fresh?.resetAt, "1970-01-01T11:00:00.000Z");
+          assert.strictEqual(reads, 3);
+        }).pipe(
+          Effect.provide(
+            makeIntegrationLayer({
+              hooks: {
+                probeCodex: () =>
+                  Effect.gen(function* () {
+                    const index = ++reads;
+                    if (index === 3) {
+                      yield* Deferred.succeed(started, undefined);
+                      yield* Deferred.await(release);
+                    }
+                    return {
+                      verified: true,
+                      rateLimits: {
+                        primary: {
+                          usedPercent: index === 1 ? 12 : index === 2 ? 47 : 3,
+                          resetsAt: index < 3 ? 18000 : 39600,
+                        },
+                        secondary: { usedPercent: 16 + index, resetsAt: 604800 },
+                      },
+                    };
+                  }),
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps an explicit weekly block through a hung read and discards old credential results",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const rotating = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let calls = 0;
+        yield* Effect.gen(function* () {
+          const service = yield* setupFailover(["primary"]);
+          const binding = Option.getOrThrow(
+            yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+          );
+          const target = { instanceId: codex, accountId: binding.accountId };
+          const row = service
+            .listAccounts({ instanceId: codex })
+            .pipe(Effect.map((r) => r.instances[0]!.accounts.find((a) => a.isActive)!));
+          yield* service.failover({
+            threadId,
+            runId: rootRunId,
+            rootRunId,
+            binding,
+            reason: "rate-limited",
+            exhaustedWindow: "weekly",
+            retryAtMs: 604800000,
+            hasNativeHistory: false,
+            safeToResume: false,
+          });
+          yield* Deferred.await(started);
+          const waiting = yield* service
+            .validateAccount(target)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* TestClock.adjust("15 seconds");
+          assert.isFalse((yield* Fiber.join(waiting)).valid);
+          const limited = (yield* row).quota!;
+          assert.deepStrictEqual(
+            limited.windows.map((w) => [w.kind, w.usedPercent]),
+            [["weekly", 100]],
+          );
+          assert.strictEqual(limited.state, "rate-limited");
+          assert.strictEqual(limited.errorMessage, "Quota check timed out.");
+          const again = yield* service.refreshQuota(target);
+          assert.strictEqual(again.quotas[0]?.retryAtMs, 604800000);
+          assert.strictEqual(again.quotas[0]?.windows[0]?.usedPercent, 23);
+          const old = yield* service.refreshQuota(target).pipe(Effect.exit, Effect.forkChild);
+          yield* Deferred.await(rotating);
+          yield* service.updateAccount({ ...target, tokenSnapshotJson: '{"fixture":"rotated"}' });
+          yield* Deferred.succeed(release, undefined);
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(old)));
+          assert.isNull((yield* row).quota);
+        }).pipe(
+          Effect.provide(
+            makeIntegrationLayer({
+              hooks: {
+                probeCodex: () =>
+                  Effect.gen(function* () {
+                    calls++;
+                    if (calls === 1)
+                      return yield* Deferred.succeed(started, undefined).pipe(
+                        Effect.andThen(Effect.never),
+                      );
+                    if (calls === 3) {
+                      yield* Deferred.succeed(rotating, undefined);
+                      yield* Deferred.await(release);
+                    }
+                    return {
+                      verified: true,
+                      rateLimits: {
+                        primary: { usedPercent: 23, resetsAt: 18000 },
+                        secondary: { usedPercent: 100, resetsAt: 604800 },
+                      },
+                    };
+                  }),
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("records exhaustion even when failover cannot move and validates during cooldown", () =>
+    Effect.gen(function* () {
+      let used = 10;
+      let probes = 0;
+      yield* Effect.gen(function* () {
+        const service = yield* setupFailover(["primary"]);
+        const binding = Option.getOrThrow(
+          yield* service.bindThreadExecution({ instanceId: codex, threadId }),
+        );
+        const target = { instanceId: codex, accountId: binding.accountId };
+        const row = service
+          .listAccounts({ instanceId: codex })
+          .pipe(
+            Effect.map((result) => result.instances[0]!.accounts.find((item) => item.isActive)!),
+          );
+        yield* service.refreshQuota(target);
+        const old = (yield* row).quota!;
+        yield* TestClock.adjust("1 minute");
+        used = 100;
+        yield* service.failover({
+          threadId,
+          runId: rootRunId,
+          rootRunId,
+          binding,
+          reason: "quota-exhausted",
+          retryAtMs: 7200000,
+          hasNativeHistory: true,
+          safeToResume: false,
+        });
+        const failed = yield* row;
+        assert.strictEqual(failed.quota?.state, "rate-limited");
+        assert.strictEqual(failed.quota?.windows[0]?.usedPercent, 100);
+        assert.notStrictEqual(failed.quota?.checkedAt, old.checkedAt);
+        yield* TestClock.adjust("1 minute");
+        const before = probes;
+        const [validation, refreshed] = yield* Effect.all(
+          [service.validateAccount(target), service.refreshQuota(target)],
+          { concurrency: "unbounded" },
+        );
+        assert.isTrue(validation.valid);
+        assert.strictEqual(probes, before + 1);
+        const current = yield* row;
+        assert.strictEqual(current.account.cooldownUntilMs, 7200000);
+        assert.strictEqual(current.quota?.checkedAt, refreshed.quotas[0]?.checkedAt);
+        assert.notStrictEqual(current.quota?.checkedAt, failed.quota?.checkedAt);
+        assert.strictEqual(current.quota?.windows[1]?.usedPercent, 30);
+        used = 5;
+        yield* TestClock.adjust("1 minute");
+        yield* service.validateAccount(target);
+        assert.strictEqual((yield* row).quota?.windows[0]?.usedPercent, 5);
+        assert.isNull((yield* row).account.cooldownUntilMs);
+      }).pipe(
+        Effect.provide(
+          makeIntegrationLayer({
+            hooks: {
+              probeCodex: () =>
+                Effect.sync(() => ({
+                  verified: true,
+                  rateLimits: {
+                    primary: { usedPercent: used, windowDurationMins: 300, resetsAt: 7200 },
+                    secondary: {
+                      usedPercent: ++probes === 1 ? 17 : 30,
+                      windowDurationMins: 10080,
+                      resetsAt: 200000,
+                    },
+                  },
+                })),
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "publishes a manual switch and binds the next send to the backup without moving the failed run",
     () =>
@@ -1372,6 +1688,19 @@ describe("ProviderAccountService integration", () => {
     assert.strictEqual(
       classifyAccountFailure({ ...base, class: "provider_error", code: "api_error_401" }),
       "stale-token",
+    );
+    assert.isUndefined(exhaustedWindow({ ...base, class: "usage_limit" }));
+    assert.strictEqual(
+      exhaustedWindow({ ...base, class: "usage_limit", code: "weekly_limit_reached" }),
+      "weekly",
+    );
+    assert.strictEqual(
+      exhaustedWindow({ ...base, class: "usage_limit", message: "5-hour limit reached" }),
+      "session",
+    );
+    assert.strictEqual(
+      exhaustedWindow({ ...base, class: "usage_limit", message: "weekly usage limit reached" }),
+      "weekly",
     );
     assert.isUndefined(classifyAccountFailure({ ...base, class: "unknown" }));
     assert.isUndefined(classifyAccountFailure({ ...base, class: "transport_error", code: "429" }));

@@ -50,6 +50,14 @@ export function classifyAccountFailure(
   return undefined;
 }
 
+export function exhaustedWindow(failure: OrchestrationV2ProviderFailure) {
+  const text = `${failure.code ?? ""} ${failure.message}`.replaceAll("_", " ");
+  const session = /\b5[ _-]*(?:h|hours?)\b|5\s*小时/i.test(text);
+  const weekly = /\b(?:weekly|7[ _-]*(?:d|days?))\b|每周|7\s*天/i.test(text);
+  if (session === weekly) return undefined;
+  return session ? "session" : "weekly";
+}
+
 export function resolveFailoverPolicy(route: Pick<ProviderAccountRoute, "failoverPolicy">) {
   const policy = route.failoverPolicy ?? DEFAULT_PROVIDER_ACCOUNT_FAILOVER_POLICY;
   return {
@@ -99,7 +107,12 @@ export function orderedBackups(
 
 export function quotaIsFresh(quota: ProviderAccountQuotaSnapshot, nowMs: number) {
   const age = nowMs - Date.parse(quota.checkedAt);
-  return age >= 0 && age < QUOTA_CACHE_MS;
+  return (
+    age >= 0 &&
+    age < QUOTA_CACHE_MS &&
+    (!quota.resetAt || Date.parse(quota.resetAt) > nowMs) &&
+    !quota.windows.some((w) => w.resetsAt && Date.parse(w.resetsAt) <= nowMs)
+  );
 }
 
 export function quotaCooldown(quota: ProviderAccountQuotaSnapshot | undefined, nowMs: number) {

@@ -7869,6 +7869,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const resetReceipt = yield* Deferred.make<void>();
       const snapshotReceipt = yield* Deferred.make<void>();
+      const reportedResets: Array<string | undefined> = [];
       const terminalReceipt = yield* Deferred.make<void>();
       const harness = yield* makeCodexReplayHarness(
         transcript,
@@ -7887,7 +7888,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           entry.label === "account/rateLimits/updated/late"
             ? Deferred.await(terminalReceipt)
             : Effect.void,
-        () => Deferred.succeed(snapshotReceipt, undefined),
+        (limits) => {
+          reportedResets.push(limits.windows[0]?.resetsAt ?? undefined);
+          return Deferred.succeed(snapshotReceipt, undefined);
+        },
       );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({
@@ -7916,8 +7920,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
       if (scenario.name === "deferred-reset" || scenario.name === "first-request-reset")
         assert.equal(terminal.failure.resetAt, resetAt);
-      if (scenario.name === "newer-reset-during-read")
+      if (scenario.name === "first-request-reset") assert.deepEqual(reportedResets, [resetAt]);
+      if (scenario.name === "newer-reset-during-read") {
         assert.equal(terminal.failure.resetAt, "2033-05-20T11:06:40.000Z");
+        assert.deepEqual(reportedResets, [terminal.failure.resetAt]);
+      }
       if (scenario.name === "matching-details")
         assert.equal(terminal.failure.message, "Detailed provider allowance explanation.");
       if ("resetAfter" in scenario) {

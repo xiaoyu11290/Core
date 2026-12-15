@@ -1451,6 +1451,7 @@ export function ProviderInstanceCard({
           instanceId={instanceId}
           driverKind={driverKind}
           providerKind={multiAccountProviderKind}
+          liveProvider={liveProvider}
           harnessUsage={harnessAccounts ? accountUsage : undefined}
           instanceDisplayName={displayName}
           accentColor={accentColor}

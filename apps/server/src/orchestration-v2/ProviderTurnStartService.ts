@@ -66,6 +66,7 @@ import * as ProviderAccountService from "../provider/accounts/ProviderAccountSer
 import {
   accountContinuationCommand,
   classifyAccountFailure,
+  exhaustedWindow,
 } from "../provider/accounts/ProviderAccountFailover.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -876,7 +877,7 @@ export const layer: Layer.Layer<
         ) {
           if (!accountService || !launchAccount) return;
           const reason = classifyAccountFailure(failure);
-          if (!reason) return;
+          if (!reason) return yield* accountService.refreshAfterTurn(launchAccount);
           const current = yield* projectionStore.getTurnStartContext(input.threadId, run.id);
           const failedRun = current.runs.find((item) => item.id === run.id);
           if (failedRun?.status !== "failed" || failedRun.activeAttemptId !== attempt.id) return;
@@ -910,6 +911,7 @@ export const layer: Layer.Layer<
             runId: run.id,
             rootRunId,
             binding: launchAccount,
+            exhaustedWindow: exhaustedWindow(failure),
             reason,
             retryAtMs: failure.resetAt == null ? null : Date.parse(failure.resetAt),
             hasNativeHistory:
@@ -2669,7 +2671,13 @@ export const layer: Layer.Layer<
               .map((turn) => turn.ordinal),
           ) + 1,
         resume: nativeResume && !portableAccountResume,
-        ...(launchAccount === undefined ? {} : { prepareAccountFailure, onAccountFailure }),
+        ...(launchAccount && accountService
+          ? {
+              prepareAccountFailure,
+              onAccountFailure,
+              onAccountUsed: () => accountService.refreshAfterTurn(launchAccount),
+            }
+          : {}),
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&

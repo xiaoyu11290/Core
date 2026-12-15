@@ -3217,6 +3217,18 @@ it.effect("records a finished run as failed when its ownership check cannot be r
   }),
 );
 
+it.effect("refreshes the launch account once for duplicate root terminal events", () =>
+  Effect.gen(function* () {
+    const { accountRefreshes } = yield* captureRootRunTermination({
+      key: "quota:duplicate-terminal",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: (ids) =>
+        Stream.make(rootTerminalEvent(ids, "completed"), rootTerminalEvent(ids, "completed")),
+    });
+    assert.equal(accountRefreshes, 1);
+  }),
+);
+
 it.effect("does not refresh pull requests for auxiliary or stale provider terminals", () =>
   Effect.gen(function* () {
     const { observed } = yield* captureRootRunTermination({
@@ -4003,6 +4015,7 @@ function captureRootRunTermination(input: {
     });
     const writtenItems = yield* Ref.make<ReadonlyArray<OrchestrationV2TurnItem>>([]);
     const finalEvents = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
+    const accountRefreshes = yield* Ref.make(0);
     const observed = yield* Ref.make<ReadonlyArray<string>>([]);
     const submittedEffects = yield* Ref.make<ReadonlyArray<PendingOrchestrationEffectV2>>([]);
     const committedEffects = yield* Ref.make<ReadonlyArray<PendingOrchestrationEffectV2>>([]);
@@ -4099,6 +4112,7 @@ function captureRootRunTermination(input: {
     const previewActivityEnded = yield* Effect.gen(function* () {
       const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
       const start = runExecution.startRootRun({
+        onAccountUsed: () => Ref.update(accountRefreshes, (count) => count + 1),
         commandId: CommandId.make(`command:${input.key}`),
         appThread: rootAppThread(ids.threadId),
         providerSessionId: ProviderSessionId.make(`session:${input.key}`),
@@ -4213,6 +4227,7 @@ function captureRootRunTermination(input: {
     }).pipe(Effect.provide(layerTest));
 
     return {
+      accountRefreshes: yield* Ref.get(accountRefreshes),
       previewActivityEnded,
       written: yield* Ref.get(writtenItems),
       finalEvents: yield* Ref.get(finalEvents),

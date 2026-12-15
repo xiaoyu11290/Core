@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   accountUsageLimits,
+  currentAccountWindows,
   classifyAccountHealth,
   classifyMultiAccountProviderKind,
   formatAccountBalanceList,
@@ -132,6 +133,24 @@ describe("providerAccounts state helpers", () => {
       ),
     ).toBe(old.usageLimits);
   });
+  it("hides a reset window and never revives a stale allowance after a 429 or unavailable read", () => {
+    const entry = makeEntry("work", { isActive: true });
+    const old = entry.quota!;
+    const provider = {
+      instanceId: INSTANCE_ID,
+      accountBinding: { accountId: entry.account.id, credentialRevision: 1 },
+      usageLimits: { checkedAt: old.checkedAt, windows: old.windows },
+    };
+    expect(currentAccountWindows(entry, Date.parse(old.windows[0]!.resetsAt!))).toEqual([]);
+    for (const state of ["rate-limited", "usage-unavailable"] as const) {
+      const newer = {
+        ...entry,
+        quota: { ...old, state, windows: [], checkedAt: new Date(NOW).toISOString() },
+      };
+      expect(accountUsageLimits(provider, makeSummary([newer], ["work"]))).toBeUndefined();
+    }
+  });
+
   it("only trusts unbound usage for a migrated account with no managed credentials", () => {
     const entry = makeEntry("default", { isActive: true, quota: null });
     const usageLimits = {

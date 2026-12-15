@@ -23,8 +23,11 @@ import {
   type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
+import { coreRoutingQuotaWindows } from "@t3tools/shared/coreRoutingQuota";
 import { isHarnessConfig } from "@t3tools/shared/deepSeekHarness";
 import { formatDuration, remainingPercent } from "@t3tools/shared/usageLimits";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { useEffect, useEffectEvent } from "react";
 import * as Cause from "effect/Cause";
 
 import { useEnvironmentQuery } from "./query";
@@ -164,13 +167,66 @@ export function accountUsageLimits(
   if (
     !quota ||
     quota.accountId !== account.id ||
-    quota.credentialRevision !== account.credentialRevision ||
-    (quota.state !== "ok" && quota.state !== "rate-limited") ||
-    !quota.windows.length ||
-    (live && !live.unavailable && Date.parse(live.checkedAt) >= Date.parse(quota.checkedAt))
+    quota.credentialRevision !== account.credentialRevision
   )
     return live;
-  return { checkedAt: quota.checkedAt, windows: quota.windows };
+  if (quota.state === "stale-token") return undefined;
+  if (
+    live &&
+    !live.unavailable &&
+    live.windows.length &&
+    Date.parse(live.checkedAt) > Date.parse(quota.checkedAt)
+  )
+    return live;
+  if ((quota.state !== "ok" && quota.state !== "rate-limited") || !quota.windows.length)
+    return account.isDefaultMigrated && !account.profilePath ? live : undefined;
+  return { ...live, unavailable: undefined, checkedAt: quota.checkedAt, windows: quota.windows };
+}
+
+export function currentAccountWindows(entry: ProviderAccountWithQuota, now: number) {
+  const { account, quota } = entry;
+  if (
+    !quota ||
+    ((account.cooldownUntilMs ?? 0) > now &&
+      quota.state === "ok" &&
+      account.updatedAt > quota.checkedAt)
+  )
+    return [];
+  return quota.windows.filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > now);
+}
+
+export function withAccountUsage(
+  entry: ProviderAccountWithQuota,
+  limits: ServerProvider["usageLimits"],
+  now: number,
+): ProviderAccountWithQuota {
+  if (
+    !entry.isActive ||
+    (entry.account.providerKind !== "codex" && entry.account.providerKind !== "claude") ||
+    !limits ||
+    limits.unavailable ||
+    entry.quota?.state === "stale-token" ||
+    (entry.quota && entry.quota.checkedAt >= limits.checkedAt)
+  )
+    return entry;
+  // The UI clock may be rounded down to the start of the minute.
+  const applicable = coreRoutingQuotaWindows(
+    { driver: entry.account.driverKind, usageLimits: limits },
+    "",
+    Math.max(now, Date.parse(limits.checkedAt)),
+  );
+  const windows = limits.windows.filter((w) => applicable.includes(w));
+  if (!windows.length) return entry;
+  return {
+    ...entry,
+    quota: {
+      accountId: entry.account.id,
+      credentialRevision: entry.account.credentialRevision,
+      checkedAt: limits.checkedAt,
+      state: "ok",
+      windows,
+    },
+  };
 }
 
 export function activeCooldownUntilMs(entry: ProviderAccountWithQuota, now: number): number | null {
@@ -187,8 +243,8 @@ export function activeCooldownUntilMs(entry: ProviderAccountWithQuota, now: numb
   return Math.max(...candidates);
 }
 
-function isAccountExhausted(entry: ProviderAccountWithQuota): boolean {
-  const windows = entry.quota?.windows ?? [];
+function isAccountExhausted(entry: ProviderAccountWithQuota, now: number): boolean {
+  const windows = currentAccountWindows(entry, now);
   return windows.some((window) => remainingPercent(window) <= 0);
 }
 
@@ -202,7 +258,7 @@ export function classifyAccountHealth(
   }
   if (
     activeCooldownUntilMs(entry, now) !== null ||
-    (entry.quota?.state === "ok" && isAccountExhausted(entry))
+    (entry.quota?.state === "ok" && isAccountExhausted(entry, now))
   ) {
     return "rate-limited";
   }
@@ -340,7 +396,8 @@ export function formatAccountQuotaSummary(
   const cooldown = formatAccountCooldown(activeCooldownUntilMs(entry, now), now, locale);
   if (health === "paused") return zh ? "已暂停" : "Paused";
   if (health === "needs-reauth") return zh ? "凭据过期" : "Needs re-auth";
-  if (health === "rate-limited") {
+  const windows = currentAccountWindows(entry, now);
+  if (health === "rate-limited" && !windows.length) {
     if (cooldown) return zh ? `限流 · ${cooldown}` : `Rate limited · ${cooldown}`;
     return zh ? "额度已耗尽 / 限流" : "Exhausted / Rate limited";
   }
@@ -348,9 +405,8 @@ export function formatAccountQuotaSummary(
     const formatted = formatAccountBalanceList(entry.quota.balances, locale);
     if (formatted) return zh ? `余额 ${formatted}` : `Balance ${formatted}`;
   }
-  const windows = entry.quota?.windows ?? [];
   if (windows.length > 0) {
-    return windows
+    const text = windows
       .slice(0, 2)
       .map((window) => {
         const pct = remainingPercent(window);
@@ -363,6 +419,17 @@ export function formatAccountQuotaSummary(
         return `${tag} ${pct}%`;
       })
       .join(" · ");
+    if (health === "rate-limited") {
+      const status = cooldown
+        ? zh
+          ? `限流 · ${cooldown}`
+          : `Rate limited · ${cooldown}`
+        : zh
+          ? "额度已耗尽"
+          : "Exhausted";
+      return `${status} · ${text}`;
+    }
+    return text;
   }
   if (!capabilities.canProbeQuota || entry.quota?.state === "unknown") {
     return zh ? "额度未知" : "Quota unknown";
@@ -491,7 +558,28 @@ export function useEnvironmentProviderAccounts(
         },
       })
     : null;
-  return useEnvironmentQuery(atom);
+  const query = useEnvironmentQuery(atom);
+  const recheckCached = useEffectEvent(() => {
+    if (!environmentId || !query.data || query.isPending) return;
+    const now = toServerClock(environmentId, Date.now());
+    if (
+      query.data.instances.some((summary) =>
+        summary.accounts.some(
+          ({ quota, isPaused }) =>
+            !isPaused &&
+            quota &&
+            ((quota.resetAt && Date.parse(quota.resetAt) <= now) ||
+              quota.windows.some((w) => w.resetsAt && Date.parse(w.resetsAt) <= now)),
+        ),
+      )
+    )
+      query.refresh();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a mounted query may have crossed a reset while another view kept the same atom alive
+  useEffect(() => {
+    if (atom) recheckCached();
+  }, [atom]);
+  return query;
 }
 
 export function useProviderAccountActions(environmentId: EnvironmentId | null) {

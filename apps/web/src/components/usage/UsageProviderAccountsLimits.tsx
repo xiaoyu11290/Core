@@ -22,6 +22,9 @@ import { cn } from "../../lib/utils";
 import {
   type AccountHealthBadgeState,
   activeCooldownUntilMs,
+  accountUsageLimits,
+  withAccountUsage,
+  currentAccountWindows,
   classifyAccountHealth,
   autoSwitchOnExhausted,
   formatAccountFailover,
@@ -113,7 +116,10 @@ function InstanceAccountsLimitCard({
   const actions = useProviderAccountActions(environmentId);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const ordered = orderProviderAccounts(summary);
+  const limits = providerMeta ? accountUsageLimits(providerMeta, summary) : undefined;
+  const ordered = orderProviderAccounts(summary).map((entry) =>
+    withAccountUsage(entry, limits, now),
+  );
   const healthyBackup = selectHealthyBackupAccount(summary, now);
   const displayName =
     providerMeta?.displayName?.trim() || fallbackProviderDisplayName(summary, locale);
@@ -123,11 +129,12 @@ function InstanceAccountsLimitCard({
   const handleRefresh = async (accountId?: ProviderAccountId) => {
     if (!summary.capabilities.canProbeQuota || !actions.canManageProviders) return;
     setBusyKey(accountId ? `refresh:${accountId}` : "refresh:all");
-    const result = await actions.refreshQuota({
-      instanceId: summary.instanceId,
-      ...(accountId !== undefined ? { accountId } : {}),
-    });
-    setBusyKey(null);
+    const result = await actions
+      .refreshQuota({
+        instanceId: summary.instanceId,
+        ...(accountId !== undefined ? { accountId } : {}),
+      })
+      .finally(() => setBusyKey(null));
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -136,6 +143,17 @@ function InstanceAccountsLimitCard({
           result.cause,
           zh ? "无法获取最新额度。" : "Could not refresh quota.",
         ),
+      });
+      return;
+    }
+    if (
+      result.value.quotas.some(
+        (q) => q.state === "usage-unavailable" || q.state === "stale-token" || q.errorMessage,
+      )
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: zh ? "部分账号额度暂不可用" : "Some quotas are unavailable",
       });
       return;
     }
@@ -256,7 +274,7 @@ function InstanceAccountsLimitCard({
             );
             const checkedAt = formatCheckedAt(entry.quota?.checkedAt, locale);
             const balanceText = formatAccountBalanceList(entry.quota?.balances, locale);
-            const windows = entry.quota?.windows ?? [];
+            const windows = currentAccountWindows(entry, now);
             const needsFailoverAction =
               entry.isActive && isAccountRateLimitedOrExhausted(entry, now);
 
@@ -403,7 +421,7 @@ function InstanceAccountsLimitCard({
                         ? "额度未知：Copilot CLI 暂不提供订阅剩余额度探测接口。"
                         : "Quota unknown: Copilot CLI does not expose a reliable subscription quota API.")}
                   </p>
-                ) : entry.quota?.errorMessage && windows.length === 0 && !balanceText ? (
+                ) : entry.quota?.errorMessage && !balanceText ? (
                   <p className="text-xs text-muted-foreground">{entry.quota.errorMessage}</p>
                 ) : null}
               </div>

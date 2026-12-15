@@ -123,10 +123,19 @@ describe("provider account query authorization", () => {
   it.effect.each([true, false])("honors the paired session's read grant (%s)", (canRead) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const list = vi.fn(() => Effect.succeed({ instances: [] }));
+        const changed = yield* Deferred.make<void>();
+        const reloaded = yield* Deferred.make<void>();
+        const list = vi.fn(() =>
+          Effect.gen(function* () {
+            if (yield* Deferred.isDone(changed)) yield* Deferred.succeed(reloaded, undefined);
+            return { instances: [] };
+          }),
+        );
         const subscribed = yield* Deferred.make<void>();
         const subscribe = vi.fn(() =>
-          Stream.fromEffect(Deferred.succeed(subscribed, undefined).pipe(Effect.as(0))),
+          Stream.fromEffect(Deferred.succeed(subscribed, undefined).pipe(Effect.as(0))).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(changed).pipe(Effect.as(1)))),
+          ),
         );
         const client = {
           [WS_METHODS.providerAccountsList]: list,
@@ -207,6 +216,8 @@ describe("provider account query authorization", () => {
           expect(list).toHaveBeenCalledWith({ includeQuotas: true });
           yield* Deferred.await(subscribed);
           expect(subscribe).toHaveBeenCalledWith({});
+          yield* Deferred.succeed(changed, undefined);
+          yield* Deferred.await(reloaded);
         } else {
           expect(String(result)).toContain("This connection requires orchestration:read.");
           expect(list).not.toHaveBeenCalled();
