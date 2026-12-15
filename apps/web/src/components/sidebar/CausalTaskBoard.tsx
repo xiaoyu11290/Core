@@ -1,19 +1,10 @@
-import { ChevronRightIcon } from "lucide-react";
-import { taskBodyText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
+import { ReadableTimeline } from "./ReadableTimeline";
+import { taskBodyText } from "@t3tools/shared/coreTaskText";
 import { TaskDetailCache } from "./taskDetailCache";
-import {
-  ClaimActions,
-  useTaskManage,
-  control,
-  subtle,
-  type Scope,
-  type Manage,
-  type Action,
-} from "./TaskClaimActions";
+import { ClaimActions, useTaskManage, control, type Scope, type Manage } from "./TaskClaimActions";
 import { useNavigate } from "@tanstack/react-router";
 import { randomUUID } from "../../lib/utils";
 import { TaskStatusButton, TimelineTaskOverview, ClippedTitle } from "./TaskOverview";
-import { DispatchBranches } from "./DispatchBranches";
 import {
   AuthOrchestrationOperateScope,
   CORE_TASK_ACTIVITY_PAGE_SIZE,
@@ -25,7 +16,7 @@ import {
   type CoreTaskTimelineNode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { memo, useLayoutEffect, useState } from "react";
+import { useState } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { serverEnvironment } from "../../state/server";
@@ -35,291 +26,9 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { threadEnvironment } from "../../state/threads";
 import { Button } from "../ui/button";
-import { WorkerStatusRing } from "../chat/ProjectWorkerLink";
 
 type Choice = { id: string; offset: number; revision?: number };
 const closed = (task: CoreTaskIndexEntry) => ["closed", "completed"].includes(task.status);
-const names = {
-  user_request: ["用户提出要求", "Request"],
-  boss_decision: ["主对话决策", "Decision"],
-  dispatch: ["派单", "Dispatch"],
-  child_interim: ["中途进展", "Progress"],
-  question_gate: ["阻塞提问", "Question"],
-  child_followup_comment: ["用户评论", "Comment"],
-  child_delivery: ["子对话交付", "Worker delivery"],
-  boss_delivery: ["主对话最终汇总", "Final delivery"],
-  task_lifecycle: ["生命周期", "Lifecycle"],
-} as const;
-const nodeTime = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-const mainline = new Set([
-  "user_request",
-  "boss_decision",
-  "boss_delivery",
-  "child_delivery",
-  "task_lifecycle",
-  "child_followup_comment",
-]);
-function NodeDetail({
-  node,
-  scope,
-  cache,
-  tools,
-  zh,
-}: {
-  node: CoreTaskTimelineNode;
-  scope: Scope;
-  cache: TaskDetailCache;
-  tools: boolean;
-  zh: boolean;
-}) {
-  const key = JSON.stringify([node.nodeId, node.toolCount, node.status, node.previewText]);
-  const [cached] = useState(() => cache.get(key));
-  const query = useEnvironmentQuery(
-    cached
-      ? null
-      : serverEnvironment.coreTaskNodeDetail({
-          environmentId: scope.root.environmentId,
-          input: {
-            rootThreadId: scope.root.threadId,
-            projectId: scope.projectId,
-            nodeId: node.nodeId,
-          },
-        }),
-  );
-  const detail = cached ?? query.data;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain successful RPC responses in the root-scoped cache until eviction or unmount.
-  useLayoutEffect(() => {
-    if (detail) cache.set(key, detail);
-  }, [cache, key, detail]);
-  return (
-    <div className="mt-2 border-t border-border pt-2">
-      {detail ? (
-        <>
-          <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-            {taskBodyText(detail.body)}
-            {detail.bodyTruncated && "…"}
-          </p>
-          {detail.toolTrace.length > 0 && (
-            <details
-              key={String(tools)}
-              open={tools}
-              className="mt-2 rounded border border-border/60 px-2 py-1.5 text-muted-foreground [&_summary]:cursor-pointer"
-            >
-              <summary>
-                {zh ? "工具记录" : "Tool trace"} · {detail.toolTrace.length}
-                {node.toolCount > detail.toolTrace.length && " / " + node.toolCount}
-              </summary>
-              {detail.toolTrace.map((t) => (
-                <details key={t.id}>
-                  <summary>
-                    {t.type} · {t.status}
-                  </summary>
-                  <pre className="whitespace-pre-wrap wrap-anywhere">{taskBodyText(t.detail)}</pre>
-                </details>
-              ))}
-            </details>
-          )}
-        </>
-      ) : (
-        (query.error ?? (query.isPending ? "…" : zh ? "原文不可用" : "Source unavailable"))
-      )}
-    </div>
-  );
-}
-const NodeCard = memo(function NodeCard({
-  node,
-  zh,
-  source,
-  delivery,
-  expanded,
-  tools,
-  onExpand,
-  onJump,
-  onSource,
-  onEdit,
-  manage,
-  scope,
-  cache,
-  writable,
-}: {
-  node: CoreTaskTimelineNode;
-  zh: boolean;
-  source: string;
-  delivery: CoreTaskTimelineNode | undefined;
-  expanded: boolean;
-  tools: boolean;
-  onExpand: (id: string, tools: boolean) => void;
-  onSource: (n: CoreTaskTimelineNode) => void;
-  onJump: (n: CoreTaskTimelineNode) => void;
-  onEdit: (n: CoreTaskTimelineNode) => void;
-  manage: Manage;
-  scope: Scope;
-  cache: TaskDetailCache;
-  writable: boolean;
-}) {
-  const { t } = useI18n();
-  const comment = node.kind === "child_followup_comment";
-  const repeated =
-    delivery &&
-    node.kind === "child_interim" &&
-    node.runId &&
-    delivery.runId === node.runId &&
-    delivery.threadId === node.threadId &&
-    delivery.previewText === node.previewText;
-  const exposed = comment || node.kind === "user_request" || node.kind === "boss_delivery";
-  const title = taskBodyText(node.title) || taskNodeTitle(node.previewText, "");
-  const time = new Date(node.createdAt);
-  const status = node.status;
-  const state =
-    status === "completed" ||
-    status === "running" ||
-    status === "waiting" ||
-    status === "pending" ||
-    status === "cancelled" ||
-    status === "interrupted" ||
-    status === "idle" ||
-    status === "failed"
-      ? t(`projectTasks.${status}`)
-      : status;
-  const toggle = () => onExpand(node.nodeId, false);
-  return (
-    <article
-      data-causal-node={node.nodeId}
-      data-user-comment={comment ? "" : undefined}
-      className={`relative min-w-0 px-3 py-2 text-xs ${comment ? "border-s border-primary bg-primary/5" : "rounded-lg border border-border/70 bg-card"} ${node.kind === "task_lifecycle" ? "border-dashed bg-muted/40" : ""}`}
-    >
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground">
-        <span className="tabular-nums">#{node.seq}</span>
-        <span className={exposed ? "font-semibold text-foreground" : "font-medium text-primary"}>
-          {repeated
-            ? (zh ? "执行记录 · 交付 #" : "Execution · Delivery #") + delivery.seq
-            : names[node.kind][zh ? 0 : 1]}
-        </span>
-        <span>v{node.revisionNum}</span>
-        {state && (
-          <span
-            className={
-              status === "failed"
-                ? "text-destructive"
-                : status === "running"
-                  ? "inline-flex items-center gap-1 text-primary"
-                  : ""
-            }
-          >
-            {status === "running" && <WorkerStatusRing state="running" label={state} />}
-            <span aria-hidden={status === "running"}>{state}</span>
-          </span>
-        )}
-        <span className="ms-auto inline-flex items-center gap-1">
-          {Number.isFinite(time.getTime()) && (
-            <time
-              className="tabular-nums"
-              dateTime={node.createdAt}
-              aria-label={time.toLocaleString()}
-            >
-              {nodeTime.format(time)}
-            </time>
-          )}
-          {writable && (
-            <button
-              className={subtle + " cursor-pointer leading-none"}
-              type="button"
-              aria-label={zh ? "管理节点" : "Manage node"}
-              onClick={() => onEdit(node)}
-            >
-              •••
-            </button>
-          )}
-        </span>
-      </div>
-      {node.quotePreview && (
-        <blockquote className="my-1 border-s ps-2 text-muted-foreground wrap-anywhere">
-          {taskBodyText(node.quotePreview)}
-        </blockquote>
-      )}
-      {repeated ? null : exposed ? (
-        !expanded && (
-          <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-            {taskBodyText(node.previewText) || title}
-            {Array.from(node.previewText).length === 240 && "…"}
-          </p>
-        )
-      ) : (
-        <button
-          type="button"
-          className="mt-1 block w-full cursor-pointer rounded text-start text-sm font-semibold hover:text-primary"
-          aria-expanded={expanded}
-          onClick={toggle}
-        >
-          <span className="line-clamp-2 wrap-anywhere">{title}</span>
-        </button>
-      )}
-      {!!node.reusedWindow && (
-        <span className="text-2xs text-primary">{zh ? "同窗复用" : "Reused chat"}</span>
-      )}
-      {source && (
-        <button
-          type="button"
-          onClick={() => onSource(node)}
-          disabled={!node.sourceCardId}
-          className="my-1 block max-w-full truncate border-s border-dashed border-primary ps-2 text-2xs text-primary"
-        >
-          ⑂ {zh ? "复用 · 引自任务" : "Reused from task"} {source}{" "}
-          {node.sourceRevision ? "v" + node.sourceRevision + " · " : ""}
-          {taskBodyText(node.sourceTitle ?? "")}
-        </button>
-      )}
-      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground [&_button]:cursor-pointer">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className="inline-flex items-center gap-0.5 rounded py-0.5 hover:text-foreground"
-          onClick={toggle}
-        >
-          <ChevronRightIcon aria-hidden className={`size-3.5 ${expanded ? "rotate-90" : ""}`} />
-          {expanded ? (zh ? "收起细节" : "Collapse details") : zh ? "展开细节" : "Expand details"}
-        </button>
-        {node.toolCount > 0 && (
-          <button
-            type="button"
-            className="rounded bg-muted px-1.5 py-0.5 hover:text-foreground"
-            onClick={() => onExpand(node.nodeId, true)}
-          >
-            {zh ? "工具" : "Tools"} {node.toolCount}
-          </button>
-        )}
-        {node.threadId && (
-          <button className={subtle} onClick={() => onJump(node)}>
-            {zh ? "跳原对话 ↗" : "Open chat ↗"}
-          </button>
-        )}
-        {writable && node.syncState === "pending_sync_to_boss" && (
-          <button
-            className="text-primary"
-            onClick={() => void manage({ action: "sync_child_to_boss", nodeId: node.nodeId })}
-          >
-            {zh ? "同步此结果给主对话" : "Sync result to main chat"}
-          </button>
-        )}
-      </div>
-      {expanded && (
-        <NodeDetail
-          key={JSON.stringify([node.nodeId, node.toolCount, node.status, node.previewText])}
-          node={node}
-          scope={scope}
-          cache={cache}
-          tools={tools}
-          zh={zh}
-        />
-      )}
-    </article>
-  );
-});
 function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) {
   const [offset, setOffset] = useState(0);
   const { t } = useI18n();
@@ -457,7 +166,6 @@ export function CausalTaskBoard({
           manage,
           writable,
           jump,
-          offset,
           onOffset,
         }}
       />
@@ -540,7 +248,6 @@ function TimelineView({
   manage,
   writable,
   jump,
-  offset,
   onOffset,
 }: {
   zh: boolean;
@@ -552,33 +259,14 @@ function TimelineView({
   onSelect: (c: Choice | null) => void;
   manage: Manage;
   writable: boolean;
-  offset: number;
   onOffset: (n: number) => void;
   jump: (thread: string, card?: string, message?: string | null) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [focus, setFocus] = useState(false),
-    [open, setOpen] = useState<{ id: string; tools: boolean } | null>(null),
-    [evidence, setEvidence] = useState(false),
-    [edit, setEdit] = useState<CoreTaskTimelineNode | "task" | null>(null);
-  const [mode, setMode] = useState<Action["action"]>("complete_task"),
-    [value, setValue] = useState(""),
-    [busy, setBusy] = useState(false);
+    [evidence, setEvidence] = useState(false);
   const version = selected.revision ?? null;
   const revision = version ?? task?.revisionNum;
-  const nodes =
-    board.nodes?.filter(
-      (n) =>
-        (revision === undefined || n.revisionNum === revision) && (!focus || mainline.has(n.kind)),
-    ) ?? [];
-  const deliveries = new Map(
-    nodes
-      .filter((n) => n.kind === "child_delivery" && n.assignmentId)
-      .map((n) => [n.assignmentId, n]),
-  );
-  const expand = useStableCallback((id: string, tools: boolean) =>
-    setOpen((prev) => (prev?.id === id && (!tools || prev.tools) ? null : { id, tools })),
-  );
   const onJump = useStableCallback((n: CoreTaskTimelineNode) => {
     if (n.threadId)
       void jump(
@@ -595,48 +283,8 @@ function TimelineView({
         ...(n.sourceRevision ? { revision: n.sourceRevision } : {}),
       });
   });
-  const onEdit = useStableCallback((n: CoreTaskTimelineNode) => {
-    setEdit(n);
-    setMode("split_to_new_task");
-    setValue("");
-  });
-  const cards = board.tasks ?? [],
-    targets = cards.filter(
-      (c) => c.cardId !== selected.id && (mode !== "merge_tasks" || !closed(c)),
-    ),
-    done = task && closed(task);
+  const cards = board.tasks ?? [];
   const snapshot = board.revisions?.find((r) => r.revisionNum === version);
-  const options =
-    edit === "task"
-      ? ([done ? "reopen_task" : "complete_task", "merge_tasks"] as const)
-      : (["split_to_new_task", "move_node_to_task"] as const);
-  const labels = {
-    complete_task: zh ? "完成任务" : "Complete task",
-    reopen_task: zh ? "重开修订" : "Reopen revision",
-    merge_tasks: zh ? "合并任务" : "Merge tasks",
-    split_to_new_task: zh ? "拆分出新任务" : "Split into new task",
-    move_node_to_task: zh ? "改挂其他卡" : "Move to another task",
-  };
-  const targetMode = mode === "merge_tasks" || mode === "move_node_to_task";
-  const submit = async () => {
-    if (busy || !edit) return;
-    setBusy(true);
-    const ok = await manage({
-      action: mode,
-      cardId: selected.id,
-      ...(edit === "task" ? {} : { nodeId: edit.nodeId }),
-      ...(targetMode
-        ? { targetCardId: value }
-        : mode === "split_to_new_task"
-          ? { title: value.trim() }
-          : { reason: value.trim() }),
-    }).finally(() => setBusy(false));
-    if (ok) {
-      setEdit(null);
-      if (mode === "merge_tasks") onSelect({ id: value, offset: 0 });
-      else onSelect({ id: selected.id, offset: 0 });
-    }
-  };
   return (
     <section className="flex min-h-0 flex-1 flex-col text-sm">
       <header className="space-y-2 border-b bg-background p-3">
@@ -703,99 +351,15 @@ function TimelineView({
               task={task}
               zh={zh}
               manage={manage}
-              disabled={busy}
               onChanged={() => {
-                setEdit(null);
                 onOffset(0);
                 onSelect({ id: selected.id, offset: 0 });
               }}
             />
           )}
-          {writable && version === null && (
-            <button
-              className={control}
-              onClick={() => {
-                setEdit("task");
-                setMode(done ? "reopen_task" : "complete_task");
-                setValue("");
-              }}
-            >
-              {zh ? "任务管理" : "Manage task"}
-            </button>
-          )}
         </div>
       </header>
       <div className="min-h-0 space-y-3 overflow-y-auto p-3">
-        {edit && (
-          <div
-            role="dialog"
-            aria-label={zh ? "任务操作" : "Task action"}
-            className="space-y-2 rounded-lg border bg-muted/30 p-3"
-          >
-            <select
-              className={control}
-              value={mode}
-              onChange={(e) => {
-                setMode(e.target.value as typeof mode);
-                setValue("");
-              }}
-            >
-              {options.map((o) => (
-                <option key={o} value={o}>
-                  {labels[o]}
-                </option>
-              ))}
-            </select>
-            {targetMode ? (
-              <select value={value} className={control} onChange={(e) => setValue(e.target.value)}>
-                <option value="">{zh ? "选择目标卡" : "Choose task"}</option>
-                {targets.map((t) => (
-                  <option value={t.cardId} key={t.cardId}>
-                    #{t.number} {t.title}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                className={control + " block w-full"}
-                placeholder={
-                  mode === "split_to_new_task"
-                    ? zh
-                      ? "新任务标题"
-                      : "New task title"
-                    : zh
-                      ? "原因"
-                      : "Reason"
-                }
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-              />
-            )}
-            {targetMode && (
-              <Pager
-                offset={offset}
-                size={20}
-                total={board.taskTotal ?? 0}
-                change={onOffset}
-                zh={zh}
-              />
-            )}
-            <div className="flex gap-2">
-              <Button
-                size="xs"
-                disabled={
-                  busy || (mode !== "complete_task" && mode !== "reopen_task" && !value.trim())
-                }
-                onClick={() => void submit()}
-              >
-                {zh ? "确认" : "Confirm"}
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => setEdit(null)}>
-                {zh ? "取消" : "Cancel"}
-              </Button>
-            </div>
-          </div>
-        )}
         {writable && version === null && !!board.pendingClaims?.length && (
           <details className="rounded border border-warning/40 px-2 py-1 text-xs">
             <summary className="text-warning">
@@ -826,39 +390,19 @@ function TimelineView({
             <p className="whitespace-pre-wrap wrap-anywhere">{taskBodyText(snapshot.summary)}</p>
           </blockquote>
         )}
-        <DispatchBranches nodes={nodes}>
-          <div className="space-y-2">
-            {nodes.map((n) => (
-              <NodeCard
-                key={n.nodeId}
-                node={n}
-                delivery={deliveries.get(n.assignmentId)}
-                zh={zh}
-                source={
-                  n.sourceNumber
-                    ? "#" + n.sourceNumber
-                    : n.sourceCardId || n.sourceNodeId
-                      ? cards.find((c) => c.cardId === n.sourceCardId)
-                        ? "#" + cards.find((c) => c.cardId === n.sourceCardId)?.number
-                        : zh
-                          ? "历史来源"
-                          : "Earlier source"
-                      : ""
-                }
-                expanded={open?.id === n.nodeId}
-                tools={open?.id === n.nodeId && open.tools}
-                onExpand={expand}
-                onSource={onSource}
-                onJump={onJump}
-                onEdit={onEdit}
-                manage={manage}
-                scope={scope}
-                cache={cache}
-                writable={writable && version === null}
-              />
-            ))}
-          </div>
-        </DispatchBranches>
+        <ReadableTimeline
+          key={JSON.stringify([revision, selected.offset])}
+          nodes={board.nodes}
+          revision={revision}
+          task={task}
+          cards={cards}
+          focus={focus}
+          zh={zh}
+          scope={scope}
+          cache={cache}
+          onJump={onJump}
+          onSource={onSource}
+        />
         <Pager
           offset={selected.offset}
           size={30}

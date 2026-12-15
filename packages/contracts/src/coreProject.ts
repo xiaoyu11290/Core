@@ -233,6 +233,7 @@ export const CoreTaskTimelineNode = Schema.Struct({
 });
 export type CoreTaskTimelineNode = typeof CoreTaskTimelineNode.Type;
 export const CoreTaskNodeDetailInput = Schema.Struct({
+  includeToolTrace: Schema.optionalKey(Schema.Boolean),
   projectId: ProjectId,
   rootThreadId: ThreadId,
   nodeId: Schema.optionalKey(Schema.String),

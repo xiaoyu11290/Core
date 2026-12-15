@@ -1,4 +1,5 @@
-import type { CoreTaskActivity, CoreTaskTimelineNode } from "@t3tools/contracts";
+import type { CoreTaskActivity } from "@t3tools/contracts";
+import type { CausalSection } from "./causalSections";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -51,7 +52,7 @@ function layoutBranches(
       from: source.memberId,
       to: round.memberId,
       lane: lanes.get(source.group ?? source.memberId)!,
-      slot: (i - (all.length - 1) / 2) * Math.min(6, 12 / all.length),
+      slot: (i - (all.length - 1) / 2) * Math.min(10, 20 / all.length),
       color: tones.get(source.group ?? source.memberId)!,
       reportOnly: source.reuse ?? !source.files?.length,
     })),
@@ -65,43 +66,33 @@ function layoutBranches(
 
 const colors = ["#3388ff", "#9965f5", "#10b981", "#f08a29", "#db5794", "#089fb8"];
 
-function causalLayout(nodes: readonly CoreTaskTimelineNode[]) {
+function causalLayout(sections: readonly CausalSection[], focus: boolean) {
+  const visible = new Set(sections.map((s) => s.node.nodeId));
   return layoutBranches(
-    nodes.map((n) => ({
-      memberId: n.nodeId,
-      sources: [
-        ...(n.parentNodeId
-          ? [
-              {
-                memberId: n.parentNodeId,
-                reuse: false,
-                group: n.kind === "dispatch" ? n.nodeId : n.parentNodeId,
-              },
-            ]
-          : []),
-        ...(n.sourceCardId || n.sourceNodeId
-          ? [
-              {
-                memberId: n.sourceNodeId ?? "source/" + n.sourceCardId,
-                reuse: true,
-                group: "reuse/" + (n.sourceNodeId ?? n.sourceCardId),
-              },
-            ]
-          : []),
-      ],
-    })),
+    sections.map(({ node, parent, branch, reuse }) => {
+      const sources = [];
+      if (!focus && branch) {
+        if (parent && parent !== node.nodeId && parent !== reuse)
+          sources.push({ memberId: parent, reuse: false, group: node.nodeId });
+        if (reuse) sources.push({ memberId: reuse, reuse: true, group: "reuse/" + node.nodeId });
+      } else if (!focus && node.kind === "boss_delivery" && parent && visible.has(parent)) {
+        sources.push({ memberId: parent, reuse: false, group: parent });
+      }
+      return { memberId: node.nodeId, sources };
+    }),
   );
 }
 
 export function DispatchBranches({
   rounds,
-  nodes,
+  sections,
+  focus,
   children,
 }: (
-  | { rounds: readonly Round[]; nodes?: never }
-  | { nodes: readonly CoreTaskTimelineNode[]; rounds?: never }
+  | { rounds: readonly Round[]; sections?: never; focus?: never }
+  | { sections: readonly CausalSection[]; focus: boolean; rounds?: never }
 ) & { children: ReactNode }) {
-  const layout = nodes ? causalLayout(nodes) : layoutBranches(rounds);
+  const layout = sections ? causalLayout(sections, focus) : layoutBranches(rounds);
   const { branches, gutter } = layout;
   const root = useRef<HTMLDivElement>(null);
   const [paths, setPaths] = useState<
@@ -133,7 +124,11 @@ export function DispatchBranches({
       const markerBounds = (card: HTMLElement | undefined, origin = false) => {
         if (card?.dataset.causalNode) {
           const rect = card.getBoundingClientRect();
-          return { left: rect.left, top: rect.top + (origin ? 30 : 17), height: 0 };
+          return {
+            left: rect.left,
+            top: rect.top + (card.hasAttribute("data-dispatch-block") ? (origin ? 38 : 19) : 14),
+            height: 0,
+          };
         }
         return card?.parentElement
           ?.querySelector(":scope > [data-task-timeline-marker]")
@@ -160,11 +155,18 @@ export function DispatchBranches({
         const origin =
           anchor && startMarker
             ? {
-                x: startMarker.left - bounds.left - 5,
-                y: anchor.top - bounds.top + anchor.height / 2,
+                x: startMarker.left - bounds.left - (source?.dataset.causalNode ? 13 : 5),
+                y:
+                  anchor.top -
+                  bounds.top +
+                  anchor.height / 2 +
+                  (source?.dataset.causalNode ? Math.min(branch.lane * 7, 21) : 0),
               }
             : null;
-        const rail = layout.gutter - 16 - branch.lane * ((layout.gutter - 22) / layout.lanes);
+        const rail =
+          layout.gutter -
+          (target.dataset.causalNode ? 21 : 16) -
+          branch.lane * ((layout.gutter - 22) / layout.lanes);
         const startY = origin?.y ?? Math.max(3, y - 14);
         const direction = y >= startY ? 1 : -1;
         const bend = Math.min(5, Math.abs(y - startY) / 2);
@@ -225,13 +227,20 @@ export function DispatchBranches({
       ref={root}
       data-dispatch-branches
       className="relative flow-root"
-      style={{ paddingLeft: gutter }}
+      style={{ paddingLeft: sections ? Math.max(18, gutter) : gutter }}
     >
+      {sections && sections.length > 0 && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute top-3 bottom-3 w-px bg-border"
+          style={{ left: Math.max(18, gutter) - 13 }}
+        />
+      )}
       {children}
       {branches.length > 0 && (
         <svg
           aria-hidden
-          data-causal-branches={nodes ? "" : undefined}
+          data-causal-branches={sections ? "" : undefined}
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
           fill="none"
           strokeWidth="1.6"

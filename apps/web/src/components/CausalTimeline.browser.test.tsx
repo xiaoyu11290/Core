@@ -5,6 +5,7 @@ import {
   type CoreTaskBoardInput,
   type CoreTaskTimelineNode,
   type CoreTaskManageInput,
+  type CoreTaskNodeDetailInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -121,14 +122,14 @@ it.each(["zh-CN", "en"] as const)(
       parentNodeId: i ? "node-" + [0, 0, 1, 2, 2, 1, 4][i] : null,
       sourceCardId: i === 2 ? sourceId : null,
       sourceNodeId: i === 2 ? "delivery/first" : null,
-      assignmentId: i === 4 ? "review-1" : null,
-      threadId: i < 2 ? main.id : worker.id,
+      assignmentId: i === 2 || i === 4 ? "review-1" : i === 5 ? "review-2" : null,
+      threadId: i < 2 || i === 6 ? main.id : i === 5 ? worker.id : reviewer.id,
       messageId: null,
       turnId: null,
-      runId: i === 4 ? "run-1" : null,
+      runId: i === 4 || i === 2 ? "run-1" : null,
       status: i === 5 ? "running" : "completed",
       syncState: i === 3 ? "pending_sync_to_boss" : "synced",
-      toolCount: i === 2 ? 2 : 0,
+      toolCount: i === 4 ? 2 : 0,
       title: (zh
         ? [
             "复核延迟数据",
@@ -154,7 +155,7 @@ it.each(["zh-CN", "en"] as const)(
             "**先统一采样区间，再对比两轮延迟。** [赛程原文](/Users/demo/Documents/复核/赛程原文.md) 列出了新旧采样规则。",
             "Act as the review sub-agent for this task.\n派单说明：请 [[worker]] 复用基准数据，核对两轮分布。",
             "请把第 95 百分位的差异也列出来。",
-            "两轮测量的中位数相近，长尾仍有差异。",
+            "全部已完成。两轮中位数均为 42 毫秒，P95 从 96 降至 88 毫秒。",
             "派单说明：请 [[worker]] 独立核查采样上限。",
             "**延迟中位数持平。** 第 95 百分位降低了 8 毫秒，详见[对照表](https://example.org/report)。",
           ]
@@ -163,14 +164,48 @@ it.each(["zh-CN", "en"] as const)(
             "Align the windows before comparing samples.",
             "Compare against the dataset delivered earlier.",
             "Please include the 95th percentile difference.",
-            "Similar median latency, with a longer tail in run two.",
+            "Done. Both medians were 42 ms. P95 fell from 96 to 88 ms.",
             "Check each sampling limit.",
             "Median latency was unchanged.",
           ])[i]!,
       createdAt: `2026-12-13T08:0${i}:02Z`,
     }));
-    if (!zh)
-      rows.push({ ...rows[4]!, nodeId: "reply-1", seq: 8, kind: "child_interim", toolCount: 3 });
+    rows.push(
+      {
+        ...rows[4]!,
+        nodeId: "reply-1",
+        seq: 8,
+        kind: "child_interim",
+        syncState: "pending_sync_to_boss",
+      },
+      {
+        ...rows[4]!,
+        nodeId: "step-1",
+        seq: 9,
+        kind: "child_interim",
+        previewText: zh ? "剔除了 3 条预热记录。" : "Removed 3 warm-up samples.",
+        toolCount: 1,
+      },
+      {
+        ...rows[5]!,
+        nodeId: "step-2",
+        parentNodeId: "node-5",
+        seq: 10,
+        kind: "child_interim",
+        previewText: zh
+          ? "已核对 120 组采样，正在检查超时记录。"
+          : "Checked 120 samples, reviewing the timeouts.",
+      },
+      {
+        ...rows[0]!,
+        nodeId: "reopen",
+        seq: 0,
+        kind: "task_lifecycle",
+        title: zh ? "已重开 · v2 修订" : "Reopened · v2",
+        previewText: "",
+      },
+    );
+
     const snapshotNode = {
       ...rows[0]!,
       nodeId: "archived",
@@ -244,7 +279,11 @@ it.each(["zh-CN", "en"] as const)(
               tasks: cards,
               taskTotal: zh ? 2 : 21,
               selectedCard: cards.find((c) => c.cardId === input.activityTaskId),
-              nodes: input.activityTaskId ? (input.revisionNum === 1 ? [snapshotNode] : rows) : [],
+              nodes: input.activityTaskId
+                ? input.revisionNum === 1
+                  ? [snapshotNode]
+                  : rows.toSorted((a, b) => a.seq - b.seq)
+                : [],
               nodeTotal: rows.length,
               revisions: [
                 { revisionNum: 1, completedAt: "2026-12-12", summary: cards[1]!.summary },
@@ -257,17 +296,31 @@ it.each(["zh-CN", "en"] as const)(
           : {}),
       });
     });
-    using _detail = answerRpc("core.taskNodeDetail", () => {
+    const detailReads: CoreTaskNodeDetailInput[] = [];
+    using _detail = answerRpc("core.taskNodeDetail", (input: CoreTaskNodeDetailInput) => {
+      detailReads.push(input);
+      const { nodeId } = input;
+      const node = rows.find((n) => n.nodeId === nodeId)!;
       details++;
       return Effect.succeed({
-        node: rows[2],
-        body: zh
-          ? "**使用原始记录重新计算两轮延迟分布。**\n参考[赛程原文](/Users/demo/Documents/复核/赛程原文.md)和[数据说明](https://example.org/reference)。"
-          : "Recalculate both distributions from the original samples.",
-        toolTrace: [
-          { id: "1", type: "read", status: "completed", detail: "baseline.csv" },
-          { id: "2", type: "compare", status: "completed", detail: "measurements.csv" },
-        ],
+        node,
+        body:
+          nodeId === "node-4"
+            ? zh
+              ? "两轮中位数均为 42 毫秒，P95 从 96 降至 88 毫秒。对照表已保存至 latency.csv。"
+              : "Both medians were 42 ms. P95 fell from 96 to 88 ms. Saved latency.csv."
+            : nodeId !== "node-2"
+              ? node.previewText
+              : zh
+                ? "**使用原始记录重新计算两轮延迟分布。**\n参考[赛程原文](/Users/demo/Documents/复核/赛程原文.md)和[数据说明](https://example.org/reference)。"
+                : "Recalculate both distributions from the original samples.",
+        toolTrace:
+          nodeId !== "node-4"
+            ? []
+            : [
+                { id: "1", type: "read", status: "completed", detail: "baseline.csv" },
+                { id: "2", type: "compare", status: "completed", detail: "measurements.csv" },
+              ],
       });
     });
     using _manage = answerRpc("core.taskManage", (input: CoreTaskManageInput) => {
@@ -375,16 +428,30 @@ it.each(["zh-CN", "en"] as const)(
         ?.querySelector("path[d^='M']"),
     ).toBeTruthy();
     const tree = screen.container.querySelector<HTMLElement>("[data-dispatch-branches]")!;
-    if (!zh) {
-      const duplicate = tree.querySelector('[data-causal-node="reply-1"]')!;
-      expect(duplicate.textContent).not.toContain(rows[4]!.title);
-      expect(duplicate.textContent).toContain("Tools 3");
-    }
+    const panel = tree.closest('[data-project-panel="tasks"]')!;
+    expect(panel.textContent).not.toMatch(
+      /任务管理|合并任务|同步此结果|Manage task|Merge tasks|Sync result|执行记录|Execution · Delivery/,
+    );
+    expect(panel.querySelector('[role="dialog"]')).toBeNull();
+    expect(tree.querySelectorAll("[data-dispatch-block]")).toHaveLength(2);
+    expect(tree.querySelectorAll("[data-causal-node]")).toHaveLength(7);
+    expect(
+      tree.querySelector('[data-causal-node="reply-1"],[data-causal-node="node-4"]'),
+    ).toBeNull();
+    const firstBranch = tree.querySelector('[data-causal-node="node-2"]')!;
+    expect(firstBranch.textContent).toContain(
+      zh ? "复用基准数据，核对两轮分布。" : rows[2]!.previewText,
+    );
+    expect(firstBranch.textContent).toContain(reviewer.title);
+    expect(firstBranch.textContent).toContain(zh ? "P95 从 96 降至 88" : "P95 fell from 96 to 88");
+    expect(firstBranch.textContent).not.toContain(zh ? "全部已完成" : "Done.");
+    expect(tree.textContent).toContain(zh ? "已核对 120" : "Checked 120");
+    expect(tree.textContent).not.toContain("warm-up");
+    expect(tree.textContent).toContain(zh ? "列出了新旧采样规则" : rows[1]!.previewText);
     const comment = tree.querySelector<HTMLElement>('[data-causal-node="node-3"]')!;
     expect(getComputedStyle(comment).borderLeftWidth).toBe("1px");
     expect(comment.closest("details")).toBeNull();
-    expect(tree.textContent).not.toContain(rows[1]!.previewText);
-    expect(tree.textContent).not.toContain(rows[2]!.previewText);
+
     expect(tree.textContent).not.toMatch(/\*\*|\/Users\/|https?:\/\/|\[\[worker/);
     expect(tree.querySelectorAll('[aria-expanded="true"]')).toHaveLength(0);
     expect(details).toBe(0);
@@ -392,6 +459,20 @@ it.each(["zh-CN", "en"] as const)(
       const svg = tree.querySelector("svg[data-causal-branches]")!;
       const bounds = svg.getBoundingClientRect();
       const branches = svg.querySelectorAll("g[data-branch-from]");
+      const trunk = tree.querySelector('[data-causal-node="node-1"]')!.getBoundingClientRect();
+      const forks = Array.from(svg.querySelectorAll('[data-branch-from="node-1"]'));
+      expect(forks).toHaveLength(2);
+      expect(
+        new Set(forks.map((g) => g.firstElementChild!.getBoundingClientRect().left)).size,
+      ).toBe(2);
+      for (const branch of tree.querySelectorAll("[data-dispatch-block]")) {
+        expect(branch.getBoundingClientRect().left - trunk.left).toBeGreaterThanOrEqual(16);
+        expect(branch.scrollWidth).toBeLessThanOrEqual(branch.clientWidth + 1);
+      }
+      for (const label of tree.querySelectorAll("[data-branch-title]")) {
+        const rect = label.getBoundingClientRect();
+        for (const g of branches) expect(g.getBoundingClientRect().right).toBeLessThan(rect.left);
+      }
       for (const g of branches) {
         const target = tree.querySelector(
           `[data-causal-node="${g.getAttribute("data-branch-to")}"]`,
@@ -423,6 +504,32 @@ it.each(["zh-CN", "en"] as const)(
       '[data-causal-node="node-5"] [data-worker-status="running"] > svg',
     )!;
     expect(getComputedStyle(branchRing).animationIterationCount).toBe("infinite");
+    await persistClientSettingsPatch({ motionMode: "power-saver" });
+    await vi.waitFor(() => expect(branchRing.getAnimations()).toHaveLength(0));
+    await persistClientSettingsPatch({ motionMode: "performance" });
+    await vi.waitFor(() => expect(branchRing.getAnimations()[0]?.playState).toBe("running"));
+    if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+      console.info(
+        "Readable tree",
+        JSON.stringify({
+          page: location.origin,
+          title: document.title,
+          language,
+          overlay: !!document.querySelector("vite-error-overlay"),
+          width: tree.clientWidth,
+          rows: tree.querySelectorAll("[data-causal-node]").length,
+          indent:
+            firstBranch.getBoundingClientRect().left -
+            tree.querySelector('[data-causal-node="node-1"]')!.getBoundingClientRect().left,
+          rails: Array.from(tree.querySelectorAll("g[data-branch-from]")).map((g) => [
+            g.getAttribute("data-branch-from"),
+            g.getAttribute("data-branch-to"),
+            g.firstElementChild!.getBoundingClientRect().left - tree.getBoundingClientRect().left,
+          ]),
+          details,
+        }),
+      );
+    }
     await shot("timeline");
     useRightPanelStore.getState().setMaximized(root, true);
     await vi.waitFor(() => expect(tree.clientWidth).toBeGreaterThan(800));
@@ -437,15 +544,20 @@ it.each(["zh-CN", "en"] as const)(
     await screen
       .getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" })
       .selectOptions("focus");
-    await expect.element(screen.getByText(rows[2]!.title)).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(tree.querySelector("[data-dispatch-block]")).toBeNull());
+    expect(tree.textContent).toContain(rows[3]!.previewText);
+    expect(tree.textContent).toContain("P95");
+    expect(tree.textContent).not.toContain("120");
+    expect(details).toBe(0);
+    await shot("focus");
     await screen
       .getByRole("combobox", { name: zh ? "聚焦模式" : "Focus mode" })
       .selectOptions("all");
     const dispatchRow = screen.container.querySelector<HTMLElement>('[data-causal-node="node-2"]')!;
-    const disclosure = page
+    const disclosure = page.elementLocator(dispatchRow.querySelector("[data-branch-title]")!);
+    await page
       .elementLocator(dispatchRow)
-      .getByRole("button", { name: zh ? "展开细节" : "Expand details" });
-    await disclosure.click();
+      .click({ position: { x: dispatchRow.clientWidth - 12, y: dispatchRow.clientHeight - 9 } });
     await expect
       .element(
         screen.getByText(
@@ -453,30 +565,39 @@ it.each(["zh-CN", "en"] as const)(
         ),
       )
       .toBeVisible();
-    expect(details).toBe(1);
+    await expect.element(screen.getByText(/latency\.csv/)).toBeVisible();
+    expect(details).toBe(2);
+    expect(dispatchRow.textContent).toContain(zh ? "剔除了 3 条" : "Removed 3 warm-up");
     expect(dispatchRow.textContent).not.toMatch(/\*\*|\/Users\/|https?:\/\//);
+    expect(detailReads).toHaveLength(2);
+    expect(detailReads).toContainEqual(
+      expect.objectContaining({ nodeId: "node-2", includeToolTrace: false }),
+    );
+    expect(detailReads).toContainEqual(
+      expect.objectContaining({ nodeId: "node-4", includeToolTrace: true }),
+    );
     expect(dispatchRow.querySelector("details")?.open).toBe(false);
+    expect(dispatchRow.querySelector("pre")).toBeNull();
     await vi.waitFor(assertBranches);
     await shot("expanded");
     tree.style.width = "320px";
     await vi.waitFor(assertBranches);
     await shot("narrow-expanded");
     tree.style.removeProperty("width");
-    const tools = screen.getByRole("button", { name: zh ? "工具 2" : "Tools 2" });
+    const tools = page.elementLocator(dispatchRow.querySelector("details > summary")!);
     await tools.click();
     await expect.element(screen.getByText("read · completed")).toBeVisible();
-    expect(details).toBe(1);
+    expect(details).toBe(2);
+    await screen.getByText("read · completed").click();
+    await expect.element(screen.getByText("baseline.csv")).toBeVisible();
     await shot("detail");
     await vi.waitFor(assertBranches);
     await tools.click();
-    await tools.click();
-    expect(details).toBe(1);
-    await screen
-      .getByRole("button", { name: zh ? "同步此结果给主对话" : "Sync result to main chat" })
-      .click();
-    await vi.waitFor(() =>
-      expect(actions.some((a) => a.action === "sync_child_to_boss")).toBe(true),
-    );
+    await disclosure.click();
+    await expect.element(screen.getByText(/latency\.csv/)).not.toBeInTheDocument();
+    await disclosure.click();
+    await expect.element(screen.getByText(/latency\.csv/)).toBeVisible();
+    expect(details).toBe(2);
     await screen.getByRole("combobox", { name: zh ? "版本" : "Version" }).selectOptions("1");
     await expect.element(screen.getByText(snapshotNode.title)).toBeVisible();
     await shot("snapshot");
@@ -484,48 +605,9 @@ it.each(["zh-CN", "en"] as const)(
       await screen.getByRole("combobox", { name: "Version" }).selectOptions("");
       await screen.getByText("1 unclaimed message").click();
       await screen.getByRole("button", { name: "Claim here" }).click();
-      await screen.getByRole("button", { name: "Manage node" }).first().click();
-      let dialog = screen.getByRole("dialog");
-      await dialog.getByRole("textbox").fill("Follow-up analysis");
-      await dialog.getByRole("button", { name: "Confirm" }).click();
       await vi.waitFor(() =>
         expect(actions).toContainEqual(
-          expect.objectContaining({
-            action: "split_to_new_task",
-            nodeId: "node-0",
-            title: "Follow-up analysis",
-          }),
-        ),
-      );
-      await screen.getByRole("button", { name: "Manage node" }).first().click();
-      dialog = screen.getByRole("dialog");
-      await dialog.getByRole("combobox").first().selectOptions("move_node_to_task");
-      await dialog.getByRole("combobox").last().selectOptions(sourceId);
-      await dialog.getByRole("button", { name: "Confirm" }).click();
-      await vi.waitFor(() =>
-        expect(actions).toContainEqual(
-          expect.objectContaining({ action: "move_node_to_task", targetCardId: sourceId }),
-        ),
-      );
-      await screen.getByRole("button", { name: "Back to tasks" }).click();
-      await screen.getByRole("button", { name: new RegExp(cards[1]!.title) }).click();
-      await screen.getByRole("button", { name: "Manage task" }).click();
-      dialog = screen.getByRole("dialog");
-      await dialog.getByRole("textbox").fill("Add a comparison");
-      await dialog.getByRole("button", { name: "Confirm" }).click();
-      await vi.waitFor(() =>
-        expect(actions).toContainEqual(
-          expect.objectContaining({ action: "reopen_task", reason: "Add a comparison" }),
-        ),
-      );
-      await screen.getByRole("button", { name: "Manage task" }).click();
-      dialog = screen.getByRole("dialog");
-      await dialog.getByRole("combobox").first().selectOptions("merge_tasks");
-      await dialog.getByRole("combobox").last().selectOptions(cardId);
-      await dialog.getByRole("button", { name: "Confirm" }).click();
-      await vi.waitFor(() =>
-        expect(actions).toContainEqual(
-          expect.objectContaining({ action: "merge_tasks", targetCardId: cardId }),
+          expect.objectContaining({ action: "claim_node", targetCardId: cardId }),
         ),
       );
     }
@@ -584,6 +666,10 @@ it.each(["zh-CN", "en"] as const)(
       document.dispatchEvent(new Event("visibilitychange"));
     }
     await vi.waitFor(() => expect(subs).toBe(1));
+    if (zh) {
+      await board.click();
+      await expect.element(screen.getByRole("combobox", { name: "聚焦模式" })).toBeVisible();
+    }
     await screen
       .getByRole("button", { name: new RegExp(worker.title) })
       .last()
@@ -715,7 +801,8 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
   await expect.element(open).toBeVisible();
   await shot("list");
   await open.click();
-  await expect.element(button("任务管理")).toBeVisible();
+  await expect.element(button("标记完成")).toBeVisible();
+  await expect.element(button("任务管理")).not.toBeInTheDocument();
   await shot("detail");
   await button("返回列表").click();
   const section = (name: string) =>

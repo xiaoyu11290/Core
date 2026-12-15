@@ -3528,6 +3528,13 @@ it.effect(
       assert.equal(first.tasks![0]?.status, "completed");
       const detail = yield* core.taskNodeDetail({ ...scope, nodeId: reply.nodeId });
       assert.equal(detail?.body, text);
+      const bodyOnly = yield* core.taskNodeDetail({
+        ...scope,
+        nodeId: reply.nodeId,
+        includeToolTrace: false,
+      });
+      assert.equal(bodyOnly?.body, text);
+      assert.deepEqual(bodyOnly?.toolTrace, []);
       assert.lengthOf(detail!.toolTrace[0]!.detail, 4097);
       assert.isTrue(detail!.toolTrace[0]!.detail.endsWith("…"));
       assert.deepEqual(
@@ -3539,6 +3546,56 @@ it.effect(
       }>`EXPLAIN QUERY PLAN SELECT node_id FROM core_task_timeline_nodes WHERE card_id=${cardId} ORDER BY seq LIMIT 30`;
       assert.isTrue(plan.some((r) => r.detail.includes("INDEX") && r.detail.includes("card_id")));
     }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect("pages the readable timeline by assignment and preserves raw history for evidence", () =>
+  Effect.gen(function* () {
+    const core = yield* CoreProjects;
+    const sql = yield* SqlClient.SqlClient;
+    const card = "task:tree";
+    const input = {
+      projectId,
+      rootThreadId: threadId,
+      timeline: true,
+      activityTaskId: card,
+      closedOffset: 0,
+    };
+    yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,created_at,updated_at) VALUES(${card},${projectId},${threadId},1,'Report','1','1')`;
+    yield* sql`WITH RECURSIVE steps(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM steps WHERE i<65)
+        INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,kind,parent_node_id,thread_id,run_id,assignment_id,title,preview_text,created_at,updated_at)
+        SELECT CASE i WHEN 30 THEN 'dispatch/a' WHEN 64 THEN 'delivery/a' ELSE 'event/'||i END,${threadId},${card},i,
+          CASE WHEN i<30 OR i=65 THEN 'user_request' WHEN i=30 THEN 'dispatch' WHEN i=31 THEN 'question_gate' WHEN i=64 THEN 'child_delivery' ELSE 'child_interim' END,
+          CASE WHEN i BETWEEN 31 AND 64 THEN 'dispatch/a' END,'worker','run',CASE WHEN i BETWEEN 30 AND 64 THEN 'a' END,'Title',
+          CASE WHEN i IN (63,64) THEN '42 ms' ELSE 'step '||i END,'1','1' FROM steps`;
+    yield* sql`UPDATE core_task_timeline_nodes SET assignment_id=null,parent_node_id=null WHERE node_id='event/63'`;
+    yield* sql`UPDATE core_task_timeline_nodes SET parent_node_id='event/63',source_node_id='delivery/a',source_card_id=${card} WHERE node_id='event/65'`;
+    const page = yield* core.taskBoard({ ...input, activityProgressOnly: true, revisionNum: 0 });
+    assert.equal(page.nodeTotal, 31);
+    assert.includeMembers(
+      page.nodes!.map((n) => n.nodeId),
+      ["dispatch/a", "event/31", "event/62", "delivery/a"],
+    );
+    assert.isAtMost(page.nodes!.length, 35);
+    assert.lengthOf(
+      page.nodes!.filter((n) => n.previewText === "42 ms"),
+      1,
+    );
+    const next = yield* core.taskBoard({
+      ...input,
+      activityProgressOnly: true,
+      revisionNum: 0,
+      activityOffset: 30,
+    });
+    assert.deepEqual(
+      next.nodes!.map((n) => n.seq),
+      [65],
+    );
+    assert.equal(next.nodes![0]?.sourceOffset, 0);
+    assert.equal(next.nodes![0]?.parentNodeId, "dispatch/a");
+    const raw = yield* core.taskBoard(input);
+    assert.equal(raw.nodeTotal, 65);
+    assert.lengthOf(raw.nodes!, 30);
+  }).pipe(Effect.provide(testLayer([]))),
 );
 
 it.effect(

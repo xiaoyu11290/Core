@@ -25,8 +25,9 @@ const encodeReviewMap = Schema.encodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
 );
 const timestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
-const nodeColumns =
-  "node_id AS nodeId,card_id AS cardId,revision_num AS revisionNum,seq,kind,parent_node_id AS parentNodeId,source_card_id AS sourceCardId,source_node_id AS sourceNodeId,assignment_id AS assignmentId,thread_id AS threadId,run_id AS runId,message_id AS messageId,turn_id AS turnId,title,preview_text AS previewText,tool_count AS toolCount,sync_state AS syncState,status,created_at AS createdAt";
+const selectNodeColumns = (parent: string) =>
+  `node_id AS nodeId,card_id AS cardId,revision_num AS revisionNum,seq,kind,${parent} AS parentNodeId,source_card_id AS sourceCardId,source_node_id AS sourceNodeId,assignment_id AS assignmentId,thread_id AS threadId,run_id AS runId,message_id AS messageId,turn_id AS turnId,title,preview_text AS previewText,tool_count AS toolCount,sync_state AS syncState,status,created_at AS createdAt`;
+const nodeColumns = selectNodeColumns("parent_node_id");
 const indexColumns =
   "card_id AS cardId,title,status,current_revision AS revisionNum,seq_num AS number,coalesce(archive_summary,goal_summary,'') AS summary,updated_at AS updatedAt";
 
@@ -476,6 +477,22 @@ const readCardMembers = Effect.fnUntraced(function* (cardId: string) {
   }>`SELECT count(*) AS n FROM core_task_thread_bindings b JOIN core_task_timeline_nodes n ON n.root_thread_id=b.root_thread_id AND n.thread_id=b.child_thread_id AND n.sync_state='pending_claim' WHERE b.card_id=${cardId}`;
   return { members, pendingCount: pending?.n ?? 0 };
 });
+// Keep the page boundary on a visible row, even if a worker reports progress much later.
+const sectionId = (alias: "n" | "prev" | "src") => `CASE
+ WHEN ${alias}.kind IN ('child_interim','question_gate','child_delivery') THEN coalesce((
+   SELECT d.node_id FROM core_task_timeline_nodes d
+   WHERE d.card_id=${alias}.card_id AND d.revision_num=${alias}.revision_num
+     AND d.kind IN ('dispatch','child_followup_comment')
+     AND d.node_id=coalesce('dispatch/'||${alias}.assignment_id,${alias}.parent_node_id,(
+       SELECT 'dispatch/'||min(r.assignment_id) FROM core_task_timeline_nodes r
+       WHERE r.run_id=${alias}.run_id AND r.thread_id=${alias}.thread_id
+         AND r.card_id=${alias}.card_id AND r.revision_num=${alias}.revision_num
+         AND r.kind IN ('dispatch','child_followup_comment','child_delivery')
+       HAVING count(DISTINCT r.assignment_id)=1
+     ))
+ ),${alias}.node_id)
+ ELSE ${alias}.node_id END`;
+
 export const readTimeline = Effect.fnUntraced(function* (
   input: CoreTaskBoardInput,
   config: ProjectCoordinator,
@@ -606,12 +623,42 @@ export const readTimeline = Effect.fnUntraced(function* (
   }
   const revision = input.revisionNum === 0 ? selectedCard?.revisionNum : input.revisionNum;
   const versionFilter = revision ? sql`AND revision_num=${revision}` : sql``;
+  const grouped = input.activityProgressOnly && card;
+  const pageFilter = grouped
+    ? sql`AND n.node_id IN (
+        WITH events AS MATERIALIZED (
+          SELECT node_id,seq,kind,preview_text,status,${sql.literal(sectionId("n"))} AS owner
+          FROM core_task_timeline_nodes n
+          WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter}
+        ), heads AS (
+          SELECT node_id FROM events WHERE node_id=owner ORDER BY seq LIMIT 30 OFFSET ${input.activityOffset ?? 0}
+        ), ranked AS (
+          SELECT e.node_id,e.kind,e.owner,row_number() OVER (
+            PARTITION BY e.owner,e.kind ORDER BY
+            (e.kind='question_gate' AND e.status IN ('pending','waiting','running')) DESC,e.seq DESC
+          ) AS position
+          FROM events e JOIN heads h ON h.node_id=e.owner
+          LEFT JOIN events result ON result.owner=e.owner AND result.kind='child_delivery'
+          WHERE e.node_id=e.owner OR e.kind!='child_interim' OR result.preview_text IS NOT e.preview_text
+        )
+        SELECT node_id FROM ranked WHERE node_id=owner OR position<=CASE WHEN kind='child_interim' THEN 3 ELSE 1 END
+      ) ORDER BY seq`
+    : sql`ORDER BY seq LIMIT 30 OFFSET ${input.activityOffset ?? 0}`;
+  const sourcePosition = grouped
+    ? sql`SELECT count(*)/30*30 FROM core_task_timeline_nodes prev WHERE prev.card_id=src.card_id AND prev.revision_num=src.revision_num
+        AND prev.seq<(SELECT seq FROM core_task_timeline_nodes WHERE node_id=${sql.literal(sectionId("src"))})
+        AND prev.node_id=${sql.literal(sectionId("prev"))}`
+    : sql`SELECT count(*)/30*30 FROM core_task_timeline_nodes prev WHERE prev.card_id=src.card_id AND prev.revision_num=src.revision_num AND prev.seq<src.seq`;
+  const columns = grouped
+    ? selectNodeColumns(`coalesce((SELECT ${sectionId("src")} FROM core_task_timeline_nodes src
+      WHERE src.node_id=n.parent_node_id AND src.card_id=n.card_id AND src.revision_num=n.revision_num),n.parent_node_id)`)
+    : nodeColumns;
   const nodes =
-    yield* sql<CoreTaskTimelineNode>`SELECT ${sql.literal(nodeColumns)},(SELECT json_extract(r.payload_json,'$.userMessageId') FROM orchestration_v2_projection_runs r WHERE r.run_id=n.run_id AND r.thread_id=n.thread_id) AS anchorMessageId,EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE n.kind='dispatch' AND b.root_thread_id=n.root_thread_id AND b.child_thread_id=n.thread_id AND b.card_id=n.card_id AND b.binding_mode='shared_window') AS reusedWindow,(SELECT seq_num FROM core_project_tasks src WHERE src.card_id=n.source_card_id AND src.root_thread_id=n.root_thread_id) AS sourceNumber,
+    yield* sql<CoreTaskTimelineNode>`SELECT ${sql.literal(columns)},(SELECT json_extract(r.payload_json,'$.userMessageId') FROM orchestration_v2_projection_runs r WHERE r.run_id=n.run_id AND r.thread_id=n.thread_id) AS anchorMessageId,EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE n.kind='dispatch' AND b.root_thread_id=n.root_thread_id AND b.child_thread_id=n.thread_id AND b.card_id=n.card_id AND b.binding_mode='shared_window') AS reusedWindow,(SELECT seq_num FROM core_project_tasks src WHERE src.card_id=n.source_card_id AND src.root_thread_id=n.root_thread_id) AS sourceNumber,
  (SELECT src.title FROM core_task_timeline_nodes src WHERE src.node_id=n.source_node_id AND src.root_thread_id=n.root_thread_id) AS sourceTitle,
  (SELECT src.revision_num FROM core_task_timeline_nodes src JOIN core_project_tasks t USING(card_id) WHERE src.node_id=n.source_node_id AND src.root_thread_id=n.root_thread_id AND src.revision_num!=t.current_revision) AS sourceRevision,
- (SELECT (SELECT count(*)/30*30 FROM core_task_timeline_nodes prev WHERE prev.card_id=src.card_id AND prev.revision_num=src.revision_num AND prev.seq<src.seq) FROM core_task_timeline_nodes src WHERE src.node_id=n.source_node_id AND src.root_thread_id=n.root_thread_id) AS sourceOffset,
- CASE WHEN kind='child_followup_comment' THEN coalesce((SELECT substr(json_extract(s.payload_json,'$.quote.snippet'),1,240) FROM orchestration_v2_projection_subagents s WHERE s.subagent_id=n.assignment_id),(SELECT substr(json_extract(ctx.value,'$.citation.text'),1,240) FROM orchestration_v2_projection_messages m,json_each(m.payload_json,'$.context.records') ctx WHERE m.message_id=n.message_id AND json_extract(ctx.value,'$.kind')='response' LIMIT 1)) END AS quotePreview FROM core_task_timeline_nodes n WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter} ORDER BY seq LIMIT 30 OFFSET ${input.activityOffset ?? 0}`;
+ (SELECT (${sourcePosition}) FROM core_task_timeline_nodes src WHERE src.node_id=n.source_node_id AND src.root_thread_id=n.root_thread_id) AS sourceOffset,
+ CASE WHEN kind='child_followup_comment' THEN coalesce((SELECT substr(json_extract(s.payload_json,'$.quote.snippet'),1,240) FROM orchestration_v2_projection_subagents s WHERE s.subagent_id=n.assignment_id),(SELECT substr(json_extract(ctx.value,'$.citation.text'),1,240) FROM orchestration_v2_projection_messages m,json_each(m.payload_json,'$.context.records') ctx WHERE m.message_id=n.message_id AND json_extract(ctx.value,'$.kind')='response' LIMIT 1)) END AS quotePreview FROM core_task_timeline_nodes n WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter} ${pageFilter}`;
   const revisions = yield* sql<{
     revisionNum: number;
     summary: string;
@@ -623,7 +670,7 @@ export const readTimeline = Effect.fnUntraced(function* (
   }>`SELECT status,count(*) AS n FROM core_project_tasks WHERE project_id=${input.projectId} AND root_thread_id=${input.rootThreadId} AND status!='deleted' GROUP BY status`;
   const [size] = yield* sql<{
     n: number;
-  }>`SELECT count(*) AS n FROM core_task_timeline_nodes WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter}`;
+  }>`SELECT count(*) AS n FROM core_task_timeline_nodes n WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter} ${grouped ? sql`AND n.node_id=${sql.literal(sectionId("n"))}` : sql``}`;
   return {
     ...(selectedCard ? { selectedCard } : {}),
     ...(childCards ? { childCards } : {}),
@@ -663,13 +710,16 @@ export const detail = Effect.fnUntraced(function* (input: CoreTaskNodeDetailInpu
   const [item] = yield* sql<{
     body: string;
     ordinal: number;
-  }>`SELECT substr(coalesce(json_extract(i.payload_json,'$.text'),i.payload_json),1,16385) AS body,i.ordinal FROM core_task_timeline_nodes n JOIN orchestration_v2_projection_turn_items i ON i.turn_item_id=n.turn_item_id AND i.thread_id=n.thread_id WHERE n.node_id=${node.nodeId}`;
-  const toolTrace = yield* sql<{
-    id: string;
-    type: string;
-    status: string;
-    detail: string;
-  }>`SELECT turn_item_id AS id,type,status,substr(payload_json,1,4097) AS detail FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type IN ${sql.literal(toolTypes)} ${item ? sql`AND ordinal<=${item.ordinal} AND ordinal>coalesce((SELECT max(ordinal) FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type='assistant_message' AND ordinal<${item.ordinal}),-1)` : sql``} ORDER BY ordinal LIMIT 30`;
+  }>`SELECT substr(coalesce(json_extract(i.payload_json,'$.text'),json_extract(i.payload_json,'$.questionAnswer.answers'),json_extract(i.payload_json,'$.questions[0].question'),i.payload_json),1,16385) AS body,i.ordinal FROM core_task_timeline_nodes n JOIN orchestration_v2_projection_turn_items i ON i.turn_item_id=n.turn_item_id AND i.thread_id=n.thread_id WHERE n.node_id=${node.nodeId}`;
+  const toolTrace =
+    input.includeToolTrace === false
+      ? []
+      : yield* sql<{
+          id: string;
+          type: string;
+          status: string;
+          detail: string;
+        }>`SELECT turn_item_id AS id,type,status,substr(payload_json,1,4097) AS detail FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type IN ${sql.literal(toolTypes)} ${item ? sql`AND ordinal<=${item.ordinal} AND ordinal>coalesce((SELECT max(ordinal) FROM orchestration_v2_projection_turn_items WHERE thread_id=${node.threadId} AND run_id=${node.runId} AND type='assistant_message' AND ordinal<${item.ordinal}),-1)` : sql``} ORDER BY ordinal LIMIT 30`;
   const [lifecycle] =
     node.kind === "task_lifecycle"
       ? yield* sql<{

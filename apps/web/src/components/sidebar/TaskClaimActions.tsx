@@ -10,13 +10,12 @@ import type {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-export type Action = Omit<CoreTaskManageInput, "projectId" | "rootThreadId">;
+type Action = Omit<CoreTaskManageInput, "projectId" | "rootThreadId">;
 export type Manage = (action: Action) => Promise<boolean>;
 export type Scope = { root: ScopedThreadRef; projectId: ProjectId };
 export const control =
   "max-w-full min-w-0 rounded-md border border-border bg-background px-2 py-1 text-xs";
-export const subtle =
-  "rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground";
+const subtle = "rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground";
 export function useTaskManage({ root, projectId }: Scope) {
   const run = useAtomCommand(serverEnvironment.coreTaskManage);
   const { locale } = useI18n();
@@ -65,21 +64,31 @@ export function ClaimActions({
             {zh ? "认领到当前卡" : "Claim here"}
           </button>
         )}
-        <select
-          className={control}
-          aria-label={zh ? "选择目标卡" : "Choose task"}
-          value=""
-          onChange={(e) =>
-            void manage({ action: "claim_node", nodeId: node.nodeId, targetCardId: e.target.value })
-          }
-        >
-          <option value="">{zh ? "选择目标卡" : "Choose task"}</option>
-          {cards.map((c) => (
-            <option key={c.cardId} value={c.cardId}>
-              #{c.number} {c.title}
+        {cards.some((c) => c.cardId !== current) && (
+          <select
+            className={control}
+            aria-label={zh ? "选择目标卡" : "Choose task"}
+            value=""
+            onChange={(e) =>
+              void manage({
+                action: "claim_node",
+                nodeId: node.nodeId,
+                targetCardId: e.target.value,
+              })
+            }
+          >
+            <option value="" disabled>
+              {zh ? "选择目标卡" : "Choose task"}
             </option>
-          ))}
-        </select>
+            {cards
+              .filter((c) => c.cardId !== current)
+              .map((c) => (
+                <option key={c.cardId} value={c.cardId}>
+                  #{c.number} {c.title}
+                </option>
+              ))}
+          </select>
+        )}
         <button
           type="button"
           className={subtle}

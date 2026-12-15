@@ -553,16 +553,12 @@ export function TaskStatusButton({
   task,
   zh,
   manage,
-  compact = false,
   onChanged,
-  disabled = false,
 }: {
   task: CoreTaskIndexEntry;
   zh: boolean;
   manage: Manage;
-  compact?: boolean;
   onChanged: () => void;
-  disabled?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const done = task.status === "completed" || task.status === "closed";
@@ -570,10 +566,10 @@ export function TaskStatusButton({
   return (
     <Button
       size="xs"
-      variant={compact ? "outline" : "default"}
+      variant="outline"
       aria-label={label}
       title={done ? label + " · v" + (task.revisionNum + 1) : label}
-      disabled={busy || disabled}
+      disabled={busy}
       onClick={async (event) => {
         event.stopPropagation();
         if (busy) return;
@@ -590,7 +586,7 @@ export function TaskStatusButton({
       }}
     >
       {done ? <RotateCcwIcon /> : <CheckIcon />}
-      {compact ? (done ? (zh ? "重开" : "Reopen") : zh ? "完成" : "Complete") : label}
+      {done ? (zh ? "重开" : "Reopen") : zh ? "完成" : "Complete"}
     </Button>
   );
 }
@@ -641,7 +637,7 @@ export function TimelineTaskOverview({
         </button>
         {writable && (
           <div className="relative z-10 shrink-0">
-            <TaskStatusButton task={c} zh={zh} manage={manage} compact onChanged={onChanged} />
+            <TaskStatusButton task={c} zh={zh} manage={manage} onChanged={onChanged} />
           </div>
         )}
       </div>
