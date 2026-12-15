@@ -1080,6 +1080,64 @@ const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
 );
 
 it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) => {
+  it.effect(
+    "cleans MiMo probe and account-list native files without touching the caller's temp folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "core-mimo-check-" });
+        const agentPath = path.join(directory, "agent.mjs");
+        const modelsPath = path.join(directory, "models.json");
+        const models = JSON.stringify(["mimo", "mimo-pro"]);
+        yield* fs.writeFileString(modelsPath, models);
+        yield* fs.writeFileString(
+          agentPath,
+          `
+        import { tmpdir } from "node:os";
+        import { writeFileSync } from "node:fs";
+        import { join } from "node:path";
+        const account = process.argv[3] === "--pure";
+        writeFileSync(process.argv[2] + (account ? ".account" : ".probe"), tmpdir());
+        writeFileSync(join(tmpdir(), account ? "account.tmp" : "library.tmp"), "native");
+        if (account) {
+          console.log("●  Xiaomi api\\n└  1 credentials");
+          process.exit(0);
+        }
+        ${fakeAgentSource}`,
+        );
+        const environment = { TMPDIR: directory, TMP: directory, TEMP: directory };
+        const result = yield* probeAcpRegistryConfiguration({
+          instanceId: identity.instanceId,
+          settings: decodeSettings({ source: "local", commandPath: "mimo", commandArgs: ["acp"] }),
+          cwd: directory,
+          environment,
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+            ...catalogWithInspection({ status: "unconfigured" }),
+            resolve: (_settings, cwd, env) =>
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: {
+                  command: process.execPath,
+                  args: [agentPath, modelsPath, "acp"],
+                  cwd,
+                  env: env ?? {},
+                },
+              }),
+          }),
+        );
+        expect(result.accountAuthenticated).toBe(true);
+        for (const suffix of [".probe", ".account"]) {
+          const scratch = yield* fs.readFileString(modelsPath + suffix);
+          expect(scratch).not.toBe(directory);
+          expect(yield* fs.exists(scratch)).toBe(false);
+        }
+        expect(environment.TMPDIR).toBe(directory);
+        expect(yield* fs.readFileString(modelsPath)).toBe(models);
+      }),
+  );
+
   it.effect("uses CodeBuddy's updated model catalog after a populated startup list", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
