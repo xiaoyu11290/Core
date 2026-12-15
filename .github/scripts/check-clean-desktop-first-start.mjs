@@ -13,6 +13,7 @@ const { values } = NodeUtil.parseArgs({
     platform: { type: "string" },
     "playwright-module": { type: "string" },
     "artifacts-dir": { type: "string" },
+    "isolated-mac-profile": { type: "boolean" },
   },
 });
 NodeAssert.ok(values.executable && values["playwright-module"] && values["artifacts-dir"]);
@@ -22,6 +23,8 @@ const artifacts = NodePath.resolve(values["artifacts-dir"]);
 NodeFS.mkdirSync(artifacts, { recursive: true });
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clean-first-start-"));
 const windowsDev = values.platform === "Windows" && process.env.CORE_WINDOWS_DEV === "true";
+const localMac = values.platform === "macOS" && values["isolated-mac-profile"] === true;
+if (localMac) NodeAssert.notEqual(process.env.GITHUB_ACTIONS, "true");
 if (windowsDev) {
   NodeAssert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
   NodeAssert.equal(process.env.RUNNER_OS, "Windows");
@@ -30,7 +33,7 @@ if (windowsDev) {
 const t3Home = NodePath.join(home, windowsDev ? ".core-dev" : "t3");
 NodeAssert.ok(!NodeFS.existsSync(t3Home));
 const macProfile =
-  values.platform === "macOS"
+  values.platform === "macOS" && !localMac
     ? NodePath.join(NodeOS.homedir(), "Library", "Application Support", "t3code-v2")
     : null;
 if (macProfile) {
@@ -142,31 +145,35 @@ let app;
 let page;
 try {
   const launchedAt = performance.now();
-  app = await _electron.launch({
-    executablePath: report.executable,
-    chromiumSandbox: true,
-    args: [`--user-data-dir=${NodePath.join(home, "electron-profile")}`],
-    env: {
-      ...process.env,
-      CORE_HOME: windowsDev ? undefined : t3Home,
-      ...(windowsHistory ? { CODEX_HOME: fixtureCodex, USERPROFILE: home, HOME: home } : {}),
-      T3CODE_HOME: windowsDev ? undefined : t3Home,
-      ...(windowsDev
-        ? { TEMP: NodePath.join(home, "temp"), TMP: NodePath.join(home, "temp") }
-        : {}),
-      XDG_CONFIG_HOME: NodePath.join(home, "config"),
-      XDG_DATA_HOME: NodePath.join(home, "data"),
-      ...(values.platform === "Windows"
-        ? {
-            APPDATA: NodePath.join(home, "appdata"),
-            LOCALAPPDATA: NodePath.join(home, "localappdata"),
-          }
-        : {}),
-      T3CODE_TELEMETRY_ENABLED: "false",
-      T3CODE_DISABLE_AUTO_UPDATE: "true",
-    },
-    timeout: 60_000,
-  });
+  const launch = () =>
+    _electron.launch({
+      executablePath: report.executable,
+      chromiumSandbox: true,
+      args: [`--user-data-dir=${NodePath.join(home, "electron-profile")}`],
+      env: {
+        ...process.env,
+        CORE_HOME: windowsDev ? undefined : t3Home,
+        ...(windowsHistory || localMac
+          ? { CODEX_HOME: fixtureCodex, USERPROFILE: home, HOME: home }
+          : {}),
+        T3CODE_HOME: windowsDev ? undefined : t3Home,
+        ...(windowsDev
+          ? { TEMP: NodePath.join(home, "temp"), TMP: NodePath.join(home, "temp") }
+          : {}),
+        XDG_CONFIG_HOME: NodePath.join(home, "config"),
+        XDG_DATA_HOME: NodePath.join(home, "data"),
+        ...(values.platform === "Windows"
+          ? {
+              APPDATA: NodePath.join(home, "appdata"),
+              LOCALAPPDATA: NodePath.join(home, "localappdata"),
+            }
+          : {}),
+        T3CODE_TELEMETRY_ENABLED: "false",
+        T3CODE_DISABLE_AUTO_UPDATE: "true",
+      },
+      timeout: 60_000,
+    });
+  app = await launch();
   report.spawnArgs = app.process().spawnargs;
   report.effectiveSandbox = {
     switches: await app.evaluate(({ app }) => ({
@@ -287,21 +294,31 @@ try {
         .digest("hex");
       report.rendererProbe.breakpoint = { lineNumber, columnNumber };
       const installed = await cdp.send("Debugger.setBreakpointByUrl", {
-        url: preload.url,
+        // Windows paths can contain non-ASCII characters. Bind to the exact shipped script.
+        scriptHash: preload.hash,
         lineNumber,
         columnNumber,
       });
       breakpoint = installed.breakpointId;
+      report.rendererProbe.otherPauses = [];
       const observed = new Promise((resolve, reject) => {
         timer = setTimeout(
           () => reject(new Error("Existing preload sandbox observation timed out")),
           30_000,
         );
-        cdp.once("Debugger.paused", async (event) => {
+        const onPause = async (event) => {
+          if (!event.hitBreakpoints?.includes(breakpoint)) {
+            report.rendererProbe.otherPauses.push(event.reason);
+            await cdp.send("Debugger.resume").catch(reject);
+            return;
+          }
+          cdp.off("Debugger.paused", onPause);
           try {
-            NodeAssert.ok(event.hitBreakpoints.includes(breakpoint), "Unexpected debugger pause");
             const frame = event.callFrames[0];
             NodeAssert.ok(frame, "Missing existing preload frame");
+            const script = scripts.find((entry) => entry.scriptId === frame.location.scriptId);
+            NodeAssert.equal(script?.hash, preload.hash, "Wrong preload script at breakpoint");
+            NodeAssert.equal(script.url, preload.url, "Unexpected preload path");
             const result = await cdp.send("Debugger.evaluateOnCallFrame", {
               callFrameId: frame.callFrameId,
               expression: `({
@@ -327,7 +344,8 @@ try {
             breakpoint = undefined;
             await cdp.send("Debugger.resume").catch(() => {});
           }
-        });
+        };
+        cdp.on("Debugger.paused", onPause);
       });
       const [renderer] = await Promise.all([
         observed,
@@ -469,62 +487,90 @@ try {
       path: NodePath.join(artifacts, "windows-history.png"),
       animations: "disabled",
     });
-    if (windowsDev) {
-      const documents = await app.evaluate(({ app }) => app.getPath("documents"));
-      const title = "文稿 验收 " + process.env.GITHUB_RUN_ID;
-      const expected = NodePath.join(documents, "Core", title.replaceAll(" ", "-"));
-      NodeAssert.ok(!NodeFS.existsSync(expected));
-      await page
-        .getByRole("button", { name: /^(New project|新建项目|新项目|创建项目)$/ })
-        .first()
-        .click();
-      const form = page.locator("[data-create-project]");
-      await form.getByRole("textbox", { name: /^(Project name|项目名称)$/ }).fill(title);
-      await form.getByText(expected, { exact: true }).waitFor();
-      await page.screenshot({
-        path: NodePath.join(artifacts, "document-location.png"),
-        animations: "disabled",
-      });
-      await form.getByRole("button", { name: /^(Create project|创建项目)$/ }).click();
-      await form.waitFor({ state: "hidden" });
-      const readme = NodePath.join(expected, "README.md");
-      NodeAssert.ok(NodeFS.readFileSync(readme, "utf8").includes(title));
-      await page
-        .locator('[data-project-heading] button[aria-current="page"]')
-        .filter({ hasText: title })
-        .waitFor();
-      const navigation = page.getByTestId("workspace-navigation");
-      await navigation.getByRole("button", { name: /^(Files|文件)$/ }).click();
-      const files = page.getByRole("region", { name: /^(Source files|源文件)$/ });
-      await files.getByRole("button", { name: "README.md", exact: true }).waitFor();
-      await files.getByRole("button", { name: "assets", exact: true }).click();
-      await files.getByRole("button", { name: "icon.svg", exact: true }).waitFor();
-      await page.screenshot({
-        path: NodePath.join(artifacts, "document-files.png"),
-        animations: "disabled",
-      });
-      await files.getByRole("button", { name: "README.md", exact: true }).click();
-      await page.getByText("Created in Core.", { exact: true }).first().waitFor();
-      await page.screenshot({
-        path: NodePath.join(artifacts, "document-preview.png"),
-        animations: "disabled",
-      });
-      const entries = NodeFS.readdirSync(expected).sort();
-      NodeAssert.deepEqual(entries, [".git", "README.md", "assets"]);
-      NodeAssert.ok(!NodeFS.existsSync(NodePath.join(home, ".core")));
-      NodeAssert.deepEqual(errors, []);
-      report.devProject = {
-        root: expected,
-        entries,
-        preview: "README.md",
-        child: "assets/icon.svg",
-      };
-      report.electronProcesses = await app.evaluate(({ app }) =>
-        app
-          .getAppMetrics()
-          .map(({ type, memory }) => ({ type, workingSetKiB: memory.workingSetSize })),
-      );
+  }
+  if (localMac) {
+    await page.getByRole("button", { name: /^(Start with a project|开始使用项目)$/ }).click();
+    const form = page.locator("#welcome-project");
+    await form.getByRole("textbox", { name: /^(Project name|项目名称)$/ }).fill("Core 测试");
+    await page.getByRole("button", { name: /^(Create and open chat|创建并打开主对话)$/ }).click();
+    await form.waitFor({ state: "hidden" });
+  }
+  if (windowsDev || localMac) {
+    const projects = windowsDev
+      ? NodePath.join(await app.evaluate(({ app }) => app.getPath("documents")), "Core")
+      : NodePath.join(t3Home, "projects");
+    const title = "文稿 验收 " + (process.env.GITHUB_RUN_ID ?? "01");
+    const expected = NodePath.join(projects, title.replaceAll(" ", "-"));
+    NodeAssert.ok(!NodeFS.existsSync(expected));
+    await page
+      .getByRole("button", { name: /^(New project|新建项目|新项目|创建项目)$/ })
+      .first()
+      .click();
+    const form = page.locator("[data-create-project]");
+    await form.getByRole("textbox", { name: /^(Project name|项目名称)$/ }).fill(title);
+    await form.getByText(expected, { exact: true }).waitFor();
+    await page.screenshot({
+      path: NodePath.join(artifacts, "document-location.png"),
+      animations: "disabled",
+    });
+    await form.getByRole("button", { name: /^(Create project|创建项目)$/ }).click();
+    await form.waitFor({ state: "hidden" });
+    const readme = NodePath.join(expected, "README.md");
+    NodeAssert.ok(NodeFS.readFileSync(readme, "utf8").includes(title));
+    await page
+      .locator('[data-project-heading] button[aria-current="page"]')
+      .filter({ hasText: title })
+      .waitFor();
+    const navigation = page.getByTestId("workspace-navigation");
+    const toggle = page.getByRole("button", { name: /^(Toggle right panel|切换右侧面板)/ }).first();
+    if (
+      !(await navigation.isVisible()) &&
+      (await toggle.isVisible()) &&
+      (await toggle.getAttribute("aria-pressed")) === "false"
+    )
+      await toggle.click();
+    await navigation.waitFor();
+    const fileTab = navigation.getByRole("button", { name: /^(Files|文件)$/ });
+    const filesAt = performance.now();
+    if (await fileTab.isVisible()) {
+      await fileTab.click();
+    } else {
+      await navigation.locator("[data-workspace-view-switcher]").click();
+      await page.getByRole("menuitem", { name: /^(Files|文件)$/ }).click();
     }
+    const files = page.getByRole("region", { name: /^(Source files|源文件)$/ });
+    await files.getByRole("button", { name: "README.md", exact: true }).waitFor();
+    report.filesOpenMs = Math.round(performance.now() - filesAt);
+    await files.getByRole("button", { name: "assets", exact: true }).click();
+    await files.getByRole("button", { name: "icon.svg", exact: true }).waitFor();
+    await page.screenshot({
+      path: NodePath.join(artifacts, "document-files.png"),
+      animations: "disabled",
+    });
+    const previewAt = performance.now();
+    await files.getByRole("button", { name: "README.md", exact: true }).click();
+    await page.getByText("Created in Core.", { exact: true }).first().waitFor();
+    report.previewOpenMs = Math.round(performance.now() - previewAt);
+    await page.screenshot({
+      path: NodePath.join(artifacts, "document-preview.png"),
+      animations: "disabled",
+    });
+    const entries = NodeFS.readdirSync(expected).sort();
+    NodeAssert.deepEqual(entries, [".git", "README.md", "assets"]);
+    NodeAssert.ok(!NodeFS.existsSync(NodePath.join(home, ".core")));
+    NodeAssert.deepEqual(errors, []);
+    report.devProject = {
+      title,
+      root: expected,
+      entries,
+      preview: "README.md",
+      child: "assets/icon.svg",
+    };
+    report.electronProcesses = await app.evaluate(({ app }) =>
+      app
+        .getAppMetrics()
+        .map(({ type, memory }) => ({ type, workingSetKiB: memory.workingSetSize })),
+    );
   }
   // Inspect before our own graceful close: a recovered crash is still a failure.
   report.backendSignalExits = readBackendSignalExits();
@@ -533,6 +579,34 @@ try {
     [],
     "Unexpected backend signal exit before acceptance completed",
   );
+  if (report.devProject) {
+    await app.close();
+    app = undefined;
+    page = undefined;
+    const reopenedAt = performance.now();
+    app = await launch();
+    page = await app.firstWindow({ timeout: 60_000 });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page
+      .locator("[data-project-heading]")
+      .filter({ hasText: report.devProject.title })
+      .first()
+      .waitFor({ timeout: 60_000 });
+    report.relaunchToProjectMs = Math.round(performance.now() - reopenedAt);
+    NodeAssert.equal(
+      await app.evaluate(({ app }) => app.getPath("userData")),
+      report.packaged.userData,
+    );
+    NodeAssert.deepEqual(
+      NodeFS.readdirSync(report.devProject.root).sort(),
+      report.devProject.entries,
+    );
+    NodeAssert.deepEqual(errors, []);
+    await page.screenshot({
+      path: NodePath.join(artifacts, "reopened.png"),
+      animations: "disabled",
+    });
+  }
   report.result = "passed";
 } catch (error) {
   report.result = "failed";
@@ -546,6 +620,10 @@ try {
     const logs = NodePath.join(t3Home, "userdata", "logs");
     if (NodeFS.existsSync(logs))
       NodeFS.cpSync(logs, NodePath.join(artifacts, "logs"), { recursive: true });
+    NodeAssert.ok(
+      app || !macProfile,
+      "Cannot prove macOS process exit without an application handle",
+    );
     if (app) {
       const child = app.process();
       const descendants = new Set();
@@ -605,8 +683,6 @@ try {
       } finally {
         clearTimeout(kill);
       }
-    } else if (macProfile) {
-      throw new Error("Cannot prove macOS process exit without an application handle");
     }
   } catch (error) {
     report.result = "failed";
@@ -618,4 +694,5 @@ try {
     NodePath.join(artifacts, "clean-first-start.json"),
     JSON.stringify(report, null, 2),
   );
+  if (localMac && !report.cleanupError) NodeFS.rmSync(home, { recursive: true, force: true });
 }
