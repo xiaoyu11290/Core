@@ -68,7 +68,13 @@ vi.mock("../i18n/readWebI18n", async (original) => ({
   },
 }));
 const environmentId = EnvironmentId.make("new-project-test");
-function Probe({ publishTo = null }: { publishTo?: NewProjectPublishTarget | null }) {
+function Probe({
+  publishTo = null,
+  previewedPath,
+}: {
+  publishTo?: NewProjectPublishTarget | null;
+  previewedPath?: string | undefined;
+}) {
   const create = useNewProject();
   const [status, setStatus] = useState("idle");
   return (
@@ -80,6 +86,7 @@ function Probe({ publishTo = null }: { publishTo?: NewProjectPublishTarget | nul
           const result = await create({
             environmentId,
             name: "Literal $& {project}",
+            previewedPath,
             publishTo,
           });
           setStatus(String(result));
@@ -91,7 +98,7 @@ function Probe({ publishTo = null }: { publishTo?: NewProjectPublishTarget | nul
     </>
   );
 }
-function view(publishTo: NewProjectPublishTarget | null = null) {
+function view(publishTo: NewProjectPublishTarget | null = null, previewedPath?: string) {
   const locale = fixture.locale;
   return (
     <WebI18nContext.Provider
@@ -102,7 +109,7 @@ function view(publishTo: NewProjectPublishTarget | null = null) {
         t: (key, values) => translateWebMessage(locale, key, values),
       }}
     >
-      <Probe publishTo={publishTo} />
+      <Probe publishTo={publishTo} previewedPath={previewedPath} />
     </WebI18nContext.Provider>
   );
 }
@@ -377,7 +384,7 @@ it.each(["owned", "raw", "empty", "whitespace", "interrupted"] as const)(
   },
 );
 
-it.each(["plain", "commit warning"] as const)(
+it.each(["renamed", "previewed", "commit warning"] as const)(
   "uses settlement locale for project creation %s success",
   async (kind) => {
     vi.clearAllMocks();
@@ -390,7 +397,8 @@ it.each(["plain", "commit warning"] as const)(
     );
     fixture.wait.mockReset().mockResolvedValue(createdProject);
     fixture.thread.mockReset().mockResolvedValue(null);
-    await using screen = await render(view());
+    const previewedPath = kind === "renamed" ? "/literal/other" : createdProject.workspaceRoot;
+    await using screen = await render(view(null, previewedPath));
     await using _settle = {
       async [Symbol.asyncDispose]() {
         await act(async () => {
@@ -405,37 +413,38 @@ it.each(["plain", "commit warning"] as const)(
     expect(fixture.wait).not.toHaveBeenCalled();
     expect(fixture.thread).not.toHaveBeenCalled();
     fixture.locale = "zh-CN";
-    await screen.rerender(view());
+    await screen.rerender(view(null, previewedPath));
     const commitError = "Literal $& {commit} error";
     await act(async () => {
       finish(
         AsyncResult.success({
           projectId: createdProject.id,
           workspaceRoot: createdProject.workspaceRoot,
-          ...(kind === "plain" ? {} : { commitError }),
+          ...(kind !== "commit warning" ? {} : { commitError }),
         }),
       );
     });
     await expect.poll(() => screen.container.textContent).toContain("true");
-    expect(fixture.toast).toHaveBeenCalledTimes(1);
-    expect(fixture.toast.mock.calls[0]?.[0]).toMatchObject({
-      type: kind === "plain" ? "success" : "warning",
-      title: translateWebMessage(
-        "zh-CN",
-        kind === "plain" ? "newProject.created" : "newProject.createdWithoutCommit",
-        { name: "Literal $& {project}" },
-      ),
-      description:
-        kind === "plain"
-          ? createdProject.workspaceRoot
-          : translateWebMessage("zh-CN", "newProject.commitErrorDescription", {
-              error: commitError,
-              path: createdProject.workspaceRoot,
-            }),
-    });
+    expect(fixture.toast).toHaveBeenCalledTimes(kind === "previewed" ? 0 : 1);
+    if (kind !== "previewed")
+      expect(fixture.toast.mock.calls[0]?.[0]).toMatchObject({
+        type: kind !== "commit warning" ? "success" : "warning",
+        title: translateWebMessage(
+          "zh-CN",
+          kind !== "commit warning" ? "newProject.created" : "newProject.createdWithoutCommit",
+          { name: "Literal $& {project}" },
+        ),
+        description:
+          kind !== "commit warning"
+            ? createdProject.workspaceRoot
+            : translateWebMessage("zh-CN", "newProject.commitErrorDescription", {
+                error: commitError,
+                path: createdProject.workspaceRoot,
+              }),
+      });
     fixture.locale = "en";
-    await screen.rerender(view());
-    expect(fixture.toast).toHaveBeenCalledTimes(1);
+    await screen.rerender(view(null, previewedPath));
+    expect(fixture.toast).toHaveBeenCalledTimes(kind === "previewed" ? 0 : 1);
     expect(fixture.create).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: { name: "Literal $& {project}" },

@@ -33,6 +33,7 @@ export function CreateProjectForm({
     name: string,
     folders: readonly string[],
     instructions?: string,
+    previewedPath?: string,
   ) => Promise<string | null>;
   onClose: () => void;
   canCreate: boolean;
@@ -43,6 +44,12 @@ export function CreateProjectForm({
   const [instructions, setInstructions] = useState("");
   const [folders, setFolders] = useState<readonly string[]>([]);
   const [manual, setManual] = useState<string | null>(null);
+  const previewedPath =
+    folders.length === 0 && newProjectsRoot && manual === null
+      ? name.trim()
+        ? getNewProjectPathPreview(newProjectsRoot, name.trim())
+        : newProjectsRoot
+      : undefined;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
@@ -98,6 +105,7 @@ export function CreateProjectForm({
         name.trim(),
         folders,
         supportsInstructions ? instructions.trim() || undefined : undefined,
+        previewedPath,
       );
       if (reason) setError(reason);
       else onClose();
@@ -285,12 +293,10 @@ export function CreateProjectForm({
           </Button>
         )}
       </div>
-      {folders.length === 0 && newProjectsRoot && manual === null && (
+      {previewedPath && (
         <p className="mt-2 text-xs break-all text-muted-foreground select-text">
           {zh ? "默认保存到 " : "Default location "}
-          <bdi dir="ltr">
-            {name.trim() ? getNewProjectPathPreview(newProjectsRoot, name.trim()) : newProjectsRoot}
-          </bdi>
+          <bdi dir="ltr">{previewedPath}</bdi>
         </p>
       )}
       {error && (

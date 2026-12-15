@@ -2721,12 +2721,13 @@ function OpenCommandPaletteDialog(props: {
             ...(pickerTarget ? { targetEnvironmentId: pickerTarget } : {}),
           });
         }}
-        onCreate={async (name, folders, instructions) => {
+        onCreate={async (name, folders, instructions, previewedPath) => {
           const root = folders[0];
           if (!root)
             return (await createNewProject({
               environmentId: host,
               name,
+              previewedPath,
               publishTo: null,
               ...(instructions ? { initialInstructions: instructions } : {}),
             }))

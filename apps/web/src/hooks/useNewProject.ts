@@ -79,6 +79,7 @@ export function useNewProject() {
     readonly name: string;
     readonly publishTo: NewProjectPublishTarget | null;
     readonly initialInstructions?: string;
+    readonly previewedPath?: string | undefined;
   }): Promise<boolean> => {
     const result = await createNew({
       environmentId: input.environmentId,
@@ -102,25 +103,27 @@ export function useNewProject() {
     }
 
     const { projectId, workspaceRoot, commitError } = result.value;
-    const { t } = readWebI18n();
-    toastManager.add(
-      stackedThreadToast(
-        commitError === undefined
-          ? {
-              type: "success",
-              title: t("newProject.created", { name: input.name }),
-              description: workspaceRoot,
-            }
-          : {
-              type: "warning",
-              title: t("newProject.createdWithoutCommit", { name: input.name }),
-              description: t("newProject.commitErrorDescription", {
-                error: commitError,
-                path: workspaceRoot,
-              }),
-            },
-      ),
-    );
+    if (commitError !== undefined || input.previewedPath !== workspaceRoot) {
+      const { t } = readWebI18n();
+      toastManager.add(
+        stackedThreadToast(
+          commitError === undefined
+            ? {
+                type: "success",
+                title: t("newProject.created", { name: input.name }),
+                description: workspaceRoot,
+              }
+            : {
+                type: "warning",
+                title: t("newProject.createdWithoutCommit", { name: input.name }),
+                description: t("newProject.commitErrorDescription", {
+                  error: commitError,
+                  path: workspaceRoot,
+                }),
+              },
+        ),
+      );
+    }
     if (input.publishTo) {
       void publishNewRepository({
         environmentId: input.environmentId,
