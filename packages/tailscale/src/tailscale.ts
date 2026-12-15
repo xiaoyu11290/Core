@@ -2,6 +2,9 @@ import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as ByteSize from "effect/ByteSize";
+import * as FileSystem from "effect/FileSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -245,6 +248,21 @@ export const parseTailscaleStatus = (
 // nothing about the network extension, which may still be serving after removal.
 const macAppBinary = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const missingMacApp = `/usr/local/bin/tailscale: line 2: ${macAppBinary}: No such file or directory`;
+// Only identify the exact installer script on PATH. A standalone CLI, a symlink, or an
+// unreadable file is not evidence of a missing CLI. This does not infer VPN state.
+const macLauncher = `#!/bin/sh\n${macAppBinary} "$@"\n`;
+export const hasOrphanedMacLauncher = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin") return false;
+  const resolve = yield* SpawnExecutableResolution;
+  const path = resolve("tailscale", "darwin", yield* HostProcess.Environment);
+  if (path !== "/usr/local/bin/tailscale") return false;
+  const fs = yield* FileSystem.FileSystem;
+  if (yield* fs.exists(macAppBinary)) return false;
+  const info = yield* fs.lstat(path);
+  if (info.type !== "File" || info.size !== ByteSize.bytes(macLauncher.length)) return false;
+  return (yield* fs.readFileString(path)) === macLauncher;
+}).pipe(Effect.orElseSucceed(() => false));
+
 const macTailscaleDisconnected = Effect.fn("tailscale.macTailscaleDisconnected")(
   function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

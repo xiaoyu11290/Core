@@ -12,6 +12,7 @@ import type {
 import {
   disableTailscaleServe,
   disableTailscaleServeTcp,
+  hasOrphanedMacLauncher,
   readTailscaleServeRoutesTo,
   tailscaleServeOffArgs,
   readTailscaleStatus,
@@ -22,6 +23,8 @@ import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CORE_DESKTOP_POLICY_SOURCE } from "@t3tools/shared/managedPolicyFile";
 import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
@@ -105,7 +108,7 @@ const NOTHING_TO_CLOSE: ReadonlySet<TailscaleStderrDiagnostic | undefined> = new
  * leave it. Without the CLI, or with Tailscale down or logged out, nothing forwards.
  */
 export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServeTo")(function* (
-  policy: PolicyDocument,
+  policy: PolicyDocument & { readonly path?: string },
   target: { readonly host: string; readonly port: number },
 ) {
   if (allowsRemoteClients(policy)) return;
@@ -117,6 +120,16 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
       `so the server does not start while it cannot bind ${target.host}:${target.port}; if another app holds that port, the server would take over its Tailscale Serve routes`,
     );
   }
+  // The built-in Core policy accepts only its authenticated desktop on loopback. Treat
+  // the uninstalled app's exact launcher as a missing CLI here, before executing it.
+  // An administrator's policy must still verify Serve, even for a local desktop.
+  if (
+    target.host === "127.0.0.1" &&
+    policy.path === CORE_DESKTOP_POLICY_SOURCE &&
+    (yield* HostProcess.Environment).CORE_DESKTOP_LOCAL_ONLY === "1" &&
+    (yield* hasOrphanedMacLauncher)
+  )
+    return;
   const readRoutes = readTailscaleServeRoutesTo(target).pipe(
     Effect.catchTags({
       // Only a CLI that is not there; one that will not run might still front a daemon.

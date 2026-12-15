@@ -2,6 +2,10 @@ import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as ByteSize from "effect/ByteSize";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -128,6 +132,91 @@ it.effect("tells clients Connect is off when the policy leaves out remote client
     assert.isTrue(ManagedLimits.allowsConnect(policy({ clients: ["remote"] })));
     assert.isFalse(ManagedLimits.allowsConnect(policy({ connect: false })));
   }),
+);
+
+it.effect(
+  "only the built-in loopback desktop may ignore an uninstalled Mac launcher without spawning it",
+  () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const check = (options: {
+        host?: string;
+        localOnly?: string;
+        free?: boolean;
+        source?: string;
+        installed?: boolean;
+        symlink?: boolean;
+        launcher?: string;
+        executable?: string;
+        platform?: NodeJS.Platform;
+      }) => {
+        const launcher =
+          options.launcher ??
+          '#!/bin/sh\n/Applications/Tailscale.app/Contents/MacOS/Tailscale "$@"\n';
+        return ManagedLimits.closeTailscaleServeTo(
+          {
+            ...policy({ clients: ["desktop"], connect: false }),
+            path: options.source ?? "Core desktop",
+          },
+          { host: options.host ?? "127.0.0.1", port: 13926 },
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            CORE_DESKTOP_LOCAL_ONLY: options.localOnly ?? "1",
+          }),
+          Effect.provideService(HostProcess.Platform, options.platform ?? "darwin"),
+          Effect.provideService(
+            SpawnExecutableResolution,
+            () => options.executable ?? "/usr/local/bin/tailscale",
+          ),
+          Effect.provideService(NetService.NetService, {
+            ...NetService.make(),
+            canListenOnHost: () => Effect.succeed(options.free ?? true),
+          }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => {
+              calls++;
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "ChildProcess",
+                  method: "spawn",
+                }),
+              );
+            }),
+          ),
+          Effect.provide(
+            FileSystem.layerNoop({
+              exists: () => Effect.succeed(options.installed ?? false),
+              lstat: () =>
+                Effect.succeed({
+                  type: options.symlink ? "SymbolicLink" : "File",
+                  size: ByteSize.bytes(launcher.length),
+                } as FileSystem.File.Info),
+              readFileString: () => Effect.succeed(launcher),
+            }),
+          ),
+        );
+      };
+      yield* check({});
+      const held = yield* check({ free: false }).pipe(Effect.flip);
+      assert.include(held.message, "cannot bind");
+      assert.equal(calls, 0);
+      for (const options of [
+        { localOnly: "0" },
+        { host: "0.0.0.0" },
+        { source: "/etc/core/policy.json" },
+        { installed: true },
+        { symlink: true },
+        { launcher: "unrecognized" },
+        { platform: "linux" as const },
+        { executable: "/opt/homebrew/bin/tailscale" },
+        { launcher: '#!/bin/sh\n/Applications/Tailscale.app/Contents/MacOS/Tailscale "$1"\n' },
+      ]) {
+        const error = yield* check(options).pipe(Effect.flip);
+        assert.include(error.message, "does not start until Tailscale Serve can be checked");
+      }
+    }),
 );
 
 it.effect(
@@ -406,6 +495,9 @@ it.effect(
       );
       assert.deepEqual(heldOffCalls, []);
       assert.include(held.message, "while it cannot bind 127.0.0.1:3773");
-    }).pipe(Effect.provideService(NetService.NetService, portFree));
+    }).pipe(
+      Effect.provideService(NetService.NetService, portFree),
+      Effect.provide(FileSystem.layerNoop({})),
+    );
   },
 );

@@ -21,6 +21,13 @@ export class RemoteOpenTargets extends Context.Service<
 
 /** @public */
 export const make = Effect.gen(function* () {
+  // No remote editor can be opened in Core's local-only desktop. Avoid probing SSH and
+  // running external discovery commands on every new client connection in this mode.
+  if ((yield* HostProcess.Environment).CORE_DESKTOP_LOCAL_ONLY === "1") {
+    return RemoteOpenTargets.of({
+      resolveTargets: Effect.fn("RemoteOpenTargets.resolveTargets")(() => Effect.succeed([])),
+    });
+  }
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const net = yield* NetService.NetService;
 

@@ -601,13 +601,15 @@ export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
   return platformPolicy ?? (file === undefined ? undefined : { source: filePath, document: file });
 });
 
+export const CORE_DESKTOP_POLICY_SOURCE = "Core desktop";
+
 /** A desktop beta only accepts its authenticated client on loopback. */
 export const readCoreDesktopPolicy = Effect.fn("readCoreDesktopPolicy")(function* (
   platform: NodeJS.Platform,
   knownDrivers: ReadonlyArray<string> = [],
 ) {
   const found = yield* readManagedPolicy(platform, knownDrivers);
-  const path = found?.source ?? "Core desktop";
+  const path = found?.source ?? CORE_DESKTOP_POLICY_SOURCE;
   if (found?.document.limits?.clients && !found.document.limits.clients.includes("desktop")) {
     return yield* new ManagedPolicyFileError({
       path,
