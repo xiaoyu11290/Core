@@ -333,6 +333,7 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           },
         };
         yield* logger.write(failure, threadId);
+        yield* logger.write({ id: "output", output: "x".repeat(20 * 1024) }, threadId);
         yield* logger.write({ id: "escaped", output: "\u0000".repeat(20_000) }, threadId);
         yield* store.close();
 
@@ -341,8 +342,8 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           .trim()
           .split("\n")
           .map((line) => decodeUnknownJson(parseLogLine(line).payload));
-        assert.isBelow(Buffer.byteLength(contents), 64 * 1_024);
-        assert.equal(records.length, 2);
+        assert.isBelow(Buffer.byteLength(contents), 16 * 1_024);
+        assert.equal(records.length, 3);
         assert.nestedPropertyVal(records[0], "params.threadId", "native-thread");
         assert.nestedPropertyVal(records[0], "params.turnId", "native-turn");
         assert.nestedPropertyVal(
@@ -351,7 +352,9 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
           "The provider is unavailable.",
         );
         assert.nestedPropertyVal(records[0], "params.error.code", "overloaded");
-        assert.propertyVal(records[1], "id", "escaped");
+        assert.propertyVal(records[1], "id", "output");
+        assert.propertyVal(records[1], "truncated", true);
+        assert.propertyVal(records[2], "id", "escaped");
       } finally {
         NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
@@ -493,7 +496,7 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         yield* TestClock.adjust("5 minutes");
         yield* logger.write({ id: "active-first" }, ThreadId.make("active"));
         assert.equal(NodeFS.existsSync(finishedPath), true);
-        NodeFS.truncateSync(finishedPath, 512 * 1024 * 1024 + 1);
+        NodeFS.truncateSync(finishedPath, 128 * 1024 * 1024 + 1);
 
         yield* TestClock.adjust("5 minutes");
         yield* logger.write({ id: "active-second" }, ThreadId.make("active"));
