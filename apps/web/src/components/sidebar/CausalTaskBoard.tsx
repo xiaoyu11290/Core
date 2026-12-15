@@ -12,7 +12,7 @@ import {
 } from "./TaskClaimActions";
 import { useNavigate } from "@tanstack/react-router";
 import { randomUUID } from "../../lib/utils";
-import { TimelineTaskOverview, ClippedTitle } from "./TaskOverview";
+import { TaskStatusButton, TimelineTaskOverview, ClippedTitle } from "./TaskOverview";
 import { DispatchBranches } from "./DispatchBranches";
 import {
   AuthOrchestrationOperateScope,
@@ -490,6 +490,8 @@ export function CausalTaskBoard({
                     jump={jump}
                     pause={pause}
                     onOpen={openCard}
+                    manage={manage}
+                    onChanged={() => onOffset(0)}
                   />
                 );
               })}
@@ -696,6 +698,19 @@ function TimelineView({
             <option value="all">{zh ? "全部因果过程" : "Full timeline"}</option>
             <option value="focus">{zh ? "仅主线决策与交付" : "Decisions and deliveries"}</option>
           </select>
+          {task && writable && version === null && (
+            <TaskStatusButton
+              task={task}
+              zh={zh}
+              manage={manage}
+              disabled={busy}
+              onChanged={() => {
+                setEdit(null);
+                onOffset(0);
+                onSelect({ id: selected.id, offset: 0 });
+              }}
+            />
+          )}
           {writable && version === null && (
             <button
               className={control}
@@ -768,7 +783,9 @@ function TimelineView({
             <div className="flex gap-2">
               <Button
                 size="xs"
-                disabled={busy || (mode !== "complete_task" && !value.trim())}
+                disabled={
+                  busy || (mode !== "complete_task" && mode !== "reopen_task" && !value.trim())
+                }
                 onClick={() => void submit()}
               >
                 {zh ? "确认" : "Confirm"}

@@ -930,6 +930,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* validateTimeline(scope, true);
         const sub = yield* taskChanges.subscribe(scope.rootThreadId);
+        const proposals = yield* cardChanges.subscribe(scope.rootThreadId);
         const rows = yield* sql<{
           id: string;
         }>`SELECT child_thread_id AS id FROM orchestration_v2_projection_subagents WHERE thread_id=${scope.rootThreadId} AND origin='app_owned' AND child_thread_id IS NOT NULL UNION SELECT child_thread_id FROM core_task_thread_bindings WHERE root_thread_id=${scope.rootThreadId}`;
@@ -947,6 +948,8 @@ const make = Effect.gen(function* () {
                 return (
                   e.payload.status === "completed" ||
                   e.payload.status === "failed" ||
+                  e.payload.status === "interrupted" ||
+                  e.payload.status === "cancelled" ||
                   e.payload.status === "rolled_back"
                 );
               case "runtime-request.updated":
@@ -962,9 +965,10 @@ const make = Effect.gen(function* () {
           }),
           Stream.map(() => undefined),
         );
-        return Stream.merge(native, Stream.fromSubscription(sub)).pipe(
+        return Stream.merge(native, Stream.fromSubscription(proposals)).pipe(
           Stream.mapError(errorOf),
           Stream.debounce("220 millis"),
+          Stream.merge(Stream.fromSubscription(sub)),
           Stream.scan(
             () => 0,
             (n) => n + 1,

@@ -1,3 +1,6 @@
+import * as Cause from "effect/Cause";
+import { toastManager } from "../ui/toast";
+import { useI18n } from "../../i18n/WebI18nContext";
 import type {
   CoreTaskManageInput,
   CoreTaskTimelineNode,
@@ -16,15 +19,23 @@ export const subtle =
   "rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground";
 export function useTaskManage({ root, projectId }: Scope) {
   const run = useAtomCommand(serverEnvironment.coreTaskManage);
-  return useStableCallback(
-    async (action: Action) =>
-      (
-        await run({
-          environmentId: root.environmentId,
-          input: { projectId, rootThreadId: root.threadId, ...action },
-        })
-      )._tag === "Success",
-  );
+  const { locale } = useI18n();
+  return useStableCallback(async (action: Action) => {
+    const result = await run({
+      environmentId: root.environmentId,
+      input: { projectId, rootThreadId: root.threadId, ...action },
+    });
+    if (result._tag === "Success") return true;
+    if (!Cause.hasInterruptsOnly(result.cause)) {
+      const error = Cause.squash(result.cause);
+      toastManager.add({
+        type: "error",
+        title: locale === "zh-CN" ? "任务操作未完成" : "Task action failed",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return false;
+  });
 }
 export function ClaimActions({
   node,

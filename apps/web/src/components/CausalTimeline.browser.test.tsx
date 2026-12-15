@@ -618,3 +618,135 @@ it.each(["zh-CN", "en"] as const)(
     expect(childReads).toBe(0);
   },
 );
+
+it("moves delivered and interrupted tasks between sections and reopens the next revision", async () => {
+  const main = threadWithHistory("status-board", 1);
+  using _env = installFakeEnvironment([main], {
+    acceptCommands: true,
+    projectOrganization: true,
+    coreProjectTasks: true,
+    projectRoots: { [PROJECT_ID]: main.id },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "zh-CN",
+    onboardingCompletedAt: "2026-01-01T00:00:00Z",
+  });
+  const root = { environmentId: ENVIRONMENT_ID, threadId: main.id };
+  const member = (title: string, status: string) => ({
+    threadId: title,
+    title,
+    status,
+    activeRunId: null,
+  });
+  const backup = {
+    cardId: "backup",
+    number: 3,
+    title: "3090 比赛资料备份至 2080Ti 并清理重复内容",
+    revisionNum: 1,
+    status: "open",
+    summary: "",
+    updatedAt: "2026-12-14",
+    members: [member("官方提交入口与截止时间核实", "interrupted")],
+  };
+  const deploy = {
+    ...backup,
+    cardId: "deploy",
+    number: 2,
+    title: "2080Ti 部署 B02 提交环境",
+    members: [
+      member("11.15 新版附件与提交规范独立核对", "completed"),
+      member("赛题附件与现有提交材料核对", "completed"),
+    ],
+  };
+  let cards = [backup, deploy];
+  let changes: Queue.Queue<number>;
+  let seq = 0;
+  using _changes = answerRpc("core.taskBoardChanges", () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        changes = yield* Queue.unbounded<number>();
+        return Stream.fromQueue(changes);
+      }),
+    ),
+  );
+  using _board = answerRpc("core.taskBoard", (input: CoreTaskBoardInput) =>
+    Effect.succeed({
+      tasks: cards,
+      taskTotal: 2,
+      selectedCard: cards.find((c) => c.cardId === input.activityTaskId),
+      open: [],
+      closed: [],
+      closedTotal: cards.filter((c) => c.status === "completed").length,
+      nextWakeAt: null,
+      nodes: [],
+      nodeTotal: 0,
+    }),
+  );
+  using _manage = answerRpc("core.taskManage", (input: CoreTaskManageInput) => {
+    const reopen = input.action === "reopen_task";
+    expect(input.action).toBe(reopen ? "reopen_task" : "complete_task");
+    expect(input.cardId).toBe(backup.cardId);
+    cards = cards.map((c) =>
+      c.cardId === input.cardId
+        ? {
+            ...c,
+            status: reopen ? "in_progress" : "completed",
+            revisionNum: c.revisionNum + Number(reopen),
+          }
+        : c,
+    );
+    Queue.offerUnsafe(changes!, ++seq);
+    return Effect.succeed({ rootThreadId: main.id, cardId: input.cardId });
+  });
+  await page.viewport(1400, 960);
+  useRightPanelStore.getState().openProjectView(root, "tasks");
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  const open = screen.getByRole("button", { name: /3090 比赛资料/ });
+  const shot = async (name: string) => {
+    if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
+      await page.screenshot({ path: `node_modules/.cache/task-timeline/status-${name}.png` });
+  };
+  await expect.element(open).toBeVisible();
+  await shot("list");
+  await open.click();
+  await expect.element(button("任务管理")).toBeVisible();
+  await shot("detail");
+  await button("返回列表").click();
+  const section = (name: string) =>
+    screen.getByRole("heading", { name }).element().closest("section")!;
+  const active = () => section("进行中 / 待处理");
+  const history = () => section("已完成 / 历史");
+  await vi.waitFor(() => expect(active().textContent).toContain(deploy.title));
+  cards = [backup, { ...deploy, status: "completed" }];
+  Queue.offerUnsafe(changes!, ++seq);
+  await vi.waitFor(() => expect(history().textContent).toContain(deploy.title));
+  await shot("calibrated");
+  await page.elementLocator(active()).getByRole("button", { name: "标记完成" }).click();
+  await vi.waitFor(() => expect(history().textContent).toContain(backup.title));
+  await shot("completed");
+  await page
+    .elementLocator(open.element().closest("article")!)
+    .getByRole("button", { name: "重开任务" })
+    .click();
+  await vi.waitFor(() => expect(active().textContent).toContain(backup.title));
+  await vi.waitFor(() => expect(active().textContent).toContain("v2 修订"));
+  await shot("reopened");
+  await open.click();
+  await button("标记完成").click();
+  await expect.element(button("重开任务")).toBeVisible();
+  await shot("detail-completed");
+  await button("重开任务").click();
+  await expect.element(button("标记完成")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "版本" }).element().textContent).toContain(
+      "当前 v3",
+    ),
+  );
+  expect(seq).toBe(5);
+});

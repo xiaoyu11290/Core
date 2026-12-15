@@ -131,6 +131,7 @@ function testLayer(
           refresh: () => Effect.succeed(saved?.offline ? [] : [provider]),
         }),
         Layer.mock(ThreadManagementService)({
+          streamDomainEvents: Stream.never,
           getThreadShell: (id) =>
             Effect.succeed(
               (saved?.managers?.get(id) ??
@@ -3537,5 +3538,115 @@ it.effect(
         detail: string;
       }>`EXPLAIN QUERY PLAN SELECT node_id FROM core_task_timeline_nodes WHERE card_id=${cardId} ORDER BY seq LIMIT 30`;
       assert.isTrue(plan.some((r) => r.detail.includes("INDEX") && r.detail.includes("card_id")));
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "reconciles a settled delivery after delayed acknowledgements without replaying it into v2",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const core = yield* CoreProjects;
+      const scope = { projectId, rootThreadId: threadId };
+      const cardId = "task:project-task:v2:deployment";
+      const board = () =>
+        core.taskBoard({ ...scope, timeline: true, closedOffset: 0, activityTaskId: cardId });
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES('root',${threadId},1,'codex','running','1','{"userMessageId":"request"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES('request',${threadId},'root','user',0,'1','1','{"text":"deploy"}')`;
+      for (const id of ["worker", "reviewer"]) {
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES(${id},${threadId},'root','parent','codex',${id},'app_owned','completed','2','3','4.944','{"projectTaskThreadId":"project-task:v2:deployment","result":"ready"}')`;
+      }
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+      VALUES('answer',${threadId},'root',1,'assistant_message','completed','4.876','{"text":"deployment done"}')`;
+      const first = yield* board();
+      assert.deepEqual(
+        first.selectedCard?.members?.map((m) => m.status),
+        ["completed", "completed"],
+      );
+      assert.notEqual(first.selectedCard?.status, "completed");
+      const change = (action: "complete_task" | "reopen_task") =>
+        core.taskManage({ ...scope, cardId, action });
+      assert.include((yield* Effect.flip(change("complete_task"))).message, "运行");
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed',completed_at='4.907' WHERE run_id='root'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests(runtime_request_id,thread_id,node_id,kind,status,created_at,payload_json)
+      VALUES('approve',${threadId},'node','command','pending','4','{}')`;
+      assert.notEqual((yield* board()).selectedCard?.status, "completed");
+      assert.include((yield* Effect.flip(change("complete_task"))).message, "审批");
+      yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at='5' WHERE subagent_id='reviewer'`;
+      assert.notEqual((yield* board()).selectedCard?.status, "completed");
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at='3' WHERE subagent_id='reviewer'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES('follow-up','reviewer',1,'codex','queued','4','{"delegatedTaskId":"reviewer"}')`;
+      assert.notEqual((yield* board()).selectedCard?.status, "completed");
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='follow-up'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES('stream',${threadId},'root','assistant',1,'4','4','{}')`;
+      assert.notEqual((yield* board()).selectedCard?.status, "completed");
+      yield* sql`UPDATE orchestration_v2_projection_messages SET streaming=0 WHERE message_id='stream'`;
+      assert.lengthOf(yield* sql`SELECT 1 FROM core_task_dirty_items`, 0);
+      const offPage = yield* core.taskBoard({
+        ...scope,
+        timeline: true,
+        closedOffset: 0,
+        taskOffset: 20,
+        activityTaskId: cardId,
+      });
+      assert.lengthOf(offPage.tasks!, 0);
+      assert.equal(offPage.selectedCard?.status, "completed");
+      assert.equal((yield* board()).closedTotal, 1);
+      yield* change("complete_task");
+      const changes = yield* Stream.toPull(core.taskBoardChanges(scope));
+      assert.deepEqual(yield* changes, [0]);
+      yield* change("reopen_task");
+      yield* change("reopen_task");
+      assert.deepEqual(yield* changes, [1]);
+      const reopened = yield* board();
+      assert.equal(reopened.selectedCard?.revisionNum, 2);
+      assert.equal(reopened.selectedCard?.status, "in_progress");
+      assert.lengthOf(reopened.revisions!, 1);
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "keeps interrupted work open but permits explicit completion and reopening with unclaimed messages",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const core = yield* CoreProjects;
+      const scope = { projectId, rootThreadId: threadId };
+      const cardId = "task:project-task:v2:backup";
+      const board = () =>
+        core.taskBoard({ ...scope, timeline: true, closedOffset: 0, activityTaskId: cardId });
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+      VALUES('backup',${threadId},'parent','codex','shared','app_owned','interrupted','1','2','{"projectTaskThreadId":"project-task:v2:backup","result":"partial"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES('summary',${threadId},1,'codex','completed','3','{}')`;
+      yield* board();
+      yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,kind,thread_id,run_id,title,preview_text,sync_state,status,created_at,updated_at)
+      VALUES('summary',${threadId},${cardId},3,'boss_delivery',${threadId},'summary','summary','partial','synced','completed','4','4'),
+        ('unclaimed',${threadId},NULL,1,'child_followup_comment','shared',NULL,'note','note','pending_claim',NULL,'5','5')`;
+      assert.equal((yield* board()).selectedCard?.status, "open");
+      for (const status of ["failed", "cancelled", "interrupted"]) {
+        yield* sql`UPDATE orchestration_v2_projection_subagents SET status=${status} WHERE subagent_id='backup'`;
+        assert.equal((yield* board()).selectedCard?.status, "open");
+      }
+      const changes = yield* Stream.toPull(core.taskBoardChanges(scope));
+      assert.deepEqual(yield* changes, [0]);
+      yield* core.taskManage({ ...scope, action: "complete_task", cardId });
+      assert.deepEqual(yield* changes, [1]);
+      const completed = yield* board();
+      assert.equal(completed.selectedCard?.status, "completed");
+      assert.equal(completed.pendingClaimCount, 1);
+      assert.equal(completed.selectedCard?.members?.[0]?.status, "interrupted");
+      yield* core.taskManage({ ...scope, action: "reopen_task", cardId });
+      assert.equal((yield* board()).selectedCard?.revisionNum, 2);
+      yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,created_at,updated_at) VALUES('brief',${projectId},${threadId},2,'summary','1','1')`;
+      yield* core.taskManage({ ...scope, action: "complete_task", cardId: "brief" });
+      yield* core.taskManage({ ...scope, action: "reopen_task", cardId: "brief" });
+      assert.equal((yield* board()).tasks?.find((c) => c.cardId === "brief")?.revisionNum, 2);
     }).pipe(Effect.provide(testLayer([]))),
 );

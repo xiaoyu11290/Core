@@ -1,3 +1,4 @@
+import type { Manage } from "./TaskClaimActions";
 import { taskBodyText } from "@t3tools/shared/coreTaskText";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { WorkerStatusRing } from "../chat/ProjectWorkerLink";
@@ -548,7 +549,55 @@ export function ClippedTitle({ text }: { text: string }) {
   );
 }
 
+export function TaskStatusButton({
+  task,
+  zh,
+  manage,
+  compact = false,
+  onChanged,
+  disabled = false,
+}: {
+  task: CoreTaskIndexEntry;
+  zh: boolean;
+  manage: Manage;
+  compact?: boolean;
+  onChanged: () => void;
+  disabled?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const done = task.status === "completed" || task.status === "closed";
+  const label = done ? (zh ? "重开任务" : "Reopen task") : zh ? "标记完成" : "Mark complete";
+  return (
+    <Button
+      size="xs"
+      variant={compact ? "outline" : "default"}
+      aria-label={label}
+      title={done ? label + " · v" + (task.revisionNum + 1) : label}
+      disabled={busy || disabled}
+      onClick={async (event) => {
+        event.stopPropagation();
+        if (busy) return;
+        setBusy(true);
+        try {
+          const ok = await manage({
+            action: done ? "reopen_task" : "complete_task",
+            cardId: task.cardId,
+          });
+          if (ok) onChanged();
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {done ? <RotateCcwIcon /> : <CheckIcon />}
+      {compact ? (done ? (zh ? "重开" : "Reopen") : zh ? "完成" : "Complete") : label}
+    </Button>
+  );
+}
+
 export function TimelineTaskOverview({
+  manage,
+  onChanged,
   task: c,
   zh,
   claims,
@@ -560,6 +609,8 @@ export function TimelineTaskOverview({
   task: CoreTaskIndexEntry;
   zh: boolean;
   claims: number;
+  manage: Manage;
+  onChanged: () => void;
   writable: boolean;
   onOpen: (id: string) => void;
   jump: (thread: string, cardId: string) => Promise<void>;
@@ -570,23 +621,30 @@ export function TimelineTaskOverview({
       data-task-card={c.cardId}
       className="relative min-w-0 cursor-pointer rounded-lg border border-border bg-card px-3 py-3 transition-colors hover:border-primary/60 hover:bg-accent/65 focus-within:border-primary has-[button[data-task-opener]:active]:border-primary has-[button[data-task-opener]:active]:bg-primary/20 has-[button[data-task-opener]:active]:transition-none"
     >
-      <button
-        type="button"
-        data-task-opener={c.cardId}
-        className="flex w-full min-w-0 cursor-pointer items-start gap-2 text-start after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
-        onClick={() => onOpen(c.cardId)}
-      >
-        <span className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums">
-          #{c.number}
-        </span>
-        <strong className="line-clamp-2 min-w-0 text-base leading-snug wrap-anywhere">
-          {taskBodyText(c.title) || c.title}
-        </strong>
-        <span className="ms-auto shrink-0 rounded bg-muted px-1.5 text-2xs">
-          v{c.revisionNum}
-          {c.revisionNum > 1 && (zh ? " 修订" : " revision")}
-        </span>
-      </button>
+      <div className="flex min-w-0 items-start gap-2">
+        <button
+          type="button"
+          data-task-opener={c.cardId}
+          className="flex w-full min-w-0 cursor-pointer items-start gap-2 text-start after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+          onClick={() => onOpen(c.cardId)}
+        >
+          <span className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums">
+            #{c.number}
+          </span>
+          <strong className="line-clamp-2 min-w-0 text-base leading-snug wrap-anywhere">
+            {taskBodyText(c.title) || c.title}
+          </strong>
+          <span className="ms-auto shrink-0 rounded bg-muted px-1.5 text-2xs">
+            v{c.revisionNum}
+            {c.revisionNum > 1 && (zh ? " 修订" : " revision")}
+          </span>
+        </button>
+        {writable && (
+          <div className="relative z-10 shrink-0">
+            <TaskStatusButton task={c} zh={zh} manage={manage} compact onChanged={onChanged} />
+          </div>
+        )}
+      </div>
       <div className="mt-2 flex flex-wrap gap-1.5 empty:hidden">
         {c.members?.map((m) => (
           <span
