@@ -562,6 +562,53 @@ it.effect("keeps a named project and reports why when Git cannot commit", () =>
   ),
 );
 
+const missingGit = GitVcsDriver.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "NotFound",
+            module: "ChildProcess",
+            method: "spawn",
+            syscall: "spawn git",
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "opens a Windows documents project without Git and reports the missing initial commit",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const newProjectsRoot = yield* fs.makeTempDirectoryScoped({ prefix: "core-without-git-" });
+      yield* withScratch(
+        () =>
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const result = yield* folders.createNamedProject({ name: "文稿" });
+            assert.include(result.commitError ?? "", "Git");
+            assert.isFalse(yield* fs.exists(path.join(result.workspaceRoot, ".git")));
+            assert.include(
+              yield* fs.readFileString(path.join(result.workspaceRoot, "README.md")),
+              "文稿",
+            );
+            assert.isTrue(
+              Option.isSome(
+                yield* (yield* ProjectService.ProjectService).getById(result.projectId),
+              ),
+            );
+          }),
+        { newProjectsRoot, git: missingGit },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("says Git is not installed when a named project cannot start Git", () =>
   withScratch(
     () =>
@@ -575,25 +622,7 @@ it.effect("says Git is not installed when a named project cannot start Git", () 
           "Git isn't installed on this machine. Install Git to create a project.",
         );
       }),
-    {
-      git: GitVcsDriver.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "ChildProcess",
-                  method: "spawn",
-                  syscall: "spawn git",
-                }),
-              ),
-            ),
-          ),
-        ),
-      ),
-    },
+    { git: missingGit },
   ),
 );
 
