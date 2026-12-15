@@ -9,6 +9,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -22,6 +23,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import {
+  disposableProbeEnvironment,
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryWebUrl,
   readCodeBuddyAccountStatus,
@@ -96,9 +98,11 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       messageDescriptor: { code },
       cause,
     });
-  const resolve = catalog
-    .resolve(options.settings, options.cwd, options.environment)
-    .pipe(Effect.mapError((cause) => failure("start", "acp.prepareFailed", cause)));
+  const fileSystem = yield* FileSystem.FileSystem;
+  const resolve = (environment = options.environment) =>
+    catalog
+      .resolve(options.settings, options.cwd, environment)
+      .pipe(Effect.mapError((cause) => failure("start", "acp.prepareFailed", cause)));
   const makeRuntime =
     options.makeRuntime ??
     ((spawn) =>
@@ -141,7 +145,11 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       // Path overrides can change in place; cache discovery only for registry versions.
       if (inspected.version !== null && knownMethods?.version === inspected.version)
         return knownMethods.methods;
-      const resolved = yield* resolve;
+      const environment = yield* disposableProbeEnvironment(
+        options.settings,
+        options.environment,
+      ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+      const resolved = yield* resolve(environment);
       const runtime = yield* makeRuntime(resolved.spawn);
       const initialized = yield* runtime
         .initialize()
@@ -249,7 +257,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     if (!options.settings.enabled) return yield* failure("start", "acp.enableFirst");
     const login = Effect.scoped(
       Effect.gen(function* () {
-        const resolved = yield* resolve;
+        const resolved = yield* resolve();
         const runtimeScope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));
         const runtime = yield* makeRuntime(resolved.spawn).pipe(
@@ -360,7 +368,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   });
   const logout = Effect.scoped(
     Effect.gen(function* () {
-      const resolved = yield* resolve;
+      const resolved = yield* resolve();
       const runtime = yield* makeRuntime(resolved.spawn);
       yield* runtime.logout.pipe(
         Effect.mapError((cause) => failure("logout", "acp.signOutFailed", cause)),

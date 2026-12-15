@@ -163,6 +163,19 @@ export function parseMiMoAccountStatus(output: string): Option.Option<boolean> {
 const isMiMoLaunch = (settings: AcpRegistrySettings) =>
   isMiMoCodeCli({ driver: ProviderDriverKind.make("acpRegistry"), config: settings });
 
+// MiMo extracts a native library per launch and Harness creates spill directories, even for a probe.
+export const disposableProbeEnvironment = Effect.fn("AcpRegistry.probeEnvironment")(function* (
+  settings: AcpRegistrySettings,
+  environment: NodeJS.ProcessEnv,
+) {
+  if (!isMiMoLaunch(settings) && !isHarnessConfig(settings)) return environment;
+  const fs = yield* FileSystem.FileSystem;
+  const scratch = yield* fs
+    .makeTempDirectoryScoped({ prefix: "core-acp-probe-" })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  return scratch ? { ...environment, TMPDIR: scratch, TMP: scratch, TEMP: scratch } : environment;
+});
+
 const readMiMoAccountStatus = Effect.fn("AcpRegistry.readMiMoAccountStatus")(function* (
   input: AcpRegistryConfigurationProbeInput,
   spawn: AcpSessionRuntime.AcpSpawnInput,
@@ -563,16 +576,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
 
     const result = yield* Effect.gen(function* () {
-      // MiMo extracts a native library per launch and Harness creates spill directories, even for a probe.
-      const temporary =
-        isMiMoLaunch(input.settings) || isHarnessConfig(input.settings)
-          ? yield* (yield* FileSystem.FileSystem)
-              .makeTempDirectoryScoped({ prefix: "core-acp-probe-" })
-              .pipe(Effect.orElseSucceed(() => undefined))
-          : undefined;
-      const environment = temporary
-        ? { ...input.environment, TMPDIR: temporary, TMP: temporary, TEMP: temporary }
-        : input.environment;
+      const environment = yield* disposableProbeEnvironment(input.settings, input.environment);
       // Resolution may install packages; bound it by the probe deadline.
       const resolved = yield* catalog
         .resolve(input.settings, input.cwd, environment)
