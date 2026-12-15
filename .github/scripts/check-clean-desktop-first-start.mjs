@@ -619,10 +619,20 @@ try {
       .filter({ hasText: report.devProject.title })
       .getByRole("button", { name: report.devProject.title, exact: true })
       .click();
-    await page
-      .getByRole("textbox", { name: /Message |发送消息/ })
-      .first()
-      .waitFor();
+    const composer = page.getByRole("textbox", { name: /Message |发送消息/ }).first();
+    const back = page.getByRole("button", { name: /^(Back to main chat|返回主对话)$/ }).first();
+    // A narrow window can restore the document in place of the chat.
+    await composer.or(back).first().waitFor();
+    if (await back.isVisible()) {
+      await page.getByRole("heading", { name: report.devProject.title, exact: true }).waitFor();
+      await page.screenshot({
+        path: NodePath.join(artifacts, "restored-document.png"),
+        animations: "disabled",
+      });
+      await back.click();
+      report.restoredDocument = true;
+    }
+    await composer.waitFor();
     report.reopenedChatReadyMs = Math.round(performance.now() - reopenedAt);
     NodeAssert.equal(
       await app.evaluate(({ app }) => app.getPath("userData")),
