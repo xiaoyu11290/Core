@@ -129,6 +129,19 @@ jobs:
           if-no-files-found: error
           retention-days: 2
           compression-level: 0
+      - name: Provide the native Codex CLI for the disposable Dev profile
+        if: inputs.dev_build
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'Core acceptance tools'
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --no-package-lock --no-save '@openai/codex@0.166.0-win32-x64'
+          if ($LASTEXITCODE -ne 0) { throw "Codex test dependency failed to install" }
+          $cli = @(Get-ChildItem -LiteralPath $tools -Filter codex.exe -File -Recurse)
+          if ($cli.Count -ne 1) { throw "Expected one native Codex CLI" }
+          $version = & $cli[0].FullName --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '0\.166\.0') { throw "Codex CLI did not start" }
+          Write-Host "Tested CLI version $version"
+          $cli[0].DirectoryName | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
       - name: Install and start Core with a fresh profile
         shell: pwsh
         run: |

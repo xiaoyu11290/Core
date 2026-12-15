@@ -496,8 +496,19 @@ try {
     await form.waitFor({ state: "hidden" });
   }
   if (windowsDev || localMac) {
+    const documents = windowsDev
+      ? await app.evaluate(({ app }) => {
+          try {
+            return app.getPath("documents");
+          } catch {
+            return null;
+          }
+        })
+      : null;
+    if (windowsDev)
+      report.documentsSource = documents ? "Windows Known Folder" : "USERPROFILE/Documents";
     const projects = windowsDev
-      ? NodePath.join(await app.evaluate(({ app }) => app.getPath("documents")), "Core")
+      ? NodePath.join(documents ?? NodePath.join(home, "Documents"), "Core")
       : NodePath.join(t3Home, "projects");
     const title = "文稿 验收 " + (process.env.GITHUB_RUN_ID ?? "01");
     const expected = NodePath.join(projects, title.replaceAll(" ", "-"));
@@ -555,6 +566,16 @@ try {
       path: NodePath.join(artifacts, "document-preview.png"),
       animations: "disabled",
     });
+    await page
+      .getByRole("button", { name: /^Markdown (view|视图)/ })
+      .first()
+      .click();
+    await page.getByRole("menuitemradio", { name: /^(Preview|预览)$/ }).click();
+    await page.getByRole("heading", { name: title, exact: true }).waitFor();
+    await page.screenshot({
+      path: NodePath.join(artifacts, "markdown-rendered.png"),
+      animations: "disabled",
+    });
     const entries = NodeFS.readdirSync(expected).sort();
     NodeAssert.deepEqual(entries, [".git", "README.md", "assets"]);
     NodeAssert.ok(!NodeFS.existsSync(NodePath.join(home, ".core")));
@@ -593,6 +614,16 @@ try {
       .first()
       .waitFor({ timeout: 60_000 });
     report.relaunchToProjectMs = Math.round(performance.now() - reopenedAt);
+    await page
+      .locator("[data-project-heading]")
+      .filter({ hasText: report.devProject.title })
+      .getByRole("button", { name: report.devProject.title, exact: true })
+      .click();
+    await page
+      .getByRole("textbox", { name: /Message |发送消息/ })
+      .first()
+      .waitFor();
+    report.reopenedChatReadyMs = Math.round(performance.now() - reopenedAt);
     NodeAssert.equal(
       await app.evaluate(({ app }) => app.getPath("userData")),
       report.packaged.userData,
