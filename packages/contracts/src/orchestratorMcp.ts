@@ -226,7 +226,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   projectTaskThreadId: Schema.optional(
     ThreadId.annotate({
       description:
-        "Core project main only. Pass the existing card’s projectTaskThreadId to add a worker to that deliverable. Omit for an independent task.",
+        "Core project main only. Use the projectTaskThreadId returned by t3_project_task or a previous dispatch for every assignment on that card, including the first survey. sourceCardId only cites a source. Omit the key for an independent new task.",
     }),
   ),
   afterTaskId: Schema.optional(

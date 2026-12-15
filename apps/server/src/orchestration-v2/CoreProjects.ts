@@ -258,8 +258,23 @@ const make = Effect.gen(function* () {
           )
             return yield* err("该模型不支持当前权限模式。");
         }
+        // A source-only lead can claim a registered card at confirmation. Follow its committed key even after restart.
+        let projectTaskThreadId = cmd.projectTaskThreadId;
+        if (r.batch_id && r.id !== r.batch_id && cmd.sourceCardId && !projectTaskThreadId) {
+          const [lead] = yield* sql<{ key: ThreadId | null }>`
+            SELECT json_extract(s.payload_json,'$.projectTaskThreadId') AS key
+            FROM core_dispatch d JOIN orchestration_v2_projection_subagents s ON s.subagent_id=d.task_id
+            WHERE d.id=${r.batch_id} AND d.state='done' AND d.project_id=${r.project_id}
+              AND s.thread_id=${cmd.parentThreadId} AND s.run_id=${cmd.parentRunId}`;
+          if (!lead?.key) return yield* err("未找到本组首单的任务卡，请核对已派分工。");
+          projectTaskThreadId = lead.key;
+        }
         const result = yield* threads
-          .dispatch({ ...cmd, modelSelection: choice })
+          .dispatch({
+            ...cmd,
+            ...(projectTaskThreadId ? { projectTaskThreadId } : {}),
+            modelSelection: choice,
+          })
           .pipe(Effect.provideService(ConfirmedProjectDispatch, id));
         const task = result.storedEvents.find(
           (s) => s.event.type === "subagent.updated" && s.event.payload.origin === "app_owned",

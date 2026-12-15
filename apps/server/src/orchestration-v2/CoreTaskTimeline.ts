@@ -6,6 +6,8 @@ import * as DateTime from "effect/DateTime";
 import * as NodeCrypto from "node:crypto";
 import {
   CoreProjectError,
+  coreTaskKeyFromCard,
+  coreTaskCardId,
   type CoreTaskTimelineNode,
   type CoreTaskBoardInput,
   type CoreTaskIndexEntry,
@@ -30,6 +32,28 @@ const selectNodeColumns = (parent: string) =>
 const nodeColumns = selectNodeColumns("parent_node_id");
 const indexColumns =
   "card_id AS cardId,title,status,current_revision AS revisionNum,seq_num AS number,coalesce(archive_summary,goal_summary,'') AS summary,updated_at AS updatedAt";
+
+export const undispatchedOriginTitle = Effect.fn("core.undispatchedOriginTitle")(function* (
+  root: ThreadId,
+  key: ThreadId,
+  origin: { projectId: ProjectId; runId: string; messageId: string },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  // Assignments are committed before a board read projects their dispatch nodes and bindings.
+  const [card] = yield* sql<{ title: string }>`
+    SELECT t.title FROM core_project_tasks t
+    WHERE t.card_id=${coreTaskCardId(key)} AND t.root_thread_id=${root} AND t.project_id=${origin.projectId}
+      AND t.status='open' AND t.current_revision=1
+      AND t.created_from_run_id=${origin.runId} AND t.created_from_message_id=${origin.messageId}
+      AND EXISTS (SELECT 1 FROM core_task_root_anchors a WHERE a.card_id=t.card_id AND a.root_thread_id=${root}
+        AND a.run_id=${origin.runId} AND a.message_id=${origin.messageId} AND a.relation='origin')
+      AND NOT EXISTS (SELECT 1 FROM core_task_timeline_nodes n WHERE n.card_id=t.card_id
+        AND (n.assignment_id IS NOT NULL OR n.kind IN ('dispatch','child_delivery','boss_delivery')))
+      AND NOT EXISTS (SELECT 1 FROM core_task_thread_bindings b WHERE b.card_id=t.card_id AND b.root_thread_id=${root})
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents s WHERE s.thread_id=${root}
+        AND s.origin='app_owned' AND json_extract(s.payload_json,'$.projectTaskThreadId')=${key})`;
+  return card?.title ?? null;
+});
 
 const createCard = Effect.fnUntraced(function* (
   scope: Scope,
@@ -867,6 +891,11 @@ export const manage = Effect.fnUntraced(function* (input: CoreTaskManageInput) {
   }
   return { rootThreadId: input.rootThreadId, cardId };
 });
+const withDispatchKey = (card: CoreTaskIndexEntry) => {
+  const projectTaskThreadId = coreTaskKeyFromCard(card.cardId);
+  return projectTaskThreadId ? { ...card, projectTaskThreadId } : card;
+};
+
 export const projectAction = Effect.fnUntraced(function* (
   scope: Scope,
   input: CoreProjectTaskAction,
@@ -891,15 +920,16 @@ export const projectAction = Effect.fnUntraced(function* (
         message,
         run,
       });
-      return [card];
+      return [withDispatchKey(card)];
     }
     const indexed =
       query.length >= 3
         ? yield* sql`SELECT 1 FROM sqlite_master WHERE name='core_task_search'`
         : [];
-    if (indexed.length)
-      return yield* sql<CoreTaskIndexEntry>`SELECT ${sql.literal(indexColumns)} FROM core_project_tasks WHERE project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId} AND status!='deleted' AND card_id IN (SELECT k.card_id FROM core_task_search JOIN core_task_search_keys k ON k.id=core_task_search.rowid WHERE core_task_search MATCH ${'"' + query.replaceAll('"', '""') + '"'}) ORDER BY updated_at DESC,card_id LIMIT 20 OFFSET ${input.offset ?? 0}`;
-    return yield* sql<CoreTaskIndexEntry>`SELECT ${sql.literal(indexColumns)} FROM core_project_tasks WHERE project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId} AND status!='deleted' AND (instr(lower(title),${query}) OR instr(coalesce(archive_keywords,''),${query}) OR instr(lower(coalesce(goal_summary,'')),${query})) ORDER BY updated_at DESC,card_id LIMIT 20 OFFSET ${input.offset ?? 0}`;
+    const matches = indexed.length
+      ? yield* sql<CoreTaskIndexEntry>`SELECT ${sql.literal(indexColumns)} FROM core_project_tasks WHERE project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId} AND status!='deleted' AND card_id IN (SELECT k.card_id FROM core_task_search JOIN core_task_search_keys k ON k.id=core_task_search.rowid WHERE core_task_search MATCH ${'"' + query.replaceAll('"', '""') + '"'}) ORDER BY updated_at DESC,card_id LIMIT 20 OFFSET ${input.offset ?? 0}`
+      : yield* sql<CoreTaskIndexEntry>`SELECT ${sql.literal(indexColumns)} FROM core_project_tasks WHERE project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId} AND status!='deleted' AND (instr(lower(title),${query}) OR instr(coalesce(archive_keywords,''),${query}) OR instr(lower(coalesce(goal_summary,'')),${query})) ORDER BY updated_at DESC,card_id LIMIT 20 OFFSET ${input.offset ?? 0}`;
+    return matches.map(withDispatchKey);
   }
   const at = yield* timestamp;
   let id = input.cardId;
@@ -946,5 +976,5 @@ export const projectAction = Effect.fnUntraced(function* (
     const card = yield* ensureCard(scope, id);
     yield* finish(scope, card, input.action === "reopen", input.reason ?? "");
   }
-  return [yield* ensureCard(scope, id)];
+  return [withDispatchKey(yield* ensureCard(scope, id))];
 });

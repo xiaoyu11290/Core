@@ -5352,6 +5352,10 @@ describe("OrchestratorMcpService thread stop", () => {
     "silent-router",
     "quoted-active-owner-reopen",
     "discussion-timeline",
+    "registered-surveys",
+    "batch-card",
+    "batch-origin",
+    "batch-new",
     "plan-queue",
   ] as const)(
     "routes a Core MCP dispatch through confirmation into a real shared-workspace child (fast result: %s)",
@@ -5553,7 +5557,9 @@ describe("OrchestratorMcpService thread stop", () => {
             text:
               scenario === "components"
                 ? "开始，模型主力用sol开发，强度极高，美术素材其他的你看着派活"
-                : "Project background plus a private unrelated detail",
+                : scenario === "registered-surveys"
+                  ? "Optimize the topology colors and redesign the dashboard"
+                  : "Project background plus a private unrelated detail",
             attachments: [],
             dispatchMode: { type: "start_immediately" },
             createdBy: "user",
@@ -5685,10 +5691,30 @@ describe("OrchestratorMcpService thread stop", () => {
             );
             return;
           }
-          if (scenario === "batch") {
+          if (
+            scenario === "batch" ||
+            scenario === "batch-card" ||
+            scenario === "batch-origin" ||
+            scenario === "batch-new"
+          ) {
+            const caller = { ...scope, coreProjectMain: true };
+            const card =
+              scenario === "batch"
+                ? undefined
+                : (yield* mcp.projectTask(caller, {
+                    action: "create",
+                    title: "Background",
+                    excerpt: "Project background",
+                  }))[0]!;
             const request = {
               ...args,
-              newProjectTaskTitle: "Release evidence",
+              ...(card ? { sourceCardId: card.cardId } : {}),
+              ...(scenario === "batch-card"
+                ? { projectTaskThreadId: ThreadId.make(card!.cardId) }
+                : {}),
+              ...(scenario === "batch" || scenario === "batch-new"
+                ? { newProjectTaskTitle: "Release evidence" }
+                : {}),
               parallel: [
                 {
                   title: "Review docs",
@@ -5720,10 +5746,10 @@ describe("OrchestratorMcpService thread stop", () => {
                 ],
               },
             ]) {
-              const denied = yield* Effect.flip(mcp.delegateTask(scope, badRequest));
+              const denied = yield* Effect.flip(mcp.delegateTask(caller, badRequest));
               assert.equal(denied.code, "invalid_request");
             }
-            const pending = yield* mcp.delegateTask(scope, request).pipe(Effect.forkScoped);
+            const pending = yield* mcp.delegateTask(caller, request).pipe(Effect.forkScoped);
             const batch = Option.getOrThrow(
               yield* gate.watch(threadId).pipe(
                 Stream.filter((rows) => rows.length > 0),
@@ -5752,6 +5778,22 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.lengthOf(team.subagents, 2);
             assert.equal(team.runs[0]?.status, "completed");
             assert.isDefined(ack.projectTaskThreadId);
+            if (card) {
+              const target = `task:${ack.projectTaskThreadId}`;
+              const board = yield* gate.taskBoard({
+                projectId,
+                rootThreadId: threadId,
+                closedOffset: 0,
+                timeline: true,
+                activityTaskId: target,
+              });
+              assert.lengthOf(board.tasks!, scenario === "batch-new" ? 2 : 1);
+              assert.equal(target === card.cardId, scenario !== "batch-new");
+              const nodes = board.nodes!.filter((n) => n.kind === "dispatch");
+              assert.lengthOf(nodes, 2);
+              for (const node of nodes)
+                assert.equal(node.sourceCardId, scenario === "batch-new" ? card.cardId : null);
+            }
             for (const item of team.subagents) {
               const child = yield* engine.getThreadProjection(item.childThreadId!);
               assert.equal(child.runs[0]?.status, "running");
@@ -5769,16 +5811,41 @@ describe("OrchestratorMcpService thread stop", () => {
             );
             return;
           }
-          if (scenario === "parallel" || scenario === "components" || usesBusyRouter) {
+          if (
+            scenario === "parallel" ||
+            scenario === "components" ||
+            usesBusyRouter ||
+            scenario === "registered-surveys"
+          ) {
+            const caller = { ...scope, coreProjectMain: true };
+            const registered =
+              scenario === "registered-surveys"
+                ? ([
+                    (yield* mcp.projectTask(caller, {
+                      action: "create",
+                      title: "Topology colors",
+                      excerpt: "Optimize the topology colors",
+                    }))[0]!,
+                    (yield* mcp.projectTask(caller, {
+                      action: "split",
+                      title: "Dashboard redesign",
+                      excerpt: "redesign the dashboard",
+                    }))[0]!,
+                  ] as const)
+                : undefined;
             const firstOutput = scenario === "components" ? "visual-assets.svg" : "gather-evidence";
             const secondOutput = scenario === "components" ? "interactions.js" : "draft-outline";
             const assign = (id: string, more: boolean, projectTaskThreadId?: ThreadId) =>
               mcp
-                .delegateTask(scope, {
+                .delegateTask(registered ? caller : scope, {
                   ...args,
-                  task: id,
+                  task: registered ? "Survey " + registered[more ? 0 : 1].title : id,
                   title: id,
-                  stageTitle: more ? "Gather evidence" : "Draft deliverables",
+                  stageTitle: registered
+                    ? "Survey"
+                    : more
+                      ? "Gather evidence"
+                      : "Draft deliverables",
                   target: {
                     ...args.target,
                     model: more ? modelSelection.model : developerModel,
@@ -5793,9 +5860,11 @@ describe("OrchestratorMcpService thread stop", () => {
                     : {}),
                   clientRequestId: id,
                   ...(projectTaskThreadId ? { projectTaskThreadId } : {}),
-                  ...(!projectTaskThreadId && {
-                    newProjectTaskTitle: more ? "Release evidence" : "Release outline",
-                  }),
+                  ...(registered
+                    ? { sourceCardId: registered[more ? 0 : 1].cardId }
+                    : !projectTaskThreadId && {
+                        newProjectTaskTitle: more ? "Release evidence" : "Release outline",
+                      }),
                   ...(scenario === "parallel" && more ? {} : { continueDispatch: more }),
                   independentWork: {
                     deliverable: id,
@@ -5884,14 +5953,24 @@ describe("OrchestratorMcpService thread stop", () => {
               activityTaskId: firstCard,
             };
             const board = yield* gate.taskBoard(boardInput);
+            if (registered) {
+              const timeline = yield* gate.taskBoard({ ...boardInput, timeline: true });
+              assert.sameMembers(
+                timeline.tasks!.map((t) => t.cardId),
+                registered.map((c) => c.cardId),
+              );
+              assert.equal(firstCard, registered[0].cardId);
+              assert.equal(`task:${lastAck.projectTaskThreadId}`, registered[1].cardId);
+            }
             assert.lengthOf(board.open, scenario === "components" ? 1 : 2);
             assert.equal(
               board.open.find((task) => task.id === firstCard)?.title,
-              "Release evidence",
+              registered?.[0].title ?? "Release evidence",
             );
             assert.equal(
               team.subagents.find((task) => task.id === lastAck.taskId)?.projectTaskTitle,
-              scenario === "components" ? "Release evidence" : "Release outline",
+              registered?.[1].title ??
+                (scenario === "components" ? "Release evidence" : "Release outline"),
             );
             const ownAssignments =
               scenario === "components" ? [firstAck.taskId, lastAck.taskId] : [firstAck.taskId];
@@ -5902,7 +5981,7 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.isNull(board.activity!.manager);
             assert.equal(
               board.activity?.members.find((member) => member.id === firstAck.taskId)?.stageTitle,
-              "Gather evidence",
+              registered ? "Survey" : "Gather evidence",
             );
             assert.sameMembers(
               board.activity!.workers!.map((m) => m.id),
@@ -6613,8 +6692,45 @@ describe("OrchestratorMcpService thread stop", () => {
               settled.subagents.map((t) => t.status),
               ["completed", "completed"],
             );
+            if (registered) {
+              for (const [card, survey] of [
+                [registered[0], firstAck],
+                [registered[1], lastAck],
+              ] as const) {
+                assert.equal(card.projectTaskThreadId, survey.projectTaskThreadId);
+                const implementation = yield* mcp.sendToThread(caller, {
+                  threadId: survey.childThreadId!,
+                  projectTaskThreadId: card.projectTaskThreadId!,
+                  message: "Implement " + card.summary,
+                  stageTitle: "Implementation",
+                  clientRequestId: "implement-" + card.number,
+                  continueDispatch: true,
+                });
+                yield* worker.drain();
+                assert.equal(implementation.projectTaskThreadId, card.projectTaskThreadId);
+                const view = yield* gate.taskBoard({
+                  ...boardInput,
+                  timeline: true,
+                  activityTaskId: card.cardId,
+                });
+                assert.lengthOf(view.tasks!, 2);
+                const nodes = view.nodes!.filter((n) => n.kind === "dispatch");
+                assert.isDefined(implementation.taskId);
+                assert.deepEqual(
+                  nodes.map((n) => n.assignmentId),
+                  [survey.taskId, implementation.taskId!],
+                );
+                assert.equal(nodes[0]?.parentNodeId, view.nodes![0]!.nodeId);
+                assert.equal(view.nodes![0]!.previewText, card.summary);
+                assert.isNull(nodes[0]!.sourceCardId);
+                assert.deepEqual(
+                  view.selectedCard?.members?.map((m) => m.threadId),
+                  [survey.childThreadId],
+                );
+              }
+              return;
+            }
             if (scenario === "components") {
-              const caller = { ...scope, coreProjectMain: true };
               const visual = settled.subagents.find((task) => task.id === firstAck.taskId)!;
               const interactions = settled.subagents.find((task) => task.id === lastAck.taskId)!;
               const fs = yield* FileSystem.FileSystem;
@@ -6830,15 +6946,23 @@ describe("OrchestratorMcpService thread stop", () => {
               }),
             );
             assert.include(wrongAssignment.message, "editor");
+            const sourceCardId = `task:${ack.projectTaskThreadId}`;
+            const timeline = { projectId, rootThreadId: threadId, closedOffset: 0, timeline: true };
+            const delivered = yield* gate.taskBoard({ ...timeline, activityTaskId: sourceCardId });
+            assert.isTrue(delivered.nodes!.some((n) => n.kind === "child_delivery"));
             const stage = yield* mcp
-              .delegateTask(scope, {
-                ...args,
-                mode: "async",
-                clientRequestId: "core-edit",
-                target: { providerInstanceId: instanceId, model: "editor" },
-                task: "润色文档",
-                afterTaskId: ack.taskId,
-              })
+              .delegateTask(
+                { ...scope, coreProjectMain: true },
+                {
+                  ...args,
+                  sourceCardId,
+                  mode: "async",
+                  clientRequestId: "core-edit",
+                  target: { providerInstanceId: instanceId, model: "editor" },
+                  task: "润色文档",
+                  afterTaskId: ack.taskId,
+                },
+              )
               .pipe(Effect.forkScoped);
             const editProposal = yield* gate.watch(threadId).pipe(
               Stream.map((rows) => rows.find((row) => row.recommendation.model === "editor")),
@@ -6852,6 +6976,16 @@ describe("OrchestratorMcpService thread stop", () => {
             });
             const second = yield* Fiber.join(stage);
             yield* worker.drain();
+            assert.notEqual(second.projectTaskThreadId, ack.projectTaskThreadId);
+            const target = yield* gate.taskBoard({
+              ...timeline,
+              activityTaskId: `task:${second.projectTaskThreadId}`,
+            });
+            assert.lengthOf(target.tasks!, 2);
+            assert.equal(
+              target.nodes!.find((n) => n.kind === "dispatch")?.sourceCardId,
+              sourceCardId,
+            );
             const next = yield* engine.getThreadProjection(second.childThreadId!);
             assert.equal(next.thread.modelSelection.model, "editor");
             assert.notEqual(next.thread.id, child.thread.id);

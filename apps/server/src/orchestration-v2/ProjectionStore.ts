@@ -1,3 +1,4 @@
+import { undispatchedOriginTitle } from "./CoreTaskTimeline.ts";
 import { goalDeliveriesAccepted } from "./CoreProjectTaskBoard.ts";
 import { projectDeliveryRevision, reportedFiles } from "@t3tools/shared/coreProjectMemory";
 import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
@@ -524,6 +525,7 @@ export interface ProjectionStoreV2Shape {
   readonly getTimelineCard: (
     root: ThreadId,
     key: ThreadId,
+    origin?: { projectId: ProjectId; runId: RunId; messageId: MessageId },
   ) => Effect.Effect<string | null, ProjectionStoreV2Error>;
   readonly getChildBindings: (
     root: ThreadId,
@@ -9491,13 +9493,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
         ),
-      getTimelineCard: (root, key) =>
-        sql<{
-          title: string;
-        }>`SELECT title FROM core_project_tasks WHERE root_thread_id=${root} AND card_id=${"task:" + key} AND status NOT IN ('deleted','closed','completed')`.pipe(
-          Effect.map((rows) => rows[0]?.title ?? null),
-          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
-        ),
+      getTimelineCard: (root, key, origin) =>
+        (origin
+          ? undispatchedOriginTitle(root, key, origin).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            )
+          : sql<{
+              title: string;
+            }>`SELECT title FROM core_project_tasks WHERE root_thread_id=${root} AND card_id=${"task:" + key} AND status NOT IN ('deleted','closed','completed')`.pipe(
+              Effect.map((rows) => rows[0]?.title ?? null),
+            )
+        ).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause }))),
       getChildBindings: (root, child) =>
         sql<{
           key: string;

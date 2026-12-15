@@ -576,6 +576,8 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
       if (unknown.length === 0) return undefined;
+      if (tool.name === "delegate_task" && unknown.includes("projectTaskCardId"))
+        return 'Unknown argument "projectTaskCardId". Use projectTaskThreadId from t3_project_task for the target card. sourceCardId only cites a source.';
       const named = unknown
         .slice(0, MAX_NAMED_ARGUMENTS)
         .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));

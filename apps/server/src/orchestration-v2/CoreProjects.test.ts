@@ -1,4 +1,5 @@
 import * as NodeSqlite from "node:sqlite";
+import { undispatchedOriginTitle } from "./CoreTaskTimeline.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -3273,6 +3274,12 @@ it.effect(
       const core = yield* CoreProjects;
       const sql = yield* SqlClient.SqlClient;
       const scope = { projectId, rootThreadId: threadId };
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('faq',${threadId},'faq-turn','user',0,'0','0',json_object('text','What does this project do?'))`;
+      for (const timeline of [true, false, true]) {
+        const discussion = yield* core.taskBoard({ ...scope, closedOffset: 0, timeline });
+        assert.lengthOf(discussion.tasks ?? discussion.open, 0);
+        assert.lengthOf(discussion.closed, 0);
+      }
       const long = "write report " + "x".repeat(512 * 1024) + " and draw graph";
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('question',${threadId},'turn','user',0,'1','1',json_object('text',${long}))`;
       const create = (title: string) =>
@@ -3280,6 +3287,8 @@ it.effect(
       const [report] = yield* create("write report");
       const [graph] = yield* create("draw graph");
       assert.notEqual(report!.cardId, graph!.cardId);
+      assert.equal("task:" + report!.projectTaskThreadId, report!.cardId);
+      assert.equal("task:" + graph!.projectTaskThreadId, graph!.cardId);
       assert.equal((yield* create("write report"))[0]?.cardId, report!.cardId);
       const board = () =>
         core.taskBoard({
@@ -3331,6 +3340,44 @@ it.effect(
         assert.equal(view.nodeTotal, view.nodes!.length);
         assert.isTrue(view.nodes!.every((n) => n.revisionNum === (revisionNum || 2)));
       }
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "limits first dispatch recovery to an unassigned origin of the exact request, even before a board refresh",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const scope = { projectId, rootThreadId: threadId };
+      const origin = { projectId, runId: "turn", messageId: "request" };
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES('request',${threadId},'turn','user',0,'1','1',json_object('text','Write report and draw graph'))`;
+      const register = (title: string) =>
+        core.projectTask(
+          scope,
+          { action: "create", title, excerpt: title },
+          origin.runId,
+          origin.messageId,
+        );
+      const [report] = yield* register("Write report");
+      const [graph] = yield* register("draw graph");
+      const key = report!.projectTaskThreadId!;
+      assert.equal(yield* undispatchedOriginTitle(threadId, key, origin), "Write report");
+      for (const other of [
+        { ...origin, runId: "another" },
+        { ...origin, messageId: "another" },
+        { ...origin, projectId: ProjectId.make("other") },
+      ]) {
+        assert.isNull(yield* undispatchedOriginTitle(threadId, key, other));
+      }
+      assert.isNull(yield* undispatchedOriginTitle(ThreadId.make("other-root"), key, origin));
+      yield* sql`INSERT INTO core_task_thread_bindings(id,project_id,root_thread_id,child_thread_id,card_id,binding_mode,last_active_at)
+      VALUES ('binding',${projectId},${threadId},'worker',${graph!.cardId},'exclusive','2')`;
+      assert.isNull(yield* undispatchedOriginTitle(threadId, graph!.projectTaskThreadId!, origin));
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,updated_at,payload_json)
+      VALUES('live',${threadId},'turn','parent','codex','worker','app_owned','running','2',json_object('projectTaskThreadId',${key}))`;
+      assert.isNull(yield* undispatchedOriginTitle(threadId, key, origin));
     }).pipe(Effect.provide(testLayer([]))),
 );
 

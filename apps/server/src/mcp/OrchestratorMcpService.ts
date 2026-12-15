@@ -212,8 +212,11 @@ type TerminalTaskStatus = Extract<
   "completed" | "failed" | "cancelled" | "interrupted"
 >;
 
-import { coreTaskKeyFromCard } from "@t3tools/contracts";
+import { coreTaskKeyFromCard, coreTaskCardId } from "@t3tools/contracts";
 import type { CoreProjectTaskAction, CoreTaskIndexEntry } from "@t3tools/contracts";
+const dispatchTaskKey = (id: ThreadId | undefined) =>
+  id ? (coreTaskKeyFromCard(id) ?? id) : undefined;
+
 export interface OrchestratorMcpServiceShape {
   readonly projectTask: (
     scope: McpInvocationScope,
@@ -3354,8 +3357,12 @@ const make = Effect.gen(function* () {
           parent.thread.managedGoal.status !== "active")
       )
         return yield* failure("invalid_request", "本轮目标已更换或清除，等待新一轮的项目安排。");
+      const sourceCardId =
+        input.sourceCardId && isIndependentProjectTaskId(input.sourceCardId)
+          ? coreTaskCardId(input.sourceCardId)
+          : input.sourceCardId;
       let handoff = "";
-      if (input.sourceCardId || input.sourceNodeId) {
+      if (sourceCardId || input.sourceNodeId) {
         if (!scope.coreProjectMain || input.isolation === "worktree")
           return yield* failure("capability_denied", "知识接力需要同一项目主会话和共享工作区。");
         const core = yield* Effect.serviceOption(CoreProjects);
@@ -3363,7 +3370,7 @@ const make = Effect.gen(function* () {
         const source = yield* core.value
           .timelineReference(
             { projectId: parent.thread.projectId, rootThreadId: parent.thread.id },
-            input.sourceCardId,
+            sourceCardId,
             input.sourceNodeId,
           )
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
@@ -3530,6 +3537,7 @@ const make = Effect.gen(function* () {
         }
       }
       const continueDispatch = coordinatesTasks && (input.continueDispatch ?? offerPartner);
+      const projectTaskThreadId = dispatchTaskKey(input.projectTaskThreadId);
       const dispatch = {
         type: "delegated_task.request",
         createdBy: "agent",
@@ -3538,13 +3546,8 @@ const make = Effect.gen(function* () {
         parentThreadId: scope.thread.threadId,
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId,
-        ...(input.projectTaskThreadId
-          ? {
-              projectTaskThreadId:
-                coreTaskKeyFromCard(input.projectTaskThreadId) ?? input.projectTaskThreadId,
-            }
-          : {}),
-        ...(input.sourceCardId ? { sourceCardId: input.sourceCardId } : {}),
+        ...(projectTaskThreadId ? { projectTaskThreadId } : {}),
+        ...(sourceCardId ? { sourceCardId } : {}),
         ...(input.sourceNodeId ? { sourceNodeId: input.sourceNodeId } : {}),
         ...(input.afterTaskId ? { afterTaskId: input.afterTaskId } : {}),
         ...(input.newProjectTaskTitle ? { projectTaskTitle: input.newProjectTaskTitle } : {}),
@@ -3573,7 +3576,8 @@ const make = Effect.gen(function* () {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))
           return yield* failure("orchestration_error", "Core 派单服务尚未就绪。");
-        const cardId = input.projectTaskThreadId ?? newProjectTaskId(commandId);
+        const partnerKey =
+          projectTaskThreadId ?? (sourceCardId ? undefined : newProjectTaskId(commandId));
         const titles = new Set([input.title?.trim().toLowerCase()]);
         const partners = yield* Effect.forEach(input.parallel, (item, index) =>
           Effect.gen(function* () {
@@ -3629,7 +3633,7 @@ const make = Effect.gen(function* () {
                   requestKey: key,
                   index: index + 1,
                 }),
-                projectTaskThreadId: cardId,
+                ...(partnerKey ? { projectTaskThreadId: partnerKey } : {}),
                 ...(item.stageTitle ? { stageTitle: item.stageTitle } : {}),
                 title: item.title,
                 task: taskPrompt(item),
@@ -4431,9 +4435,7 @@ const make = Effect.gen(function* () {
       const projectAssignments = assignments.filter(
         (task) => task.origin === "app_owned" && !task.remoteChild && task.childThreadId,
       );
-      const requestedTask = input.projectTaskThreadId
-        ? (coreTaskKeyFromCard(input.projectTaskThreadId) ?? input.projectTaskThreadId)
-        : undefined;
+      const requestedTask = dispatchTaskKey(input.projectTaskThreadId);
       const reference = requestedTask
         ? resolveProjectCardReference(projectAssignments, requestedTask)
         : undefined;

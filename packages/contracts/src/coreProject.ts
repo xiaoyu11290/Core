@@ -312,6 +312,7 @@ const TimelineMember = Schema.Struct({
   activeRunId: Schema.NullOr(RunId),
 });
 export const CoreTaskIndexEntry = Schema.Struct({
+  projectTaskThreadId: Schema.optionalKey(ThreadId),
   members: Schema.optionalKey(Schema.Array(TimelineMember)),
   pendingCount: Schema.optionalKey(NonNegativeInt),
   latestPreview: Schema.optionalKey(Schema.String),

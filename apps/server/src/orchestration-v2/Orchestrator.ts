@@ -36,6 +36,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import {
+  coreTaskKeyFromCard,
   isIndependentProjectTaskId,
   newProjectTaskId,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
@@ -9878,9 +9879,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const directWorker = rootId === command.parentThreadId;
-      let projectTaskThreadId = command.projectTaskThreadId;
+      let projectTaskThreadId = command.projectTaskThreadId
+        ? (coreTaskKeyFromCard(command.projectTaskThreadId) ?? command.projectTaskThreadId)
+        : undefined;
       let projectTaskTitle = directWorker ? command.projectTaskTitle : undefined;
-      if (projectTaskThreadId) {
+      const sourceKey = command.sourceCardId && coreTaskKeyFromCard(command.sourceCardId);
+      if (
+        directWorker &&
+        !projectTaskThreadId &&
+        !projectTaskTitle &&
+        sourceKey &&
+        !command.sourceNodeId &&
+        parentRun.userMessageId
+      ) {
+        const title = yield* projectionStore
+          .getTimelineCard(command.parentThreadId, sourceKey, {
+            projectId: parentProjection.thread.projectId,
+            runId: parentRun.id,
+            messageId: parentRun.userMessageId,
+          })
+          .pipe(mapDispatchError(command));
+        if (title) {
+          projectTaskThreadId = sourceKey;
+          projectTaskTitle = title;
+        }
+      } else if (projectTaskThreadId) {
         const assignments = yield* projectionStore
           .getThreadRecords(command.parentThreadId, ["subagents"])
           .pipe(mapDispatchError(command));
@@ -9999,12 +10022,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         interactionMode: childMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
+      const sourceCardId =
+        sourceKey && sourceKey === projectTaskThreadId && !command.sourceNodeId
+          ? undefined
+          : command.sourceCardId;
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
         ...(directWorker ? { projectTaskThreadId } : {}),
         ...(projectTaskTitle ? { projectTaskTitle } : {}),
         ...(command.stageTitle ? { stageTitle: command.stageTitle } : {}),
-        ...(command.sourceCardId ? { sourceCardId: command.sourceCardId } : {}),
+        ...(sourceCardId ? { sourceCardId } : {}),
         ...(command.sourceNodeId ? { sourceNodeId: command.sourceNodeId } : {}),
         ...(command.afterTaskId ? { afterTaskId: command.afterTaskId } : {}),
         threadId: command.parentThreadId,

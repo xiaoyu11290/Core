@@ -691,7 +691,15 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
       callTool("t3_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
     );
 
+    const dispatch = { task: "Survey", clientRequestId: "survey", target: {} };
+    const typo = yield* Effect.flip(
+      callTool("delegate_task", { ...dispatch, projectTaskCardId: "task:project-task:v2:survey" }),
+    );
+    expect(typo.message).toContain('Unknown argument "projectTaskCardId"');
+    expect(typo.message).toContain("Use projectTaskThreadId");
     expect(calls).toEqual([]);
+    yield* callTool("delegate_task", { ...dispatch, sourceCardId: "task:project-task:v2:survey" });
+    expect(calls).toHaveLength(1);
     expect(launch.message).toContain('Unknown argument "prompt"');
     expect(wait.message).toContain('Unknown argument "timeout"');
   }).pipe(Effect.provide(layerRecordingTools(calls)));

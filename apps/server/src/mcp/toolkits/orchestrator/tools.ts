@@ -92,7 +92,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const ProjectTaskTool = Tool.make("t3_project_task", {
   description:
-    "Manage deliverables in the current project. Create or split with an exact excerpt of the current user message. Continue an existing card, merge into targetCardId, reopen with a reason, complete, or look up archived outcomes by query.",
+    "Manage project deliverables. Do not register questions, fact checks, hypotheticals or undecided plans. Usually create the card on dispatch with newProjectTaskTitle. Pre-register only explicitly requested to-dos or multiple independent deliverables ready in parallel. Use create or split with an exact excerpt for each. Pass each returned projectTaskThreadId to delegate_task from the first survey onward. Continue an existing card, merge into targetCardId, reopen with a reason, complete, or look up archived outcomes by query.",
   parameters: CoreProjectTaskAction,
   success: Schema.Array(CoreTaskIndexEntry),
   failure: OrchestratorMcpFailure,
@@ -177,7 +177,7 @@ const ProjectMemoryTool = Tool.make("t3_project_memory", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Starts a child. Core project main: group ready assignments on one card into one call by including additional workers in `parallel`. One confirmation starts all. Only `task` is required for single calls. Core managers dispatch each ready, independently producible part in this turn, including components of one final artifact. Prefer distinct eligible models for complementary roles in mixed mode. Use a distinct clientRequestId per call, continueDispatch:true for more and false on the last. With existing work, specify independentWork for a separate output. Send amendments and live steering to the existing owner with t3_thread_send. For a completed Core project stage, set afterTaskId to pass its brief report and file paths. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Starts a child. Core project main: for cards registered this turn or earlier via t3_project_task, pass the returned projectTaskThreadId for the first survey, implementation and review. Never use sourceCardId alone to assign an existing card. For a distinct new deliverable use newProjectTaskTitle. Group ready assignments on one card into one call by including additional workers in `parallel`. One confirmation starts all. Only `task` is required for single calls. Core managers dispatch each ready, independently producible part in this turn, including components of one final artifact. Prefer distinct eligible models for complementary roles in mixed mode. Use a distinct clientRequestId per call, continueDispatch:true for more and false on the last. With existing work, specify independentWork for a separate output. Send amendments and live steering to the existing owner with t3_thread_send. For a completed Core project stage, set afterTaskId to pass its brief report and file paths. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
