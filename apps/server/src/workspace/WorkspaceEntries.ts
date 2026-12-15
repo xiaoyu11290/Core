@@ -407,7 +407,8 @@ export const make = Effect.gen(function* () {
         const { entries, throughSymlink, nestedGitRoots } = yield* Effect.tryPromise({
           try: async () => {
             const root = await NodeFSP.realpath(normalizedCwd);
-            const directory = await NodeFSP.realpath(target.absolutePath);
+            const directory =
+              directoryPath === "" ? root : await NodeFSP.realpath(target.absolutePath);
             const relative = path.relative(root, directory);
             if (
               relative === ".." ||
@@ -488,6 +489,8 @@ export const make = Effect.gen(function* () {
               for (const entry of batch) if (entry) entries.push(entry);
             }
             const nestedGitRoots: Array<string> = [];
+            if (input.includeGitIgnoreStatus === false || entries.length === 0)
+              return { entries, nestedGitRoots: null, throughSymlink: false };
             const segments = target.relativePath.split("/").filter(Boolean);
             for (let index = 1; index <= segments.length; index += 1) {
               const candidate = segments.slice(0, index).join("/");
@@ -505,6 +508,7 @@ export const make = Effect.gen(function* () {
           },
           catch: toError,
         });
+        if (!nestedGitRoots) return { entries, truncated: false };
         let gitRoot = "";
         let gitPrefix = "";
         // stdin avoids argument limits; ignore classification is optional without git/repositories.

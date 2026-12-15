@@ -315,6 +315,7 @@ export const ProjectListEntriesInput = Schema.Struct({
   directoryPath: Schema.optional(TrimmedString),
   includeModifiedAt: Schema.optional(Schema.Boolean),
   includeSymbolicLinks: Schema.optional(Schema.Boolean),
+  includeGitIgnoreStatus: Schema.optional(Schema.Boolean),
 });
 export type ProjectListEntriesInput = typeof ProjectListEntriesInput.Type;
 

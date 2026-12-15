@@ -188,6 +188,19 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(root.entries.some((entry) => entry.path.includes("/"))).toBe(false);
         expect(root.entries.some((entry) => entry.path === ".git")).toBe(false);
         expect(root.truncated).toBe(false);
+        const plain = yield* workspaceEntries.list({
+          cwd,
+          directoryPath: "",
+          includeGitIgnoreStatus: false,
+        });
+        expect(plain.entries).toEqual(root.entries.map(({ path, kind }) => ({ path, kind })));
+        expect(
+          yield* workspaceEntries.list({
+            cwd,
+            directoryPath: "sub/dist",
+            includeGitIgnoreStatus: false,
+          }),
+        ).toEqual({ entries: [{ path: "sub/dist/out.js", kind: "file" }], truncated: false });
         expect(yield* workspaceEntries.list({ cwd, directoryPath: "node_modules/pkg" })).toEqual({
           entries: [{ path: "node_modules/pkg/index.js", kind: "file", ignored: true }],
           truncated: false,

@@ -96,19 +96,17 @@ const inventoryAtom = Atom.family((key: string) => {
     let pendingReads = 0;
     let partial = false;
 
-    function list(
-      cwd: string,
-      directoryPath?: string,
-      includeModifiedAt = scope.includeModifiedAt,
-    ) {
+    function list(cwd: string, directoryPath?: string) {
       const result = get(
         revisionedQuery(
           projectEnvironment.listEntries({
             environmentId: scope.environmentId,
             input: {
               cwd,
-              ...(directoryPath !== undefined ? { directoryPath } : {}),
-              ...(includeModifiedAt ? { includeModifiedAt: true } : {}),
+              ...(directoryPath !== undefined
+                ? { directoryPath, includeGitIgnoreStatus: false }
+                : {}),
+              ...(scope.includeModifiedAt ? { includeModifiedAt: true } : {}),
             },
           }),
           scope.revision,
@@ -151,11 +149,13 @@ const inventoryAtom = Atom.family((key: string) => {
     // bounded, symlink-checked directory reads used by the expanded file tree.
     const directories: Array<{ cwd: string; path: string }> = [];
     for (const cwd of scope.checkouts) {
-      const output = list(cwd, "", false)?.entries.find(
+      const outputKey = normalizeProjectPathForComparison(
+        joinHostPath(cwd, CORE_PROJECT_ARTIFACTS_DIRECTORY),
+      );
+      const output = list(cwd, "")?.entries.find(
         (entry) =>
           entry.kind === "directory" &&
-          normalizeProjectPathForComparison(joinHostPath(cwd, entry.path)) ===
-            normalizeProjectPathForComparison(joinHostPath(cwd, CORE_PROJECT_ARTIFACTS_DIRECTORY)),
+          normalizeProjectPathForComparison(joinHostPath(cwd, entry.path)) === outputKey,
       );
       if (output) directories.push({ cwd, path: output.path });
     }
