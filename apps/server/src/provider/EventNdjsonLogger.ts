@@ -27,15 +27,15 @@ import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribut
 
 const MEBIBYTE = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1_000;
-const DEFAULT_MAX_BYTES = 10 * MEBIBYTE;
-const DEFAULT_MAX_FILES = 10;
+const DEFAULT_MAX_BYTES = 4 * MEBIBYTE;
+const DEFAULT_MAX_FILES = 3;
 const DEFAULT_BATCH_WINDOW_MS = 1_000;
-const DEFAULT_MAX_TOTAL_BYTES = 512 * MEBIBYTE;
+const DEFAULT_MAX_TOTAL_BYTES = 128 * MEBIBYTE;
 const DEFAULT_MAX_AGE_MS = 14 * DAY_MS;
 const DEFAULT_RETENTION_CHECK_INTERVAL_MS = 5 * 60 * 1_000;
 const DEFAULT_MAX_BUFFERED_BYTES = MEBIBYTE;
 const DEFAULT_MAX_BUFFERED_RECORDS = 512;
-const MAX_RECORD_CHARACTERS = 64 * 1024;
+const MAX_RECORD_CHARACTERS = 16 * 1024;
 const MAX_RECORD_FIELDS = 1_024;
 const MAX_RECORD_DEPTH = 16;
 const GLOBAL_THREAD_SEGMENT = "_global";
@@ -309,7 +309,7 @@ const summaryFields = [
 
 function summarizeProviderEvent(event: unknown): unknown {
   let remainingFields = 128;
-  let remainingCharacters = 8 * 1024;
+  let remainingCharacters = 2 * 1024;
   const summarize = (value: unknown, depth: number): unknown => {
     if (typeof value === "string") {
       if (value.length > Math.min(1_024, remainingCharacters)) {
@@ -468,6 +468,7 @@ async function enforceRetention(input: {
   for (const file of files) {
     if (input.now - file.mtimeMs <= input.maxAgeMs || !(await remove(file))) retained.push(file);
   }
+  if (totalBytes <= input.maxTotalBytes) return { failures };
 
   for (const file of retained.toSorted(
     (left, right) => left.mtimeMs - right.mtimeMs || left.filePath.localeCompare(right.filePath),

@@ -40,6 +40,24 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       manifest.entries.length === 0
     )
       return false;
+    if (process.platform === "darwin") {
+      // Upgrades can leave cache links pointing to chunks that disappeared from this installation.
+      for (const file of NodeFS.readdirSync(active, { withFileTypes: true })) {
+        if (!file.isSymbolicLink() || !/^[a-f0-9]{8}$/.test(file.name)) continue;
+        const link = NodePath.join(active, file.name);
+        try {
+          const target = NodeFS.readlinkSync(link);
+          if (
+            NodePath.dirname(target) === prepared &&
+            /^[a-f0-9]{8}$/.test(NodePath.basename(target)) &&
+            !NodeFS.existsSync(target)
+          )
+            NodeFS.unlinkSync(link);
+        } catch {
+          // A concurrent server may have already replaced the link.
+        }
+      }
+    }
     for (const entry of manifest.entries) {
       if (
         typeof entry?.module !== "string" ||
@@ -53,11 +71,18 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
         active,
         cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module)),
       );
+      if (NodeFS.existsSync(destination)) continue;
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
         if (process.platform === "win32") NodeFS.linkSync(source, destination);
         else NodeFS.symlinkSync(source, destination);
-      } catch {}
+      } catch (error) {
+        // A custom Windows installation can be on a different volume from the user's cache.
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EXDEV" || code === "EPERM" || code === "ENOTSUP") {
+          NodeFS.copyFileSync(source, destination, NodeFS.constants.COPYFILE_EXCL);
+        }
+      }
       if (!NodeFS.existsSync(destination)) return false;
     }
     return true;
