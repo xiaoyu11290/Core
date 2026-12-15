@@ -81,8 +81,10 @@ jobs:
           apps/server/src/provider/EventNdjsonLogger.test.ts
           packages/provider-acp-registry/src/server/driver.test.ts
           packages/provider-acp-registry/src/server/auth.test.ts
+          packages/source-control-github/src/server/GitHubRest.test.ts
+          scripts/lib/server-compile-cache.test.ts
           packages/shared/src/path.test.ts
-          -t "packaged Windows server sidecar|implicit development state|desktop documents folder|without Git and reports|lists immediate children including ignored|bounds oversized records|retires a thread log|names a new project|cleans MiMo probe|hides the obsolete OpenCode login"
+          -t "packaged Windows server sidecar|implicit development state|desktop documents folder|without Git and reports|lists immediate children including ignored|bounds oversized records|retires a thread log|names a new project|cleans MiMo probe|hides the obsolete OpenCode login|keeps the existing HTTP client|seeds relocated cache"
       - name: Verify onboarding, context usage and sidebar interactions
         run: >-
           vp test run
