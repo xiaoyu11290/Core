@@ -3357,6 +3357,7 @@ const make = Effect.gen(function* () {
           parent.thread.managedGoal.status !== "active")
       )
         return yield* failure("invalid_request", "本轮目标已更换或清除，等待新一轮的项目安排。");
+      const projectTaskThreadId = dispatchTaskKey(input.projectTaskThreadId);
       const sourceCardId =
         input.sourceCardId && isIndependentProjectTaskId(input.sourceCardId)
           ? coreTaskCardId(input.sourceCardId)
@@ -3372,6 +3373,11 @@ const make = Effect.gen(function* () {
             { projectId: parent.thread.projectId, rootThreadId: parent.thread.id },
             sourceCardId,
             input.sourceNodeId,
+            !input.newProjectTaskTitle &&
+              parentRun.userMessageId &&
+              (!projectTaskThreadId || sourceCardId === coreTaskCardId(projectTaskThreadId))
+              ? { runId: parentRun.id, messageId: parentRun.userMessageId }
+              : undefined,
           )
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         if (!source) return yield* failure("invalid_request", "找不到来源任务或交付节点。");
@@ -3537,7 +3543,6 @@ const make = Effect.gen(function* () {
         }
       }
       const continueDispatch = coordinatesTasks && (input.continueDispatch ?? offerPartner);
-      const projectTaskThreadId = dispatchTaskKey(input.projectTaskThreadId);
       const dispatch = {
         type: "delegated_task.request",
         createdBy: "agent",
@@ -4446,17 +4451,21 @@ const make = Effect.gen(function* () {
         );
       const matched = reference?.matched;
       const core = yield* Effect.serviceOption(CoreProjects);
-      const lookup = (card: string | undefined, node?: string) =>
+      const lookup = (card: string | undefined, node?: string, targetCard = false) =>
         parent && scope.coreProjectMain && Option.isSome(core)
           ? core.value
               .timelineReference(
                 { projectId: parent.thread.projectId, rootThreadId: parent.thread.id },
                 card,
                 node,
+                targetCard && ownerRun?.userMessageId
+                  ? { runId: ownerRun.id, messageId: ownerRun.userMessageId }
+                  : undefined,
               )
               .pipe(Effect.mapError((e) => failure("invalid_request", e.message)))
           : Effect.succeed(null);
-      const registered = requestedTask && !matched ? yield* lookup("task:" + requestedTask) : null;
+      const registered =
+        requestedTask && !matched ? yield* lookup("task:" + requestedTask, undefined, true) : null;
       const source =
         input.sourceCardId || input.sourceNodeId
           ? yield* lookup(input.sourceCardId, input.sourceNodeId)

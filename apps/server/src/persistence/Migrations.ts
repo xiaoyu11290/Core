@@ -109,6 +109,7 @@ import Migration0099 from "./Migrations/099_CoreTaskRoutingIndexes.ts";
 import Migration0100 from "./Migrations/100_CoreTaskProgress.ts";
 import Migration0101 from "./Migrations/101_ShellContextUsageIndex.ts";
 import Migration0109 from "./Migrations/109_CoreTaskTimelineIndexes.ts";
+import Migration0111 from "./Migrations/111_CoreTaskEmptyShellCleanup.ts";
 import Migration0110 from "./Migrations/110_CoreTaskReadableTree.ts";
 import Migration0108 from "./Migrations/108_CoreTaskTimeline.ts";
 import Migration0107 from "./Migrations/107_CoreReviewFiles.ts";
@@ -231,6 +232,7 @@ const migrationEntries = [
   [108, "CoreTaskTimeline", Migration0108],
   [109, "CoreTaskTimelineIndexes", Migration0109],
   [110, "CoreTaskReadableTree", Migration0110],
+  [111, "CoreTaskEmptyShellCleanup", Migration0111],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

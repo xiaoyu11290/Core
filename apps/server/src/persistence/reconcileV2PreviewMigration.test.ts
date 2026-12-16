@@ -69,6 +69,7 @@ const expectedPreviewUpgrade: Array<readonly [number, string]> = [
   [108, "CoreTaskTimeline"],
   [109, "CoreTaskTimelineIndexes"],
   [110, "CoreTaskReadableTree"],
+  [111, "CoreTaskEmptyShellCleanup"],
 ];
 
 const seedPreview = Effect.gen(function* () {
@@ -164,7 +165,10 @@ describe("V2 preview upgrade", () => {
         yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,revision_num,kind,parent_node_id,title,preview_text,created_at,updated_at,thread_id,message_id,run_id,assignment_id) VALUES
         ('origin/c/revised','root','c',6,2,'user_request',null,'Edited title',substr(${quote},1,240),'6','6','root','revised','follow',null),
         ('dispatch/next','root','c',7,2,'dispatch','delivery/a','Edited title','核对补充信息。','7','7','worker',null,null,'next')`;
-        assert.deepStrictEqual(yield* runMigrations(), [[110, "CoreTaskReadableTree"]]);
+        assert.deepStrictEqual(yield* runMigrations(), [
+          [110, "CoreTaskReadableTree"],
+          [111, "CoreTaskEmptyShellCleanup"],
+        ]);
         assert.deepStrictEqual(yield* runMigrations(), []);
         assert.deepStrictEqual(
           yield* sql`SELECT seq,title,parent_node_id FROM core_task_timeline_nodes ORDER BY seq`,

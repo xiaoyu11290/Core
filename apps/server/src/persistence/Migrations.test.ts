@@ -29,6 +29,59 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("closes only replaced empty shells and archives an empty reopened revision once", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 110 });
+      for (let n = 1; n <= 12; n++) {
+        yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,status,current_revision,completion_mode,created_at,updated_at)
+        VALUES(${"task:" + n},'p','root',${n},'Task',${n === 1 ? "in_progress" : "open"},${n === 1 ? 2 : 1},${n === 1 ? "reopened" : null},'1','2')`;
+        yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,kind,title,preview_text,created_at,updated_at)
+        VALUES(${"request/" + n},'root',${"task:" + n},1,'user_request','Request','request','1','1')`;
+      }
+      yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,revision_num,kind,assignment_id,title,preview_text,created_at,updated_at)
+       VALUES ('reopen','root','task:1',2,2,'task_lifecycle',NULL,'Reopen','reason','2','2'),
+         ('direct','root','task:6',2,1,'dispatch','executed','Direct','work','1','1'),
+         ('progress','root','task:8',2,1,'child_interim',NULL,'Progress','progress','1','1'),
+         ('delivery','root','task:9',2,1,'boss_delivery',NULL,'Delivery','delivery','1','1')`;
+      yield* sql`INSERT INTO core_task_lifecycle_details VALUES('reopen','reopen_reason','reason')`;
+      yield* sql`INSERT INTO core_task_revisions VALUES('task:1',1,'original','1')`;
+      yield* sql`INSERT INTO core_task_thread_bindings(id,project_id,root_thread_id,child_thread_id,card_id,binding_mode,last_active_at)
+      VALUES ('bound','p','root','worker','task:7','exclusive','1')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,updated_at,payload_json)
+      VALUES('recent','root','parent','codex','worker','app_owned','running','2','{"projectTaskThreadId":"10"}')`;
+      for (const n of [1, 2, 6, 7, 8, 9, 10, 11, 12]) {
+        yield* sql`INSERT INTO core_task_timeline_nodes(node_id,root_thread_id,card_id,seq,kind,assignment_id,source_card_id,title,preview_text,created_at,updated_at)
+        VALUES(${"target/" + n},'root',${n === 1 ? "task:3" : "task:4"},${n + 1},${n === 11 ? "task_lifecycle" : "dispatch"},${n === 11 ? null : "job" + n},${"task:" + n},'Target','work','2','2')`;
+      }
+      yield* sql`UPDATE core_project_tasks SET project_id='other' WHERE card_id='task:12'`;
+      const nodes = yield* sql`SELECT * FROM core_task_timeline_nodes ORDER BY node_id`;
+      const cards = sql`SELECT * FROM core_project_tasks ORDER BY seq_num`;
+      const before = yield* cards;
+      yield* runMigrations();
+      const after = yield* cards;
+      for (const row of after.slice(0, 2)) {
+        assert.equal(row.status, "closed");
+        assert.equal(row.completion_mode, "manual_closed");
+        assert.isNotNull(row.closed_at);
+      }
+      assert.deepEqual(after.slice(2), before.slice(2));
+      assert.deepEqual(
+        yield* sql`SELECT revision_num,summary FROM core_task_revisions ORDER BY revision_num`,
+        [
+          { revision_num: 1, summary: "original" },
+          { revision_num: 2, summary: "空修订已归档，执行由下游任务承接。" },
+        ],
+      );
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id=111`;
+      yield* runMigrations();
+      assert.deepEqual(yield* cards, after);
+      assert.deepEqual(yield* sql`SELECT * FROM core_task_timeline_nodes ORDER BY node_id`, nodes);
+      assert.lengthOf(yield* sql`SELECT * FROM core_task_revisions`, 2);
+      assert.deepEqual(yield* sql`PRAGMA foreign_key_check`, []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

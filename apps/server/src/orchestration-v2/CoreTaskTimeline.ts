@@ -33,12 +33,35 @@ const nodeColumns = selectNodeColumns("parent_node_id");
 const indexColumns =
   "card_id AS cardId,title,status,current_revision AS revisionNum,seq_num AS number,coalesce(archive_summary,goal_summary,'') AS summary,updated_at AS updatedAt";
 
+export const dispatchDraft = Effect.fn("core.dispatchDraft")(function* (
+  scope: Scope,
+  cardId: string,
+  runId: string,
+  messageId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [draft] =
+    yield* sql<CoreTaskIndexEntry>`SELECT d.card_id AS cardId, d.title, d.goal AS summary, d.created_at AS updatedAt,
+      'draft' AS status,0 AS revisionNum,0 AS number
+    FROM core_task_drafts d JOIN orchestration_v2_projection_runs r ON d.run_id=r.run_id AND d.root_thread_id=r.thread_id
+    WHERE d.card_id=${cardId} AND d.project_id=${scope.projectId} AND d.root_thread_id=${scope.rootThreadId}
+      AND d.run_id=${runId} AND d.message_id=${messageId} AND r.status IN ('preparing','starting','running','waiting')`;
+  return draft;
+});
+
 export const undispatchedOriginTitle = Effect.fn("core.undispatchedOriginTitle")(function* (
   root: ThreadId,
   key: ThreadId,
   origin: { projectId: ProjectId; runId: string; messageId: string },
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const draft = yield* dispatchDraft(
+    { rootThreadId: root, projectId: origin.projectId },
+    coreTaskCardId(key),
+    origin.runId,
+    origin.messageId,
+  );
+  if (draft) return draft.title;
   // Assignments are committed before a board read projects their dispatch nodes and bindings.
   const [card] = yield* sql<{ title: string }>`
     SELECT t.title FROM core_project_tasks t
@@ -346,19 +369,51 @@ const refreshTimeline = Effect.fnUntraced(function* (scope: Scope, config?: Proj
  WHERE (child.project_id IS NULL OR child.project_id=${scope.projectId}) AND s.subagent_id=${id} AND (s.thread_id=${scope.rootThreadId} OR EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE b.root_thread_id=${scope.rootThreadId} AND b.child_thread_id=s.thread_id AND b.card_id='manager:'||s.thread_id)) AND coalesce(r.status,'')!='rolled_back' AND (s.thread_id!=${scope.rootThreadId} OR json_extract(s.payload_json,'$.projectTaskThreadId') IS NOT NULL OR json_extract(child.payload_json,'$.lineage.projectTaskThreadId') IS NOT NULL OR json_extract(child.payload_json,'$.lineage.coreTaskRole') IN ('manager','worker'))) SELECT * FROM assignment WHERE NOT EXISTS(SELECT 1 FROM core_project_tasks t WHERE t.card_id=assignment.card AND (t.root_thread_id!=${scope.rootThreadId} OR t.project_id!=${scope.projectId}))`;
       if (s && !isTaskReceipt(s.prompt)) {
         const request = s.message && s.userInput && !isTaskReceipt(s.userText) ? s.message : null;
-        yield* createCard(scope, s.card, s.title, taskInputText(s.prompt), s.at, s.run, request);
+        const [existing] =
+          yield* sql<CoreTaskIndexEntry>`SELECT ${sql.literal(indexColumns)} FROM core_project_tasks WHERE card_id=${s.card}`;
+        // Only a new assignment can start a revision. Status refreshes and user discussion share the original assignment.
+        if (s.discussion && !existing) {
+          yield* sql`DELETE FROM core_task_dirty_assignments WHERE root_thread_id=${scope.rootThreadId} AND assignment_id=${id}`;
+          continue;
+        }
+        const [draft] =
+          !existing && request
+            ? yield* sql<{ title: string; goal: string; excerpt: string }>`
+          DELETE FROM core_task_drafts WHERE card_id=${s.card} AND project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId}
+            AND run_id=${s.run} AND message_id=${request} RETURNING title,goal,excerpt`
+            : [];
+        if (!existing) {
+          yield* createCard(
+            scope,
+            s.card,
+            draft?.title ?? s.title,
+            draft?.goal ?? taskInputText(s.prompt),
+            s.at,
+            s.run,
+            request,
+          );
+        } else if (
+          !s.discussion &&
+          (existing.status === "closed" || existing.status === "completed")
+        ) {
+          const [seen] =
+            yield* sql`SELECT 1 FROM core_task_timeline_nodes WHERE node_id=${"dispatch/" + id}`;
+          if (!seen) yield* finish(scope, existing, true, s.title || "重新派单");
+        }
         const [anchor] = yield* sql<{
           id: string;
         }>`SELECT id FROM core_task_root_anchors WHERE root_thread_id=${scope.rootThreadId} AND card_id=${s.card} AND run_id=${s.run} LIMIT 1`;
         const originId =
           anchor?.id ?? (request && !s.discussion ? "origin/" + s.card + "/" + request : null);
+        if (draft && originId)
+          yield* sql`INSERT INTO core_task_root_anchors VALUES(${originId},${s.card},${scope.rootThreadId},${request},${s.run},${draft.excerpt},'origin',${s.at}) ON CONFLICT DO NOTHING`;
         if (originId && !anchor)
           yield* append(scope, {
             id: originId,
             card: s.card,
             kind: "user_request",
             title: s.title,
-            text: s.userText,
+            text: draft?.excerpt ?? s.userText,
             thread: scope.rootThreadId,
             message: s.message,
             run: s.run,
@@ -603,7 +658,8 @@ export const readTimeline = Effect.fnUntraced(function* (
       continue;
     }
     if (disposition === "closed" && aggregate?.mode !== "manual_completed") status = "closed";
-    else if (aggregate?.active) status = "in_progress";
+    else if (aggregate?.active && entry.status !== "closed" && entry.status !== "completed")
+      status = "in_progress";
     else if (
       disposition === "open" &&
       entry.revisionNum === 1 &&
@@ -904,6 +960,17 @@ export const projectAction = Effect.fnUntraced(function* (
   config: ProjectCoordinator | undefined,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  if (input.action === "reopen")
+    return yield* invalid("请通过实际派单续办，或由用户在任务板手动重开。");
+  if (input.action === "continue") {
+    const card = yield* ensureCard(scope, input.cardId);
+    const [execution] = yield* sql`SELECT 1 FROM core_task_timeline_nodes n
+      WHERE n.card_id=${card.cardId} AND n.kind='dispatch' AND n.assignment_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM core_task_timeline_nodes m WHERE m.root_thread_id=${scope.rootThreadId}
+          AND m.kind='task_lifecycle' AND m.source_card_id=n.card_id AND m.node_id GLOB 'merge/*') LIMIT 1`;
+    if (!execution) return yield* invalid("任务没有执行记录或已合并，请选择实际承接任务的卡。");
+    return [withDispatchKey(card)];
+  }
   yield* refreshTimeline(scope, config);
   if (input.action === "lookup_archive") {
     const query = input.query?.trim().toLowerCase() ?? "";
@@ -931,28 +998,44 @@ export const projectAction = Effect.fnUntraced(function* (
       : yield* sql<CoreTaskIndexEntry>`SELECT ${sql.literal(indexColumns)} FROM core_project_tasks WHERE project_id=${scope.projectId} AND root_thread_id=${scope.rootThreadId} AND status!='deleted' AND (instr(lower(title),${query}) OR instr(coalesce(archive_keywords,''),${query}) OR instr(lower(coalesce(goal_summary,'')),${query})) ORDER BY updated_at DESC,card_id LIMIT 20 OFFSET ${input.offset ?? 0}`;
     return matches.map(withDispatchKey);
   }
-  const at = yield* timestamp;
   let id = input.cardId;
-  if (input.action === "create" || input.action === "split" || input.action === "continue") {
+  if (input.action === "create" || input.action === "split") {
     const excerpt = input.excerpt?.trim();
     if (!excerpt) return yield* invalid("请提供当前用户消息中的任务片段。");
-    const [anchor] = yield* sql<{
-      text: string;
-    }>`SELECT substr(json_extract(m.payload_json,'$.text'),1,240) AS text FROM orchestration_v2_projection_messages m WHERE m.thread_id=${scope.rootThreadId} AND m.message_id=${message} AND ${sql.literal(userInput)} AND instr(json_extract(m.payload_json,'$.text'),${excerpt})>0`;
+    if (!input.title?.trim()) return yield* invalid("请填写任务名称。");
+    const [anchor] = yield* sql<{ text: string; todo: number }>`WITH source AS (
+      SELECT json_extract(m.payload_json,'$.text') AS body FROM orchestration_v2_projection_messages m
+      WHERE m.thread_id=${scope.rootThreadId} AND m.message_id=${message} AND m.run_id=${run} AND ${sql.literal(userInput)}
+    ) SELECT substr(body,1,240) AS text,(
+      instr(char(10)||body||char(10),char(10)||'待办：'||${excerpt}||char(10))>0 OR
+      instr(char(10)||body||char(10),char(10)||'/todo '||${excerpt}||char(10))>0
+    ) AS todo FROM source WHERE instr(body,${excerpt})>0`;
     if (!anchor || isTaskReceipt(anchor.text))
       return yield* invalid("任务片段与当前用户消息不一致。");
+    if (input.registerTodo && (!anchor.todo || excerpt.includes("\n")))
+      return yield* invalid(
+        "登记待办需要用户明确输入「待办：内容」或「/todo 内容」，excerpt 只填内容。",
+      );
     const hash = NodeCrypto.createHash("sha256")
       .update([scope.rootThreadId, message, excerpt].map((s) => s.length + ":" + s).join(""))
       .digest("hex");
-    if (input.action !== "continue") {
-      if (!input.title?.trim()) return yield* invalid("请填写任务名称。");
-      id = "task:project-task:v2:" + hash;
-      yield* createCard(scope, id, input.title, input.goalSummary ?? excerpt, at, run, message);
-    } else {
-      id = (yield* ensureCard(scope, id)).cardId;
+    id = "task:project-task:v2:" + hash;
+    const [existing] = yield* sql`SELECT 1 FROM core_project_tasks WHERE card_id=${id}`;
+    if (existing) return [withDispatchKey(yield* ensureCard(scope, id))];
+    const at = yield* timestamp;
+    if (!input.registerTodo) {
+      yield* sql`INSERT INTO core_task_drafts(card_id,project_id,root_thread_id,run_id,message_id,title,goal,excerpt,created_at)
+        SELECT ${id},${scope.projectId},${scope.rootThreadId},${run},${message},substr(${input.title},1,160),substr(${input.goalSummary ?? excerpt},1,480),substr(${excerpt},1,240),${at}
+        WHERE EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=${run} AND thread_id=${scope.rootThreadId} AND status IN ('preparing','starting','running','waiting'))
+        ON CONFLICT DO NOTHING`;
+      const draft = yield* dispatchDraft(scope, id, run, message);
+      if (!draft) return yield* invalid("草案只能用于当前活跃回合。");
+      return [withDispatchKey(draft)];
     }
+    yield* sql`DELETE FROM core_task_drafts WHERE card_id=${id}`;
+    yield* createCard(scope, id, input.title, input.goalSummary ?? excerpt, at, run, message);
     const origin = "origin/" + id + "/" + hash;
-    yield* sql`INSERT INTO core_task_root_anchors VALUES(${origin},${id},${scope.rootThreadId},${message},${run},substr(${excerpt},1,240),${input.action === "continue" ? "followup" : "origin"},${at}) ON CONFLICT DO NOTHING`;
+    yield* sql`INSERT INTO core_task_root_anchors VALUES(${origin},${id},${scope.rootThreadId},${message},${run},substr(${excerpt},1,240),'origin',${at}) ON CONFLICT DO NOTHING`;
     yield* append(scope, {
       id: origin,
       card: id,
@@ -961,7 +1044,7 @@ export const projectAction = Effect.fnUntraced(function* (
       thread: scope.rootThreadId,
       run,
       message,
-      title: input.title ?? "用户请求",
+      title: input.title,
       at,
     });
   } else if (input.action === "merge") {
@@ -974,7 +1057,7 @@ export const projectAction = Effect.fnUntraced(function* (
     id = input.targetCardId;
   } else {
     const card = yield* ensureCard(scope, id);
-    yield* finish(scope, card, input.action === "reopen", input.reason ?? "");
+    yield* finish(scope, card, false, input.reason ?? "");
   }
   return [withDispatchKey(yield* ensureCard(scope, id))];
 });

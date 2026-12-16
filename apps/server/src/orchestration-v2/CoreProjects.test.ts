@@ -3268,7 +3268,7 @@ it.effect.each(["confirm", "timeout"] as const)(
 );
 
 it.effect(
-  "splits a discussion message into independent durable cards and reopens only its selected revision",
+  "registers explicitly marked to-dos as independent durable cards and reopens only its selected revision",
   () =>
     Effect.gen(function* () {
       const core = yield* CoreProjects;
@@ -3280,10 +3280,15 @@ it.effect(
         assert.lengthOf(discussion.tasks ?? discussion.open, 0);
         assert.lengthOf(discussion.closed, 0);
       }
-      const long = "write report " + "x".repeat(512 * 1024) + " and draw graph";
+      const long = "待办：write report\n" + "x".repeat(512 * 1024) + "\n待办：draw graph";
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('question',${threadId},'turn','user',0,'1','1',json_object('text',${long}))`;
       const create = (title: string) =>
-        core.projectTask(scope, { action: "create", title, excerpt: title }, "turn", "question");
+        core.projectTask(
+          scope,
+          { action: "create", registerTodo: true, title, excerpt: title },
+          "turn",
+          "question",
+        );
       const [report] = yield* create("write report");
       const [graph] = yield* create("draw graph");
       assert.notEqual(report!.cardId, graph!.cardId);
@@ -3343,6 +3348,94 @@ it.effect(
     }).pipe(Effect.provide(testLayer([]))),
 );
 
+it.effect("expires abandoned drafts on every terminal path without consuming card numbers", () =>
+  Effect.gen(function* () {
+    const core = yield* CoreProjects;
+    const sql = yield* SqlClient.SqlClient;
+    const scope = { projectId, rootThreadId: threadId };
+    for (const [ordinal, status] of [
+      "failed",
+      "cancelled",
+      "interrupted",
+      "rolled_back",
+    ].entries()) {
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES(${status},${threadId},${ordinal + 1},'codex','running','1',json_object('userMessageId',${status}))`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES(${status},${threadId},${status},'user',0,'1','1','{"text":"优化一下"}')`;
+      const create = () =>
+        core.projectTask(
+          scope,
+          { action: "split", title: "Layout", excerpt: "优化一下" },
+          status,
+          status,
+        );
+      const [draft] = yield* create();
+      assert.equal(draft?.status, "draft");
+      assert.equal((yield* create())[0]?.cardId, draft!.cardId);
+      const reference = (runId: string) =>
+        core.timelineReference(scope, draft!.cardId, undefined, { runId, messageId: status });
+      assert.isNull(yield* reference("other"));
+      assert.equal((yield* reference(status))?.title, "Layout");
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status=${status} WHERE run_id=${status}`;
+      assert.isNull(yield* reference(status));
+      yield* Effect.flip(create());
+    }
+    for (const table of [
+      "core_project_tasks",
+      "core_task_root_anchors",
+      "core_task_timeline_nodes",
+      "core_task_drafts",
+    ]) {
+      assert.lengthOf(yield* sql`SELECT 1 FROM ${sql(table)}`, 0);
+    }
+  }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "keeps continuation read-only and starts one revision per batch of fresh assignments",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const scope = { projectId, rootThreadId: threadId };
+      const cardId = "task:project-task:v2:work";
+      const board = () =>
+        core.taskBoard({ ...scope, timeline: true, closedOffset: 0, activityTaskId: cardId });
+      const assign = (
+        id: string,
+        by: string,
+        status: string,
+      ) => sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
+    VALUES(${id},${threadId},'parent','codex',${id},'app_owned',${status},'1','2',json_object('projectTaskThreadId','project-task:v2:work','createdBy',${by},'prompt','work'))`;
+      yield* assign("first", "agent", "completed");
+      yield* core.taskManage({ ...scope, action: "complete_task", cardId });
+      const original = yield* board();
+      const [valid] = yield* core.projectTask(scope, { action: "continue", cardId }, "other", "m");
+      assert.equal(valid?.status, "completed");
+      yield* Effect.flip(
+        core.projectTask(scope, { action: "reopen", cardId, reason: "reminder" }, "other", "m"),
+      );
+      assert.deepEqual((yield* board()).nodes, original.nodes);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET updated_at='3' WHERE subagent_id='first'`;
+      yield* assign("discussion", "user", "running");
+      assert.equal((yield* board()).selectedCard?.status, "completed");
+      assert.equal((yield* board()).selectedCard?.revisionNum, 1);
+      yield* assign("next", "agent", "running");
+      yield* assign("review", "agent", "running");
+      const revised = yield* board();
+      assert.equal(revised.selectedCard?.revisionNum, 2);
+      assert.equal(revised.selectedCard?.status, "in_progress");
+      assert.deepEqual(
+        revised.nodes!.filter((n) => n.kind === "dispatch").map((n) => n.revisionNum),
+        [1, 2, 2],
+      );
+      assert.lengthOf(revised.revisions!, 1);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET updated_at='4'`;
+      assert.equal((yield* board()).selectedCard?.revisionNum, 2);
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
 it.effect(
   "limits first dispatch recovery to an unassigned origin of the exact request, even before a board refresh",
   () =>
@@ -3352,11 +3445,11 @@ it.effect(
       const scope = { projectId, rootThreadId: threadId };
       const origin = { projectId, runId: "turn", messageId: "request" };
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
-      VALUES('request',${threadId},'turn','user',0,'1','1',json_object('text','Write report and draw graph'))`;
+      VALUES('request',${threadId},'turn','user',0,'1','1',json_object('text',${"待办：Write report\n待办：draw graph"}))`;
       const register = (title: string) =>
         core.projectTask(
           scope,
-          { action: "create", title, excerpt: title },
+          { action: "create", registerTodo: true, title, excerpt: title },
           origin.runId,
           origin.messageId,
         );
@@ -3549,10 +3642,10 @@ it.effect(
       const input = { ...scope, timeline: true, closedOffset: 0 };
       const text = "draft " + "z".repeat(700);
       yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES('r',${threadId},1,'codex','completed','1','{"userMessageId":"u"}')`;
-      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('u',${threadId},'r','user',0,'1','1','{"text":"draft"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('u',${threadId},'r','user',0,'1','1','{"text":"待办：draft"}')`;
       const [card] = yield* core.projectTask(
         scope,
-        { action: "create", title: "draft", excerpt: "draft" },
+        { action: "create", registerTodo: true, title: "draft", excerpt: "draft" },
         "r",
         "u",
       );

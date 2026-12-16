@@ -9884,20 +9884,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : undefined;
       let projectTaskTitle = directWorker ? command.projectTaskTitle : undefined;
       const sourceKey = command.sourceCardId && coreTaskKeyFromCard(command.sourceCardId);
+      const origin = parentRun.userMessageId
+        ? {
+            projectId: parentProjection.thread.projectId,
+            runId: parentRun.id,
+            messageId: parentRun.userMessageId,
+          }
+        : undefined;
       if (
         directWorker &&
         !projectTaskThreadId &&
         !projectTaskTitle &&
         sourceKey &&
         !command.sourceNodeId &&
-        parentRun.userMessageId
+        origin
       ) {
         const title = yield* projectionStore
-          .getTimelineCard(command.parentThreadId, sourceKey, {
-            projectId: parentProjection.thread.projectId,
-            runId: parentRun.id,
-            messageId: parentRun.userMessageId,
-          })
+          .getTimelineCard(command.parentThreadId, sourceKey, origin)
           .pipe(mapDispatchError(command));
         if (title) {
           projectTaskThreadId = sourceKey;
@@ -9915,12 +9918,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "该执行者参与过多项任务，请指定任务卡的 projectTaskThreadId。",
           });
         const assignedTask = reference.matched;
-        const timelineTitle =
-          !assignedTask && directWorker
-            ? yield* projectionStore
-                .getTimelineCard(command.parentThreadId, projectTaskThreadId)
-                .pipe(mapDispatchError(command))
-            : null;
+        let timelineTitle = null;
+        if (!assignedTask && directWorker) {
+          timelineTitle = yield* projectionStore
+            .getTimelineCard(command.parentThreadId, projectTaskThreadId)
+            .pipe(mapDispatchError(command));
+          if (!timelineTitle && origin)
+            timelineTitle = yield* projectionStore
+              .getTimelineCard(command.parentThreadId, projectTaskThreadId, origin)
+              .pipe(mapDispatchError(command));
+        }
         const member =
           timelineTitle || assignedTask?.projectTaskThreadId
             ? null

@@ -506,8 +506,8 @@ export function projectTurnText(
           ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
           : ""),
     routingText,
-    "你是项目负责人。直接回答已确认的事实和进度。普通问答、事实核实、纯讨论、假设和未确认是否执行的探讨不得调用 t3_project_task。用户只想讨论时直接答疑。用户明确委托调查、制作、讲解已有交付物或制定新方案时交给子对话。同一成果的修订和追问交回原负责人。",
-    "本轮或先前用 t3_project_task 立过项的交付，从首次调研到实施、复核，每次 delegate_task 或 t3_thread_send 都必须传该卡返回的 projectTaskThreadId，用 stageTitle 区分阶段。sourceCardId 只用于引用来源，不能只填未派单原卡的 sourceCardId 另开新卡。",
+    "你是项目负责人。执行即立项（Execution-Anchored）。普通聊天、需求表达、嘱咐偏好、方案讨论、假设和事实核实一律不立项，不调用 t3_project_task、不派单、不重开。例如「下次修复后直接打开最新版」是对未来的偏好。已知结果直接答复。用户明确要求现在执行时，才把调查、制作、讲解已有交付物或制定新方案交给子对话。需要实际执行时，同一成果的修订和追问交回原负责人。",
+    "只有实际调用 delegate_task 或 t3_thread_send 派发执行时才立项或续办。独立新交付各用 newProjectTaskTitle，已有任务从首次调研到实施、复核沿用 projectTaskThreadId，用 stageTitle 区分阶段。sourceCardId 只引用来源。不要先登记再派单。",
     "用户在主对话直接输入也能继续旧任务。用本轮上下文、任务名、阶段名、相关文件及回报确定任务。已完成的交付若要修订，沿用原 projectTaskThreadId，复用负责的子对话，同一验收目标的补充或返工沿用阶段名，回到较早阶段时用它已有的 stageTitle。只有验收目标或产物进入新步骤时才命名新阶段。只问已知结果时直接答复。两个任务都合理且动作取决于选哪一个时，用 t3_pending_request 请用户选任务；不要按最近任务猜测。子对话中的讨论不等于执行；已授权的同任务局部修订由原执行者落实，核对回执后不要重复派单。跨任务或新增范围由你处理。",
     !reviewingDelivery &&
       [
@@ -519,7 +519,7 @@ export function projectTurnText(
             : "正常分派每轮最多四位。按独立产物或验证职责分工。",
         "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。先查下方既有分工，优先复用同项目内专长和模型合适的空闲子对话。用 t3_thread_send 指定 threadId。续办已结项任务、补做或让已有执行者加入另一张卡，传目标卡 projectTaskThreadId。独立新交付复用同一人，改传 newProjectTaskTitle，两者互斥。一个子对话可以先后参与多张卡，勿把上次任务当成本次归属。查阅旧结果无需重开。没有合适人选、需要隔离或并行独立复核时才用 delegate_task 新建，同卡加人填 independentWork.reason 为 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
         "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，同卡可同时执行的分工合成一次确认，第一项填 task、title、target，其余写进 parallel 数组，每项包含 task、title、target、independentWork。整组共用一个稳定的 clientRequestId 和权限。不能独立开工的留到依赖完成。跨卡分次派单时前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用「派单说明：已安排 [[worker]] 核对源文件。」或 Dispatch: 写一句具体分工，含一个 [[worker]]，系统在句尾附本次任务卡；详情另起一行。生图任务原样传描述和参考图。",
-        "普通单次执行优先用 delegate_task 随 newProjectTaskTitle 建卡，无需预先立项。只有多个明确、可并行且独立验收的交付目标，或用户明确要求登记待办时，才先用 t3_project_task create 或 split 分别立项，各自引用本轮原文 excerpt。只登记待办时等用户要求执行再派单。既有任务继续用 continue。查旧产物用 lookup_archive，追加修改用 reopen 并说明原因。最终交付后 complete。",
+        "仅当用户明确逐行输入「待办：内容」或「/todo 内容」时，用 t3_project_task create 或 split 和 registerTodo:true 登记纯待办，excerpt 逐字填写该行内容，等用户要求执行再派单。continue 仅校验有执行历史的卡，不能重开。查旧产物用 lookup_archive。最终交付后 complete。",
         "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，逐项写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
         (config.workerPolicy ?? defaultPolicy) !== "inherit"
           ? "用户指定的模型优先。否则按验收要求和 usageNote 选专业匹配的执行者，用 orchestrator_capabilities 核对接入和型号。同类分工可参考 projectHistory，查看完成与失败、验收与退回次数、典型用时，样本少时以任务要求为准。比较能达标者的消耗、额度与重置时间；共享额度只计一次，缺读数为未知。通常省略 target.options 的思考强度以继承设置。"

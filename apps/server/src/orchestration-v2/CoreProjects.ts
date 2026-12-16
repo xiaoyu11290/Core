@@ -995,8 +995,18 @@ const make = Effect.gen(function* () {
     scope: { projectId: ProjectId; rootThreadId: ThreadId },
     cardId: string | undefined,
     nodeId?: string,
+    origin?: { runId: string; messageId: string },
   ) {
     yield* validateTimeline(scope);
+    if (origin && cardId && !nodeId) {
+      const draft = yield* Timeline.dispatchDraft(
+        scope,
+        cardId,
+        origin.runId,
+        origin.messageId,
+      ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      if (draft) return { ...draft, nodeId: null };
+    }
     const [entry] = yield* sql<{
       cardId: string;
       nodeId: string | null;
@@ -1057,8 +1067,10 @@ const make = Effect.gen(function* () {
       .withTransaction(Timeline.projectAction(scope, input, run, message, config))
       .pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
-        Effect.tap(() =>
-          input.action === "lookup_archive" && !input.cardId
+        Effect.tap((cards) =>
+          cards[0]?.status === "draft" ||
+          input.action === "continue" ||
+          (input.action === "lookup_archive" && !input.cardId)
             ? Effect.void
             : taskChanges.publish(scope.rootThreadId),
         ),

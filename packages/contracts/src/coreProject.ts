@@ -286,6 +286,12 @@ export const CoreTaskChange = Schema.Struct({
 });
 export type CoreTaskChange = typeof CoreTaskChange.Type;
 export const CoreProjectTaskAction = Schema.Struct({
+  registerTodo: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Only for create/split. Requires an exact user-authored line 待办：<excerpt> or /todo <excerpt>. Never infer this from ordinary prose.",
+    }),
+  ),
   offset: Schema.optionalKey(NonNegativeInt),
   action: Schema.Literals([
     "create",
