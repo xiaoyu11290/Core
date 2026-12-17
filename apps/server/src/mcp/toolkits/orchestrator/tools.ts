@@ -92,7 +92,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const ProjectTaskTool = Tool.make("t3_project_task", {
   description:
-    "Execution-anchored tasks. Never register chat, preferences, requests for discussion or tentative plans. Dispatch directly using delegate_task or t3_thread_send with newProjectTaskTitle for each new deliverable or projectTaskThreadId for existing work. Only record an explicit user-marked to-do with create/split, registerTodo:true and the exact marked line content as excerpt. Other create/split calls return invisible drafts that expire without a same-turn dispatch. Continue only validates an executed card. Reopen is denied; a real new assignment starts a revision. Use lookup_archive to read, merge with targetCardId, or complete after delivery.",
+    "Never register chat, preferences, discussions or tentative plans. Dispatch via delegate_task or t3_thread_send with newProjectTaskTitle (new output) or projectTaskThreadId (existing card). Hidden create/split drafts expire unless dispatched this turn. Only explicit user to-dos allow registerTodo:true with the exact excerpt. continue only validates executed cards. No reopen. A new dispatch starts a revision. Read via lookup_archive, merge into targetCardId, complete after delivery.",
   parameters: CoreProjectTaskAction.mapFields((fields) => ({
     ...fields,
     action: fields.action.pick([
@@ -144,7 +144,7 @@ const ProjectChildStateTool = Tool.make("t3_project_child_state", {
 
 const ProjectReviewTool = Tool.make("t3_project_review", {
   description:
-    "Director: verify, then record entryId, revision and verdict. Refresh stale or missing reports via t3_project_memory. Final reply: results, files, checks and limits.",
+    "Director: verify, then record entryId, revision and outcome. Refresh missing/stale reports via t3_project_memory. Final reply: results, files, checks and limits.",
   parameters: Schema.Struct({
     entryId: TrimmedNonEmptyString,
     revision: TrimmedNonEmptyString,
@@ -187,7 +187,7 @@ const ProjectMemoryTool = Tool.make("t3_project_memory", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Starts a child. Core project main: create each new deliverable on dispatch with newProjectTaskTitle. Pass projectTaskThreadId for every assignment on an existing card, including the first survey. Never use sourceCardId alone to assign an existing card. Group ready assignments on one card into one call by including additional workers in `parallel`. One confirmation starts all. Only `task` is required for single calls. Core managers dispatch each ready, independently producible part in this turn, including components of one final artifact. Prefer distinct eligible models for complementary roles in mixed mode. Use a distinct clientRequestId per call, continueDispatch:true for more and false on the last. With existing work, specify independentWork for a separate output. Send amendments and live steering to the existing owner with t3_thread_send. For a completed Core project stage, set afterTaskId to pass its brief report and file paths. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start a child without parent history. Only `task` is required for single calls. No secrets in `task`. Core main: use newProjectTaskTitle for new outputs, projectTaskThreadId for existing cards, even on first survey. sourceCardId only cites a source. Batch ready work per card in `parallel` for one confirmation. Managers dispatch all independent parts now, even for one artifact. In mixed mode prefer distinct eligible models for complementary roles. Use a fresh clientRequestId per call and continueDispatch:true until the last (false). Add independentWork for separate outputs. Send amendments and live steering to the existing owner with t3_thread_send. Pass a completed stage's summary and paths via afterTaskId. Use isolation:'worktree' for separate checkouts or PRs. Keep taskId for task_status/task_cancel.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -350,7 +350,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. Use its exact `link` inline with the result.",
+    "Read a thread by id, newest first. Default `messages`, `activity` for all items. Older: beforePosition=earlierPosition. From start: afterPosition=-1, then nextPosition. Truncated: itemId and textOffset=nextTextOffset. Reading a child's final result marks it delivered. Cite its exact `link` inline.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
   failure: OrchestratorMcpFailure,
@@ -382,7 +382,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A finished child can work on multiple cards. In Core projects, prefer reusing an idle qualified child. Pass projectTaskThreadId to continue a card (even closed) or newProjectTaskTitle for a distinct deliverable. Each dispatch returns its own taskId. Use its exact `link` inline with the result.",
+    "Message any thread within your modes. `auto` starts idle threads, steers active turns or queues. `queue` adds a turn, `steer` updates mid-turn, `restart` interrupts and restarts. Core: prefer a qualified idle child, even across cards. Use projectTaskThreadId to continue (even closed), newProjectTaskTitle for new output. Each dispatch has its own taskId. Cite its exact `link` inline.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,

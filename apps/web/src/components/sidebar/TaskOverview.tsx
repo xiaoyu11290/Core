@@ -563,6 +563,14 @@ export function TaskStatusButton({
   const [busy, setBusy] = useState(false);
   const done = task.status === "completed" || task.status === "closed";
   const label = done ? (zh ? "重开任务" : "Reopen task") : zh ? "标记完成" : "Mark complete";
+  async function changeStatus() {
+    const ok = await manage({
+      action: done ? "reopen_task" : "complete_task",
+      cardId: task.cardId,
+    });
+    if (ok) onChanged();
+  }
+
   return (
     <Button
       size="xs"
@@ -574,15 +582,7 @@ export function TaskStatusButton({
         event.stopPropagation();
         if (busy) return;
         setBusy(true);
-        try {
-          const ok = await manage({
-            action: done ? "reopen_task" : "complete_task",
-            cardId: task.cardId,
-          });
-          if (ok) onChanged();
-        } finally {
-          setBusy(false);
-        }
+        await changeStatus().finally(() => setBusy(false));
       }}
     >
       {done ? <RotateCcwIcon /> : <CheckIcon />}

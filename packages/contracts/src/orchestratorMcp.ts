@@ -110,7 +110,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   options: Schema.optional(
     OrchestratorMcpTargetOptions.annotate({
       description:
-        "Options from `orchestrator_capabilities`, such as {effort:'max'}. Given values override inherited. [] or {} clears.",
+        "Override inherited options from `orchestrator_capabilities`, e.g. {effort:'max'}. [] or {} clears.",
     }),
   ),
   environmentId: Schema.optional(
@@ -171,7 +171,7 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 const continueDispatch = Schema.optional(
   Schema.Boolean.annotate({
     description:
-      "Core managers only. Set true for more assignments, false on the final one. For a new mixed-model card, omitting this on the first assignment can keep the turn open to assign another model an independent deliverable or review.",
+      "Core managers: true for more, false on last. Omitting on a new mixed-model card's first dispatch may keep the turn open for another model's separate output or review.",
   }),
 );
 
@@ -198,7 +198,7 @@ const parallelAssignment = Schema.Struct({
   lightweightUse: Schema.optional(
     Schema.Literals(["bounded_task", "user_requested", "required_capability"]).annotate({
       description:
-        "Core mixed-model dispatch. For a bounded model, give the applicable reason: bounded_task for a small edit, extraction or reference check; user_requested if the user specified this model for this assignment; required_capability if only this route has a required tool. Omit for specialist production such as creating a finished 3D model.",
+        "Core mixed mode, bounded models only. bounded_task: small edit, extraction or reference check. user_requested: user chose this model for this job. required_capability: only route with a needed tool. Omit for specialist production (e.g. final 3D model).",
     }),
   ),
   independentWork: Schema.Struct({
@@ -206,14 +206,14 @@ const parallelAssignment = Schema.Struct({
     reason: Schema.Literals(["separate_deliverable", "independent_review", "different_capability"]),
   }).annotate({
     description:
-      "Core project main with an existing assignment: name the separate output that needs a new owner and why. Revisions to the same output use t3_thread_send.",
+      "Core main with existing work: name the separate output and why it needs a new owner. Revise via t3_thread_send.",
   }),
 });
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   parallel: Schema.optional(
     Schema.Array(parallelAssignment).check(Schema.isMinLength(1), Schema.isMaxLength(5)).annotate({
       description:
-        "Core project main only. Additional independent assignments ready now on this same card. The whole group shares one confirmation, permission mode and clientRequestId. Give each a unique title, scope, output and target. Omit for dependent stages or revisions.",
+        "Core main only. Add independent work ready on this card, each with distinct title, scope, output and target. Share confirmation, permissions and clientRequestId. Exclude dependent stages and edits.",
     }),
   ),
   continueDispatch,
@@ -242,7 +242,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default) uses the parent checkout. 'worktree' prepares a separate checkout from the parent commit without local edits.",
     }),
   ),
   mode: Schema.optional(
