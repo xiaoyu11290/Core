@@ -3,6 +3,10 @@ import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
 import { type SlowRpcAckRequest, subscribeSlowRpcAckRequests } from "../rpc/requestLatencyState";
 import { toastManager } from "./ui/toast";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { primaryServerProvidersAtom } from "../state/server";
+import { isProviderUpdateActive } from "./ProviderUpdateLaunchNotification.logic";
 
 function describeSlowRequests(requests: ReadonlyArray<SlowRpcAckRequest>, locale = "en"): string {
   const count = requests.length;
@@ -42,38 +46,43 @@ function SlowRequestDetails({ requests }: { requests: ReadonlyArray<SlowRpcAckRe
 export function startSlowRpcRequestToasts(): () => void {
   let toastId: ReturnType<typeof toastManager.add> | null = null;
 
-  const unsubscribe = subscribeSlowRpcAckRequests((slowRequests) => {
-    if (slowRequests.length === 0) {
-      if (toastId !== null) {
-        toastManager.close(toastId);
-        toastId = null;
+  const unsubscribe = subscribeSlowRpcAckRequests(
+    (slowRequests) => {
+      if (slowRequests.length === 0) {
+        if (toastId !== null) {
+          toastManager.close(toastId);
+          toastId = null;
+        }
+        return;
       }
-      return;
-    }
 
-    const { locale } = readWebI18n();
-    const translate = (source: string) => translateWebSource(locale, source);
-    const nextToast = {
-      data: {
-        expandableContent: <SlowRequestDetails requests={slowRequests} />,
-        expandableDescriptionTrigger: true,
-        expandableLabels: {
-          collapse: translate("Hide requests"),
-          expand: translate("Show requests"),
+      const { locale } = readWebI18n();
+      const translate = (source: string) => translateWebSource(locale, source);
+      const nextToast = {
+        data: {
+          expandableContent: <SlowRequestDetails requests={slowRequests} />,
+          expandableDescriptionTrigger: true,
+          expandableLabels: {
+            collapse: translate("Hide requests"),
+            expand: translate("Show requests"),
+          },
         },
-      },
-      description: describeSlowRequests(slowRequests, locale),
-      timeout: 0,
-      title: translate("Some requests are slow"),
-      type: "warning" as const,
-    };
+        description: describeSlowRequests(slowRequests, locale),
+        timeout: 0,
+        title: translate("Some requests are slow"),
+        type: "warning" as const,
+      };
 
-    if (toastId === null) {
-      toastId = toastManager.add(nextToast);
-    } else {
-      toastManager.update(toastId, nextToast);
-    }
-  });
+      if (toastId === null) {
+        toastId = toastManager.add(nextToast);
+      } else {
+        toastManager.update(toastId, nextToast);
+      }
+    },
+    (environmentId) =>
+      appAtomRegistry.get(primaryEnvironmentIdAtom) === environmentId &&
+      appAtomRegistry.get(primaryServerProvidersAtom).some(isProviderUpdateActive),
+  );
 
   return () => {
     unsubscribe();

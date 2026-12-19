@@ -48,10 +48,25 @@ const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 // cancelled transition in the app.
 describe("SidebarProviderUpdatePill exit", () => {
   it("replaces a finished update's spinner with success, then dismisses it", async () => {
-    setup([provider("running")]);
+    const running = provider("running");
+    setup([
+      {
+        ...running,
+        updateState: { ...running.updateState!, message: "Checking for the latest version" },
+      },
+    ]);
     await using screen = await render(<SidebarProviderUpdatePill />);
     using _timers = fakeTimers();
     expect(screen.container.querySelector('[role="status"]')).not.toBeNull();
+    expect(screen.container.textContent).toContain("Checking version");
+    setup([
+      {
+        ...running,
+        updateState: { ...running.updateState!, message: "Verifying the installed version" },
+      },
+    ]);
+    await screen.rerender(<SidebarProviderUpdatePill />);
+    expect(screen.container.textContent).toContain("Verifying");
 
     setup([provider("succeeded")]);
     await screen.rerender(<SidebarProviderUpdatePill />);
@@ -95,6 +110,7 @@ it("renders provider progress in Simplified Chinese", async () => {
     </WebI18nContext.Provider>,
   );
   expect(screen.container.textContent).toContain("正在更新 Claude");
+  expect(screen.container.textContent).toContain("安装中");
   expect(
     screen.container.querySelector("[data-provider-update-main]")?.getAttribute("aria-label"),
   ).toContain("正在更新");

@@ -4,10 +4,9 @@ import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "./atomRegistry";
 
 const SLOW_RPC_ACK_THRESHOLD_MS = 15_000;
-/**
- * Updates wait for package installs; VCS refreshes may wait for background work and network calls.
- * Give these requests longer than the normal 15s warning threshold.
- */
+// The provider installer reports progress in the sidebar and has a 30 minute command timeout.
+const PROVIDER_INSTALL_WATCHDOG_MS = 31 * 60_000;
+let hasUpdateProgress: ((environmentId: string) => boolean) | undefined;
 const LONG_RUNNING_RPC_ACK_THRESHOLD_MS = 120_000;
 const MAX_TRACKED_RPC_ACK_REQUESTS = 256;
 let slowRpcAckThresholdMs = SLOW_RPC_ACK_THRESHOLD_MS;
@@ -68,7 +67,12 @@ function rpcAckThresholdMs(method: string): number {
     : slowRpcAckThresholdMs;
 }
 
-export function trackRpcRequestSent(requestId: string, method: string, tag = method): void {
+export function trackRpcRequestSent(
+  requestId: string,
+  method: string,
+  tag = method,
+  environmentId?: string,
+): void {
   if (!shouldTrackRpcAck(method)) {
     return;
   }
@@ -85,14 +89,28 @@ export function trackRpcRequestSent(requestId: string, method: string, tag = met
     tag,
     thresholdMs,
   };
-  const timeoutId = setTimeout(() => {
+  const warn = () => {
+    if (
+      method === WS_METHODS.serverUpdateProvider &&
+      environmentId &&
+      hasUpdateProgress?.(environmentId)
+    ) {
+      const remaining = PROVIDER_INSTALL_WATCHDOG_MS - (Date.now() - startedAtMs);
+      if (remaining > 0) {
+        pendingRpcAckRequests.set(requestId, {
+          request,
+          timeoutId: setTimeout(warn, Math.min(30_000, remaining)),
+        });
+        return;
+      }
+    }
     pendingRpcAckRequests.delete(requestId);
     appendSlowRpcAckRequest(request);
-  }, thresholdMs);
+  };
 
   pendingRpcAckRequests.set(requestId, {
     request,
-    timeoutId,
+    timeoutId: setTimeout(warn, thresholdMs),
   });
 }
 
@@ -139,6 +157,12 @@ function evictOldestPendingRpcRequestIfNeeded(): void {
 
 export function subscribeSlowRpcAckRequests(
   listener: (requests: ReadonlyArray<SlowRpcAckRequest>) => void,
+  updateProgress?: (environmentId: string) => boolean,
 ): () => void {
-  return appAtomRegistry.subscribe(slowRpcAckRequestsAtom, listener);
+  if (updateProgress) hasUpdateProgress = updateProgress;
+  const unsubscribe = appAtomRegistry.subscribe(slowRpcAckRequestsAtom, listener);
+  return () => {
+    if (hasUpdateProgress === updateProgress) hasUpdateProgress = undefined;
+    unsubscribe();
+  };
 }

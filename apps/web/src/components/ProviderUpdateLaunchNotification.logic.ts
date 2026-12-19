@@ -35,6 +35,7 @@ export interface ProviderUpdateSidebarPillView {
   readonly tone: ProviderUpdateSidebarPillTone;
   readonly title: string;
   readonly description: string;
+  readonly progress?: { readonly stage: string; readonly startedAt: string | null };
   readonly dismissible?: boolean;
   readonly dismissAfterVisibleMs?: number;
 }
@@ -377,6 +378,32 @@ export function getProviderUpdateSidebarPillView(
   const activeProviders = dedupeProvidersByDriver(providers.filter(isProviderUpdateActive));
   if (activeProviders.length > 0) {
     const activeProvider = activeProviders[0]!;
+    const state = activeProvider.updateState;
+    const zh = locale === "zh-CN";
+    const stage =
+      activeProviders.length > 1
+        ? zh
+          ? "批量更新中"
+          : "Updating providers"
+        : state?.status === "queued"
+          ? zh
+            ? "等待更新"
+            : "Queued"
+          : state?.message === "Checking for the latest version"
+            ? zh
+              ? "检查版本"
+              : "Checking version"
+            : state?.message === "Waiting for running provider work to finish."
+              ? zh
+                ? "等待当前任务结束"
+                : "Waiting for tasks"
+              : state?.message === "Verifying the installed version"
+                ? zh
+                  ? "验证版本"
+                  : "Verifying"
+                : zh
+                  ? "安装中"
+                  : "Installing";
     const activeProviderName =
       PROVIDER_DISPLAY_NAMES[activeProvider.driver] ?? activeProvider.driver;
     return {
@@ -385,6 +412,10 @@ export function getProviderUpdateSidebarPillView(
         .toSorted()
         .join("|")}`,
       tone: "loading",
+      progress: {
+        stage,
+        startedAt: activeProviders.length === 1 ? (state?.startedAt ?? null) : null,
+      },
       title:
         activeProviders.length === 1
           ? translateWebMessage(locale, "providerUpdate.pill.updatingOne", {

@@ -4,9 +4,17 @@ import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import type { ServerProvider } from "@t3tools/contracts";
 import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from "react";
+import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
 
 import { primaryServerProvidersAtom } from "../../state/server";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import {
   getProviderUpdateSidebarPillView,
   type ProviderUpdateSidebarPillView,
@@ -43,6 +51,22 @@ function latestProviderCheckedAt(
   );
 }
 
+function InstallationClock({ start }: { start: string }) {
+  const { visible } = useSyncExternalStore(subscribeDocumentActivity, getDocumentActivity);
+  return visible ? <ElapsedTime start={start} /> : null;
+}
+
+function ElapsedTime({ start }: { start: string }) {
+  const now = useNowSecond();
+  const seconds = Math.floor((now - Date.parse(start)) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return (
+    <span className="shrink-0 tabular-nums">
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    </span>
+  );
+}
+
 export function SidebarProviderUpdatePill() {
   const { locale, t } = useI18n();
   const navigate = useNavigate();
@@ -69,7 +93,7 @@ export function SidebarProviderUpdatePill() {
   const openProviderSettings = () => {
     void navigate({ to: "/settings/providers" });
   };
-  const displayedView = renderedView ?? view;
+  const displayedView = renderedView && view?.key !== renderedView.key ? renderedView : view;
   const dismissAfterVisibleMs = displayedView?.dismissAfterVisibleMs;
   const viewKey = displayedView?.key ?? null;
   const showDismissProgress =
@@ -143,7 +167,7 @@ export function SidebarProviderUpdatePill() {
 
   return (
     <div
-      className={`group/provider-update relative flex min-h-7 w-full shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
+      className={`group/provider-update relative flex min-h-7 w-full shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transition-[opacity,translate] duration-180 ease-drawer ${
         PROVIDER_UPDATE_PILL_STYLES[displayedView.tone]
       } ${
         exitingKey === displayedView.key
@@ -171,7 +195,11 @@ export function SidebarProviderUpdatePill() {
           render={
             <button
               type="button"
-              aria-label={displayedView.description}
+              aria-label={
+                displayedView.progress
+                  ? displayedView.description + " · " + displayedView.progress.stage
+                  : displayedView.description
+              }
               data-provider-update-main
               className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
               onClick={openProviderSettings}
@@ -185,11 +213,27 @@ export function SidebarProviderUpdatePill() {
               ) : (
                 <DownloadIcon className="size-3.5 shrink-0" />
               )}
-              <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
+              <span className="min-w-0 flex-1 wrap-break-word">
+                {displayedView.title}
+                {displayedView.progress && (
+                  <span className="mt-0.5 flex items-center justify-between gap-1 text-2xs text-muted-foreground">
+                    <span>{displayedView.progress.stage}</span>
+                    {displayedView.progress.startedAt && (
+                      <InstallationClock start={displayedView.progress.startedAt} />
+                    )}
+                  </span>
+                )}
+              </span>
             </button>
           }
         />
-        <TooltipPopup side="top">{displayedView.description}</TooltipPopup>
+        <TooltipPopup side="top">
+          {displayedView.progress
+            ? locale === "zh-CN"
+              ? "更新在后台进行，点击查看安装详情。"
+              : "Update running in the background. Click for details."
+            : displayedView.description}
+        </TooltipPopup>
       </Tooltip>
       {displayedView.dismissible && (
         <Tooltip>
