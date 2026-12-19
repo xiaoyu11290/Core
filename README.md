@@ -8,7 +8,9 @@ Built on T3 Code, Core draws on the Super-Agent architecture to coordinate a tea
 > [!IMPORTANT]
 > **Core is currently in beta.** If a step feels awkward or you have an idea for making Core better, we’d love to hear it. Thanks for trying an early build and for your patience while we work out the rough edges. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-[Download Core for Apple Silicon Mac or Windows x64](https://github.com/xiaoyu11290/Core/releases/latest) · [简体中文](README.zh-CN.md)
+**Core 4.0** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Download for Windows x64](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
+
+Open **Work center** to review tasks, approvals, and deliveries across projects. Follow a task from the original request through each delivery and request changes to a specific version. For a comic-inspired look, choose **Sakuga** in **Settings → Appearance** and apply it to the full interface or just the controls.
 
 **Windows x64 users are welcome to test Core.** Feedback on installation, Agent connections, and project import is especially helpful.
 
@@ -61,6 +63,10 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 2. On Mac, open the DMG and drag **Core** into **Applications**. On Windows, run the EXE installer. Before opening Core, install and sign in to at least one supported coding agent, such as Codex or Claude Code.
 3. Choose **Review projects** to select the local projects and conversations to import. Choose **Models and notes** to add your preferences first. You can manage connections later in **Settings → Agent connections**.
 4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a type tester. Update the preview as I type and keep the navigation usable at 375 px.”
+
+### Updating Core
+
+Core 4.0 checks a download mirror that syncs every 30 minutes. On Windows, download and install updates in the app. On Mac, choose **Download Mac installer** and open the DMG to install the update. If the mirror is offline or still syncing, download the [latest release on GitHub](https://github.com/xiaoyu11290/Core/releases/latest).
 
 ## Beta and feedback
 

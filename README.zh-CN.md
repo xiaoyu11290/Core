@@ -8,7 +8,9 @@ Core 基于 T3 Code 开发，借鉴 Super-Agent 架构来协调多个编程 Agen
 > [!IMPORTANT]
 > **Core 目前是测试版。** 如果哪个环节用起来不顺手，或者你有想让 Core 做得更好的点子，欢迎告诉我们。感谢大家愿意尝鲜，也请多多包容还在打磨的地方。 [反馈问题](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [提个建议](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-[下载 Apple Silicon Mac 或 Windows x64 版](https://github.com/xiaoyu11290/Core/releases/latest) · [English](README.md)
+**Core 4.0** · [Apple Silicon Mac 下载](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Windows x64 下载](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [更新日志](CHANGELOG.md) · [English](README.md)
+
+打开**工作中心**，跨项目查看待办、审批和待验收成果。在**任务时间线**里，可以从最初的需求一路看到每次交付，选中具体版本提交修订。想试试漫画风格的工作区，在「设置 → 外观」选择 **Sakuga**，可以应用到完整界面，也可以只改变控件。
 
 **欢迎 Windows x64 用户参与测试。** 如果安装、接入 Agent 或导入项目时遇到问题，欢迎告诉我们。
 
@@ -61,6 +63,10 @@ _Counterform 字体工作室网站示例。Codex 搭建字体样张页，Claude 
 2. 在 Mac 上打开 DMG，把 **Core** 拖入「应用程序」。在 Windows 上运行 EXE 安装包。首次打开 Core 前，请先在本机安装并登录至少一个支持的编程 Agent，例如 Codex 或 Claude Code。
 3. 选择「查看可导入的项目」，确认要导入的项目和会话。如果想先填写分工偏好，选择「模型与备注」。之后也可以到「设置 → Agent 接入」管理连接。
 4. 打开项目文件夹，点击侧栏项目名进入主对话，写下任务和验收条件，例如「做一个字体试用器，输入文字时实时更新预览，并确认页面宽度为 375 px 时导航仍然可用」。
+
+### 更新 Core
+
+Core 4.0 会优先从镜像检查更新，镜像每 30 分钟同步一次。Windows 可在应用内下载并安装。Mac 用户点击「下载 Mac 安装包」，打开 DMG 后手动安装。如果镜像尚未同步或暂时不可用，可以直接从 [GitHub 最新发行版](https://github.com/xiaoyu11290/Core/releases/latest) 下载。
 
 ## 测试版与反馈
 
