@@ -620,18 +620,24 @@ const completionState = Effect.fnUntraced(function* (
   return state!;
 });
 
-const readCardMembers = Effect.fnUntraced(function* (cardId: string) {
+const readCardMembers = Effect.fnUntraced(function* (cardIds: readonly string[]) {
   const sql = yield* SqlClient.SqlClient;
   const members = yield* sql<
-    NonNullable<CoreTaskIndexEntry["members"]>[number]
-  >`SELECT b.child_thread_id AS threadId,
+    NonNullable<CoreTaskIndexEntry["members"]>[number] & { cardId: string }
+  >`SELECT b.card_id AS cardId,b.child_thread_id AS threadId,
  coalesce(json_extract(c.payload_json,'$.title'),json_extract(s.payload_json,'$.title'),b.child_thread_id) AS title,coalesce(s.status,'idle') AS status,
  (SELECT r.run_id FROM orchestration_v2_projection_runs r WHERE r.thread_id=b.child_thread_id AND r.status IN ('preparing','starting','running','waiting') AND (json_extract(r.payload_json,'$.delegatedTaskId')=s.subagent_id OR (r.ordinal=1 AND json_extract(c.payload_json,'$.forkedFrom.nodeId')=s.subagent_id)) ORDER BY r.ordinal DESC LIMIT 1) AS activeRunId
- FROM core_task_thread_bindings b LEFT JOIN orchestration_v2_projection_threads c ON c.thread_id=b.child_thread_id LEFT JOIN orchestration_v2_projection_subagents s ON s.subagent_id=b.latest_assignment_id WHERE b.card_id=${cardId} AND EXISTS(SELECT 1 FROM core_project_tasks t WHERE t.card_id=b.card_id AND t.project_id=b.project_id AND t.root_thread_id=b.root_thread_id) ORDER BY b.last_active_at DESC`;
-  const [pending] = yield* sql<{
+ FROM core_task_thread_bindings b LEFT JOIN orchestration_v2_projection_threads c ON c.thread_id=b.child_thread_id LEFT JOIN orchestration_v2_projection_subagents s ON s.subagent_id=b.latest_assignment_id WHERE b.card_id IN ${sql.in(cardIds)} AND EXISTS(SELECT 1 FROM core_project_tasks t WHERE t.card_id=b.card_id AND t.project_id=b.project_id AND t.root_thread_id=b.root_thread_id) ORDER BY b.last_active_at DESC`;
+  const pending = yield* sql<{
+    cardId: string;
     n: number;
-  }>`SELECT count(*) AS n FROM core_task_thread_bindings b JOIN core_task_timeline_nodes n ON n.root_thread_id=b.root_thread_id AND n.thread_id=b.child_thread_id AND n.sync_state='pending_claim' WHERE b.card_id=${cardId}`;
-  return { members, pendingCount: pending?.n ?? 0 };
+  }>`SELECT b.card_id AS cardId, count(*) AS n FROM core_task_thread_bindings b JOIN core_task_timeline_nodes n ON n.root_thread_id=b.root_thread_id AND n.thread_id=b.child_thread_id AND n.sync_state='pending_claim' WHERE b.card_id IN ${sql.in(cardIds)} GROUP BY b.card_id`;
+  const byCard = Map.groupBy(members, (member) => member.cardId);
+  const counts = new Map(pending.map((row) => [row.cardId, row.n]));
+  return (cardId: string) => ({
+    members: (byCard.get(cardId) ?? []).map(({ cardId: _cardId, ...member }) => member),
+    pendingCount: counts.get(cardId) ?? 0,
+  });
 });
 // Keep the page boundary on a visible row, even if a worker reports progress much later.
 const sectionId = (alias: "n" | "prev" | "src") => `CASE
@@ -673,9 +679,11 @@ export const readTimeline = Effect.fnUntraced(function* (
   const [count] = yield* sql<{
     n: number;
   }>`SELECT count(*) AS n FROM core_task_timeline_nodes WHERE root_thread_id=${input.rootThreadId} AND sync_state='pending_claim' ${claimFilter}`;
-  const [binding] = yield* sql<{
-    card: string;
-  }>`SELECT card_id AS card FROM core_task_thread_bindings WHERE root_thread_id=${input.rootThreadId} AND child_thread_id=${input.childThreadId ?? null} AND is_user_default=1`;
+  const [binding] = input.childThreadId
+    ? yield* sql<{
+        card: string;
+      }>`SELECT card_id AS card FROM core_task_thread_bindings WHERE root_thread_id=${input.rootThreadId} AND child_thread_id=${input.childThreadId} AND is_user_default=1`
+    : [];
   if (input.attributionOnly && input.childThreadId)
     return {
       tasks: [],
@@ -715,19 +723,42 @@ export const readTimeline = Effect.fnUntraced(function* (
   }
   const reviews = encodeReviewMap(reviewMap),
     submissions = encodeReviewMap(config.taskSubmissions ?? {});
-  for (const entry of [...tasks, ...extra]) {
-    const [aggregate] = yield* sql<{
-      latest: string | null;
-      mode: string | null;
-      active: number;
-      stages: number;
-      accepted: number;
-      needsReview: number;
-    }>`WITH rounds AS (
- SELECT s.subagent_id AS id,s.status,s.report_revision AS revision,coalesce(s.child_thread_id,s.subagent_id) AS owner,coalesce(json_extract(s.payload_json,'$.stageTitle'),'') AS stage,n.kind='child_followup_comment' AS discussion,n.seq,n.review_id AS reviewId FROM core_task_timeline_nodes n JOIN orchestration_v2_projection_subagents s ON s.subagent_id=n.assignment_id WHERE n.card_id=${entry.cardId} AND n.revision_num=${entry.revisionNum} AND n.review_id IS NOT NULL),
- ranked AS (SELECT *,row_number() OVER(PARTITION BY owner,stage,discussion ORDER BY seq DESC) AS rank FROM rounds WHERE discussion=0 OR (revision IS NOT NULL AND json_extract(${submissions},'$."'||reviewId||'"')=revision))
- SELECT (SELECT completion_mode FROM core_project_tasks WHERE card_id=${entry.cardId}) AS mode,(SELECT id FROM rounds WHERE NOT discussion ORDER BY seq DESC LIMIT 1) AS latest,EXISTS(SELECT 1 FROM rounds WHERE status IN ('running','pending','idle','waiting')) AS active,count(*) AS stages,coalesce(min(status='completed' AND (coalesce(json_extract(${reviews},'$."'||reviewId||'"')=revision,0) OR (${!entry.cardId.startsWith("task:project-task:v2:")} AND discussion=0 AND json_type(${reviews},'$."'||reviewId||'"') IS NULL))),0) AS accepted,
- max(json_type(${reviews},'$."'||reviewId||'"') IS NOT NULL AND NOT coalesce(json_extract(${reviews},'$."'||reviewId||'"')=revision,0)) AS needsReview FROM ranked WHERE rank=1`;
+  const entries = [...tasks, ...extra];
+  const cardIds = entries.map((entry) => entry.cardId);
+  const forCard = cardIds.length ? yield* readCardMembers(cardIds) : undefined;
+  const states = cardIds.length
+    ? yield* sql<{
+        cardId: string;
+        latest: string | null;
+        mode: string | null;
+        active: number;
+        stages: number;
+        accepted: number;
+        needsReview: number;
+      }>`WITH rounds AS MATERIALIZED (
+    SELECT n.card_id AS card,s.subagent_id AS id,s.status,s.report_revision AS revision,
+      coalesce(s.child_thread_id,s.subagent_id) AS owner,coalesce(json_extract(s.payload_json,'$.stageTitle'),'') AS stage,
+      n.kind='child_followup_comment' AS discussion,n.seq,n.review_id AS reviewId
+    FROM core_task_timeline_nodes n JOIN core_project_tasks t ON t.card_id=n.card_id AND t.current_revision=n.revision_num
+    JOIN orchestration_v2_projection_subagents s ON s.subagent_id=n.assignment_id
+    WHERE n.card_id IN ${sql.in(cardIds)} AND n.review_id IS NOT NULL
+  ), ranked AS (
+    SELECT *,row_number() OVER(PARTITION BY card,owner,stage,discussion ORDER BY seq DESC) AS rank
+    FROM rounds WHERE discussion=0 OR (revision IS NOT NULL AND json_extract(${submissions},'$."'||reviewId||'"')=revision)
+  )
+  SELECT t.card_id AS cardId,t.completion_mode AS mode,
+    (SELECT id FROM rounds WHERE card=t.card_id AND NOT discussion ORDER BY seq DESC LIMIT 1) AS latest,
+    EXISTS(SELECT 1 FROM rounds WHERE card=t.card_id AND status IN ('running','pending','idle','waiting')) AS active,
+    count(r.id) AS stages,
+    coalesce(min(r.status='completed' AND (coalesce(json_extract(${reviews},'$."'||r.reviewId||'"')=r.revision,0)
+      OR (t.card_id NOT GLOB 'task:project-task:v2:*' AND r.discussion=0 AND json_type(${reviews},'$."'||r.reviewId||'"') IS NULL))),0) AS accepted,
+    max(json_type(${reviews},'$."'||r.reviewId||'"') IS NOT NULL AND NOT coalesce(json_extract(${reviews},'$."'||r.reviewId||'"')=r.revision,0)) AS needsReview
+  FROM core_project_tasks t LEFT JOIN ranked r ON t.card_id=r.card AND r.rank=1
+  WHERE t.card_id IN ${sql.in(cardIds)} GROUP BY t.card_id`
+    : [];
+  const statesByCard = new Map(states.map((s) => [s.cardId, s]));
+  for (const entry of entries) {
+    const aggregate = statesByCard.get(entry.cardId);
     const dispositionKey = aggregate?.latest ?? entry.cardId + "/v" + entry.revisionNum;
     const disposition = config.taskDispositions?.[dispositionKey];
     const summary = (config.taskBriefs?.[entry.cardId]?.goal ?? entry.summary).slice(0, 600);
@@ -795,7 +826,7 @@ export const readTimeline = Effect.fnUntraced(function* (
       dispositionKey,
       status,
       summary,
-      ...(yield* readCardMembers(entry.cardId)),
+      ...forCard?.(entry.cardId),
     };
     if (entry.cardId === card) selectedCard = row;
     if (entry !== extra[0]) page.push(row);
@@ -832,24 +863,29 @@ export const readTimeline = Effect.fnUntraced(function* (
     ? selectNodeColumns(`coalesce((SELECT ${sectionId("src")} FROM core_task_timeline_nodes src
       WHERE src.node_id=n.parent_node_id AND src.card_id=n.card_id AND src.revision_num=n.revision_num),n.parent_node_id)`)
     : nodeColumns;
-  const nodes =
-    yield* sql<CoreTaskTimelineNode>`SELECT ${sql.literal(columns)},(SELECT json_extract(r.payload_json,'$.userMessageId') FROM orchestration_v2_projection_runs r WHERE r.run_id=n.run_id AND r.thread_id=n.thread_id) AS anchorMessageId,EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE n.kind='dispatch' AND b.root_thread_id=n.root_thread_id AND b.child_thread_id=n.thread_id AND b.card_id=n.card_id AND b.binding_mode='shared_window') AS reusedWindow,(SELECT seq_num FROM core_project_tasks src WHERE src.card_id=n.source_card_id AND src.root_thread_id=n.root_thread_id) AS sourceNumber,
+  const nodes = selectedCard
+    ? yield* sql<CoreTaskTimelineNode>`SELECT ${sql.literal(columns)},(SELECT json_extract(r.payload_json,'$.userMessageId') FROM orchestration_v2_projection_runs r WHERE r.run_id=n.run_id AND r.thread_id=n.thread_id) AS anchorMessageId,EXISTS(SELECT 1 FROM core_task_thread_bindings b WHERE n.kind='dispatch' AND b.root_thread_id=n.root_thread_id AND b.child_thread_id=n.thread_id AND b.card_id=n.card_id AND b.binding_mode='shared_window') AS reusedWindow,(SELECT seq_num FROM core_project_tasks src WHERE src.card_id=n.source_card_id AND src.root_thread_id=n.root_thread_id) AS sourceNumber,
  (SELECT src.title FROM core_task_timeline_nodes src WHERE src.node_id=n.source_node_id AND src.root_thread_id=n.root_thread_id) AS sourceTitle,
  (SELECT src.revision_num FROM core_task_timeline_nodes src JOIN core_project_tasks t USING(card_id) WHERE src.node_id=n.source_node_id AND src.root_thread_id=n.root_thread_id AND src.revision_num!=t.current_revision) AS sourceRevision,
  (SELECT (${sourcePosition}) FROM core_task_timeline_nodes src WHERE src.node_id=n.source_node_id AND src.root_thread_id=n.root_thread_id) AS sourceOffset,
- CASE WHEN kind='child_followup_comment' THEN coalesce((SELECT substr(json_extract(s.payload_json,'$.quote.snippet'),1,240) FROM orchestration_v2_projection_subagents s WHERE s.subagent_id=n.assignment_id),(SELECT substr(json_extract(ctx.value,'$.citation.text'),1,240) FROM orchestration_v2_projection_messages m,json_each(m.payload_json,'$.context.records') ctx WHERE m.message_id=n.message_id AND json_extract(ctx.value,'$.kind')='response' LIMIT 1)) END AS quotePreview FROM core_task_timeline_nodes n WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter} ${pageFilter}`;
-  const revisions = yield* sql<{
-    revisionNum: number;
-    summary: string;
-    completedAt: string;
-  }>`SELECT revision_num AS revisionNum,summary,completed_at AS completedAt FROM core_task_revisions WHERE card_id=(SELECT card_id FROM core_project_tasks WHERE card_id=${card} AND root_thread_id=${input.rootThreadId}) ORDER BY revision_num DESC LIMIT 30 OFFSET ${input.revisionOffset ?? 0}`;
+ CASE WHEN kind='child_followup_comment' THEN coalesce((SELECT substr(json_extract(s.payload_json,'$.quote.snippet'),1,240) FROM orchestration_v2_projection_subagents s WHERE s.subagent_id=n.assignment_id),(SELECT substr(json_extract(ctx.value,'$.citation.text'),1,240) FROM orchestration_v2_projection_messages m,json_each(m.payload_json,'$.context.records') ctx WHERE m.message_id=n.message_id AND json_extract(ctx.value,'$.kind')='response' LIMIT 1)) END AS quotePreview FROM core_task_timeline_nodes n WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter} ${pageFilter}`
+    : [];
+  const revisions = selectedCard
+    ? yield* sql<{
+        revisionNum: number;
+        summary: string;
+        completedAt: string;
+      }>`SELECT revision_num AS revisionNum,summary,completed_at AS completedAt FROM core_task_revisions WHERE card_id=(SELECT card_id FROM core_project_tasks WHERE card_id=${card} AND root_thread_id=${input.rootThreadId}) ORDER BY revision_num DESC LIMIT 30 OFFSET ${input.revisionOffset ?? 0}`
+    : [];
   const counts = yield* sql<{
     status: string;
     n: number;
   }>`SELECT status,count(*) AS n FROM core_project_tasks WHERE project_id=${input.projectId} AND root_thread_id=${input.rootThreadId} AND status!='deleted' GROUP BY status`;
-  const [size] = yield* sql<{
-    n: number;
-  }>`SELECT count(*) AS n FROM core_task_timeline_nodes n WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter} ${grouped ? sql`AND n.node_id=${sql.literal(sectionId("n"))}` : sql``}`;
+  const [size] = selectedCard
+    ? yield* sql<{
+        n: number;
+      }>`SELECT count(*) AS n FROM core_task_timeline_nodes n WHERE root_thread_id=${input.rootThreadId} AND card_id=${card} ${versionFilter} ${grouped ? sql`AND n.node_id=${sql.literal(sectionId("n"))}` : sql``}`
+    : [];
   return {
     ...(selectedCard ? { selectedCard } : {}),
     ...(childCards ? { childCards } : {}),

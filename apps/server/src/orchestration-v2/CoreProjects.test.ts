@@ -3529,6 +3529,11 @@ it.effect(
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json) VALUES('ambiguous',${child},'user',0,'c','c','{"text":"revise it"}')`;
       const pending = yield* core.taskBoard(input);
       assert.equal(pending.pendingClaimCount, 1);
+      assert.deepEqual(
+        pending.tasks?.map((task) => task.pendingCount),
+        [1, 1],
+      );
+      assert.deepEqual(pending.tasks?.map((task) => task.dispositionKey).sort(), ["a", "b"]);
       const nodeId = pending.pendingClaims![0]!.nodeId;
       yield* core.taskManage({
         ...scope,
@@ -3552,6 +3557,10 @@ it.effect(
       assert.include(unbound.message, "绑定");
       const claimed = yield* core.taskBoard(input);
       assert.equal(claimed.pendingClaimCount, 0);
+      assert.deepEqual(
+        claimed.tasks?.map((task) => task.pendingCount),
+        [0, 0],
+      );
       assert.equal(claimed.childDefaultCard, "task:project-task:v2:aaa");
       assert.equal(claimed.nodes!.at(-1)?.syncState, "pending_sync_to_boss");
       assert.deepEqual(receipts, []);
