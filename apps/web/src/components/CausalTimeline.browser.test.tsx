@@ -67,6 +67,7 @@ it.each(["zh-CN", "en"] as const)(
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       language,
+      interactionStyle: zh ? "sakuga" : "classic",
       onboardingCompletedAt: "2026-01-01T00:00:00Z",
     });
     const root = { environmentId: ENVIRONMENT_ID, threadId: main.id };
@@ -694,12 +695,30 @@ it.each(["zh-CN", "en"] as const)(
     await editor.fill(text);
     await editor.click();
     await shot("composer");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => {
-      const sent = dispatchedCommands().findLast((command) => command.type === "message.dispatch");
-      expect(sent).toMatchObject({ type: "message.dispatch", threadId: worker.id, text });
-      expect(sent).not.toHaveProperty("taskChatOnly", true);
+    let launches = 0;
+    const observer = new MutationObserver((changes) => {
+      for (const change of changes) {
+        for (const node of change.addedNodes) {
+          if (node instanceof HTMLElement && node.matches(".sakuga-launch")) launches++;
+        }
+      }
     });
+    observer.observe(document.body, { childList: true });
+    try {
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => {
+        const sent = dispatchedCommands().findLast(
+          (command) => command.type === "message.dispatch",
+        );
+        expect(sent).toMatchObject({ type: "message.dispatch", threadId: worker.id, text });
+        expect(sent).not.toHaveProperty("taskChatOnly", true);
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches && document.hasFocus())
+          expect(launches).toBe(zh ? 1 : 0);
+      });
+      if (zh) await shot("launch");
+    } finally {
+      observer.disconnect();
+    }
     burst();
     expect(reads).toBe(previous);
     expect(childReads).toBe(0);

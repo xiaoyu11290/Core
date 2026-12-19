@@ -51,6 +51,11 @@ const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 describe("ClientSettings motion mode", () => {
   it("keeps running indicators enabled for existing installations", () => {
     expect(decodeClientSettings({}).motionMode).toBe("performance");
+    expect(decodeClientSettings({}).interactionStyle).toBe("classic");
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("interactionStyle");
+    expect(decodeClientSettingsPatch({ interactionStyle: "sakuga" })).toEqual({
+      interactionStyle: "sakuga",
+    });
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("motionMode");
   });
   it.each(["performance", "power-saver"])(
@@ -63,6 +68,7 @@ describe("ClientSettings motion mode", () => {
   );
   it("rejects unsupported modes", () => {
     expect(() => decodeClientSettingsPatch({ motionMode: "unknown" })).toThrow();
+    expect(() => decodeClientSettingsPatch({ interactionStyle: "unsupported" })).toThrow();
   });
 });
 

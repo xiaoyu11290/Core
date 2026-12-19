@@ -181,6 +181,7 @@ export const AppearanceContrast = Schema.Int.check(
 export type AppearanceContrast = typeof AppearanceContrast.Type;
 const DEFAULT_APPEARANCE_CONTRAST: AppearanceContrast = 100;
 const MotionMode = Schema.Literals(["performance", "power-saver"]);
+const InteractionStyle = Schema.Literals(["classic", "sakuga"]);
 export const MIN_PANEL_ANIMATION_DURATION_MS = 0;
 export const MAX_PANEL_ANIMATION_DURATION_MS = 400;
 export const PanelAnimationDurationMs = Schema.Int.check(
@@ -457,6 +458,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPEARANCE_CONTRAST)),
   ),
   motionMode: MotionMode.pipe(Schema.withDecodingDefault(Effect.succeed("performance" as const))),
+  interactionStyle: InteractionStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed("classic" as const)),
+  ),
   // Zero avoids per-frame layout work from width/height transitions.
   panelAnimationDurationMs: PanelAnimationDurationMs.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PANEL_ANIMATION_DURATION_MS)),
@@ -2378,6 +2382,7 @@ export const ClientSettingsPatch = Schema.Struct({
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),
   motionMode: Schema.optionalKey(MotionMode),
+  interactionStyle: Schema.optionalKey(InteractionStyle),
   panelAnimationDurationMs: Schema.optionalKey(PanelAnimationDurationMs),
   browserDefaultViewport: Schema.optionalKey(PreviewViewportSetting),
   browserDefaultZoomFactor: Schema.optionalKey(PreviewZoomFactor),

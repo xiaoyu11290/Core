@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import { getClientSettings, subscribeClientSettings } from "./hooks/useSettings";
 import { getDocumentActivity, subscribeDocumentActivity } from "./lib/documentActivity";
+import { installSakugaEffects } from "./lib/sakugaEffects";
 import { RouterProvider } from "@tanstack/react-router";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -14,12 +15,21 @@ import type { AppRouter } from "./router";
 // Update CSS once per window. Individual indicators need no settings subscriptions.
 function syncMotionPreferences() {
   const root = document.documentElement;
+  let stopEffects: (() => void) | undefined;
   const applyMode = () => {
-    const mode = getClientSettings().motionMode;
+    const { motionMode: mode, interactionStyle: style } = getClientSettings();
     if (root.dataset.motionMode !== mode) root.dataset.motionMode = mode;
+    if (root.dataset.interactionStyle !== style) root.dataset.interactionStyle = style;
+    if (style === "sakuga" && mode === "performance") stopEffects ??= installSakugaEffects();
+    else {
+      stopEffects?.();
+      stopEffects = undefined;
+    }
   };
   const applyVisibility = () => {
-    root.toggleAttribute("data-motion-paused", !getDocumentActivity().visible);
+    const { visible, focused } = getDocumentActivity();
+    root.toggleAttribute("data-motion-paused", !visible);
+    root.toggleAttribute("data-motion-unfocused", !focused);
   };
   const stopSettings = subscribeClientSettings(applyMode);
   const stopActivity = subscribeDocumentActivity(applyVisibility);
@@ -28,6 +38,9 @@ function syncMotionPreferences() {
   return () => {
     stopSettings();
     stopActivity();
+    stopEffects?.();
+    delete root.dataset.interactionStyle;
+    root.removeAttribute("data-motion-unfocused");
     delete root.dataset.motionMode;
     root.removeAttribute("data-motion-paused");
   };

@@ -480,6 +480,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "appearance",
   },
   {
+    id: "interaction-style",
+    title: "Interaction style",
+    to: "/settings/appearance",
+    scope: "client",
+    searchTerms: [
+      "Sakuga VFX classic springs impact buttons motion 漫画 弹性 按钮 交互 风格 样式 动效",
+    ],
+  },
+  {
     id: "motion-mode",
     title: "Motion mode",
     to: "/settings/appearance",
@@ -1563,6 +1572,7 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 
 const SETTINGS_SEARCH_TITLE_MESSAGES: Readonly<Record<string, string>> = {
   "motion-mode": "动画效果",
+  "interaction-style": "交互风格",
   "core-default-model-notes": "默认模型备注",
   "core-enabled-models": "可用模型",
   "core-model-notes": "项目模型备注",

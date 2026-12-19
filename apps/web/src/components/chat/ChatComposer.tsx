@@ -2402,6 +2402,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    if (document.documentElement.dataset.interactionStyle === "sakuga")
+      composerFormRef.current?.dispatchEvent(new Event("core:composer-sent", { bubbles: true }));
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();

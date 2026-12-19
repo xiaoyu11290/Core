@@ -1,5 +1,13 @@
 import { ChatDisplayPreferences, SidebarPreferences } from "./SettingsPanels";
-import { PaletteIcon, PanelsTopLeftIcon } from "lucide-react";
+import {
+  PaletteIcon,
+  PanelsTopLeftIcon,
+  MousePointerClickIcon,
+  LeafIcon,
+  ZapIcon,
+  CheckIcon,
+  ArrowUpIcon,
+} from "lucide-react";
 import { chatWidthLabel } from "./settingsFollowupPresentation";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
@@ -130,6 +138,102 @@ export function AppearanceSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection
+        id="interaction-style"
+        icon={<MousePointerClickIcon />}
+        title={searchableSetting("interaction-style", locale).title}
+      >
+        <div
+          className="style-options"
+          role="group"
+          aria-label={searchableSetting("interaction-style", locale).title}
+        >
+          {(["classic", "sakuga"] as const).map((style) => {
+            const active = settings.interactionStyle === style;
+            const comic = style === "sakuga";
+            const name = comic ? "Sakuga" : "Core";
+            return (
+              <button
+                key={style}
+                type="button"
+                data-style-choice={style}
+                aria-pressed={active}
+                aria-label={name}
+                onClick={() => {
+                  if (!active) updateSettings({ interactionStyle: style });
+                }}
+              >
+                <span className="style-sample" aria-hidden>
+                  <span className="sample-orbit" />
+                  <span className="sample-check">
+                    <CheckIcon strokeWidth={2.8} />
+                  </span>
+                  <span className="sample-toggle">
+                    <span />
+                  </span>
+                  <span className="sample-send">
+                    <ArrowUpIcon strokeWidth={2.6} />
+                  </span>
+                  {comic && (
+                    <svg className="sample-ink" viewBox="0 0 220 80" fill="none">
+                      <path
+                        d="M27 49 8 54l15-9M34 32 17 17l21 9M184 26l18-15-11 20M191 50l20 11-24-5"
+                        fill="currentColor"
+                      />
+                      <path
+                        d="m13 30 9 6m165-1 24-8m-175 32-8 7"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="m139 4 2 8 8 2-8 3-3 8-2-8-8-2 8-3ZM69 55l3 9 8 2-8 3-3 8-2-8-8-2 8-3Z"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        fill="var(--sk-star)"
+                      />
+                    </svg>
+                  )}
+                </span>
+                <span className="style-choice-name">
+                  <strong>{name}</strong>
+                  <span className="style-choice-mark">
+                    {active && <CheckIcon strokeWidth={3} />}
+                  </span>
+                </span>
+                <span className="style-choice-hint">
+                  {comic ? t("appearance.style.sakuga") : t("appearance.style.classic")}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <SettingsRow
+          {...searchableSetting("motion-mode", locale)}
+          description={t("appearance.motion.description")}
+          control={
+            <ToggleGroup
+              variant="segmented"
+              aria-label={searchableSetting("motion-mode", locale).title}
+              value={[settings.motionMode]}
+              onValueChange={([next]) => {
+                if (next === "performance" || next === "power-saver")
+                  updateSettings({ motionMode: next });
+              }}
+            >
+              <Toggle value="performance" className="min-w-16">
+                <ZapIcon aria-hidden />
+                {t("appearance.motion.performance")}
+              </Toggle>
+              <Toggle value="power-saver" className="min-w-16">
+                <LeafIcon aria-hidden />
+                {t("appearance.motion.powerSaver")}
+              </Toggle>
+            </ToggleGroup>
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection
         icon={<PaletteIcon />}
         id="appearance"
         title={translateWebSource(locale, "Colors & themes")}
@@ -162,27 +266,6 @@ export function AppearanceSettingsPanel() {
         id="appearance-interface"
         title={translateWebSource(locale, "Interface")}
       >
-        <SettingsRow
-          {...searchableSetting("motion-mode", locale)}
-          description={t("appearance.motion.description")}
-          control={
-            <ToggleGroup
-              aria-label={searchableSetting("motion-mode", locale).title}
-              value={[settings.motionMode]}
-              onValueChange={([next]) => {
-                if (next === "performance" || next === "power-saver")
-                  updateSettings({ motionMode: next });
-              }}
-            >
-              <Toggle value="performance" className="min-w-16">
-                {t("appearance.motion.performance")}
-              </Toggle>
-              <Toggle value="power-saver" className="min-w-16">
-                {t("appearance.motion.powerSaver")}
-              </Toggle>
-            </ToggleGroup>
-          }
-        />
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={translateWebSource(

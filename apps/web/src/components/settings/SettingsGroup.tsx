@@ -14,6 +14,7 @@ export function SettingsGroup({
   return (
     <div
       data-slot="settings-group"
+      data-group-variant={variant}
       {...props}
       className={cn(
         "relative overflow-visible text-foreground",

@@ -528,6 +528,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(!followSystem ? ["Follow system"] : []),
     ...(themeHalves !== null ? ["Theme mix"] : []),
     ...(settings.motionMode !== DEFAULT_UNIFIED_SETTINGS.motionMode ? ["Motion mode"] : []),
+    ...(settings.interactionStyle !== DEFAULT_UNIFIED_SETTINGS.interactionStyle
+      ? ["Interaction style"]
+      : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
       ? ["Contrast"]
       : []),
@@ -736,6 +739,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     }
     updateSettings({
       motionMode: DEFAULT_UNIFIED_SETTINGS.motionMode,
+      interactionStyle: DEFAULT_UNIFIED_SETTINGS.interactionStyle,
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,

@@ -1046,8 +1046,10 @@ const EN_MESSAGES = {
   "settings.language.chineseSimplified": "Simplified Chinese",
   "settings.item.colorScheme": "Color scheme",
   "settings.item.themes": "Themes",
+  "appearance.style.classic": "Soft edges and subtle feedback",
+  "appearance.style.sakuga": "Ink outlines, spring and impact effects",
   "appearance.motion.description":
-    "Performance animates running indicators. Power saver stops continuous spinning and pulsing. Both pause when hidden.",
+    "Power saver keeps the styling and skips bursts, spins and pulses.",
   "appearance.motion.performance": "Performance",
   "appearance.motion.powerSaver": "Power saver",
   "settings.item.appearanceContrast": "Contrast",
@@ -6129,8 +6131,9 @@ const ZH_CN_MESSAGES = {
   "settings.language.chineseSimplified": "简体中文",
   "settings.item.colorScheme": "配色方案",
   "settings.item.themes": "主题",
-  "appearance.motion.description":
-    "性能模式让运行中的状态环持续旋转。节能模式关闭循环旋转和脉冲。窗口隐藏时，两种模式都会暂停动效。",
+  "appearance.style.classic": "柔和圆角，轻按反馈",
+  "appearance.style.sakuga": "漫画描边，弹性回跳与冲击特效",
+  "appearance.motion.description": "节能模式保留外观，关闭冲击特效、循环旋转和脉冲。",
   "appearance.motion.performance": "性能",
   "appearance.motion.powerSaver": "节能",
   "settings.item.appearanceContrast": "界面对比度",

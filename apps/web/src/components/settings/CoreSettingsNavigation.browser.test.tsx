@@ -23,7 +23,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
-import { setTheme } from "~/hooks/useTheme";
+import { setAppearanceMode, setTheme } from "~/hooks/useTheme";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { getRouter } from "~/router";
 import {
@@ -141,6 +141,25 @@ it("edits conversations and notifications directly and retains the environment a
   expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID });
   const motion = screen.container.querySelector("#motion-mode")!;
   expect(motion).toBeTruthy();
+  const sakuga = screen.getByRole("button", { name: "Sakuga", exact: true });
+  const classic = screen.getByRole("button", { name: "Core", exact: true });
+  await expect.element(classic).toHaveAttribute("aria-pressed", "true");
+  await sakuga.click();
+  await vi.waitFor(() => expect(document.documentElement.dataset.interactionStyle).toBe("sakuga"));
+  expect(getClientSettings().interactionStyle).toBe("sakuga");
+  if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
+    document
+      .querySelector("[data-settings-page-scroll]")
+      ?.scrollTo({ top: 0, behavior: "instant" });
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/sakuga-settings.png" });
+    await page.viewport(780, 830);
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/sakuga-narrow.png" });
+    await page.viewport(1440, 960);
+    setAppearanceMode("dark");
+    await vi.waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/sakuga-dark.png" });
+    setAppearanceMode("light");
+  }
   motion.scrollIntoView({ block: "center" });
   const performanceMode = screen.getByRole("button", { name: "性能", exact: true });
   const saver = screen.getByRole("button", { name: "节能", exact: true });
@@ -149,11 +168,16 @@ it("edits conversations and notifications directly and retains the environment a
   await expect.element(saver).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() => expect(document.documentElement.dataset.motionMode).toBe("power-saver"));
   expect(getClientSettings().motionMode).toBe("power-saver");
+  expect(getClientSettings().interactionStyle).toBe("sakuga");
+  await sakuga.click();
+  expect(document.querySelector(".sakuga-hit")).toBeNull();
   if (import.meta.env.VITE_CAPTURE_CAUSAL === "1")
     await page.screenshot({ path: "node_modules/.cache/task-timeline/motion-settings.png" });
   await performanceMode.click();
   await vi.waitFor(() => expect(document.documentElement.dataset.motionMode).toBe("performance"));
   expect(getClientSettings().motionMode).toBe("performance");
+  await classic.click();
+  await vi.waitFor(() => expect(document.documentElement.dataset.interactionStyle).toBe("classic"));
   await screen.getByRole("button", { name: "记忆库", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/memory");
 
