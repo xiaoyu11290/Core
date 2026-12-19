@@ -122,13 +122,16 @@ function Evidence({
       },
     }),
   );
-  const reviewTask = q.data?.activityTask;
+  const reviewTask =
+    q.data?.activityTask ??
+    q.data?.open.find((task) => task.id === id) ??
+    q.data?.closed.find((task) => task.id === id);
   const discussions =
     q.data?.activity?.entries.flatMap((e) => (e.discussion ? [e.discussion] : [])) ?? [];
   const evidence = Object.entries({
-    [zh ? "文件复核" : "File review"]: q.data?.activityTask?.fileReview,
+    [zh ? "文件复核" : "File review"]: reviewTask?.fileReview,
     [zh ? "Token 用量" : "Token usage"]: q.data?.activity?.usage,
-    [zh ? "历史摘要" : "Historical summary"]: q.data?.activityTask?.reply?.text,
+    [zh ? "历史摘要" : "Historical summary"]: reviewTask?.reply?.text,
   }).filter(([, v]) => v);
   return (
     <div className="text-xs">

@@ -792,15 +792,18 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
     Effect.succeed({
       tasks: cards,
       taskTotal: cards.length,
+      open: [],
       ...(!input.timeline && input.activityTaskId
         ? {
-            activityTask: {
-              id: backup.cardId,
-              title: backup.title,
-              state: "open",
-              executing: false,
-              rootThreadId: main.id,
-            },
+            open: [
+              {
+                id: backup.cardId,
+                title: backup.title,
+                state: "open",
+                executing: false,
+                rootThreadId: main.id,
+              },
+            ],
             activity: {
               entries: [
                 {
@@ -826,7 +829,6 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
           }
         : {}),
       selectedCard: cards.find((c) => c.cardId === input.activityTaskId),
-      open: [],
       closed: [],
       closedTotal: cards.filter((c) => c.status === "completed").length,
       nextWakeAt: null,
