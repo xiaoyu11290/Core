@@ -546,7 +546,7 @@ function WorkspaceDivider({
   max = 78,
   column,
   tracks = splitTracks,
-  reset = () => setRatio(50),
+  reset,
 }: {
   axis: "columns" | "rows";
   label: string;
@@ -559,6 +559,7 @@ function WorkspaceDivider({
   tracks?: (ratio: number) => string;
   reset?: () => void;
 }) {
+  const resetRatio = reset ?? (() => setRatio(50));
   const bounded = (value: number) => Math.min(max, Math.max(min, value));
   const {
     ref: dividerRef,
@@ -617,7 +618,7 @@ function WorkspaceDivider({
       aria-valuenow={Math.round(ratio)}
       aria-valuetext={Math.round(ratio) + "%"}
       aria-description={resetHint}
-      onDoubleClick={reset}
+      onDoubleClick={resetRatio}
       tabIndex={0}
       data-workspace-divider={axis}
       className={
@@ -647,7 +648,7 @@ function WorkspaceDivider({
         if (next !== null) {
           e.preventDefault();
           e.stopPropagation();
-          if (e.key === "Enter") reset();
+          if (e.key === "Enter") resetRatio();
           else setRatio(bounded(next));
         }
       }}

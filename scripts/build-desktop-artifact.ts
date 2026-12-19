@@ -7,7 +7,7 @@ import * as NodeModule from "node:module";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 import { isPackableClientAsset } from "@t3tools/shared/packedClientAsset";
-import { isDesktopDevVersion } from "@t3tools/shared/releaseResource";
+import { CORE_DESKTOP_MIRROR, isDesktopDevVersion } from "@t3tools/shared/releaseResource";
 // plist is CommonJS; Node cannot load its named exports from an ES module.
 import Plist from "plist";
 
@@ -2890,7 +2890,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ? "xiaoyu11290/Core"
         : "",
     );
-    if (publishConfig) {
+    if (
+      (platform === "mac" || platform === "win") &&
+      !mockUpdates &&
+      updateChannel === "latest" &&
+      publishConfig?.owner === "xiaoyu11290" &&
+      publishConfig.repo === "Core"
+    ) {
+      buildConfig.publish = [CORE_DESKTOP_MIRROR];
+    } else if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {
       buildConfig.publish = [

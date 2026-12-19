@@ -593,7 +593,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.equal(resolveDesktopWebAssetBrand("0.0.17-nightly.20260413.42"), "nightly");
   });
 
-  it.effect("resolves GitHub desktop publish config from Effect config", () =>
+  it.effect("uses the mirror for Core desktop and preserves other repositories", () =>
     Effect.gen(function* () {
       for (const [platform, target] of [
         ["mac", "dmg"],
@@ -609,7 +609,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           undefined,
         ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
         assert.deepEqual(local.publish, [
-          { provider: "github", owner: "xiaoyu11290", repo: "Core", releaseType: "release" },
+          { provider: "generic", url: "https://34.96.185.80/updates/", channel: "latest" },
         ]);
       }
       const latestConfig = yield* resolveGitHubPublishConfig("latest").pipe(

@@ -525,6 +525,126 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  const mirrored = {
+    env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+    appUpdateYml: "provider: generic\nurl: https://34.96.185.80/updates/\nchannel: latest",
+  };
+  const github = { provider: "github", owner: "xiaoyu11290", repo: "Core" } as const;
+
+  it.effect.each([true, false])(
+    "keeps Mac installation manual when DMG availability is %s",
+    (accessible) => {
+      const harness = makeHarness({
+        ...mirrored,
+        canDownload: accessible,
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "4.0.1" })),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("menu");
+          yield* updates.download;
+          assert.isTrue((yield* updates.getState).releasePageDownload);
+          assert.isFalse(yield* Ref.get((yield* DesktopState.DesktopState).canInstallUpdates));
+          assert.equal(harness.downloadCount(), 0);
+          assert.deepEqual(harness.openedUrls, [
+            accessible
+              ? "https://34.96.185.80/updates/Core-4.0.1-arm64.dmg"
+              : "https://github.com/xiaoyu11290/Core/releases/tag/v4.0.1",
+          ]);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "falls back on a failed mirror check and stops contacting the IP after retirement",
+    () => {
+      const harness = makeHarness({
+        ...mirrored,
+        checkForUpdates: Effect.suspend(() =>
+          harness.checkCount() === 1
+            ? Effect.fail(
+                new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                  channel: "latest",
+                  cause: new Error("offline"),
+                }),
+              )
+            : Effect.sync(() => harness.emit("update-available", { version: "4.0.1" })),
+        ),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse("2027-03-13T23:59:59+08:00"));
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("menu");
+          assert.equal(harness.checkCount(), 2);
+          assert.deepEqual(harness.feedUrls(), [github]);
+          assert.equal((yield* updates.getState).status, "available");
+          yield* TestClock.setTime(Date.parse("2027-03-14T00:00:00+08:00"));
+          yield* updates.download;
+          assert.deepEqual(harness.openedUrls, [
+            "https://github.com/xiaoyu11290/Core/releases/tag/v4.0.1",
+          ]);
+          assert.isFalse(
+            harness.feedUrls().some((f) => typeof f !== "string" && f.provider === "generic"),
+          );
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect("starts on GitHub when the mirror is retired", () => {
+    const harness = makeHarness({ ...mirrored, platform: "win32" });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2027-03-14T00:00:00+08:00"));
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("menu");
+        assert.deepEqual(harness.feedUrls(), [github]);
+        assert.equal(harness.checkCount(), 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect.each(["4.0.1", "4.0.0", null])(
+    "checks GitHub and only retries Windows downloads for the same offer (%s)",
+    (fallbackVersion) => {
+      const harness = makeHarness({
+        ...mirrored,
+        platform: "win32",
+        checkedVersion: fallbackVersion,
+        checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "4.0.1" })),
+        downloadUpdate: Effect.suspend(() =>
+          harness.downloadCount() === 1
+            ? Effect.fail(
+                new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                  channel: "latest",
+                  cause: new Error("offline"),
+                }),
+              )
+            : Effect.void,
+        ),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("menu");
+          assert.deepEqual(harness.feedUrls(), []);
+          const result = yield* updates.download;
+          assert.equal(result.completed, fallbackVersion === "4.0.1");
+          assert.equal(harness.downloadCount(), fallbackVersion === "4.0.1" ? 2 : 1);
+          assert.deepEqual(harness.feedUrls(), [github]);
+          assert.deepEqual(harness.openedUrls, []);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
   it.effect("downloads the newest release published since the last check", () => {
     // electron-updater downloads the release its last checkForUpdates found.
     let published = "1.2.4";

@@ -348,7 +348,7 @@ function AboutVersionSection() {
             <>
               {translateWebSource(
                 locale,
-                "Core checks GitHub Releases automatically. Install new versions from the Mac disk image.",
+                "Core checks for updates automatically. Download the Mac disk image to install a new version.",
               )}
               {updateState.checkedAt && (
                 <>

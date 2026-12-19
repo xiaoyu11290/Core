@@ -13456,8 +13456,8 @@ const ZH_CN_SOURCE_MESSAGES: Readonly<Record<string, string>> = {
   "Review request": "处理请求",
   "Review plan": "查看计划",
   "Download Mac installer": "下载 Mac 安装包",
-  "Core checks GitHub Releases automatically. Install new versions from the Mac disk image.":
-    "Core 会自动检查 GitHub Releases。有新版本时，下载 DMG 安装。",
+  "Core checks for updates automatically. Download the Mac disk image to install a new version.":
+    "Core 会自动检查更新。发现新版本后，请下载 DMG 手动安装。",
   "Last checked": "上次检查",
   "Keep plan only": "仅保留方案",
   "Keep the proposal and end Plan mode without starting work":

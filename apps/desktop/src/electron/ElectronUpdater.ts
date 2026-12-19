@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { AppImageUpdater, autoUpdater } from "electron-updater";
+import * as Electron from "electron";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -87,7 +88,8 @@ export class ElectronUpdater extends Context.Service<
     readonly setAllowDowngrade: (value: boolean) => Effect.Effect<void>;
     readonly setFullChangelog: (value: boolean) => Effect.Effect<void>;
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
-    readonly checkForUpdates: Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
+    readonly checkForUpdates: Effect.Effect<string | null, ElectronUpdaterCheckForUpdatesError>;
+    readonly canDownload: (url: string) => Effect.Effect<boolean>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
@@ -153,12 +155,23 @@ export const make = ElectronUpdater.of({
       });
     },
   ),
+  canDownload: Effect.fn("ElectronUpdater.canDownload")((url) =>
+    Effect.tryPromise({
+      try: (signal) => Electron.net.fetch(url, { method: "HEAD", redirect: "error", signal }),
+      catch: (cause) =>
+        new ElectronUpdaterDownloadUpdateError({ channel: autoUpdater.channel, cause }),
+    }).pipe(
+      Effect.map((response) => response.ok),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => false),
+    ),
+  ),
   checkForUpdates: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
       try: () => autoUpdater.checkForUpdates(),
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
-    }).pipe(Effect.asVoid);
+    }).pipe(Effect.map((result) => (result?.isUpdateAvailable ? result.updateInfo.version : null)));
   }),
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;

@@ -120,27 +120,22 @@ export function useCoordination(props: WorkbenchProps, input: CoreCoordinationQu
     if (inFlight.current || !writable) return;
     inFlight.current = true;
     setPending(true);
-    try {
-      const result = await update({ environmentId, input: { operation } });
-      if (result._tag === "Failure") {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add({
-          type: "error",
-          title: zh ? "未能完成操作" : "Could not save changes",
-          description:
-            zh && isCoordinationError(error)
-              ? error.message
-              : zh
-                ? "请检查连接与权限，刷新后重试。"
-                : "Check your connection and permissions, then refresh.",
-        });
-        return;
-      }
-      return result.value;
-    } finally {
+    const result = await update({ environmentId, input: { operation } }).finally(() => {
       inFlight.current = false;
       setPending(false);
-    }
+    });
+    if (result._tag === "Success") return result.value;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: zh ? "未能完成操作" : "Could not save changes",
+      description:
+        zh && isCoordinationError(error)
+          ? error.message
+          : zh
+            ? "请检查连接与权限，刷新后重试。"
+            : "Check your connection and permissions, then refresh.",
+    });
   }
   function projectName(id: ProjectId) {
     const project = projects.find((item) => item.id === id);

@@ -11,6 +11,7 @@ import {
   type DesktopUpdateState,
 } from "@t3tools/contracts";
 import { errorTag } from "@t3tools/shared/observability";
+import { CORE_DESKTOP_MIRROR, CORE_MIRROR_RETIREMENT } from "@t3tools/shared/releaseResource";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -66,6 +67,7 @@ const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "4 hours";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
+const coreGitHub = { provider: "github", owner: "xiaoyu11290", repo: "Core" } as const;
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -420,6 +422,7 @@ export const make = Effect.gen(function* () {
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const manualMacRelease = yield* Ref.make(false);
+  const coreSource = yield* Ref.make<"mirror" | "github" | null>(null);
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -594,13 +597,40 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const selectCoreSource = Effect.fn("desktop.updates.selectCoreSource")(function* (
+    next: "mirror" | "github",
+  ) {
+    if ((yield* Ref.get(coreSource)) === next) return;
+    yield* electronUpdater.setFeedURL(next === "mirror" ? CORE_DESKTOP_MIRROR : coreGitHub);
+    yield* Ref.set(coreSource, next);
+  });
+  const mirrorOpen = DateTime.now.pipe(
+    Effect.map((now) => DateTime.toEpochMillis(now) < CORE_MIRROR_RETIREMENT),
+  );
+
   // The flag is shared updater state, so callers flip it only while holding a reservation.
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
+    refreshing = false,
   ) {
+    const source = yield* Ref.get(coreSource);
+    if (source) {
+      const stable = (yield* Ref.get(updateStateRef)).channel === "latest";
+      const useMirror = stable && (!refreshing || source === "mirror") && (yield* mirrorOpen);
+      yield* selectCoreSource(useMirror ? "mirror" : "github");
+    }
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater.checkForUpdates.pipe(
+      Effect.catchTags({
+        ElectronUpdaterCheckForUpdatesError: Effect.fn("desktop.updates.retryMirrorCheck")(
+          function* (error) {
+            if ((yield* Ref.get(coreSource)) !== "mirror") return yield* error;
+            yield* selectCoreSource("github");
+            return yield* electronUpdater.checkForUpdates;
+          },
+        ),
+      }),
       Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
     );
   });
@@ -698,14 +728,24 @@ export const make = Effect.gen(function* () {
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
         yield* runUpdaterCheck(
           offered.channel !== desktopUpdateChannelOf(environment.appVersion),
+          true,
         ).pipe(
-          // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
           Effect.catchTags({
-            ElectronUpdaterCheckForUpdatesError: (error) =>
-              logUpdaterWarning(error.message, {
-                errorTag: error._tag,
-                cause: describeUpdateErrorCause(error.cause),
-              }),
+            ElectronUpdaterCheckForUpdatesError: Effect.fn("desktop.updates.handleRefreshFailure")(
+              function* (error) {
+                // Never download a cached offer from an expired or failed mirror.
+                if ((yield* Ref.get(coreSource)) && !(yield* Ref.get(manualMacRelease))) {
+                  return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                    channel: error.channel,
+                    cause: error.cause,
+                  });
+                }
+                yield* logUpdaterWarning(error.message, {
+                  errorTag: error._tag,
+                  cause: describeUpdateErrorCause(error.cause),
+                });
+              },
+            ),
           }),
         );
       }
@@ -714,9 +754,16 @@ export const make = Effect.gen(function* () {
         return { accepted: true, completed: false };
       }
       if ((yield* Ref.get(manualMacRelease)) && state.availableVersion) {
-        const opened = yield* electronShell.openExternal(
-          `https://github.com/xiaoyu11290/Core/releases/tag/v${encodeURIComponent(state.availableVersion)}`,
-        );
+        const version = encodeURIComponent(state.availableVersion);
+        const dmg = `${CORE_DESKTOP_MIRROR.url}Core-${version}-arm64.dmg`;
+        const opened =
+          ((yield* Ref.get(coreSource)) === "mirror" &&
+            (yield* mirrorOpen) &&
+            (yield* electronUpdater.canDownload(dmg)) &&
+            (yield* electronShell.openExternal(dmg))) ||
+          (yield* electronShell.openExternal(
+            `https://github.com/xiaoyu11290/Core/releases/tag/v${version}`,
+          ));
         if (!opened)
           yield* setState(
             reduceDesktopUpdateStateOnDownloadFailure(
@@ -731,7 +778,22 @@ export const make = Effect.gen(function* () {
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
       yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
+      yield* electronUpdater.downloadUpdate.pipe(
+        Effect.catchTags({
+          ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.retryMirrorDownload")(
+            function* (error) {
+              if ((yield* Ref.get(coreSource)) !== "mirror") return yield* error;
+              yield* selectCoreSource("github");
+              // setFeedURL alone leaves electron-updater's last offer bound to the old provider.
+              const version = yield* electronUpdater.checkForUpdates.pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              if (!version || version !== state.availableVersion) return yield* error;
+              yield* electronUpdater.downloadUpdate;
+            },
+          ),
+        }),
+      );
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -1314,15 +1376,20 @@ export const make = Effect.gen(function* () {
       const appUpdateYmlConfig = yield* readAppUpdateYml;
       yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
       const feed = Option.getOrUndefined(appUpdateYmlConfig);
-      // Core distributes locally signed Mac disk images, installed from the release page.
+      const coreMirror =
+        !mockUpdates &&
+        policy.feedUrl === undefined &&
+        feed?.provider === "generic" &&
+        feed.url === CORE_DESKTOP_MIRROR.url;
+      yield* Ref.set(coreSource, coreMirror ? "mirror" : null);
+      // Core Mac releases are locally signed disk images. Never invoke Squirrel for them.
       yield* Ref.set(
         manualMacRelease,
         environment.platform === "darwin" &&
           !mockUpdates &&
           policy.feedUrl === undefined &&
-          feed?.provider === "github" &&
-          feed.owner === "xiaoyu11290" &&
-          feed.repo === "Core",
+          (coreMirror ||
+            (feed?.provider === "github" && feed.owner === "xiaoyu11290" && feed.repo === "Core")),
       );
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;

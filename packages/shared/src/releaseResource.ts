@@ -2,6 +2,15 @@ import { type CliReleaseChannel, cliReleaseChannelOf } from "./cliRelease.ts";
 
 export type ReleaseChannel = "dev" | CliReleaseChannel;
 
+export const CORE_DESKTOP_MIRROR = {
+  provider: "generic",
+  url: "https://34.96.185.80/updates/",
+  channel: "latest",
+} as const;
+
+// The IP can be reassigned when the mirror is decommissioned. Check on every poll.
+export const CORE_MIRROR_RETIREMENT = Date.parse("2027-03-14T00:00:00+08:00");
+
 export const isDesktopDevVersion = (version: string) =>
   /^\d+\.\d+\.\d+-dev\.\d{8}\.\d+$/.test(version);
 
