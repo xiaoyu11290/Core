@@ -1,28 +1,28 @@
 <p align="center"><img src="assets/core/icon.svg" width="64" height="64" alt=""></p>
 <h1 align="center">Core</h1>
 
-**The main chat is your project manager. Each coding agent takes the part of the job it does best.**
+**Give several AI agents one project. Let them work in parallel, hand off a draft, or check each other’s work.**
 
-Built on T3 Code, Core draws on the Super-Agent architecture to coordinate a team of coding agents. Give the main chat a goal and tell it which models you trust for which jobs. It delegates the work and brings their reports back to you. You can review the project there or open any assignment to talk directly to its owner.
-
-> [!IMPORTANT]
-> **Core is currently in beta.** If a step feels awkward or you have an idea for making Core better, we’d love to hear it. Thanks for trying an early build and for your patience while we work out the rough edges. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
+Tell the main chat what you want to achieve. Core uses your model notes to suggest who should do each task, then brings the results back for review. You can change the assignments before work starts or follow up with the agent responsible for a particular file.
 
 **Core 4.0** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Download for Windows x64](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
 
-Open **Work center** to review tasks, approvals, and deliveries across projects. Follow a task from the original request through each delivery and request changes to a specific version. For a comic-inspired look, choose **Sakuga** in **Settings → Appearance** and apply it to the full interface or just the controls.
+> **Core is in beta.** We’d love feedback on installation, agent connections, and project imports. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
-**Windows x64 users are welcome to test Core.** Feedback on installation, Agent connections, and project import is especially helpful.
+[![Watch three AI agents work together in a 60-second Core 4.0 demo](docs/media/core-4/cover-v4-h.webp)](https://34.96.185.80/?cc=en#watch)
 
-![A dark Core project chat splits a type foundry website into a specimen page and a mobile review. The open agent conversation shows work on the live type tester.](assets/core/project-workspace.png)
+**[▶ Watch the 60-second demo with English subtitles](https://34.96.185.80/?cc=en#watch)** · [Landscape MP4](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-multi-ai-60s.mp4) · [Portrait MP4](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-multi-ai-60s-vertical.mp4) · [English SRT](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-multi-ai-en.srt) · [Website](https://34.96.185.80/)
 
-_Counterform website example. Codex builds the type specimen and Claude Code checks the type tester and mobile navigation._
+## Three ways to work with multiple agents
 
-## Why use Core for a team of agents?
+| [00:06 · Launch a site](https://34.96.185.80/?cc=en#watch-6)                                                                                                    | [00:21 · Review a report](https://34.96.185.80/?cc=en#watch-21)                                                                                                             | [00:39 · Revise a slide](https://34.96.185.80/?cc=en#watch-39)                                                                                                                          |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![The main chat alongside the product landing page](docs/media/core-4/launch-v4.webp)](docs/media/core-4/launch-v4.webp)                                       | [![The review and two weeks of conversion data](docs/media/core-4/report-v4.webp)](docs/media/core-4/report-v4.webp)                                                        | [![A table and its replacement chart side by side](docs/media/core-4/slides-v4.webp)](docs/media/core-4/slides-v4.webp)                                                                 |
+| **Work in parallel.** Claude writes copy, Gemini designs the hero image, and Codex builds the page. Choose **Start all** and follow all three on one task card. | **Check a handoff.** One model runs the numbers, another drafts the report, and a third checks the source. A move from 20% to 25% is an increase of five percentage points. | **Request a focused change.** Open the chart agent’s conversation from the timeline, ask it to turn the table on slide three into a bar chart, then compare both versions side by side. |
 
-- **Combine model strengths on one task.** For a website, let the model you trust with typography build the page and a second model check keyboard navigation and phone layouts. You set the preferences that guide those assignments.
-- **Give feedback where it belongs.** Change a project requirement in the main chat, or open the assignee’s conversation for a specific fix. The assignee’s report comes back to the main chat for review.
-- **Keep track of what still needs work.** Project memory links reports, files, and review decisions to their source conversations. Reopen the relevant conversation to finish an outstanding item.
+[00:53 · Work center](https://34.96.185.80/?cc=en#watch-53) brings reviews and outstanding tasks from all three projects together. The demo uses sample projects, simulated data, and a synthesized Mandarin voice. Choose your own models for each project.
+
+Choose **Sakuga** in **Settings → Appearance** for a comic-inspired look across the workspace or just the controls.
 
 ## How the agents work together
 
@@ -38,7 +38,7 @@ Open **Work center** in the sidebar to handle outstanding questions and reviews 
 
 ## What goes into project memory?
 
-Project memory keeps decisions you’ve confirmed, completed task reports, and the review attached to each report version. If you come back to the snow globe a week later, you can search for the snowfall task, see which file the worker reported, check what passed review, and reopen the original conversation.
+Project memory keeps decisions you’ve confirmed, completed task reports, and the review attached to each report version. To revisit the launch site a week later, search for the reservation form to find the file, see what passed review, and reopen the original conversation.
 
 **How much reaches the model?** On a normal project turn, Core can add up to six matching memory index entries. These carry a title, status, and file references. Workers’ automatic matches cover project decisions and their own reports. An agent can search the wider project memory and read a specific entry in chunks of up to 3,200 characters. This keeps the automatic memory brief small as the project grows. The conversation itself, tool output, and any details the agent reads still use context, so long tasks can still reach the model’s limit.
 
@@ -62,7 +62,7 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 1. Open the [latest Core release](https://github.com/xiaoyu11290/Core/releases/latest). Under **Assets**, download `-arm64.dmg` for Apple Silicon Mac or `-x64.exe` for Windows x64.
 2. On Mac, open the DMG and drag **Core** into **Applications**. On Windows, run the EXE installer. Before opening Core, install and sign in to at least one supported coding agent, such as Codex or Claude Code.
 3. Choose **Review projects** to select the local projects and conversations to import. Choose **Models and notes** to add your preferences first. You can manage connections later in **Settings → Agent connections**.
-4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a type tester. Update the preview as I type and keep the navigation usable at 375 px.”
+4. Open your project folder and select its name in the sidebar to enter the main chat. Give it a task with a clear acceptance check, for example “Build a product reservation page and check that the form works on a 375 px wide screen.”
 
 ### Updating Core
 
@@ -75,15 +75,3 @@ We’re developing Core together with Astra. If you hit a bug, include your Core
 Core builds on the open-source T3 Code project and its Simplified Chinese community edition. [T3 Code](https://github.com/pingdotgg/t3code) · [Community edition](https://github.com/ZhiweiXiao98/t3code)
 
 [MIT license](LICENSE) · [Privacy](docs/user/telemetry.md) · [Security reporting](.github/SECURITY.md) · [Contributing](CONTRIBUTING.md)
-
-## Project showcase · A 3D Christmas snow globe
-
-Both runs started with the same Chinese request to build a 3D Christmas snow globe in HTML. In Core, the main chat assigned the scene, lighting, and snow physics to one agent. A second agent built the page controls and music box.
-
-![The original request and the two assignments in Core’s main chat.](assets/core/snow-globe-dispatch.webp)
-
-| Core · two agents                                                                                                                                                       | Codex · one agent                                                                                                                                                           |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [![Night-blue globe with a decorated tree, a lit cabin, and controls for snow, lights, and music.](assets/core/snow-globe-core.webp)](assets/core/snow-globe-core.webp) | [![Green Christmas page with a red cabin inside the globe and controls to shake it or reset the view.](assets/core/snow-globe-solo.webp)](assets/core/snow-globe-solo.webp) |
-
-Both screenshots show the finished pages at 1280 × 800. Select either image to see it at full size.
