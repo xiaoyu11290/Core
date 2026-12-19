@@ -5,6 +5,7 @@ import {
   type CoreTaskBoardInput,
   type CoreTaskTimelineNode,
   type CoreTaskManageInput,
+  type ProjectCoordinator,
   type CoreTaskNodeDetailInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -727,6 +728,7 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
   });
   const backup = {
     cardId: "backup",
+    dispositionKey: "assignment-backup",
     number: 3,
     title: "3090 比赛资料备份至 2080Ti 并清理重复内容",
     revisionNum: 1,
@@ -737,6 +739,7 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
   };
   const deploy = {
     ...backup,
+    dispositionKey: "assignment-deploy",
     cardId: "deploy",
     number: 2,
     title: "2080Ti 部署 B02 提交环境",
@@ -746,6 +749,35 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
     ],
   };
   let cards = [backup, deploy];
+  let submitted: string | null = null;
+  using _settings = answerRpc(
+    "server.updateSettings",
+    (input: {
+      patch: {
+        projectCoordinators?: Record<string, ProjectCoordinator>;
+      };
+    }) => {
+      const patch = input.patch.projectCoordinators?.[PROJECT_ID];
+      const value = patch?.taskDispositions?.[backup.dispositionKey];
+      if (value) {
+        cards =
+          value === "deleted"
+            ? cards.filter((c) => c.cardId !== backup.cardId)
+            : cards.map((c) =>
+                c.cardId === backup.cardId
+                  ? {
+                      ...c,
+                      status:
+                        typeof value === "object" && value.snoozedUntil > 0 ? "snoozed" : "open",
+                    }
+                  : c,
+              );
+        Queue.offerUnsafe(changes!, ++seq);
+      }
+      if (patch?.taskSubmissions) submitted = patch.taskSubmissions["r/revision"] ?? null;
+      return Effect.succeed({} as never);
+    },
+  );
   let changes: Queue.Queue<number>;
   let seq = 0;
   using _changes = answerRpc("core.taskBoardChanges", () =>
@@ -759,7 +791,40 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
   using _board = answerRpc("core.taskBoard", (input: CoreTaskBoardInput) =>
     Effect.succeed({
       tasks: cards,
-      taskTotal: 2,
+      taskTotal: cards.length,
+      ...(!input.timeline && input.activityTaskId
+        ? {
+            activityTask: {
+              id: backup.cardId,
+              title: backup.title,
+              state: "open",
+              executing: false,
+              rootThreadId: main.id,
+            },
+            activity: {
+              entries: [
+                {
+                  id: "comment/revision",
+                  kind: "request",
+                  discussion: {
+                    memberId: "revision",
+                    threadId: main.id,
+                    environmentId: null,
+                    title: "复核",
+                    question: "核对一下",
+                    reply: "已核对",
+                    status: "completed",
+                    entryId: "r/revision",
+                    revision: "v-review",
+                    at: "2026-12-14T12:01:00Z",
+                    startedAt: "2026-12-14T12:00:00Z",
+                  },
+                },
+              ],
+              total: 1,
+            },
+          }
+        : {}),
       selectedCard: cards.find((c) => c.cardId === input.activityTaskId),
       open: [],
       closed: [],
@@ -836,4 +901,25 @@ it("moves delivered and interrupted tasks between sections and reopens the next 
     ),
   );
   expect(seq).toBe(5);
+  await button("返回列表").click();
+  const menu = () =>
+    page
+      .elementLocator(open.element().closest("article")!)
+      .getByRole("button", { name: "更多任务操作" });
+  await menu().click();
+  await page.getByRole("menuitem", { name: "一小时后再看" }).click();
+  await vi.waitFor(() => expect(section("稍后").textContent).toContain(backup.title));
+  await menu().click();
+  await page.getByRole("menuitem", { name: "移回待办" }).click();
+  await vi.waitFor(() => expect(active().textContent).toContain(backup.title));
+  await open.click();
+  await screen.getByText("证据与复核", { exact: true }).click();
+  await button("提交修订").click();
+  await vi.waitFor(() => expect(submitted).toBe("v-review"));
+  await shot("review");
+  await button("更多任务操作").click();
+  await shot("actions");
+  await page.getByRole("menuitem", { name: "从任务板移除" }).click();
+  await expect.element(open).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(history().textContent).toContain(deploy.title));
 });

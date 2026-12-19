@@ -4,9 +4,18 @@ import { TaskDetailCache } from "./taskDetailCache";
 import { ClaimActions, useTaskManage, control, type Scope, type Manage } from "./TaskClaimActions";
 import { useNavigate } from "@tanstack/react-router";
 import { randomUUID } from "../../lib/utils";
-import { TaskStatusButton, TimelineTaskOverview, ClippedTitle } from "./TaskOverview";
+import {
+  TaskDiscussion,
+  TaskStatusButton,
+  TimelineTaskOverview,
+  ClippedTitle,
+} from "./TaskOverview";
+import { ClockIcon, EllipsisIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   AuthOrchestrationOperateScope,
+  isOrchestrationV2WorkActive,
+  type ProjectCoordinator,
   CORE_TASK_ACTIVITY_PAGE_SIZE,
   ThreadId,
   type RunId,
@@ -28,8 +37,76 @@ import { threadEnvironment } from "../../state/threads";
 import { Button } from "../ui/button";
 
 type Choice = { id: string; offset: number; revision?: number };
+type ReviewActions = {
+  onSave?: ((patch: ProjectCoordinator) => Promise<boolean>) | undefined;
+  onDraft?: ((text: string) => void) | undefined;
+};
+type BoardActions = ReviewActions & {
+  onDisposition?:
+    | ((
+        task: CoreTaskIndexEntry,
+        value: NonNullable<ProjectCoordinator["taskDispositions"]>[string],
+      ) => Promise<void>)
+    | undefined;
+};
 const closed = (task: CoreTaskIndexEntry) => ["closed", "completed"].includes(task.status);
-function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) {
+function TaskOptions({
+  task,
+  onDisposition,
+}: Pick<BoardActions, "onDisposition"> & { task: CoreTaskIndexEntry }) {
+  const { t, locale } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const running = task.members?.some((m) => isOrchestrationV2WorkActive(m.status));
+  if (!onDisposition || !task.dispositionKey || (closed(task) && running)) return null;
+  const later = task.status === "snoozed";
+  const apply = async (value: NonNullable<ProjectCoordinator["taskDispositions"]>[string]) => {
+    if (busy) return;
+    setBusy(true);
+    await onDisposition(task, value).finally(() => setBusy(false));
+  };
+  return (
+    <div className="relative z-10 shrink-0">
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              disabled={busy}
+              aria-label={locale === "zh-CN" ? "更多任务操作" : "More task actions"}
+            />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          {!closed(task) && (
+            <MenuItem
+              onClick={() => void apply({ snoozedUntil: later ? 0 : Date.now() + 3_600_000 })}
+            >
+              {later ? <RotateCcwIcon /> : <ClockIcon />}
+              {t(later ? "projectTasks.restore" : "projectTasks.later")}
+            </MenuItem>
+          )}
+          {!running && (
+            <MenuItem variant="destructive" onClick={() => void apply("deleted")}>
+              <Trash2Icon />
+              {t("projectTasks.delete")}
+            </MenuItem>
+          )}
+        </MenuPopup>
+      </Menu>
+    </div>
+  );
+}
+function Evidence({
+  scope,
+  id,
+  zh,
+  host,
+  onDraft,
+  onSave,
+}: ReviewActions & { scope: Scope; id: string; zh: boolean; host: ScopedThreadRef }) {
   const [offset, setOffset] = useState(0);
   const { t } = useI18n();
   const q = useEnvironmentQuery(
@@ -45,6 +122,9 @@ function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) 
       },
     }),
   );
+  const reviewTask = q.data?.activityTask;
+  const discussions =
+    q.data?.activity?.entries.flatMap((e) => (e.discussion ? [e.discussion] : [])) ?? [];
   const evidence = Object.entries({
     [zh ? "文件复核" : "File review"]: q.data?.activityTask?.fileReview,
     [zh ? "Token 用量" : "Token usage"]: q.data?.activity?.usage,
@@ -52,6 +132,24 @@ function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) 
   }).filter(([, v]) => v);
   return (
     <div className="text-xs">
+      {reviewTask && discussions.length > 0 && (
+        <ul className="my-2 space-y-2">
+          {discussions.map((d) => (
+            <TaskDiscussion
+              key={d.memberId}
+              discussion={d}
+              task={reviewTask}
+              host={host}
+              onDraft={
+                reviewTask.rootThreadId && reviewTask.rootThreadId !== scope.root.threadId
+                  ? undefined
+                  : onDraft
+              }
+              onSave={onSave}
+            />
+          ))}
+        </ul>
+      )}
       {q.error ??
         (q.isPending
           ? "…"
@@ -63,33 +161,42 @@ function Evidence({ scope, id, zh }: { scope: Scope; id: string; zh: boolean }) 
                   {typeof e === "string" ? taskBodyText(e) : JSON.stringify(e, null, 2)}
                 </pre>
               ))
-            : zh
-              ? "暂无复核记录"
-              : "No review records")}
-      {!!q.data?.activity?.entries.length && (
+            : discussions.length
+              ? null
+              : zh
+                ? "暂无复核记录"
+                : "No review records")}
+      {q.data?.activity && q.data.activity.entries.length > discussions.length && (
         <details className="mt-2">
           <summary>{zh ? "原始活动记录" : "Original activity log"}</summary>
           <ol className="space-y-2 py-2">
-            {q.data.activity.entries.map((entry) => (
-              <li key={entry.id}>
-                <span className="font-medium">{t(`projectActivity.${entry.kind}`)}</span>
-                <p className="whitespace-pre-wrap wrap-anywhere">{taskBodyText(entry.text)}</p>
-              </li>
-            ))}
+            {q.data.activity.entries
+              .filter((entry) => !entry.discussion)
+              .map((entry) => (
+                <li key={entry.id}>
+                  <span className="font-medium">{t(`projectActivity.${entry.kind}`)}</span>
+                  <p className="whitespace-pre-wrap wrap-anywhere">{taskBodyText(entry.text)}</p>
+                </li>
+              ))}
           </ol>
-          <Pager
-            offset={offset}
-            size={CORE_TASK_ACTIVITY_PAGE_SIZE}
-            total={q.data.activity.total}
-            change={setOffset}
-            zh={zh}
-          />
         </details>
+      )}
+      {q.data?.activity && (
+        <Pager
+          offset={offset}
+          size={CORE_TASK_ACTIVITY_PAGE_SIZE}
+          total={q.data.activity.total}
+          change={setOffset}
+          zh={zh}
+        />
       )}
     </div>
   );
 }
 export function CausalTaskBoard({
+  onDisposition,
+  onDraft,
+  onSave,
   root,
   host,
   projectId,
@@ -98,14 +205,15 @@ export function CausalTaskBoard({
   offset,
   onOffset,
   onSelect,
-}: Scope & {
-  host: ScopedThreadRef;
-  board: CoreTaskBoard;
-  selected: Choice | null;
-  offset: number;
-  onOffset: (n: number) => void;
-  onSelect: (c: Choice | null) => void;
-}) {
+}: Scope &
+  BoardActions & {
+    host: ScopedThreadRef;
+    board: CoreTaskBoard;
+    selected: Choice | null;
+    offset: number;
+    onOffset: (n: number) => void;
+    onSelect: (c: Choice | null) => void;
+  }) {
   const { locale, t } = useI18n(),
     zh = locale === "zh-CN";
   const manage = useTaskManage({ root, projectId }),
@@ -158,6 +266,10 @@ export function CausalTaskBoard({
         {...{
           zh,
           task,
+          host,
+          onDisposition,
+          onSave,
+          onDraft,
           scope,
           cache,
           board,
@@ -172,12 +284,22 @@ export function CausalTaskBoard({
     );
   return (
     <section className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-sm">
-      {[false, true].map((history) => {
-        const group = cards.filter((t) => closed(t) === history);
+      {(["active", "snoozed", "history"] as const).map((kind) => {
+        const group = cards.filter(
+          (task) =>
+            (closed(task) ? "history" : task.status === "snoozed" ? "snoozed" : "active") === kind,
+        );
+        if (kind === "snoozed" && !group.length) return null;
         return (
-          <section key={String(history)}>
+          <section key={kind}>
             <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
-              {t(history ? "projectTimeline.historyGroup" : "projectTimeline.activeGroup")}
+              {t(
+                kind === "snoozed"
+                  ? "projectTasks.snoozed"
+                  : kind === "history"
+                    ? "projectTimeline.historyGroup"
+                    : "projectTimeline.activeGroup",
+              )}
             </h3>
             {group.length === 0 && (
               <p className="text-xs text-muted-foreground">{zh ? "暂无任务" : "No tasks"}</p>
@@ -192,6 +314,7 @@ export function CausalTaskBoard({
                   <TimelineTaskOverview
                     key={c.cardId}
                     task={c}
+                    actions={<TaskOptions task={c} onDisposition={onDisposition} />}
                     claims={claims.length}
                     zh={zh}
                     writable={writable}
@@ -238,6 +361,10 @@ function Pager({
   );
 }
 function TimelineView({
+  host,
+  onDisposition,
+  onDraft,
+  onSave,
   zh,
   task,
   scope,
@@ -249,7 +376,8 @@ function TimelineView({
   writable,
   jump,
   onOffset,
-}: {
+}: BoardActions & {
+  host: ScopedThreadRef;
   zh: boolean;
   task: CoreTaskIndexEntry | undefined;
   scope: Scope;
@@ -302,18 +430,21 @@ function TimelineView({
           {task && (
             <span className="ms-auto shrink-0 text-2xs text-muted-foreground">
               {t(
-                version !== null || task.status === "completed"
-                  ? "projectTimeline.completed"
-                  : task.status === "closed"
-                    ? "projectTimeline.closed"
-                    : task.status === "waiting_user"
-                      ? "projectTimeline.waiting"
-                      : task.status === "open"
-                        ? "projectTimeline.pending"
-                        : "projectTimeline.active",
+                version === null && task.status === "snoozed"
+                  ? "projectTasks.snoozed"
+                  : version !== null || task.status === "completed"
+                    ? "projectTimeline.completed"
+                    : task.status === "closed"
+                      ? "projectTimeline.closed"
+                      : task.status === "waiting_user"
+                        ? "projectTimeline.waiting"
+                        : task.status === "open"
+                          ? "projectTimeline.pending"
+                          : "projectTimeline.active",
               )}
             </span>
           )}
+          {task && version === null && <TaskOptions task={task} onDisposition={onDisposition} />}
         </div>
         <div className="flex flex-wrap gap-1">
           <select
@@ -415,7 +546,16 @@ function TimelineView({
           className="border-t pt-2 text-xs text-muted-foreground"
         >
           <summary>{zh ? "证据与复核" : "Evidence and review"}</summary>
-          {evidence && <Evidence scope={scope} id={selected.id} zh={zh} />}
+          {evidence && (
+            <Evidence
+              scope={scope}
+              id={selected.id}
+              zh={zh}
+              host={host}
+              onSave={version === null ? onSave : undefined}
+              onDraft={onDraft}
+            />
+          )}
         </details>
       </div>
     </section>

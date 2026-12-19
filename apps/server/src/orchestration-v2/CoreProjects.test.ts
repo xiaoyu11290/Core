@@ -901,7 +901,12 @@ it.effect("keeps a new task open until the current results of all its workers ar
       },
     });
     assert.equal((yield* core.taskBoard(input)).open[0]?.state, "snoozed");
+    const later = yield* core.taskBoard({ ...input, timeline: true });
+    assert.equal(later.tasks?.[0]?.dispositionKey, task.revision);
+    assert.equal(later.tasks?.[0]?.status, "snoozed");
+    assert.equal(later.nextWakeAt, (yield* Clock.currentTimeMillis) + 60_000);
     yield* TestClock.adjust("1 minute");
+    assert.equal((yield* core.taskBoard({ ...input, timeline: true })).tasks?.[0]?.status, "open");
     assert.deepInclude((yield* core.taskBoard(input)).open[0], {
       state: "attention",
       reviewStatus: "needs_work",
@@ -3665,7 +3670,8 @@ it.effect(
       assert.isTrue([...first.nodes!, ...second.nodes!].every((n) => n.previewText.length <= 240));
       const reply = second.nodes!.find((n) => n.kind === "boss_delivery")!;
       assert.equal(reply.toolCount, 1);
-      assert.equal(first.tasks![0]?.status, "completed");
+      assert.equal(first.tasks![0]?.status, "open");
+      assert.deepEqual(first.revisions, []);
       const detail = yield* core.taskNodeDetail({ ...scope, nodeId: reply.nodeId });
       assert.equal(detail?.body, text);
       const bodyOnly = yield* core.taskNodeDetail({
@@ -3772,6 +3778,8 @@ it.effect(
       VALUES('approve',${threadId},'node','command','pending','4','{}')`;
       assert.notEqual((yield* board()).selectedCard?.status, "completed");
       assert.include((yield* Effect.flip(change("complete_task"))).message, "审批");
+      const complete = () => core.projectTask(scope, { action: "complete", cardId }, "review", "m");
+      assert.include((yield* Effect.flip(complete())).message, "审批");
       yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='resolved'`;
       yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at='5' WHERE subagent_id='reviewer'`;
       assert.notEqual((yield* board()).selectedCard?.status, "completed");
@@ -3779,6 +3787,7 @@ it.effect(
       yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
       VALUES('follow-up','reviewer',1,'codex','queued','4','{"delegatedTaskId":"reviewer"}')`;
       assert.notEqual((yield* board()).selectedCard?.status, "completed");
+      assert.include((yield* Effect.flip(complete())).message, "运行");
       yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='follow-up'`;
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
       VALUES('stream',${threadId},'root','assistant',1,'4','4','{}')`;
@@ -3806,6 +3815,85 @@ it.effect(
       assert.equal(reopened.selectedCard?.status, "in_progress");
       assert.lengthOf(reopened.revisions!, 1);
     }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect.each(["failed", "interrupted"] as const)(
+  "settles a %s assignment only after its own continuation delivers, then invalidates the rolled back turn",
+  (status) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const core = yield* CoreProjects;
+      const scope = { projectId, rootThreadId: threadId };
+      const cardId = "task:project-task:v2:resume";
+      const board = () =>
+        core.taskBoard({ ...scope, timeline: true, closedOffset: 0, activityTaskId: cardId });
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES('root',${threadId},1,'codex','completed','1','{"userMessageId":"request"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES('request',${threadId},'root','user',0,'1','1','{"text":"write report"}')`;
+      for (const [index, id] of ["first", "retry"].entries()) {
+        const outcome = index === 0 ? status : "completed";
+        const createdBy = index === 1 && status === "interrupted" ? "user" : "agent";
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+          VALUES(${id},${threadId},'root','parent','codex','worker','app_owned',${outcome},${String(2 * index + 2)},${String(2 * index + 3)},${String(2 * index + 3)},json_object('createdBy',${createdBy},'projectTaskThreadId','project-task:v2:resume','result',${outcome}))`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+          VALUES(${id},'worker',${index + 1},'codex',${outcome},'2',json_object('delegatedTaskId',${id}))`;
+      }
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+        VALUES('resume',${threadId},'root',2,'subagent','completed','5','{"subagentId":"retry"}'),
+          ('final',${threadId},'root',3,'assistant_message','completed','6','{"text":"delivered","phase":"final_answer"}')`;
+      assert.equal((yield* board()).selectedCard?.status, "open");
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json=json_set(payload_json,'$.continuationOfSubagentId','first') WHERE turn_item_id='resume'`;
+      const settled = yield* board();
+      assert.equal(settled.selectedCard?.status, "completed");
+      assert.lengthOf(settled.revisions!, 1);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='rolled_back' WHERE run_id='root'`;
+      const after = yield* board();
+      assert.isUndefined(after.selectedCard);
+      assert.deepEqual(after.nodes, []);
+      assert.deepEqual(after.revisions, []);
+      assert.deepEqual(
+        yield* core.projectTask(scope, { action: "lookup_archive" }, "next", "m"),
+        [],
+      );
+      assert.deepEqual(yield* sql`PRAGMA foreign_key_check`, []);
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect("restores the previous delivered revision when a later dispatch is rolled back", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const core = yield* CoreProjects;
+    const scope = { projectId, rootThreadId: threadId };
+    const cardId = "task:project-task:v2:report";
+    const board = () =>
+      core.taskBoard({ ...scope, closedOffset: 0, timeline: true, activityTaskId: cardId });
+    for (const [ordinal, id] of ["first", "second"].entries()) {
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES(${id},${threadId},${ordinal + 1},'codex','completed','1',json_object('userMessageId',${id}))`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES(${id},${threadId},${id},'user',0,'1','1',json_object('text',${id}))`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json)
+        VALUES(${id},${threadId},${id},'parent','codex','worker','app_owned','completed','2','3','3',json_object('projectTaskThreadId','project-task:v2:report','result',${id}))`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+        VALUES(${id},${threadId},${id},1,'assistant_message','completed','4',json_object('text',${id}))`;
+      assert.equal((yield* board()).selectedCard?.revisionNum, ordinal + 1);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='rolled_back' WHERE run_id='second'`;
+    const restored = yield* board();
+    assert.deepInclude(restored.selectedCard!, {
+      status: "completed",
+      revisionNum: 1,
+      summary: "first",
+    });
+    assert.deepEqual(
+      restored.revisions?.map((r) => r.summary),
+      ["first"],
+    );
+    assert.isTrue(restored.nodes!.every((n) => n.revisionNum === 1));
+    assert.equal((yield* board()).selectedCard?.dispositionKey, "first");
+    assert.deepEqual(yield* sql`PRAGMA foreign_key_check`, []);
+  }).pipe(Effect.provide(testLayer([]))),
 );
 
 it.effect(
@@ -3845,5 +3933,31 @@ it.effect(
       yield* core.taskManage({ ...scope, action: "complete_task", cardId: "brief" });
       yield* core.taskManage({ ...scope, action: "reopen_task", cardId: "brief" });
       assert.equal((yield* board()).tasks?.find((c) => c.cardId === "brief")?.revisionNum, 2);
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
+it.effect(
+  "keeps an unassigned todo pending even when the board is open during acknowledgement",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const core = yield* CoreProjects;
+      const scope = { projectId, rootThreadId: threadId };
+      const board = () => core.taskBoard({ ...scope, timeline: true, closedOffset: 0 });
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES('todo',${threadId},1,'codex','running','1','{"userMessageId":"request"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES('request',${threadId},'todo','user',0,'1','1','{"text":"待办：写报告"}')`;
+      yield* core.projectTask(
+        scope,
+        { action: "create", registerTodo: true, title: "写报告", excerpt: "写报告" },
+        "todo",
+        "request",
+      );
+      yield* board();
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+      VALUES('answer',${threadId},'todo',1,'assistant_message','completed','2','{"text":"已记下，稍后再做。","phase":"final_answer"}')`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='todo'`;
+      assert.equal((yield* board()).tasks?.[0]?.status, "open");
     }).pipe(Effect.provide(testLayer([]))),
 );

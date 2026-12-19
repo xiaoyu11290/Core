@@ -23,7 +23,7 @@ import {
   FileCheck2Icon,
   ArrowUpRightIcon,
 } from "lucide-react";
-import { useState, type Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { ProjectWorkerLink } from "../chat/ProjectWorkerLink";
@@ -592,6 +592,7 @@ export function TaskStatusButton({
 }
 
 export function TimelineTaskOverview({
+  actions,
   manage,
   onChanged,
   task: c,
@@ -602,6 +603,7 @@ export function TimelineTaskOverview({
   jump,
   pause,
 }: {
+  actions?: ReactNode;
   task: CoreTaskIndexEntry;
   zh: boolean;
   claims: number;
@@ -640,6 +642,7 @@ export function TimelineTaskOverview({
             <TaskStatusButton task={c} zh={zh} manage={manage} onChanged={onChanged} />
           </div>
         )}
+        {actions}
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5 empty:hidden">
         {c.members?.map((m) => (

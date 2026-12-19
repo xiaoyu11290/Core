@@ -3,6 +3,7 @@ import { isTaskReceipt, taskInputText, taskNodeTitle } from "@t3tools/shared/cor
 import { projectReportId } from "@t3tools/shared/coreProjectMemory";
 import type { ProjectCoordinator, CoreFileReview } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as NodeCrypto from "node:crypto";
 import {
   CoreProjectError,
@@ -326,10 +327,72 @@ const projectItems = Effect.fnUntraced(function* (scope: Scope) {
     }
   }
 });
+// A rollback can arrive after a timeline has already materialized the director's turn.
+const reconcileRollbacks = Effect.fn("core.reconcileTaskRollbacks")(function* (scope: Scope) {
+  const sql = yield* SqlClient.SqlClient;
+  const affected = yield* sql<{ card: string; revision: number; run: string }>`
+    WITH undone AS MATERIALIZED (
+      SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=${scope.rootThreadId} AND status='rolled_back'
+    ), removed AS (
+      SELECT n.card_id,n.revision_num,u.run_id FROM undone u JOIN core_task_timeline_nodes n ON n.run_id=u.run_id
+      WHERE n.root_thread_id=${scope.rootThreadId}
+      UNION
+      SELECT n.card_id,n.revision_num,u.run_id FROM undone u JOIN orchestration_v2_projection_subagents s ON s.run_id=u.run_id
+      JOIN core_task_timeline_nodes n ON n.assignment_id=s.subagent_id WHERE n.root_thread_id=${scope.rootThreadId}
+    ) SELECT card_id AS card,revision_num AS revision,run_id AS run FROM removed
+      WHERE card_id IS NOT NULL ORDER BY revision_num DESC`;
+  for (const { card, revision, run } of affected) {
+    const owner = sql`card_id=${card} AND revision_num=${revision}`;
+    const jobs = sql`SELECT subagent_id FROM orchestration_v2_projection_subagents WHERE thread_id=${scope.rootThreadId} AND run_id=${run}`;
+    yield* sql`DELETE FROM core_task_root_anchors WHERE card_id=${card} AND run_id=${run}`;
+    yield* sql`DELETE FROM core_task_timeline_nodes WHERE ${owner} AND (run_id=${run} OR assignment_id IN (${jobs}))`;
+    yield* sql`DELETE FROM core_task_thread_bindings AS b WHERE card_id=${card} AND latest_assignment_id IN (${jobs})
+      AND NOT EXISTS (SELECT 1 FROM core_task_timeline_nodes n WHERE n.card_id=b.card_id AND n.thread_id=b.child_thread_id AND n.review_id IS NOT NULL)`;
+    yield* sql`UPDATE core_task_thread_bindings AS b SET (latest_assignment_id,last_active_at)=(
+      SELECT assignment_id,updated_at FROM core_task_timeline_nodes n WHERE n.card_id=b.card_id AND n.thread_id=b.child_thread_id
+      AND n.review_id IS NOT NULL ORDER BY seq DESC LIMIT 1
+    ) WHERE card_id=${card} AND latest_assignment_id IN (${jobs})`;
+    const [remaining] =
+      yield* sql`SELECT 1 FROM core_task_timeline_nodes WHERE ${owner} AND kind!='task_lifecycle' LIMIT 1`;
+    const [current] = yield* sql<{
+      mode: string | null;
+    }>`SELECT completion_mode AS mode FROM core_project_tasks
+      WHERE card_id=${card} AND current_revision=${revision} AND status!='deleted'`;
+    if (
+      remaining &&
+      (!current || current.mode === "manual_completed" || current.mode === "manual_closed")
+    )
+      continue;
+    const completed = "lifecycle/" + card + "/" + revision + "/complete";
+    const reopened = "lifecycle/" + card + "/" + (revision - 1) + "/reopen";
+    const lifecycle = sql`node_id IN (${completed},${remaining ? null : reopened})`;
+    yield* sql`DELETE FROM core_task_lifecycle_details WHERE ${lifecycle}`;
+    yield* sql`DELETE FROM core_task_timeline_nodes WHERE ${owner} AND ${lifecycle}`;
+    yield* sql`DELETE FROM core_task_revisions WHERE ${owner}`;
+    if (!current) continue;
+    const next = remaining ? revision : revision - 1;
+    const [previous] = yield* sql<{
+      at: string;
+      summary: string;
+    }>`SELECT completed_at AS at,summary FROM core_task_revisions
+      WHERE card_id=${card} AND revision_num=${next}`;
+    const [result] = yield* sql<{
+      summary: string;
+    }>`SELECT preview_text AS summary FROM core_task_timeline_nodes
+      WHERE card_id=${card} AND kind='child_delivery' ORDER BY seq DESC LIMIT 1`;
+    const summary = result?.summary ?? previous?.summary ?? null;
+    yield* sql`UPDATE core_project_tasks SET current_revision=${Math.max(1, next)},
+      status=${next === 0 ? "deleted" : previous ? "completed" : "open"},completion_mode=${previous ? "boss_delivered" : null},
+      completed_at=${previous?.at ?? null},archive_summary=${summary},archive_keywords=lower(${summary})
+      WHERE card_id=${card}`;
+  }
+});
+
 const refreshTimeline = Effect.fnUntraced(function* (scope: Scope, config?: ProjectCoordinator) {
   const sql = yield* SqlClient.SqlClient;
   const [initialized] =
     yield* sql`SELECT 1 FROM core_task_backfills WHERE root_thread_id=${scope.rootThreadId}`;
+  if (initialized) yield* reconcileRollbacks(scope);
   const inserted = initialized
     ? []
     : yield* sql`INSERT INTO core_task_backfills VALUES(${scope.rootThreadId},${yield* timestamp}) ON CONFLICT DO NOTHING RETURNING root_thread_id`;
@@ -495,7 +558,11 @@ const refreshTimeline = Effect.fnUntraced(function* (scope: Scope, config?: Proj
 });
 // Recheck the current revision after projection. A run may settle after its final item,
 // and acknowledging a delivery advances updated_at without changing when work finished.
-const completionState = Effect.fnUntraced(function* (card: CoreTaskIndexEntry, scope: Scope) {
+const completionState = Effect.fnUntraced(function* (
+  card: CoreTaskIndexEntry,
+  scope: Scope,
+  callerRun?: string,
+) {
   const sql = yield* SqlClient.SqlClient;
   const [state] = yield* sql<{
     busy: number;
@@ -507,9 +574,15 @@ const completionState = Effect.fnUntraced(function* (card: CoreTaskIndexEntry, s
     FROM core_task_timeline_nodes
     WHERE card_id=${card.cardId} AND revision_num=${card.revisionNum}
   ), jobs AS (
-    SELECT n.run_id AS childRun,s.run_id,s.status,coalesce(s.completed_at,s.updated_at) AS finished
+    SELECT n.run_id AS childRun,s.run_id,s.thread_id,s.child_thread_id,s.subagent_id,s.status,n.kind,coalesce(s.completed_at,s.updated_at) AS finished
     FROM nodes n LEFT JOIN orchestration_v2_projection_subagents s ON s.subagent_id=n.assignment_id
     WHERE n.kind='dispatch' OR (n.kind='child_followup_comment' AND n.assignment_id IS NOT NULL)
+  ), continued AS (
+    SELECT json_extract(i.payload_json,'$.continuationOfSubagentId') AS previous,j.child_thread_id
+    FROM jobs j JOIN orchestration_v2_projection_turn_items i
+      ON i.thread_id=j.thread_id AND i.run_id=j.run_id AND i.type='subagent'
+      AND json_extract(i.payload_json,'$.subagentId')=j.subagent_id
+    WHERE json_extract(i.payload_json,'$.continuationOfSubagentId') IS NOT NULL
   ), runs AS (
     SELECT run_id FROM nodes WHERE run_id IS NOT NULL
     UNION SELECT run_id FROM jobs WHERE run_id IS NOT NULL
@@ -523,7 +596,8 @@ const completionState = Effect.fnUntraced(function* (card: CoreTaskIndexEntry, s
   SELECT
     EXISTS(SELECT 1 FROM jobs WHERE status IN ('running','pending','waiting','idle'))
     OR EXISTS(SELECT 1 FROM threads t JOIN orchestration_v2_projection_runs r ON r.thread_id=t.thread_id
-      WHERE r.status IN ('preparing','queued','starting','running','waiting') AND
+      WHERE r.status IN ('preparing','queued','starting','running','waiting')
+      AND r.run_id IS NOT ${callerRun ?? null} AND
       (r.run_id IN runs OR 'task:'||json_extract(r.payload_json,'$.projectTaskThreadId')=${card.cardId}
         OR json_extract(r.payload_json,'$.delegatedTaskId') IN (SELECT assignment_id FROM nodes)))
     OR EXISTS(SELECT 1 FROM runs JOIN orchestration_v2_projection_messages m USING(run_id) WHERE m.streaming=1) AS busy,
@@ -534,9 +608,12 @@ const completionState = Effect.fnUntraced(function* (card: CoreTaskIndexEntry, s
     OR EXISTS(SELECT 1 FROM core_dispatch d WHERE d.project_id=${scope.projectId} AND d.state IN ('pending','accepted')
       AND (json_extract(d.command_json,'$.parentRunId') IN runs OR 'task:'||json_extract(d.command_json,'$.projectTaskThreadId')=${card.cardId})) AS pending,
     EXISTS(SELECT 1 FROM jobs j LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=j.childRun
-      WHERE j.status IS NOT 'completed' OR (j.childRun IS NOT NULL AND r.status IS NOT 'completed')) AS unfinished,
+      WHERE (j.status IS NOT 'completed' OR (j.childRun IS NOT NULL AND r.status IS NOT 'completed'))
+        AND NOT EXISTS (SELECT 1 FROM continued c WHERE c.previous=j.subagent_id AND c.child_thread_id=j.child_thread_id
+          AND j.status IN ('failed','cancelled','interrupted'))) AS unfinished,
     (SELECT f.preview_text FROM final f JOIN orchestration_v2_projection_runs r ON r.run_id=f.run_id AND r.thread_id=f.thread_id
       WHERE r.status='completed' AND (f.status IS NULL OR f.status='completed') AND trim(f.preview_text)!=''
+      AND EXISTS(SELECT 1 FROM jobs WHERE kind='dispatch')
       AND NOT EXISTS(SELECT 1 FROM jobs WHERE finished>f.updated_at)
       AND NOT EXISTS(SELECT 1 FROM nodes n WHERE n.kind IN ('user_request','child_followup_comment','boss_decision','question_gate')
         AND n.created_at>f.updated_at)) AS delivery`;
@@ -623,6 +700,8 @@ export const readTimeline = Effect.fnUntraced(function* (
       ? yield* sql<CoreTaskIndexEntry>`SELECT ${sql.literal(indexColumns)} FROM core_project_tasks WHERE card_id=${card} AND project_id=${input.projectId} AND root_thread_id=${input.rootThreadId} AND status!='deleted'`
       : [];
   const page: CoreTaskIndexEntry[] = [];
+  const now = yield* Clock.currentTimeMillis;
+  let nextWakeAt: number | null = null;
   let selectedCard: CoreTaskIndexEntry | undefined;
   const reviewMap: Record<string, string | null> = {};
   for (const [id, review] of Object.entries(config.reportReviews ?? {})) {
@@ -649,11 +728,11 @@ export const readTimeline = Effect.fnUntraced(function* (
  ranked AS (SELECT *,row_number() OVER(PARTITION BY owner,stage,discussion ORDER BY seq DESC) AS rank FROM rounds WHERE discussion=0 OR (revision IS NOT NULL AND json_extract(${submissions},'$."'||reviewId||'"')=revision))
  SELECT (SELECT completion_mode FROM core_project_tasks WHERE card_id=${entry.cardId}) AS mode,(SELECT id FROM rounds WHERE NOT discussion ORDER BY seq DESC LIMIT 1) AS latest,EXISTS(SELECT 1 FROM rounds WHERE status IN ('running','pending','idle','waiting')) AS active,count(*) AS stages,coalesce(min(status='completed' AND (coalesce(json_extract(${reviews},'$."'||reviewId||'"')=revision,0) OR (${!entry.cardId.startsWith("task:project-task:v2:")} AND discussion=0 AND json_type(${reviews},'$."'||reviewId||'"') IS NULL))),0) AS accepted,
  max(json_type(${reviews},'$."'||reviewId||'"') IS NOT NULL AND NOT coalesce(json_extract(${reviews},'$."'||reviewId||'"')=revision,0)) AS needsReview FROM ranked WHERE rank=1`;
-    const latest = aggregate?.latest;
-    const disposition = latest ? config.taskDispositions?.[latest] : undefined;
+    const dispositionKey = aggregate?.latest ?? entry.cardId + "/v" + entry.revisionNum;
+    const disposition = config.taskDispositions?.[dispositionKey];
     const summary = (config.taskBriefs?.[entry.cardId]?.goal ?? entry.summary).slice(0, 600);
     let status = entry.status;
-    if (disposition === "deleted") {
+    if (disposition === "deleted" && !aggregate?.active) {
       yield* sql`UPDATE core_project_tasks SET status='deleted' WHERE card_id=${entry.cardId}`;
       continue;
     }
@@ -667,7 +746,9 @@ export const readTimeline = Effect.fnUntraced(function* (
       aggregate?.mode !== "manual_completed"
     )
       status = "open";
-    else if (entry.status !== "completed" && entry.status !== "closed") {
+    else if (!aggregate?.latest && entry.revisionNum === 1 && entry.status === "in_progress")
+      status = "open";
+    else if (entry.status !== "completed" && entry.status !== "closed" && aggregate?.latest) {
       const state = yield* completionState(entry, input);
       const accepted =
         aggregate?.accepted === 1 &&
@@ -695,9 +776,27 @@ export const readTimeline = Effect.fnUntraced(function* (
       entry.status === "completed"
     )
       status = "open";
-    if (status !== entry.status || summary !== entry.summary)
-      yield* sql`UPDATE core_project_tasks SET status=${status},goal_summary=substr(${summary},1,480) WHERE card_id=${entry.cardId}`;
-    const row = { ...entry, status, summary, ...(yield* readCardMembers(entry.cardId)) };
+    if (
+      status !== entry.status ||
+      (config.taskBriefs?.[entry.cardId]?.goal !== undefined && summary !== entry.summary)
+    )
+      yield* sql`UPDATE core_project_tasks SET status=${status},goal_summary=coalesce(substr(${config.taskBriefs?.[entry.cardId]?.goal ?? null},1,480),goal_summary) WHERE card_id=${entry.cardId}`;
+    if (
+      typeof disposition === "object" &&
+      disposition.snoozedUntil > now &&
+      status !== "completed" &&
+      status !== "closed"
+    ) {
+      nextWakeAt = Math.min(nextWakeAt ?? Infinity, disposition.snoozedUntil);
+      status = "snoozed";
+    }
+    const row = {
+      ...entry,
+      dispositionKey,
+      status,
+      summary,
+      ...(yield* readCardMembers(entry.cardId)),
+    };
     if (entry.cardId === card) selectedCard = row;
     if (entry !== extra[0]) page.push(row);
   }
@@ -764,7 +863,7 @@ export const readTimeline = Effect.fnUntraced(function* (
     childDefaultCard: binding?.card ?? null,
     open: [],
     closed: [],
-    nextWakeAt: null,
+    nextWakeAt,
     closedTotal: counts.reduce(
       (n, row) => n + (row.status === "closed" || row.status === "completed" ? row.n : 0),
       0,
@@ -827,16 +926,20 @@ const finish = Effect.fnUntraced(function* (
   reopen: boolean,
   reason: string,
   mode: "manual_completed" | "auto_accepted" | "boss_delivered" = "boss_delivered",
+  callerRun?: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const at = yield* timestamp;
   const done = card.status === "completed" || card.status === "closed";
   if (done !== reopen) return;
-  if (mode === "manual_completed" && !reopen) {
-    const state = yield* completionState(card, scope);
+  if ((mode === "manual_completed" || callerRun !== undefined) && !reopen) {
+    // The director must be live to call the tool. Its own turn cannot block the call.
+    const state = yield* completionState(card, scope, callerRun);
     if (state.pending)
       return yield* invalid("请先处理此任务的提问、审批或待确认派单，再标记完成。");
     if (state.busy) return yield* invalid("此任务仍在运行或排队，请先暂停或等待结束，再标记完成。");
+    if (callerRun !== undefined && state.unfinished)
+      return yield* invalid("仍有未成功交付的派单，请先完成或由用户手动结项。");
   }
   if (reopen && !reason.trim()) return yield* invalid("请填写修订原因。");
   if (!reopen)
@@ -963,6 +1066,7 @@ export const projectAction = Effect.fnUntraced(function* (
   if (input.action === "reopen")
     return yield* invalid("请通过实际派单续办，或由用户在任务板手动重开。");
   if (input.action === "continue") {
+    yield* reconcileRollbacks(scope);
     const card = yield* ensureCard(scope, input.cardId);
     const [execution] = yield* sql`SELECT 1 FROM core_task_timeline_nodes n
       WHERE n.card_id=${card.cardId} AND n.kind='dispatch' AND n.assignment_id IS NOT NULL
@@ -1057,7 +1161,7 @@ export const projectAction = Effect.fnUntraced(function* (
     id = input.targetCardId;
   } else {
     const card = yield* ensureCard(scope, id);
-    yield* finish(scope, card, false, input.reason ?? "");
+    yield* finish(scope, card, false, input.reason ?? "", "boss_delivered", run);
   }
   return [withDispatchKey(yield* ensureCard(scope, id))];
 });

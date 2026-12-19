@@ -409,6 +409,25 @@ export default function ProjectTaskBoard({
         projectId={projectId}
         board={board}
         selected={selected ?? null}
+        onDraft={onDraft}
+        onSave={writable ? save : undefined}
+        onDisposition={
+          writable
+            ? async (task, value) => {
+                if (!task.dispositionKey) return;
+                const result = await change(task.dispositionKey, value);
+                if (result._tag !== "Success" || value !== "deleted") return;
+                const current = useRightPanelStore.getState().byThreadKey[scopedThreadKey(host)];
+                if (
+                  current?.isOpen &&
+                  current.activeSurfaceId === "project:tasks" &&
+                  current.taskActivity?.id === task.cardId
+                )
+                  setSelected(null);
+                if (board.tasks?.length === 1 && offset > 0) setOffset(Math.max(0, offset - 20));
+              }
+            : undefined
+        }
         offset={offset}
         onOffset={setOffset}
         onSelect={setSelected}
