@@ -485,7 +485,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     scope: "client",
     searchTerms: [
-      "Sakuga VFX classic springs impact buttons motion 漫画 弹性 按钮 交互 风格 样式 动效",
+      "Sakuga VFX classic springs impact buttons motion workspace full interface controls 漫画 弹性 按钮 交互 风格 样式 动效 应用范围 仅控件 完整界面",
     ],
   },
   {

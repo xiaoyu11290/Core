@@ -461,6 +461,7 @@ export const ClientSettingsSchema = Schema.Struct({
   interactionStyle: InteractionStyle.pipe(
     Schema.withDecodingDefault(Effect.succeed("classic" as const)),
   ),
+  sakugaWorkspace: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Zero avoids per-frame layout work from width/height transitions.
   panelAnimationDurationMs: PanelAnimationDurationMs.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PANEL_ANIMATION_DURATION_MS)),
@@ -2383,6 +2384,7 @@ export const ClientSettingsPatch = Schema.Struct({
   appearanceContrast: Schema.optionalKey(AppearanceContrast),
   motionMode: Schema.optionalKey(MotionMode),
   interactionStyle: Schema.optionalKey(InteractionStyle),
+  sakugaWorkspace: Schema.optionalKey(Schema.Boolean),
   panelAnimationDurationMs: Schema.optionalKey(PanelAnimationDurationMs),
   browserDefaultViewport: Schema.optionalKey(PreviewViewportSetting),
   browserDefaultZoomFactor: Schema.optionalKey(PreviewZoomFactor),

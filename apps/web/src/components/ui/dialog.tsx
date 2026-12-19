@@ -140,6 +140,7 @@ function DialogPopup({
           className,
         )}
         data-slot="dialog-popup"
+        data-dialog-variant={variant}
         initialFocus={initialFocus}
         render={renderRetainedPopup}
         {...props}

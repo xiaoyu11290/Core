@@ -52,6 +52,7 @@ const clientSettings: ClientSettings = {
   onboardingCompletedAt: null,
   motionMode: "power-saver",
   interactionStyle: "sakuga",
+  sakugaWorkspace: false,
   panelAnimationDurationMs: 0,
   proactivePanelsEnabled: true,
   showSkillsInSlashMenu: false,

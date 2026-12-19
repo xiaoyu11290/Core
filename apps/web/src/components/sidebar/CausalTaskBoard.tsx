@@ -294,7 +294,7 @@ export function CausalTaskBoard({
         );
         if (kind === "snoozed" && !group.length) return null;
         return (
-          <section key={kind}>
+          <section key={kind} data-task-section={kind}>
             <h3 className="mb-2 text-xs font-semibold text-muted-foreground">
               {t(
                 kind === "snoozed"
@@ -418,7 +418,7 @@ function TimelineView({
   const snapshot = board.revisions?.find((r) => r.revisionNum === version);
   return (
     <section className="flex min-h-0 flex-1 flex-col text-sm">
-      <header className="space-y-2 border-b bg-background p-3">
+      <header data-task-titlebar="" className="space-y-2 border-b bg-background p-3">
         <div className="flex min-w-0 items-center gap-2">
           <button
             className={control}

@@ -22,7 +22,7 @@ export function CenterHeader({
 }) {
   const zh = useI18n().locale === "zh-CN";
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
+    <div data-center-heading="" className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1 basis-60">
         <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{detail}</p>

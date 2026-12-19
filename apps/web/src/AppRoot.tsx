@@ -17,7 +17,8 @@ function syncMotionPreferences() {
   const root = document.documentElement;
   let stopEffects: (() => void) | undefined;
   const applyMode = () => {
-    const { motionMode: mode, interactionStyle: style } = getClientSettings();
+    const { motionMode: mode, interactionStyle: style, sakugaWorkspace } = getClientSettings();
+    root.toggleAttribute("data-sakuga-workspace", style === "sakuga" && sakugaWorkspace);
     if (root.dataset.motionMode !== mode) root.dataset.motionMode = mode;
     if (root.dataset.interactionStyle !== style) root.dataset.interactionStyle = style;
     if (style === "sakuga" && mode === "performance") stopEffects ??= installSakugaEffects();
@@ -40,6 +41,7 @@ function syncMotionPreferences() {
     stopActivity();
     stopEffects?.();
     delete root.dataset.interactionStyle;
+    root.removeAttribute("data-sakuga-workspace");
     root.removeAttribute("data-motion-unfocused");
     delete root.dataset.motionMode;
     root.removeAttribute("data-motion-paused");

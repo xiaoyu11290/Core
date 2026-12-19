@@ -55,6 +55,7 @@ export function ProjectRunningTasks({
   return (
     <section
       aria-label={t("projectTasks.live")}
+      data-live-assignments=""
       className="mb-1.5 overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground"
     >
       <div className="flex min-h-7 items-center justify-between gap-2 px-2">

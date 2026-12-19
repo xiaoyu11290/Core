@@ -528,7 +528,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(!followSystem ? ["Follow system"] : []),
     ...(themeHalves !== null ? ["Theme mix"] : []),
     ...(settings.motionMode !== DEFAULT_UNIFIED_SETTINGS.motionMode ? ["Motion mode"] : []),
-    ...(settings.interactionStyle !== DEFAULT_UNIFIED_SETTINGS.interactionStyle
+    ...(settings.interactionStyle !== DEFAULT_UNIFIED_SETTINGS.interactionStyle ||
+    settings.sakugaWorkspace !== DEFAULT_UNIFIED_SETTINGS.sakugaWorkspace
       ? ["Interaction style"]
       : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
@@ -740,6 +741,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     updateSettings({
       motionMode: DEFAULT_UNIFIED_SETTINGS.motionMode,
       interactionStyle: DEFAULT_UNIFIED_SETTINGS.interactionStyle,
+      sakugaWorkspace: DEFAULT_UNIFIED_SETTINGS.sakugaWorkspace,
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,

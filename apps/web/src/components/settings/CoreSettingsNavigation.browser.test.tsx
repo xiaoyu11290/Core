@@ -144,9 +144,22 @@ it("edits conversations and notifications directly and retains the environment a
   const sakuga = screen.getByRole("button", { name: "Sakuga", exact: true });
   const classic = screen.getByRole("button", { name: "Core", exact: true });
   await expect.element(classic).toHaveAttribute("aria-pressed", "true");
+  expect(document.documentElement.hasAttribute("data-sakuga-workspace")).toBe(false);
   await sakuga.click();
   await vi.waitFor(() => expect(document.documentElement.dataset.interactionStyle).toBe("sakuga"));
   expect(getClientSettings().interactionStyle).toBe("sakuga");
+  const full = screen.getByRole("button", { name: "完整界面", exact: true });
+  const controlsOnly = screen.getByRole("button", { name: "仅控件", exact: true });
+  await expect.element(full).toHaveAttribute("aria-pressed", "true");
+  await controlsOnly.click();
+  await vi.waitFor(() =>
+    expect(document.documentElement.hasAttribute("data-sakuga-workspace")).toBe(false),
+  );
+  expect(getClientSettings().interactionStyle).toBe("sakuga");
+  await full.click();
+  await vi.waitFor(() =>
+    expect(document.documentElement.hasAttribute("data-sakuga-workspace")).toBe(true),
+  );
   if (import.meta.env.VITE_CAPTURE_CAUSAL === "1") {
     document
       .querySelector("[data-settings-page-scroll]")
@@ -168,6 +181,7 @@ it("edits conversations and notifications directly and retains the environment a
   await expect.element(saver).toHaveAttribute("aria-pressed", "true");
   await vi.waitFor(() => expect(document.documentElement.dataset.motionMode).toBe("power-saver"));
   expect(getClientSettings().motionMode).toBe("power-saver");
+  expect(document.documentElement.hasAttribute("data-sakuga-workspace")).toBe(true);
   expect(getClientSettings().interactionStyle).toBe("sakuga");
   await sakuga.click();
   expect(document.querySelector(".sakuga-hit")).toBeNull();
@@ -178,6 +192,8 @@ it("edits conversations and notifications directly and retains the environment a
   expect(getClientSettings().motionMode).toBe("performance");
   await classic.click();
   await vi.waitFor(() => expect(document.documentElement.dataset.interactionStyle).toBe("classic"));
+  expect(document.documentElement.hasAttribute("data-sakuga-workspace")).toBe(false);
+  await expect.element(controlsOnly).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "记忆库", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/memory");
 

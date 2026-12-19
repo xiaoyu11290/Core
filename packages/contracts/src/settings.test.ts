@@ -52,6 +52,12 @@ describe("ClientSettings motion mode", () => {
   it("keeps running indicators enabled for existing installations", () => {
     expect(decodeClientSettings({}).motionMode).toBe("performance");
     expect(decodeClientSettings({}).interactionStyle).toBe("classic");
+    expect(decodeClientSettings({ interactionStyle: "sakuga" }).sakugaWorkspace).toBe(true);
+    const controls = decodeClientSettings({ interactionStyle: "sakuga", sakugaWorkspace: false });
+    expect(decodeClientSettings(encodeClientSettings(controls)).sakugaWorkspace).toBe(false);
+    expect(decodeClientSettingsPatch({ sakugaWorkspace: false })).toEqual({
+      sakugaWorkspace: false,
+    });
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("interactionStyle");
     expect(decodeClientSettingsPatch({ interactionStyle: "sakuga" })).toEqual({
       interactionStyle: "sakuga",

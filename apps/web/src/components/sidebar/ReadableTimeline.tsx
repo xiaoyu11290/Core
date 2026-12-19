@@ -217,6 +217,7 @@ function Branch({
     <article
       data-causal-node={node.nodeId}
       data-dispatch-block=""
+      data-dispatch-status={state}
       className="ms-6 min-w-0 rounded-xl border border-border/80 bg-card"
     >
       <div className="relative rounded-xl px-3 py-2.5 hover:bg-accent/45 has-[button:active]:bg-accent/70">
@@ -317,6 +318,7 @@ function Milestone({
       >
         <button
           type="button"
+          data-lifecycle-event=""
           aria-expanded={expanded}
           className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
           onClick={toggle}
@@ -335,6 +337,7 @@ function Milestone({
     <article
       data-causal-node={node.nodeId}
       data-user-comment={comment ? "" : undefined}
+      data-causal-kind={event.kind}
       className={
         comment
           ? "ms-9 border-s border-primary ps-3 py-1"

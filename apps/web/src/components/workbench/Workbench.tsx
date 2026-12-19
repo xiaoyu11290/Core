@@ -111,6 +111,7 @@ export function Workbench({ search }: { search: WorkbenchSearch }) {
   const unavailable = !environmentId || !project || !readable;
   return (
     <SidebarInset
+      data-work-center=""
       {...workspaceAreaProps("home", 1, label)}
       className="h-dvh min-h-0 overflow-hidden"
     >

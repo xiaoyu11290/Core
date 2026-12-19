@@ -73,6 +73,7 @@ export function SettingsPageHeading({ pathname }: { pathname: string }) {
   return (
     <div className="min-w-0">
       <h1
+        data-settings-title=""
         tabIndex={-1}
         className="flex min-h-9 items-center text-2xl font-semibold tracking-tight text-foreground outline-none"
       >

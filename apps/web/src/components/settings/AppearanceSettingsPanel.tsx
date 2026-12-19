@@ -207,6 +207,26 @@ export function AppearanceSettingsPanel() {
             );
           })}
         </div>
+        {settings.interactionStyle === "sakuga" && (
+          <SettingsRow
+            title={t("appearance.style.scope")}
+            description={t("appearance.style.scopeHint")}
+            control={
+              <ToggleGroup
+                variant="segmented"
+                aria-label={t("appearance.style.scope")}
+                value={[settings.sakugaWorkspace ? "workspace" : "controls"]}
+                onValueChange={([next]) => {
+                  if (next === "workspace" || next === "controls")
+                    updateSettings({ sakugaWorkspace: next === "workspace" });
+                }}
+              >
+                <Toggle value="controls">{t("appearance.style.controls")}</Toggle>
+                <Toggle value="workspace">{t("appearance.style.full")}</Toggle>
+              </ToggleGroup>
+            }
+          />
+        )}
         <SettingsRow
           {...searchableSetting("motion-mode", locale)}
           description={t("appearance.motion.description")}

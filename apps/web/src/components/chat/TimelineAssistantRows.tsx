@@ -66,7 +66,10 @@ export function AssistantAuthor({
 }) {
   if (!avatar) return <MessageAuthorHeading>Core</MessageAuthorHeading>;
   return (
-    <h3 className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground">
+    <h3
+      data-assistant-author=""
+      className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground"
+    >
       <VendorAvatar avatar={avatar} size={32} decorative />
       {avatar.name}
       {thought && <span className="text-xs font-normal text-muted-foreground">{thought}</span>}

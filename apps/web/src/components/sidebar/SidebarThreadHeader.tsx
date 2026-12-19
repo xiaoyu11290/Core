@@ -44,8 +44,8 @@ export function SidebarThreadHeader({
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
   return (
-    <div className="flex flex-col gap-0.5">
-      <button type="button" className={actionClassName} onClick={onNewChat}>
+    <div data-sidebar-actions="" className="flex flex-col gap-0.5">
+      <button type="button" data-new-chat="" className={actionClassName} onClick={onNewChat}>
         <PlusIcon className="size-4 shrink-0" />
         {gt("New chat")}
       </button>

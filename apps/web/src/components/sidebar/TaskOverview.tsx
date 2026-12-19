@@ -576,6 +576,7 @@ export function TaskStatusButton({
       size="xs"
       variant="outline"
       aria-label={label}
+      data-task-status-action={done ? "reopen" : "complete"}
       title={done ? label + " · v" + (task.revisionNum + 1) : label}
       disabled={busy}
       onClick={async (event) => {

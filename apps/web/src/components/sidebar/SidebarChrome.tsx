@@ -125,6 +125,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span
+      data-core-brand=""
       className={cn(
         "inline-flex items-center gap-1.5 text-base font-semibold tracking-tight",
         onBackdrop ? "text-white" : "text-foreground",
