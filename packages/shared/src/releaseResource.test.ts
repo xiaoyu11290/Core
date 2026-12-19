@@ -26,6 +26,7 @@ describe("releaseResourceAttributes", () => {
 
   it.each([
     ["0.1.2", "stable"],
+    ["0.3.9-dev.20261215.18", "dev"],
     ["0.1.2-nightly.20261025.1", "nightly"],
     ["0.1.2-preview.20261025.1", "preview"],
     ["0.1.2-pr.24340.123", "preview"],

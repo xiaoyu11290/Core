@@ -2,6 +2,10 @@ name: Core Windows x64
 on:
   workflow_dispatch:
     inputs:
+      dev_build:
+        description: "Build a standalone Core Dev tester with its own install and data directories"
+        type: boolean
+        default: false
       verify_v039_upgrade:
         description: "Release gate: install over the original published v0.3.9 in a separate Windows VM"
         type: boolean
@@ -21,6 +25,7 @@ jobs:
     env:
       T3CODE_DESKTOP_SIGNED: "false"
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      CORE_WINDOWS_DEV: ${{ inputs.dev_build }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +37,12 @@ jobs:
           REQUIRE_PIN: ${{ inputs.verify_v039_upgrade }}
         run: |
           $head = (git rev-parse HEAD).Trim()
+          if ($env:CORE_WINDOWS_DEV -eq 'true' -and $env:REQUIRE_PIN -eq 'true') { throw "Dev cannot replace the release" }
+          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          if ($env:CORE_WINDOWS_DEV -eq 'true') {
+            $version += "-dev.$([DateTime]::UtcNow.ToString('yyyyMMdd')).$env:GITHUB_RUN_NUMBER"
+          }
+          "CORE_PACKAGE_VERSION=$version" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
           if ($LASTEXITCODE -ne 0 -or $head -cnotmatch '^[0-9a-f]{40}$' -or $head -cne $env:GITHUB_SHA) { throw "Checkout does not match the workflow SHA" }
           if ($env:REQUIRE_PIN -eq 'true' -or $env:EXPECTED_SOURCE_SHA) {
             if ($env:EXPECTED_SOURCE_SHA -cne $head) { throw "Reviewed source SHA does not match checkout" }
@@ -61,6 +72,19 @@ jobs:
           apps/desktop/src/updates/DesktopUpdates.test.ts
       - name: Install Chromium for UI verification
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+      - name: Check desktop profile, Chinese document paths, file listings and log limits
+        run: >-
+          vp test run
+          apps/desktop/src/app/DesktopEnvironment.test.ts
+          apps/server/src/project/ManagedProjectFolders.test.ts
+          apps/server/src/workspace/WorkspaceEntries.test.ts
+          apps/server/src/provider/EventNdjsonLogger.test.ts
+          packages/provider-acp-registry/src/server/driver.test.ts
+          packages/provider-acp-registry/src/server/auth.test.ts
+          packages/source-control-github/src/server/GitHubRest.test.ts
+          scripts/lib/server-compile-cache.test.ts
+          packages/shared/src/path.test.ts
+          -t "packaged Windows server sidecar|implicit development state|desktop documents folder|without Git and reports|lists immediate children including ignored|bounds oversized records|retires a thread log|names a new project|cleans MiMo probe|hides the obsolete OpenCode login|keeps the existing HTTP client|seeds relocated cache"
       - name: Verify onboarding, context usage and sidebar interactions
         run: >-
           vp test run
@@ -68,6 +92,8 @@ jobs:
           apps/web/src/components/chat/ContextUsagePanel.browser.test.tsx
           apps/web/src/components/Sidebar.drag.browser.test.tsx
           apps/web/src/components/Sidebar.locale.browser.test.tsx
+          apps/web/src/components/files/ProjectWorkspaceFiles.browser.test.tsx
+          apps/web/src/hooks/useNewProject.browser.test.tsx
       - name: Install MSVC Spectre libraries
         shell: pwsh
         run: |
@@ -77,7 +103,7 @@ jobs:
           if ($process.ExitCode -notin @(0, 3010)) { throw "VS installer exited $($process.ExitCode)" }
       - name: Build native Windows installer
         shell: pwsh
-        run: ./scripts/build-desktop-windows-local.ps1 -OutputDir candidate
+        run: ./scripts/build-desktop-windows-local.ps1 -OutputDir candidate -Version $env:CORE_PACKAGE_VERSION
       - name: Checksum the Windows candidate
         shell: pwsh
         run: |
@@ -104,17 +130,35 @@ jobs:
           if-no-files-found: error
           retention-days: 2
           compression-level: 0
+      - name: Provide the native Codex CLI for the disposable Dev profile
+        if: inputs.dev_build
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'Core acceptance tools'
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --no-package-lock --no-save '@openai/codex@0.166.0-win32-x64'
+          if ($LASTEXITCODE -ne 0) { throw "Codex test dependency failed to install" }
+          $cli = @(Get-ChildItem -LiteralPath $tools -Filter codex.exe -File -Recurse)
+          if ($cli.Count -ne 1) { throw "Expected one native Codex CLI" }
+          $version = & $cli[0].FullName --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '0\.166\.0') { throw "Codex CLI did not start" }
+          Write-Host "Tested CLI version $version"
+          $cli[0].DirectoryName | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
       - name: Install and start Core with a fresh profile
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $installers = @(Get-ChildItem candidate -Filter 'Core-*-x64.exe')
           if ($installers.Count -ne 1) { throw "Expected one x64 installer" }
-          $dir = Join-Path $env:RUNNER_TEMP "Chosen location/Core"
-          ./.github/scripts/test-core-windows-installer.ps1 -Installer $installers[0].FullName -Destination ([IO.Path]::GetFullPath($dir))
+          $product = if ($env:CORE_WINDOWS_DEV -eq "true") { "Core Dev" } else { "Core" }
+          $dir = Join-Path $env:RUNNER_TEMP "用户选择 Chosen location/$product"
+          ./.github/scripts/test-core-windows-installer.ps1 -Installer $installers[0].FullName -Destination ([IO.Path]::GetFullPath($dir)) -ProductName $product
+          if ($env:CORE_WINDOWS_DEV -eq "true") {
+            if (Test-Path -LiteralPath "$env:LOCALAPPDATA/core-dev-updater/installer.exe") { throw "Left a duplicate Dev installer" }
+            if (Test-Path -LiteralPath "$dir/resources/app-update.yml") { throw "Dev must not receive release updates" }
+          }
           $driver = node -p "require('path').join(require('path').dirname(require.resolve('playwright-core', {paths: [require.resolve('playwright', {paths: ['./apps/web']})]})), 'index.mjs')"
           $env:CORE_TEST_WINDOWS_HISTORY = "1"
-          node .github/scripts/check-clean-desktop-first-start.mjs --executable "$dir/Core.exe" --platform Windows --playwright-module "$driver" --artifacts-dir proof
+          node .github/scripts/check-clean-desktop-first-start.mjs --executable "$dir/$product.exe" --platform Windows --playwright-module "$driver" --artifacts-dir proof
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inspect = @'
           import assert from "node:assert/strict";
@@ -125,7 +169,7 @@ jobs:
           const req = createRequire(path.resolve("scripts/package.json"));
           const { extractFile } = await import(pathToFileURL(req.resolve("@electron/asar")).href);
           const meta = JSON.parse(extractFile(process.argv[2], "package.json").toString("utf8"));
-          assert.equal(meta.version, JSON.parse(fs.readFileSync("apps/desktop/package.json","utf8")).version);
+          assert.equal(meta.version, process.env.CORE_PACKAGE_VERSION);
           assert.equal(meta.t3codeCommitHash, process.env.GITHUB_SHA.slice(0,12), "Wrong source embedded in installed app.asar");
           console.log(JSON.stringify({version:meta.version, commit:meta.t3codeCommitHash}));
           '@
@@ -135,6 +179,8 @@ jobs:
           @{
             sourceSha = $env:GITHUB_SHA; runId = $env:GITHUB_RUN_ID; runAttempt = $env:GITHUB_RUN_ATTEMPT
             installedVersion = $embedded.version; installedCommit = $embedded.commit
+            product = $product; chosenDirectory = $dir
+            installedFiles = (Get-ChildItem -LiteralPath $dir -File -Recurse | Measure-Object -Property Length -Sum | Select-Object Count,Sum)
             installedAsarSha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $dir "resources/app.asar")).Hash.ToLowerInvariant()
           } | ConvertTo-Json | Set-Content -LiteralPath proof/fresh-package.json -Encoding utf8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

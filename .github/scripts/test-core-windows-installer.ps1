@@ -1,4 +1,8 @@
-param([Parameter(Mandatory)][string]$Installer, [Parameter(Mandatory)][string]$Destination)
+param(
+  [Parameter(Mandatory)][string]$Installer,
+  [Parameter(Mandatory)][string]$Destination,
+  [ValidateSet('Core', 'Core Dev')][string]$ProductName = 'Core'
+)
 $ErrorActionPreference = "Stop"
 Add-Type @'
 using System;
@@ -46,7 +50,7 @@ try {
       $value = [CoreWizard]::Text($h)
       if ($value -match '(?i)t3\s?code') { throw "Unexpected installer branding: $value" }
       if (!$chose -and ([CoreWizard]::GetDlgCtrlID($h) -eq 1019 -or [CoreWizard]::Class($h) -match 'Edit') -and [IO.Path]::IsPathFullyQualified($value)) {
-        if ((Split-Path $value -Leaf) -cne "Core") { throw "Unexpected default directory: $value" }
+        if ((Split-Path $value -Leaf) -cne $ProductName) { throw "Unexpected default directory: $value" }
         [void][CoreWizard]::SendMessage($h, 12, 0, $Destination)
         if ([CoreWizard]::Text($h) -ne $Destination) { throw "Directory field rejected the custom path" }
         $chose = $true
@@ -69,8 +73,8 @@ try {
     }
   }
   if (!$setup.HasExited -or $setup.ExitCode -ne 0 -or !$chose) { throw 'Installer wizard did not complete' }
-  $app = Get-Item (Join-Path $Destination "Core.exe")
-  if ($app.VersionInfo.ProductName -ne 'Core') { throw "Unexpected product name: $($app.VersionInfo.ProductName)" }
+  $app = Get-Item (Join-Path $Destination "$ProductName.exe")
+  if ($app.VersionInfo.ProductName -ne $ProductName) { throw "Unexpected product name: $($app.VersionInfo.ProductName)" }
 } finally {
   if (!$setup.HasExited) { $setup.Kill() }
   $setup.Dispose()

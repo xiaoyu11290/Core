@@ -7,6 +7,7 @@ import * as NodeModule from "node:module";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 import { isPackableClientAsset } from "@t3tools/shared/packedClientAsset";
+import { isDesktopDevVersion } from "@t3tools/shared/releaseResource";
 // plist is CommonJS; Node cannot load its named exports from an ES module.
 import Plist from "plist";
 
@@ -2793,7 +2794,10 @@ export function resolveDesktopUpdateChannel(version: string): "latest" | "nightl
 // Community Chinese previews are manual downloads and must never acquire an update feed.
 export function isDesktopPreviewVersion(version: string): boolean {
   return (
-    /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version) || /-zh\.\d+$/.test(version)
+    isDesktopDevVersion(version) ||
+    /-pr\./.test(version) ||
+    /-preview\.\d{8}\.\d+$/.test(version) ||
+    /-zh\.\d+$/.test(version)
   );
 }
 
@@ -2824,8 +2828,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(_version: string): string {
-  return desktopPackageJson.productName ?? "Core";
+export function resolveDesktopProductName(version: string): string {
+  return isDesktopDevVersion(version) ? "Core Dev" : (desktopPackageJson.productName ?? "Core");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2846,7 +2850,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
+    appId: isDesktopDevVersion(version) ? `${DESKTOP_APP_ID}.dev` : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "Core-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
@@ -3043,7 +3047,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.nsis = {
       oneClick: false,
       allowToChangeInstallationDirectory: true,
-      differentialPackage: true,
+      differentialPackage: !isDesktopDevVersion(version),
       include: "apps/desktop/resources/installer.nsh",
     };
     const winConfig: Record<string, unknown> = {
@@ -4012,7 +4016,11 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: options.platform === "win" ? "core" : "t3code",
+    name: isDesktopDevVersion(appVersion)
+      ? "core-dev"
+      : options.platform === "win"
+        ? "core"
+        : "t3code",
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
