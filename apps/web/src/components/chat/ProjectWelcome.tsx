@@ -1,3 +1,4 @@
+import { SakugaEmblem } from "./SakugaEmblem";
 import { Link } from "@tanstack/react-router";
 import type { EnvironmentId, ProjectId, UsageSummaryInput } from "@t3tools/contracts";
 import {
@@ -42,16 +43,21 @@ function ProjectGreeting({ title }: { title: string }) {
       ? [t("coreWelcome.morning"), SunriseIcon]
       : [t("coreWelcome.afternoon"), SunIcon];
   return (
-    <header className="mb-6 flex flex-col items-center gap-2.5 text-center @min-[32rem]/welcome:mb-9">
+    <header
+      data-project-greeting=""
+      className="mb-6 flex flex-col items-center gap-2.5 text-center @min-[32rem]/welcome:mb-9"
+    >
       <div className="flex max-w-full items-center justify-center gap-3">
-        <Icon
-          aria-hidden
-          strokeWidth={1.65}
-          className={cn(
-            "size-7 shrink-0 @min-[32rem]/welcome:size-8",
-            evening ? "text-primary" : "text-warning",
-          )}
-        />
+        <SakugaEmblem>
+          <Icon
+            aria-hidden
+            strokeWidth={1.65}
+            className={cn(
+              "size-7 shrink-0 @min-[32rem]/welcome:size-8",
+              evening ? "text-primary" : "text-warning",
+            )}
+          />
+        </SakugaEmblem>
         <h2 className="text-2xl leading-tight font-semibold tracking-tight text-balance @min-[32rem]/welcome:text-3xl">
           {greeting}
         </h2>
@@ -136,6 +142,7 @@ export function ProjectWelcome({
       )}
       <ProjectGreeting title={project.title} />
       <section
+        data-project-usage=""
         aria-label={t("coreWelcome.usageRegion")}
         className="rounded-2xl bg-foreground/[0.035] px-4 pt-4 pb-2 @min-[32rem]/welcome:px-5 dark:bg-foreground/[0.055]"
       >
@@ -171,12 +178,14 @@ export function ProjectWelcome({
               <span className="text-sm text-muted-foreground">tokens</span>
             </p>
             <div
+              data-usage-bars={period}
               className="flex h-9 min-w-0 flex-1 basis-28 items-end justify-end gap-0.75"
               aria-hidden
             >
               {values.map((value, i) => (
                 <span
                   key={dates[i]}
+                  data-usage-level={!value ? "empty" : value === peak ? "peak" : "used"}
                   className={cn(
                     "min-w-0 max-w-3 flex-1 rounded-xs",
                     !value ? "bg-foreground/15" : value === peak ? "bg-primary" : "bg-primary/45",
