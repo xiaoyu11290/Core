@@ -58,6 +58,7 @@ import {
   type AcpRegistryLiveConfiguration,
   deleteAcpRegistrySession,
   disableAcpRegistryProvider,
+  disposableProbeEnvironment,
   listAcpRegistrySessions,
   listAcpRegistryProviders,
   logoutAcpRegistry,
@@ -981,7 +982,10 @@ export const AcpRegistryDriver: ProviderDriver<
           ),
         );
         const publishBalance = isHarness
-          ? readDeepSeekAccountUsage(effectiveConfig, processEnvironment, probeCwd).pipe(
+          ? disposableProbeEnvironment(effectiveConfig, processEnvironment).pipe(
+              Effect.flatMap((env) => readDeepSeekAccountUsage(effectiveConfig, env, probeCwd)),
+              Effect.scoped,
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.flatMap((accountUsage) =>
                 liveSnapshotSemaphore.withPermit(

@@ -82,6 +82,15 @@ task, **Draft continuation** appends the remaining work to your current draft fo
 
 In **Project tasks**, open a task to see which reviewed files have changed or disappeared. Ask the main chat to check the current version before accepting it again. When delivering files, use links to regular files in the shared project folder. Each review can cover up to 24 links, 128 MiB per file and 256 MiB in total. Earlier reviews that only recorded the report keep their original status.
 
+## Work center
+
+On desktop and web, open **Work center** from the sidebar or command palette. **Use as home** makes the inbox your landing page on this device. Select the same option to undo it.
+
+- **Inbox** brings questions, approvals, blocked work and reviews together across the current environment. Add a to-do, set a deadline or snooze an item until it should reappear in this list.
+- **Models** summarizes the latest 300 recorded assignments and workflow attempts. Filter by work type, review outcomes and add your own feedback. The main chat’s review and your decision to adopt a result are counted separately.
+
+[简体中文使用指南](core-work-center.md)
+
 ## Keep project decisions current
 
 On web and desktop, open **Settings → Memory library → Project decisions** and select a project.

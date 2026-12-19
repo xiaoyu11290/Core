@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import JSZip from "jszip";
-import { prepareOfficeTextEdit, officeSourceDigest } from "./officeTextEdit";
+import { prepareOfficeTextEdit, officeSourceDigest, officeTextUnits } from "./officeTextEdit";
 import { proposalPath, proposalPrompt, proposalReplacement } from "./officeProposal";
 const w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
   p = "http://schemas.openxmlformats.org/presentationml/2006/main",
@@ -33,6 +33,12 @@ describe("Office selection replacement", () => {
         "X<&>",
       );
     expect(sourceSha256).toBe(officeSourceDigest(original));
+    expect((await officeTextUnits(original, "docx")).map((unit) => unit.text)).toEqual([
+      "First & last!",
+    ]);
+    expect((await officeTextUnits(bytes, "docx")).map((unit) => unit.text)).toEqual([
+      "First X<&>!",
+    ]);
     const z = await JSZip.loadAsync(bytes);
     expect(await z.file("word/document.xml")!.async("string")).toBe(
       doc(body.replace("First &amp; ", "First X&lt;&amp;&gt;").replace("last!", "!")),
@@ -91,6 +97,13 @@ describe("Office selection replacement", () => {
     await expect(prepareOfficeTextEdit(original, tgt, "Changed")).rejects.toThrow(/selection/);
     const { bytes } = await prepareOfficeTextEdit(original, { ...tgt, shapeId: "9" }, "Changed");
     const z = await JSZip.loadAsync(bytes);
+    const units = await officeTextUnits(bytes, "pptx");
+    expect(units.map((u) => u.text)).toEqual(["Title\nChanged"]);
+    expect(units[0]?.blocks[1]?.target).toMatchObject({
+      slideIndex: 0,
+      shapeId: "9",
+      text: "Changed",
+    });
     expect(await z.file("ppt/slides/slide1.xml")!.async("string")).toBe(slide);
     expect(await z.file("ppt/slides/slide2.xml")!.async("string")).toBe(
       slide.replace(shape("9"), shape("9").replace("Title", "Changed")),

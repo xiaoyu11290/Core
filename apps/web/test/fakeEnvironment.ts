@@ -110,6 +110,7 @@ const makeServerConfig = (
   projectOrganization = false,
   coreProjectTasks = false,
   coreProjectMemory = false,
+  coreWorkbench = false,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -118,6 +119,7 @@ const makeServerConfig = (
         ...descriptor.capabilities,
         projectOrganization,
         coreProjectTasks,
+        coreWorkbench,
         ...(coreProjectMemory
           ? { coreProjectMemory: true, coreProjectMemoryControls: true, coreDecisionReview: true }
           : {}),
@@ -638,6 +640,7 @@ export function installFakeEnvironment(
     readonly projectOrganization?: boolean;
     readonly coreProjectTasks?: boolean;
     readonly coreProjectMemory?: boolean;
+    readonly coreWorkbench?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<
       Pick<OrchestrationProjectShell, "id" | "title" | "pinnedAt" | "projectIcon" | "faviconPath">
@@ -657,6 +660,7 @@ export function installFakeEnvironment(
       options?.projectOrganization,
       options?.coreProjectTasks,
       options?.coreProjectMemory,
+      options?.coreWorkbench,
     ),
     ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,

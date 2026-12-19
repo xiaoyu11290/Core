@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import { createHash } from "node:crypto";
-import * as fs from "node:fs/promises";
-import { constants } from "node:fs";
-import * as path from "node:path";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { OFFICE_EDIT_MAX_BYTES } from "@t3tools/contracts";
 import { SaxesParser } from "saxes";
 import * as Yauzl from "yauzl";
@@ -12,11 +12,11 @@ const drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const reject = (): never => {
   throw new Error("Unsupported Office text edit.");
 };
-const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+const hash = (bytes: Buffer) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
 /** Require equal XML structure: only existing text nodes and their whitespace-preservation flag may change. */
 function structure(bytes: Buffer, namespace: string) {
-  const digest = createHash("sha256");
+  const digest = NodeCrypto.createHash("sha256");
   const parser = new SaxesParser({ xmlns: true });
   const stack: boolean[] = [];
   let count = 0;
@@ -75,7 +75,7 @@ async function members(bytes: Buffer, editable: RegExp) {
           const s = await new Promise<import("node:stream").Readable>((res, rej) =>
             zip.openReadStream(entry, (e, v) => (e ? rej(e) : res(v))),
           );
-          const h = createHash("sha256");
+          const h = NodeCrypto.createHash("sha256");
           const parts: Buffer[] = [];
           let l = 0;
           for await (const data of s) {
@@ -99,6 +99,40 @@ async function members(bytes: Buffer, editable: RegExp) {
   } finally {
     zip.close();
   }
+}
+
+export async function officeReferenceText(bytes: Buffer) {
+  const parts = await members(
+    bytes,
+    /^(?:word\/document\.xml|ppt\/slides\/slide\d+\.xml|.*\.rels)$/u,
+  );
+  let text = "";
+  for (const [name, value] of parts) {
+    if (!value.bytes || text.length >= 512_000) continue;
+    const parser = new SaxesParser({ xmlns: true });
+    parser.on("doctype", reject);
+    let include = false;
+    parser.on("opentag", (tag) => {
+      include = (tag.uri === word || tag.uri === drawing) && tag.local === "t";
+      if (
+        name.endsWith(".rels") &&
+        tag.local === "Relationship" &&
+        tag.attributes.TargetMode?.value === "External"
+      ) {
+        const target = tag.attributes.Target?.value;
+        if (target && text.length < 512_000) text += "\n" + JSON.stringify(target) + "\n";
+      }
+    });
+    parser.on("text", (value) => {
+      if (include && text.length < 512_000) text += value;
+    });
+    parser.on("closetag", (tag) => {
+      include = false;
+      if (tag.local === "p" && text.length < 512_000) text += "\n";
+    });
+    parser.write(new TextDecoder("utf-8", { fatal: true }).decode(value.bytes)).close();
+  }
+  return text.slice(0, 512_000);
 }
 
 /** Not a generic byte-write API: require an existing Office package whose only change is
@@ -147,18 +181,20 @@ export async function replaceOfficeTextPackage(
     reject();
   const next = Buffer.from(b64, "base64");
   if (next.toString("base64") !== b64 || next.length > OFFICE_EDIT_MAX_BYTES) reject();
-  const dir = path.dirname(file);
-  if ((await fs.realpath(dir)) !== dir) return "external-path";
-  const initial = await fs.lstat(file).catch((e: NodeJS.ErrnoException) => {
+  const dir = NodePath.dirname(file);
+  if ((await NodeFSP.realpath(dir)) !== dir) return "external-path";
+  const initial = await NodeFSP.lstat(file).catch((e: NodeJS.ErrnoException) => {
     if (e.code === "ENOENT") return null;
     throw e;
   });
   if (!initial) return "changed";
   if (!initial.isFile() || initial.nlink !== 1) return "external-path";
   if (initial.size > OFFICE_EDIT_MAX_BYTES) return "changed";
-  const handle = await fs.open(
+  const handle = await NodeFSP.open(
     file,
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    NodeFS.constants.O_RDONLY |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      (NodeFS.constants.O_NONBLOCK ?? 0),
   );
   try {
     const actual = await handle.stat();
@@ -180,11 +216,11 @@ export async function replaceOfficeTextPackage(
     const bytes = buf.subarray(0, offset);
     if (offset !== actual.size || hash(bytes) !== expected) return "changed";
     await validateOfficeTextPackage(bytes, next, file);
-    const stage = await fs.mkdtemp(path.join(dir, ".core-office-"));
+    const stage = await NodeFSP.mkdtemp(NodePath.join(dir, ".core-office-"));
     try {
-      const staged = path.join(stage, "next");
-      await fs.writeFile(staged, next, { flag: "wx", mode: actual.mode });
-      await fs.chmod(staged, actual.mode);
+      const staged = NodePath.join(stage, "next");
+      await NodeFSP.writeFile(staged, next, { flag: "wx", mode: actual.mode });
+      await NodeFSP.chmod(staged, actual.mode);
       // Hash again after ZIP validation/staging and verify that the named file is still this inode.
       let reread = 0;
       while (reread < buf.length) {
@@ -192,7 +228,7 @@ export async function replaceOfficeTextPackage(
         if (!r.bytesRead) break;
         reread += r.bytesRead;
       }
-      const now = await fs.lstat(file).catch((e: NodeJS.ErrnoException) => {
+      const now = await NodeFSP.lstat(file).catch((e: NodeJS.ErrnoException) => {
         if (e.code === "ENOENT") return null;
         throw e;
       });
@@ -206,13 +242,13 @@ export async function replaceOfficeTextPackage(
         now.ino !== actual.ino ||
         now.mtimeMs !== actual.mtimeMs ||
         now.ctimeMs !== actual.ctimeMs ||
-        (await fs.realpath(dir)) !== dir
+        (await NodeFSP.realpath(dir)) !== dir
       )
         return "changed";
-      await fs.rename(staged, file);
+      await NodeFSP.rename(staged, file);
       return null;
     } finally {
-      await fs.rm(stage, { recursive: true, force: true });
+      await NodeFSP.rm(stage, { recursive: true, force: true });
     }
   } finally {
     await handle.close();

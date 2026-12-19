@@ -14,6 +14,12 @@ import type {
   CoreProjectTaskAction,
 } from "@t3tools/contracts";
 import { readProjectTaskBoard } from "./CoreProjectTaskBoard.ts";
+import * as CoreVersionsStore from "./CoreVersionsStore.ts";
+import { makeCoreVersions } from "./CoreVersions.ts";
+import { makeCoreWorkflows } from "./CoreWorkflows.ts";
+import { makeCoreCoordination } from "./CoreCoordination.ts";
+import { makeCoreProfiles } from "./CoreProfiles.ts";
+import { makeCoreImpact } from "./CoreImpact.ts";
 import * as CoreReviewFiles from "./CoreReviewFiles.ts";
 import { ConfirmedProjectDispatch } from "./projectCoordinator.ts";
 import {
@@ -1125,7 +1131,7 @@ const make = Effect.gen(function* () {
                 executing: false,
               }));
             const closed = extra.filter((t) => t.state === "completed" || t.state === "closed");
-            const counts = { ...legacy.counts };
+            const counts: Record<string, number> = { ...legacy.counts };
             for (const t of extra) counts[t.state] = (counts[t.state] ?? 0) + 1;
             const selected = extra.find((t) => t.id === input.activityTaskId);
             return {
@@ -1148,7 +1154,15 @@ const make = Effect.gen(function* () {
     Effect.mapError(errorOf),
   );
 
+  const workflows = yield* makeCoreWorkflows;
   return {
+    ...(yield* makeCoreVersions),
+    ...(yield* makeCoreCoordination),
+    ...(yield* makeCoreProfiles),
+    ...(yield* makeCoreImpact),
+    workflowsAction: workflows.workflowsAction,
+    workflowsQuery: workflows.workflowsQuery,
+    restoreWorkflows: () => workflows.restoreWorkflows,
     open,
     watch,
     decide,
@@ -1175,4 +1189,7 @@ const make = Effect.gen(function* () {
 export class CoreProjects extends Context.Service<CoreProjects, Effect.Success<typeof make>>()(
   "t3/orchestration-v2/CoreProjects",
 ) {}
-export const layer = Layer.effect(CoreProjects, make).pipe(Layer.provide(CoreReviewFiles.layer));
+export const layer = Layer.effect(CoreProjects, make).pipe(
+  Layer.provide(CoreReviewFiles.layer),
+  Layer.provide(CoreVersionsStore.layer),
+);

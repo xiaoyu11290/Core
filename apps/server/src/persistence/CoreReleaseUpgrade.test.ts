@@ -11,9 +11,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
 
-// 099 matches shipped 0.3.9, 100 public main, 101 the local desktop and 110 the timeline build.
+// 099 matches shipped 0.3.9, 100 public main, 111 the workbench desktop and 114 the timeline build.
 // Exercise each upgrade on an on-disk synthetic profile, including cold recovery.
-const sourceHeads = [99, 100, 101, 110] as const;
+const sourceHeads = [99, 100, 101, 111, 114] as const;
 const project = ProjectId.make("launch-check-project");
 const parent = "launch-check-thread";
 const child = "launch-check-other";

@@ -1345,6 +1345,19 @@ export function createServerEnvironmentAtoms<R, E>(
   const taskBoardRevision = Atom.family((key: string) =>
     Atom.make(0).pipe(Atom.withLabel("core:board:" + key)),
   );
+  const workbenchRevision = Atom.family((id: EnvironmentId) =>
+    Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`core:workbench:${id}`)),
+  );
+  const workbenchRefresh = ({ environmentId }: { environmentId: EnvironmentId }) =>
+    Atom.make((get) => [
+      get(workbenchRevision(environmentId)),
+      get(settingsValueAtom(environmentId)),
+      get(reviewFileChangeAtom(environmentId)),
+    ]);
+  const invalidateWorkbench = (
+    { environmentId }: { environmentId: EnvironmentId },
+    registry: AtomRegistry.AtomRegistry,
+  ) => Effect.sync(() => registry.update(workbenchRevision(environmentId), (rev) => rev + 1));
   const reviewRefresh = ({
     environmentId,
     input,
@@ -1356,8 +1369,12 @@ export function createServerEnvironmentAtoms<R, E>(
       const settings = get(settingsValueAtom(environmentId));
       const reviews = settings?.projectCoordinators[input.projectId]?.reportReviews;
       return reviews && Object.values(reviews).some((review) => review.fileRevision)
-        ? [settings, get(reviewFileChangeAtom(environmentId))]
-        : settings;
+        ? [
+            settings,
+            get(workbenchRevision(environmentId)),
+            get(reviewFileChangeAtom(environmentId)),
+          ]
+        : [settings, get(workbenchRevision(environmentId))];
     });
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1582,6 +1599,71 @@ export function createServerEnvironmentAtoms<R, E>(
               : null,
           ] as const;
         }).pipe(Atom.withEquality(Equal.equals)),
+    }),
+    fetchVersionPage: createEnvironmentRpcCommand(runtime, {
+      label: "core:read-version-page",
+      tag: WS_METHODS.coreVersionsQuery,
+    }),
+    coreVersionsQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "core:versions-query",
+      tag: WS_METHODS.coreVersionsQuery,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+      refreshTrigger: workbenchRefresh,
+    }),
+    coreVersionsAction: createEnvironmentRpcCommand(runtime, {
+      label: "core:versions-action",
+      tag: WS_METHODS.coreVersionsAction,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.update(reviewFileChangeAtom(environmentId), (rev) => rev + 1)),
+    }),
+    coreCoordinationQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "core:coordination-query",
+      tag: WS_METHODS.coreCoordinationQuery,
+      staleTimeMs: 0,
+      idleTtlMs: 15_000,
+      refreshTrigger: workbenchRefresh,
+    }),
+    coreCoordinationAction: createEnvironmentRpcCommand(runtime, {
+      label: "core:coordination-action",
+      tag: WS_METHODS.coreCoordinationAction,
+      onSuccess: invalidateWorkbench,
+    }),
+    coreWorkflowsQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "core:workflows-query",
+      tag: WS_METHODS.coreWorkflowsQuery,
+      staleTimeMs: 0,
+      idleTtlMs: 15_000,
+      refreshTrigger: workbenchRefresh,
+    }),
+    coreWorkflowsAction: createEnvironmentRpcCommand(runtime, {
+      label: "core:workflows-action",
+      tag: WS_METHODS.coreWorkflowsAction,
+      onSuccess: invalidateWorkbench,
+    }),
+    coreProfilesQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "core:profiles-query",
+      tag: WS_METHODS.coreProfilesQuery,
+      staleTimeMs: 0,
+      idleTtlMs: 15_000,
+      refreshTrigger: workbenchRefresh,
+    }),
+    coreProfilesAction: createEnvironmentRpcCommand(runtime, {
+      label: "core:profiles-action",
+      tag: WS_METHODS.coreProfilesAction,
+      onSuccess: invalidateWorkbench,
+    }),
+    coreImpactQuery: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "core:impact-query",
+      tag: WS_METHODS.coreImpactQuery,
+      staleTimeMs: 0,
+      idleTtlMs: 15_000,
+      refreshTrigger: workbenchRefresh,
+    }),
+    coreImpactAction: createEnvironmentRpcCommand(runtime, {
+      label: "core:impact-action",
+      tag: WS_METHODS.coreImpactAction,
+      onSuccess: invalidateWorkbench,
     }),
     coreOpenProject: createEnvironmentRpcCommand(runtime, {
       label: "core:open-project",

@@ -1,7 +1,8 @@
 import { useGT } from "gt-react";
-import { FolderPlusIcon, SearchIcon, PlusIcon, XIcon } from "lucide-react";
+import { PanelsTopLeftIcon, FolderPlusIcon, SearchIcon, PlusIcon, XIcon } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
+import { useI18n } from "~/i18n/WebI18nContext";
 import { Button } from "../ui/button";
 import { SidebarInput } from "../ui/sidebar";
 
@@ -10,6 +11,8 @@ const actionClassName =
 
 export interface SidebarThreadHeaderProps {
   onNewChat: () => void;
+  onWorkbench?: (() => void) | undefined;
+  inWorkbench?: boolean;
   onNewProject: () => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
@@ -23,6 +26,8 @@ export interface SidebarThreadHeaderProps {
 
 export function SidebarThreadHeader({
   onNewChat,
+  onWorkbench,
+  inWorkbench,
   onNewProject,
   searchInputRef,
   searchQuery,
@@ -34,6 +39,7 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const { locale } = useI18n();
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -47,6 +53,20 @@ export function SidebarThreadHeader({
         <FolderPlusIcon className="size-4 shrink-0" />
         {gt("New project")}
       </button>
+      {onWorkbench && (
+        <button
+          type="button"
+          className={
+            actionClassName +
+            " aria-[current=page]:bg-sidebar-row-hover aria-[current=page]:text-primary"
+          }
+          onClick={onWorkbench}
+          aria-current={inWorkbench ? "page" : undefined}
+        >
+          <PanelsTopLeftIcon className="size-4 shrink-0" />
+          {locale === "zh-CN" ? "工作中心" : "Work center"}
+        </button>
+      )}
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-normal text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput

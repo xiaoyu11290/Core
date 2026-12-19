@@ -66,10 +66,14 @@ const expectedPreviewUpgrade: Array<readonly [number, string]> = [
   [105, "ProjectReportRevision"],
   [106, "CoreDispatchBatch"],
   [107, "CoreReviewFiles"],
-  [108, "CoreTaskTimeline"],
-  [109, "CoreTaskTimelineIndexes"],
-  [110, "CoreTaskReadableTree"],
-  [111, "CoreTaskEmptyShellCleanup"],
+  [108, "CoreVersions"],
+  [109, "CoreWorkflows"],
+  [110, "CoreCoordination"],
+  [111, "CoreInsights"],
+  [112, "CoreTaskTimeline"],
+  [113, "CoreTaskTimelineIndexes"],
+  [114, "CoreTaskReadableTree"],
+  [115, "CoreTaskEmptyShellCleanup"],
 ];
 
 const seedPreview = Effect.gen(function* () {
@@ -140,11 +144,11 @@ describe("V2 preview upgrade", () => {
   );
 
   it.effect(
-    "repairs projected receipts in 109 without resetting cards, revisions or manual nodes",
+    "repairs projected receipts in 113 without resetting cards, revisions or manual nodes",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 109 });
+        yield* runMigrations({ toMigrationInclusive: 113 });
         yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,current_revision,created_at,updated_at) VALUES('c','p','root',1,'Edited title',2,'1','9')`;
         yield* sql`INSERT INTO core_task_backfills VALUES('root','1')`;
         yield* sql`INSERT INTO core_task_revisions VALUES('c',1,'Saved summary','7')`;
@@ -166,8 +170,8 @@ describe("V2 preview upgrade", () => {
         ('origin/c/revised','root','c',6,2,'user_request',null,'Edited title',substr(${quote},1,240),'6','6','root','revised','follow',null),
         ('dispatch/next','root','c',7,2,'dispatch','delivery/a','Edited title','核对补充信息。','7','7','worker',null,null,'next')`;
         assert.deepStrictEqual(yield* runMigrations(), [
-          [110, "CoreTaskReadableTree"],
-          [111, "CoreTaskEmptyShellCleanup"],
+          [114, "CoreTaskReadableTree"],
+          [115, "CoreTaskEmptyShellCleanup"],
         ]);
         assert.deepStrictEqual(yield* runMigrations(), []);
         assert.deepStrictEqual(

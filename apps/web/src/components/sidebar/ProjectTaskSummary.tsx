@@ -388,7 +388,7 @@ export function ProjectTaskSummary({
                 {changes.map((f) => (
                   <li key={f.path} className="flex items-start gap-2">
                     <span className="shrink-0 text-muted-foreground">{fileState[f.state]}</span>
-                    <span className="break-all">{f.path}</span>
+                    <span className="min-w-0 flex-1 break-all">{f.path}</span>
                   </li>
                 ))}
               </ul>

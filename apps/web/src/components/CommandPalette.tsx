@@ -1545,6 +1545,33 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  if (environments.some((env) => env.serverConfig?.environment.capabilities.coreWorkbench)) {
+    actionItems.push({
+      kind: "action",
+      value: "action:workbench",
+      searchTerms: [
+        "work center",
+        "tasks",
+        "projects",
+        "inbox",
+        "models",
+        "工作中心",
+        "待办",
+        "模型档案",
+      ],
+      title: uiLocale === "zh-CN" ? "打开工作中心" : "Open work center",
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/workbench",
+          search: {
+            section: "inbox",
+            ...(contextualProjectRef ? { ...contextualProjectRef } : {}),
+          },
+        });
+      },
+    });
+  }
   for (const direction of [1, -1] as const) {
     const title = direction === 1 ? "Focus Next Workspace Area" : "Focus Previous Workspace Area";
     actionItems.push({
@@ -2655,6 +2682,7 @@ function OpenCommandPaletteDialog(props: {
     return (
       <CreateProjectForm
         environmentId={host}
+        newProjectsRoot={newProjectsRootFor(host)}
         supportsInstructions={
           browseEnvironment?.serverConfig?.environment.capabilities.projectCreationInstructions ===
           true
@@ -2693,12 +2721,13 @@ function OpenCommandPaletteDialog(props: {
             ...(pickerTarget ? { targetEnvironmentId: pickerTarget } : {}),
           });
         }}
-        onCreate={async (name, folders, instructions) => {
+        onCreate={async (name, folders, instructions, previewedPath) => {
           const root = folders[0];
           if (!root)
             return (await createNewProject({
               environmentId: host,
               name,
+              previewedPath,
               publishTo: null,
               ...(instructions ? { initialInstructions: instructions } : {}),
             }))

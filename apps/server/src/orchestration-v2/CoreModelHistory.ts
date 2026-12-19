@@ -23,14 +23,17 @@ export const readCoreModelHistory = Effect.fn("CoreModelHistory.read")(function*
     finished: string | null;
     status: "completed" | "failed";
     revision: string | null;
+    choice: string | null;
   }>`
-    SELECT s.subagent_id AS id, s.report_revision AS revision, s.started_at AS started,s.completed_at AS finished,s.status,
+    SELECT o.choice, s.subagent_id AS id, s.report_revision AS revision, s.started_at AS started,s.completed_at AS finished,s.status,
       COALESCE(json_extract(s.payload_json,'$.providerInstanceId'),json_extract(s.payload_json,'$.modelSelection.instanceId'),s.provider) AS instanceId,
       COALESCE(NULLIF(json_extract(s.payload_json,'$.executedModel'),''),json_extract(s.payload_json,'$.modelSelection.model'),json_extract(s.payload_json,'$.model')) AS model
     FROM orchestration_v2_projection_subagents s
     JOIN orchestration_v2_projection_threads root ON root.thread_id=s.thread_id AND root.project_id=${projectId} AND root.deleted_at IS NULL
     JOIN orchestration_v2_projection_threads child ON child.thread_id=s.child_thread_id AND child.project_id=${projectId} AND child.deleted_at IS NULL
     LEFT JOIN orchestration_v2_projection_runs r ON r.thread_id=s.thread_id AND r.run_id=s.run_id
+    LEFT JOIN core_model_outcomes o ON o.assignment_id=s.subagent_id AND o.project_id=${projectId}
+      AND o.root_thread_id=s.thread_id AND o.revision=COALESCE(s.report_revision,s.updated_at)
     WHERE s.thread_id=${rootThreadId} AND s.origin='app_owned' AND s.status IN ('completed','failed')
       AND r.status IS NOT 'rolled_back'
       AND NOT (json_extract(s.payload_json,'$.createdBy') IS 'user' AND
@@ -63,7 +66,10 @@ export const readCoreModelHistory = Effect.fn("CoreModelHistory.read")(function*
     const medianDurationMs = durations.length
       ? Math.round((durations[middle]! + durations[Math.floor((durations.length - 1) / 2)]!) / 2)
       : null;
+    const adoptedCount = group.filter((r) => r.choice === "adopted").length;
+    const rejectedCount = group.filter((r) => r.choice === "rejected").length;
     history.push({
+      ...(adoptedCount + rejectedCount ? { adoptedCount, rejectedCount } : {}),
       instanceId,
       model,
       completedCount,

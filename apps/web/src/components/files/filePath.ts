@@ -67,24 +67,25 @@ export function joinHostPath(folder: string, relativePath: string): string {
 export function fileBreadcrumbChildren(
   entries: readonly ProjectEntry[],
   directoryPath: string,
+  compare?: (left: FileBreadcrumbChild, right: FileBreadcrumbChild) => number,
 ): FileBreadcrumbChild[] {
   let collator: Intl.Collator | undefined;
   const prefix = directoryPath ? `${directoryPath}/` : "";
-  return entries
-    .flatMap((entry) => {
-      if (!entry.path.startsWith(prefix)) return [];
-      const label = entry.path.slice(prefix.length);
-      if (!label || label.includes("/")) return [];
-      return [{ ...entry, label }];
-    })
-    .toSorted((left, right) => {
-      if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
-      collator ??= new Intl.Collator(undefined, {
-        numeric: true,
-        sensitivity: "base",
-      });
-      return collator.compare(left.label, right.label);
+  const children: FileBreadcrumbChild[] = [];
+  for (const entry of entries) {
+    if (!entry.path.startsWith(prefix)) continue;
+    const label = entry.path.slice(prefix.length);
+    if (label && !label.includes("/")) children.push({ ...entry, label });
+  }
+  return children.sort((left, right) => {
+    if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
+    if (compare) return compare(left, right);
+    collator ??= new Intl.Collator(undefined, {
+      numeric: true,
+      sensitivity: "base",
     });
+    return collator.compare(left.label, right.label);
+  });
 }
 
 export function fileBreadcrumbParent(directoryPath: string): string | null {

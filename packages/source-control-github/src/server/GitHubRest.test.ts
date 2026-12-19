@@ -366,6 +366,7 @@ describe("GitHubRest", () => {
   it.effect.each(["", "unavailable"])(
     "keeps the existing HTTP client when gh's socket is %s",
     (config) => {
+      let lookups = 0;
       const requests: Array<HttpClientRequest.HttpClientRequest> = [];
       const fallback = Layer.succeed(
         HttpClient.HttpClient,
@@ -378,8 +379,9 @@ describe("GitHubRest", () => {
       );
       const host = TestSourceControlHost.layer({
         process: {
-          run: () =>
-            config === ""
+          run: () => {
+            lookups++;
+            return config === ""
               ? Effect.succeed(TestSourceControlHost.processOutput("\n"))
               : Effect.fail(
                   new VcsProcessTimeoutError({
@@ -388,19 +390,29 @@ describe("GitHubRest", () => {
                     cwd: "/",
                     timeoutMs: 10_000,
                   }),
-                ),
+                );
+          },
         },
       });
       return Effect.gen(function* () {
         const api = yield* HttpClient.HttpClient;
-        const answer = yield* api.execute(
-          HttpClientRequest.get("https://api.github.com/user").pipe(
-            HttpClientRequest.bearerToken("first"),
-          ),
+        expect(lookups).toBe(0);
+        const [answer, second] = yield* Effect.all(
+          [
+            api.execute(
+              HttpClientRequest.get("https://api.github.com/user").pipe(
+                HttpClientRequest.bearerToken("first"),
+              ),
+            ),
+            api.get("https://api.github.com/other"),
+          ],
+          { concurrency: "unbounded" },
         );
+        expect(lookups).toBe(1);
         expect(yield* answer.json).toEqual({ login: "direct-user" });
-        expect(requests).toHaveLength(1);
-        expect(requests[0]).toMatchObject({
+        expect(yield* second.json).toEqual({ login: "direct-user" });
+        expect(requests).toHaveLength(2);
+        expect(requests.find((request) => request.url.endsWith("/user"))).toMatchObject({
           url: "https://api.github.com/user",
           headers: { authorization: "Bearer first" },
         });

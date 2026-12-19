@@ -43,11 +43,18 @@ describe("DesktopEnvironment", () => {
       const environment = yield* makeEnvironment({
         platform: "win32",
         isPackaged: true,
+        documentsDirectory: "/OneDrive Team/文档",
         appPath: "/install/resources/app.asar",
         resourcesPath: "/install/resources",
       });
 
       assert.equal(environment.appRoot, "/install/resources/app.asar");
+      assert.equal(environment.newProjectsRoot, "/OneDrive Team/文档/Core");
+      const portable = yield* makeEnvironment(
+        { platform: "win32", isPackaged: true, documentsDirectory: "/OneDrive Team/文档" },
+        { CORE_HOME: "/portable" },
+      );
+      assert.isUndefined(portable.newProjectsRoot);
       assert.equal(environment.serverRoot, "/install/resources/server.asar");
       assert.equal(
         environment.backendEntryPath,

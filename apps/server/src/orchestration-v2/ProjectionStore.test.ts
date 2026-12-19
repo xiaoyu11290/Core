@@ -3349,9 +3349,10 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
     const plan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${query}`,
     )).map((row) => row.detail);
-    assert.include(
-      plan[0],
-      "SEARCH request USING INDEX orchestration_v2_projection_runtime_requests_thread_status_idx",
+    // The inbox's partial index covers the same equality lookup for pending rows.
+    assert.match(
+      plan[0]!,
+      /^SEARCH request USING INDEX (?:orchestration_v2_projection_runtime_requests_thread_status_idx|core_inbox_pending) [(](?:thread_id=[?] AND status=[?]|status=[?] AND thread_id=[?])[)]/,
     );
     assert.include(
       plan[1],

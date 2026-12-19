@@ -106,6 +106,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   coreProjectMemoryControls: Schema.optionalKey(Schema.Boolean),
   coreDecisionReview: Schema.optionalKey(Schema.Boolean),
   coreProjectTasks: Schema.optionalKey(Schema.Boolean),
+  coreWorkbench: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),

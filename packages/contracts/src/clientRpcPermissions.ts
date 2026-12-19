@@ -19,6 +19,11 @@ import { WS_METHODS, WsServerRefreshProvidersRpc } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.coreVersionsAction]: AuthFilesystemWriteScope,
+  [WS_METHODS.coreCoordinationAction]: AuthOrchestrationOperateScope,
+  [WS_METHODS.coreWorkflowsAction]: AuthOrchestrationOperateScope,
+  [WS_METHODS.coreProfilesAction]: AuthOrchestrationOperateScope,
+  [WS_METHODS.coreImpactAction]: AuthOrchestrationOperateScope,
   [WS_METHODS.coreDecision]: AuthOrchestrationOperateScope,
   [WS_METHODS.coreTaskManage]: AuthOrchestrationOperateScope,
   [WS_METHODS.coreTaskNodeDetail]: AuthOrchestrationReadScope,
@@ -130,6 +135,27 @@ export function clientRpcRequiredScopes(
     providerRefreshNeedsManagement(decodeProviderRefresh(input))
   ) {
     return [AuthOrchestrationReadScope, AuthProvidersManageScope];
+  }
+  if (method === WS_METHODS.coreVersionsQuery || method === WS_METHODS.coreImpactQuery) {
+    return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.coreVersionsAction) {
+    return [
+      AuthFilesystemWriteScope,
+      AuthFilesystemReadScope,
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+    ];
+  }
+  if (method === WS_METHODS.coreImpactAction) {
+    return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  }
+  if (
+    method === WS_METHODS.coreCoordinationAction ||
+    method === WS_METHODS.coreWorkflowsAction ||
+    method === WS_METHODS.coreProfilesAction
+  ) {
+    return [AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
   }
   if (method === WS_METHODS.projectsAssignSkill) {
     return [AuthFilesystemReadScope, AuthFilesystemWriteScope];

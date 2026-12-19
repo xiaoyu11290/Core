@@ -1,4 +1,5 @@
 import * as CoreProjects from "./orchestration-v2/CoreProjects.ts";
+import * as CoreVersionsStore from "./orchestration-v2/CoreVersionsStore.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Random from "effect/Random";
@@ -537,6 +538,7 @@ const layerDevice = DeviceService.layer.pipe(
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
+  Layer.provide(CoreVersionsStore.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provide(WorkspacePaths.layer),
   Layer.provide(layerWorkspaceEntries),
   Layer.provide(layerKnownWorkspaces),
@@ -866,6 +868,12 @@ const layerMakeRoutes = Layer.mergeAll(
     CoreProjects.CoreProjects.pipe(
       Effect.flatMap((core) =>
         core.restore.pipe(
+          Effect.andThen(
+            core
+              .watchVersionDeliveries()
+              .pipe(Effect.catchCause(Effect.logError), Effect.forkScoped),
+          ),
+          Effect.andThen(core.restoreWorkflows().pipe(Effect.catchCause(Effect.logError))),
           Effect.andThen(
             core.initializeMissing.pipe(Effect.catchCause(Effect.logError), Effect.forkScoped),
           ),

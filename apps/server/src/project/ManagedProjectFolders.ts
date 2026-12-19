@@ -400,7 +400,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const namedProjectsRoot = path.resolve(config.baseDir, "projects");
+  const namedProjectsRoot =
+    config.newProjectsRoot && path.isAbsolute(config.newProjectsRoot)
+      ? path.normalize(config.newProjectsRoot)
+      : path.resolve(config.baseDir, "projects");
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
@@ -442,18 +445,28 @@ const make = Effect.gen(function* () {
       (yield* git
         .readConfigValue(cwd, "init.defaultBranch")
         .pipe(Effect.orElseSucceed(() => null))) ?? "main";
-    yield* git.execute({
-      operation: "ManagedProjectFolders.init",
-      cwd,
-      args: ["init", `--initial-branch=${branch}`],
-      timeoutMs: 10_000,
-    });
+    const initialized = yield* git
+      .execute({
+        operation: "ManagedProjectFolders.init",
+        cwd,
+        args: ["init", `--initial-branch=${branch}`],
+        timeoutMs: 10_000,
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => !!config.newProjectsRoot && isMissingExecutable(error.cause),
+          () => Effect.succeed(false),
+        ),
+      );
     yield* fileSystem.writeFileString(path.join(cwd, "README.md"), namedProjectReadme(name));
     yield* fileSystem.makeDirectory(path.join(cwd, "assets"));
     yield* fileSystem.writeFileString(
       path.join(cwd, "assets", "icon.svg"),
       namedProjectIconSvg(name),
     );
+    if (!initialized)
+      return "Git is not installed. Your files are available without version control.";
     // Force explicit filenames so global ignore rules cannot drop them, and keep
     // core.safecrlf=true from refusing the LF files under CRLF conversion.
     yield* git.execute({

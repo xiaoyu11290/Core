@@ -301,7 +301,7 @@ interface WorkspaceFileTree {
   readonly revision: string | null | undefined;
   readonly layout: ContextLayout;
   readonly sort: ContextFileSort;
-  readonly dateFormat: Intl.DateTimeFormat;
+  readonly dateFormat: Intl.DateTimeFormat | undefined;
   readonly onSetPin: (path: string, pin: boolean) => void;
   readonly onOpenFile: (path: string) => void;
 }
@@ -325,8 +325,7 @@ function ContextFileItem({
   const existingPin = tree.pins.includes(openPath) ? openPath : pinPath;
   const pinned = tree.pins.includes(existingPin);
   const { Icon, color } = fileAppearance(path);
-  const date =
-    tree.sort === "modified" && modifiedAt !== undefined ? tree.dateFormat.format(modifiedAt) : "";
+  const date = modifiedAt !== undefined ? tree.dateFormat?.format(modifiedAt) : "";
   return (
     <ContextEntryItem
       layout={tree.layout}
@@ -393,13 +392,10 @@ function DirectoryFiles(props: {
 }) {
   const { t, locale } = useI18n();
   const { tree, cwd, directory, generated } = props;
-  const listing = useProjectEntriesQuery(
-    tree.environmentId,
-    cwd,
-    directory,
-    tree.revision,
-    tree.sort === "modified",
-  );
+  const listing = useProjectEntriesQuery(tree.environmentId, cwd, directory, tree.revision, {
+    includeGitIgnoreStatus: false,
+    ...(tree.sort === "modified" ? { includeModifiedAt: true } : {}),
+  });
   const [limit, setLimit] = useState(folderPageSize);
   const empty =
     generated && !directory.includes("/")
@@ -409,10 +405,9 @@ function DirectoryFiles(props: {
   if (!listing.data) return <FileStatus>{translateWebSource(locale, "Loading files…")}</FileStatus>;
   const pathKey = (path: string) => normalizeProjectPathForComparison(joinHostPath(cwd, path));
   if (generated && directory === "") {
+    const outputKey = pathKey(CORE_PROJECT_ARTIFACTS_DIRECTORY);
     const output = listing.data.entries.find(
-      (entry) =>
-        entry.kind === "directory" &&
-        pathKey(entry.path) === pathKey(CORE_PROJECT_ARTIFACTS_DIRECTORY),
+      (entry) => entry.kind === "directory" && pathKey(entry.path) === outputKey,
     );
     return output ? (
       <DirectoryFiles {...props} directory={output.path} />
@@ -420,15 +415,15 @@ function DirectoryFiles(props: {
       <FileStatus>{empty}</FileStatus>
     );
   }
-  const children = fileBreadcrumbChildren(listing.data.entries, directory).filter(
+  const children = fileBreadcrumbChildren(
+    listing.data.entries,
+    directory,
+    tree.sort === "modified" ? contextFileOrder(tree.sort, locale) : undefined,
+  ).filter(
     (entry) =>
       generated || entry.kind !== "directory" || !tree.outputFolderKeys.has(pathKey(entry.path)),
   );
   if (!children.length) return <FileStatus>{empty}</FileStatus>;
-  if (tree.sort === "modified") {
-    const compare = contextFileOrder(tree.sort, locale);
-    children.sort((a, b) => (a.kind === b.kind ? compare(a, b) : a.kind === "directory" ? -1 : 1));
-  }
   return (
     <ContextEntryList layout={tree.layout}>
       {children.slice(0, limit).map((entry) =>
@@ -439,9 +434,7 @@ function DirectoryFiles(props: {
             name={entry.label}
             path={joinHostPath(cwd, entry.path)}
             detail={
-              tree.sort === "modified" && entry.modifiedAt !== undefined
-                ? tree.dateFormat.format(entry.modifiedAt)
-                : undefined
+              entry.modifiedAt !== undefined ? tree.dateFormat?.format(entry.modifiedAt) : undefined
             }
           >
             <DirectoryFiles {...props} directory={entry.path} />
@@ -544,7 +537,10 @@ function ContextFiles(
       : undefined,
     layout: prefs.layout,
     sort: prefs.sort,
-    dateFormat: new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }),
+    dateFormat:
+      prefs.sort === "modified"
+        ? new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" })
+        : undefined,
     onSetPin: props.onSetPin,
     onOpenFile: props.onOpenFile,
   };

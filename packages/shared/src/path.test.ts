@@ -40,6 +40,9 @@ describe("path helpers", () => {
     expect(newProjectFolderName("  Café & Crème!  ")).toBe("cafe-creme");
     expect(newProjectFolderName("Đặt tên dự án")).toBe("dat-ten-du-an");
     expect(newProjectFolderName("Straßenbahn GROẞ")).toBe("strassenbahn-gross");
+    expect(newProjectFolderName("论文初稿")).toBe("论文初稿");
+    expect(newProjectFolderName("安全/试验：版本 B")).toBe("安全-试验-版本-b");
+    expect(newProjectFolderName(`${"文".repeat(63)}𠮷`)).toBe("文".repeat(63));
     expect(newProjectFolderName("../../etc")).toBe("etc");
     expect(newProjectFolderName("🎱🎱")).toBe("project");
     expect(newProjectFolderName(`${"a".repeat(63)} b`)).toBe("a".repeat(63));

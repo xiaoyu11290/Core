@@ -10,7 +10,9 @@ import { SettingsScopeNotice } from "./SettingsScopeNotice";
 
 export function MemorySettings({
   view = "decisions",
+  initialDecisionId,
 }: {
+  initialDecisionId?: string | undefined;
   view?: "decisions" | "reports" | "documents";
 }) {
   const { locale } = useI18n();
@@ -53,6 +55,7 @@ export function MemorySettings({
             key={JSON.stringify([project.environmentId, project.id])}
             project={project}
             config={config}
+            initialDecisionId={initialDecisionId}
             view={view}
           />
         ) : (
@@ -76,8 +79,16 @@ export function MemorySettings({
     </SettingsPageContainer>
   );
 }
-type MemoryProps = Pick<Parameters<typeof ProjectMemoryLibrary>[0], "project" | "config">;
-function MemoryEntries({ project, config, view }: MemoryProps & { view: "decisions" | "reports" }) {
+type MemoryProps = Pick<
+  Parameters<typeof ProjectMemoryLibrary>[0],
+  "project" | "config" | "initialDecisionId"
+>;
+function MemoryEntries({
+  project,
+  config,
+  view,
+  initialDecisionId,
+}: MemoryProps & { view: "decisions" | "reports" }) {
   const { locale } = useI18n();
   const navigate = useNavigate();
   const writable = useEnvironmentScope(project.environmentId, AuthSettingsWriteScope);
@@ -99,6 +110,7 @@ function MemoryEntries({ project, config, view }: MemoryProps & { view: "decisio
           rootId={config.rootThreadId}
           writable={writable}
           section={view}
+          initialDecisionId={initialDecisionId}
           navigate={(ref) => navigate({ to: "/$environmentId/$threadId", params: ref })}
           onNavigate={() => {}}
         />

@@ -88,6 +88,14 @@ export function useProjectTaskBoard(
         a.updatedAt.epochMilliseconds,
       ]),
       managerProjection?.runtimeRequests.map((r) => [r.id, r.status]),
+      projectThreads
+        .filter((thread) => thread.id.startsWith("core-step-"))
+        .map((thread) => [
+          thread.id,
+          thread.latestRun?.status,
+          thread.hasPendingApprovals,
+          thread.hasPendingUserInput,
+        ]),
       children.map((thread) => [
         thread.id,
         thread.updatedAt,

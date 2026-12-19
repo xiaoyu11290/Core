@@ -32,7 +32,7 @@ describe("runMigrations", () => {
   it.effect("closes only replaced empty shells and archives an empty reopened revision once", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 110 });
+      yield* runMigrations({ toMigrationInclusive: 114 });
       for (let n = 1; n <= 12; n++) {
         yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,status,current_revision,completion_mode,created_at,updated_at)
         VALUES(${"task:" + n},'p','root',${n},'Task',${n === 1 ? "in_progress" : "open"},${n === 1 ? 2 : 1},${n === 1 ? "reopened" : null},'1','2')`;
@@ -73,7 +73,7 @@ describe("runMigrations", () => {
           { revision_num: 2, summary: "空修订已归档，执行由下游任务承接。" },
         ],
       );
-      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id=111`;
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id=115`;
       yield* runMigrations();
       assert.deepEqual(yield* cards, after);
       assert.deepEqual(yield* sql`SELECT * FROM core_task_timeline_nodes ORDER BY node_id`, nodes);

@@ -8,6 +8,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   AuthAccessReadScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
@@ -227,6 +229,46 @@ describe("command permissions", () => {
       expect(registry.get(permissions.permissionAtom(other))).toBe(false);
       const denied = yield* permissions.authorize(registry, other).pipe(Effect.flip);
       expect(denied._tag).toBe("EnvironmentAuthorizationError");
+    }),
+  );
+  it.effect("checks both project and filesystem grants on workbench reads and writes", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      const allow = (permissions: NonNullable<AuthSessionState["scopes"]>) =>
+        registry.set(
+          sessions(env),
+          AsyncResult.success({ ...grant(true), scopes: permissions, permissions }),
+        );
+      allow(scopes);
+      for (const tag of [
+        WS_METHODS.coreCoordinationAction,
+        WS_METHODS.coreWorkflowsAction,
+        WS_METHODS.coreProfilesAction,
+      ]) {
+        const command = createCommandPermissions(runtime, tag);
+        yield* command.authorize(registry, env);
+        allow([AuthOrchestrationReadScope]);
+        expect(registry.get(command.permissionAtom(env))).toBe(false);
+        expect((yield* command.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+          AuthOrchestrationOperateScope,
+        );
+        allow(scopes);
+      }
+      const update = createCommandPermissions(runtime, WS_METHODS.coreVersionsAction);
+      const impact = createCommandPermissions(runtime, WS_METHODS.coreImpactAction);
+      const read = createCommandPermissions(runtime, WS_METHODS.coreVersionsQuery);
+      expect(registry.get(read.permissionAtom(env))).toBe(false);
+      expect(registry.get(impact.permissionAtom(env))).toBe(false);
+      allow([...scopes, AuthFilesystemReadScope]);
+      yield* read.authorize(registry, env);
+      yield* impact.authorize(registry, env);
+      expect(registry.get(update.permissionAtom(env))).toBe(false);
+      expect((yield* update.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+        AuthFilesystemWriteScope,
+      );
+      allow([...scopes, AuthFilesystemReadScope, AuthFilesystemWriteScope]);
+      yield* update.authorize(registry, env);
     }),
   );
   it.effect("waits for an initial grant", () =>

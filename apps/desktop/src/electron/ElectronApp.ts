@@ -8,6 +8,7 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 
 export interface ElectronAppMetadata {
+  readonly documentsDirectory?: string | undefined;
   readonly appVersion: string;
   readonly appPath: string;
   readonly isPackaged: boolean;
@@ -18,7 +19,7 @@ export interface ElectronAppMetadata {
 export class ElectronAppMetadataReadError extends Schema.TaggedError<ElectronAppMetadataReadError>()(
   "ElectronAppMetadataReadError",
   {
-    property: Schema.Literals(["app-version", "app-path"]),
+    property: Schema.Literals(["app-version", "app-path", "documents"]),
     cause: Schema.Defect(),
   },
 ) {
@@ -130,7 +131,16 @@ export const make = ElectronApp.of({
         }),
     });
 
+    const platform = yield* HostProcess.Platform;
+    const documentsDirectory =
+      platform === "win32" && Electron.app.isPackaged
+        ? yield* Effect.try({
+            try: () => Electron.app.getPath("documents"),
+            catch: (cause) => new ElectronAppMetadataReadError({ property: "documents", cause }),
+          }).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
     return {
+      documentsDirectory,
       appVersion,
       appPath,
       isPackaged: Electron.app.isPackaged,

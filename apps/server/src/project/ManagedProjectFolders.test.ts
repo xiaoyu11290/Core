@@ -61,6 +61,7 @@ const layerEnrichment = ProjectEnrichmentService.layer.pipe(
 const layerRealGit = GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer));
 
 interface HarnessOptions {
+  readonly newProjectsRoot?: string;
   readonly vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>;
   readonly git?: typeof layerRealGit;
   readonly projects?: (
@@ -85,6 +86,10 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
     Layer.provideMerge(options?.git ?? layerRealGit),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.updateService(ServerConfig.ServerConfig, (config) => ({
+      ...config,
+      newProjectsRoot: options?.newProjectsRoot,
+    })),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
@@ -475,6 +480,34 @@ it.effect("starts a named project as a committed repository, and suffixes a take
   ),
 );
 
+it.effect(
+  "creates named projects in the desktop documents folder without moving scratch data",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "core-documents-" });
+      const newProjectsRoot = path.join(home, "OneDrive Team", "文档", "Core");
+      yield* withScratch(
+        ({ baseDir }) =>
+          withGitEnv(
+            TEST_IDENTITY,
+            Effect.gen(function* () {
+              const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+              assert.equal(folders.namedProjectsRoot, newProjectsRoot);
+              assert.isFalse(yield* fs.exists(newProjectsRoot));
+              const result = yield* folders.createNamedProject({ name: "论文初稿" });
+              assert.equal(result.workspaceRoot, path.join(newProjectsRoot, "论文初稿"));
+              assert.isTrue(yield* fs.exists(path.join(result.workspaceRoot, "README.md")));
+              assert.isFalse(yield* fs.exists(path.join(baseDir, "projects")));
+              assert.equal(yield* requireRoot, path.resolve(baseDir, "scratch"));
+            }),
+          ),
+        { newProjectsRoot },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("gives concurrent named projects with the same name distinct folders", () =>
   withScratch(() =>
     withGitEnv(
@@ -529,6 +562,53 @@ it.effect("keeps a named project and reports why when Git cannot commit", () =>
   ),
 );
 
+const missingGit = GitVcsDriver.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make(() =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "NotFound",
+            module: "ChildProcess",
+            method: "spawn",
+            syscall: "spawn git",
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "opens a Windows documents project without Git and reports the missing initial commit",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const newProjectsRoot = yield* fs.makeTempDirectoryScoped({ prefix: "core-without-git-" });
+      yield* withScratch(
+        () =>
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const result = yield* folders.createNamedProject({ name: "文稿" });
+            assert.include(result.commitError ?? "", "Git");
+            assert.isFalse(yield* fs.exists(path.join(result.workspaceRoot, ".git")));
+            assert.include(
+              yield* fs.readFileString(path.join(result.workspaceRoot, "README.md")),
+              "文稿",
+            );
+            assert.isTrue(
+              Option.isSome(
+                yield* (yield* ProjectService.ProjectService).getById(result.projectId),
+              ),
+            );
+          }),
+        { newProjectsRoot, git: missingGit },
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("says Git is not installed when a named project cannot start Git", () =>
   withScratch(
     () =>
@@ -542,25 +622,7 @@ it.effect("says Git is not installed when a named project cannot start Git", () 
           "Git isn't installed on this machine. Install Git to create a project.",
         );
       }),
-    {
-      git: GitVcsDriver.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "ChildProcess",
-                  method: "spawn",
-                  syscall: "spawn git",
-                }),
-              ),
-            ),
-          ),
-        ),
-      ),
-    },
+    { git: missingGit },
   ),
 );
 

@@ -162,7 +162,7 @@ Native event logs retain lifecycle events, responses, and failures. Token deltas
 frames are filtered before adapters copy or redact payloads. The filter accepts both legacy native
 events and v2 protocol envelopes; decode failures remain visible through diagnostic frames.
 
-Log payloads have a 64 KiB encoded budget. Large or deeply nested payloads become structural
+Log payloads have a 16 KiB encoded budget. Large or deeply nested payloads become structural
 summaries that retain routing identifiers, methods, status, and error fields. Traversal is bounded
 before redaction and serialization, so logging a large response does not require several full
 copies. These limits apply to diagnostics; provider event handling is unchanged.

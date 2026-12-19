@@ -32,7 +32,7 @@ import {
   searchProjectMemoryPage,
 } from "@t3tools/shared/coreProjectMemory";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useState, useEffect, useEffectEvent } from "react";
+import { useState, useEffect, useEffectEvent, useRef } from "react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
@@ -69,6 +69,7 @@ type LibraryProps = {
   writable: boolean;
   /** The Settings route owns section navigation; the conversation panel owns its own filters. */
   section?: "decisions" | "reports";
+  initialDecisionId?: string | undefined;
   navigate: (ref: ScopedThreadRef) => Promise<unknown>;
   onNavigate: () => void;
 };
@@ -102,8 +103,14 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
     (value) => value?.environment.capabilities.coreDecisionReview === true,
   );
   const [decisionFilter, setDecisionFilter] = useState<"all" | "attention" | "paused">("all");
-  const [offset, setOffset] = useState(0);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [offset, setOffset] = useState(() => {
+    if (!props.initialDecisionId) return 0;
+    const entries = projectMemoryEntries(config, [], { includeInactiveDecisions: true });
+    const index = entries.findIndex((item) => item.id === props.initialDecisionId);
+    return Math.floor(Math.max(index, 0) / CORE_MEMORY_PAGE_SIZE) * CORE_MEMORY_PAGE_SIZE;
+  });
+  const [expanded, setExpanded] = useState<string | null>(props.initialDecisionId ?? null);
+  const pendingFocus = useRef(props.initialDecisionId);
   const term = useDebouncedValue(query.trim(), 160);
   const target = { projectId: project.id, rootThreadId: rootId };
   const pageAtom = modern
@@ -437,6 +444,13 @@ export function ProjectMemoryLibrary(props: LibraryProps) {
                   <div className={cn("rounded-md", open && "bg-muted/25")}>
                     <button
                       type="button"
+                      ref={(node) => {
+                        if (node && open && pendingFocus.current === entry.id) {
+                          pendingFocus.current = undefined;
+                          node.scrollIntoView({ block: "center" });
+                          node.focus({ preventScroll: true });
+                        }
+                      }}
                       aria-expanded={open}
                       onClick={() => setExpanded(open ? null : entry.id)}
                       className="flex w-full items-start gap-3 rounded-lg p-3 text-left hover:bg-muted/35 focus-visible:outline-ring"

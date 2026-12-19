@@ -79,12 +79,12 @@ it("exposes model and status on keyboard focus and keeps the row menu separate f
     </ul>,
   );
   const row = screen.getByRole("link", { name: thread.title });
-  await expect.element(row).toHaveAccessibleDescription(/Not started · Codex · gpt-5\.4/);
+  await expect.element(row).toHaveAccessibleDescription(/Not started · Codex · GPT-5\.4/);
   expect(row.element().querySelector('[data-worker-status="idle"]')).toBeTruthy();
   await userEvent.tab();
   await expect.element(row).toHaveFocus();
   await expect
-    .element(page.getByRole("tooltip").getByText("Not started · Codex · gpt-5.4"))
+    .element(page.getByRole("tooltip").getByText("Not started · Codex · GPT-5.4"))
     .toBeVisible();
   await userEvent.tab();
   const menu = screen.getByRole("button", { name: `Discussion actions · ${thread.title}` });

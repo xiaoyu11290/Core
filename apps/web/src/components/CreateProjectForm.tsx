@@ -1,3 +1,4 @@
+import { getNewProjectPathPreview } from "@t3tools/client-runtime/operations/projects";
 import { type EnvironmentId, MAX_ADDITIONAL_PROJECT_FOLDERS } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -9,6 +10,7 @@ import { Menu, MenuItem, MenuTrigger, MenuPopup, MenuSeparator } from "./ui/menu
 
 export function CreateProjectForm({
   environmentId,
+  newProjectsRoot,
   isLocal,
   supportsAdditionalFolders,
   supportsInstructions,
@@ -20,6 +22,7 @@ export function CreateProjectForm({
   canCreate,
 }: {
   environmentId: EnvironmentId;
+  newProjectsRoot: string | null;
   isLocal: boolean;
   supportsAdditionalFolders: boolean;
   supportsInstructions: boolean;
@@ -30,6 +33,7 @@ export function CreateProjectForm({
     name: string,
     folders: readonly string[],
     instructions?: string,
+    previewedPath?: string,
   ) => Promise<string | null>;
   onClose: () => void;
   canCreate: boolean;
@@ -40,6 +44,12 @@ export function CreateProjectForm({
   const [instructions, setInstructions] = useState("");
   const [folders, setFolders] = useState<readonly string[]>([]);
   const [manual, setManual] = useState<string | null>(null);
+  const previewedPath =
+    folders.length === 0 && newProjectsRoot && manual === null
+      ? name.trim()
+        ? getNewProjectPathPreview(newProjectsRoot, name.trim())
+        : newProjectsRoot
+      : undefined;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
@@ -95,6 +105,7 @@ export function CreateProjectForm({
         name.trim(),
         folders,
         supportsInstructions ? instructions.trim() || undefined : undefined,
+        previewedPath,
       );
       if (reason) setError(reason);
       else onClose();
@@ -221,7 +232,7 @@ export function CreateProjectForm({
                 className="flex items-center gap-2 border-b border-border/50 py-1.5 text-xs"
               >
                 <FolderIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="flex-1 truncate">{folder}</span>
+                <span className="min-w-0 flex-1 break-all select-text">{folder}</span>
                 <Button
                   variant="ghost-muted"
                   size="icon-xs"
@@ -282,6 +293,12 @@ export function CreateProjectForm({
           </Button>
         )}
       </div>
+      {previewedPath && (
+        <p className="mt-2 text-xs break-all text-muted-foreground select-text">
+          {zh ? "默认保存到 " : "Default location "}
+          <bdi dir="ltr">{previewedPath}</bdi>
+        </p>
+      )}
       {error && (
         <p id="create-project-error" role="alert" className="mt-2 text-xs text-destructive">
           {error}

@@ -7,9 +7,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentSessionState } from "../state/session";
 import { environmentServerConfigsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter, Navigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useWorkbenchHome } from "../components/workbench/workbenchNavigation";
 import { isElectron } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
@@ -43,6 +44,7 @@ function ProjectLanding() {
   const bootstrapped = useAtomValue(allReachableShellsLiveAtom);
   const hosts = useAtomValue(environmentServerConfigsAtom);
   const last = readLastUsedProjectKey();
+  const [workbenchHome] = useWorkbenchHome();
   const eligible = projects.filter(
     (p) =>
       p.archivedAt == null &&
@@ -63,6 +65,24 @@ function ProjectLanding() {
     ];
   const ready =
     Boolean(config?.enabled && config.rootThreadId) || session.data !== null || session.hasError;
+  if (
+    workbenchHome &&
+    mostRecentProject &&
+    config?.enabled &&
+    config.rootThreadId &&
+    hosts.get(mostRecentProject.environmentId)?.environment.capabilities.coreWorkbench
+  )
+    return (
+      <Navigate
+        to="/workbench"
+        search={{
+          environmentId: mostRecentProject.environmentId,
+          projectId: mostRecentProject.id,
+          section: "inbox",
+        }}
+        replace
+      />
+    );
   if (mostRecentProject) {
     const project = {
       environmentId: mostRecentProject.environmentId,

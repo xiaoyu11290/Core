@@ -11,6 +11,7 @@ import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -78,6 +79,7 @@ const makeHarness = (
     const authenticated: string[] = [];
     const started: number[] = [];
     let runtimes = 0;
+    let discoveryTemp: string | undefined;
     let version = "1.0.0";
     let terminalSpawn: PtyAdapter.PtySpawnInput | undefined;
     let data: ((data: string) => void) | undefined;
@@ -175,6 +177,10 @@ const makeHarness = (
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
         ...catalog,
+        resolve: (_settings, _cwd, env) => {
+          discoveryTemp = env?.TMPDIR;
+          return Effect.succeed(resolved);
+        },
         inspect: () =>
           Effect.sync(() => ({
             status: "ready" as const,
@@ -238,6 +244,7 @@ const makeHarness = (
       written,
       sizes,
       runtimes: () => runtimes,
+      discoveryTemp: () => discoveryTemp,
       setVersion: (value: string) => {
         version = value;
       },
@@ -277,7 +284,11 @@ it.effect("hides the obsolete OpenCode login advertised by MiMo", () =>
       decodeSettings({ source: "local", commandPath: "/tools/mimo", commandArgs: ["acp"] }),
     );
     assert.deepEqual((yield* mimo.state((state) => state.methods !== undefined)).methods, []);
+    const scratch = mimo.discoveryTemp();
+    assert.isDefined(scratch);
+    assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(scratch!));
     const opencode = yield* makeHarness(method);
+    assert.isUndefined(opencode.discoveryTemp());
     assert.equal(
       (yield* opencode.state((state) => state.methods !== undefined)).methods?.[0]?.id,
       "opencode-login",
