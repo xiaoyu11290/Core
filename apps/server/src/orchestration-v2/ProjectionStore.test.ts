@@ -6150,6 +6150,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       for (let round = 0; round < 5; round += 1) {
         const threadId = ThreadId.make(`thread:window-equivalence:${round}`);
+        const root = ThreadId.make("project:history-root");
         const created = {
           id: EventId.make(`event:window-equivalence:${round}`),
           type: "thread.created",
@@ -6168,7 +6169,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             branch: null,
             worktreePath: null,
             activeProviderThreadId: null,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            lineage:
+              round === 3
+                ? { parentThreadId: root, relationshipToParent: "subagent", rootThreadId: root }
+                : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             forkedFrom: null,
             createdAt: now,
             updatedAt: now,
@@ -6190,7 +6194,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         // then 149 one-row turns. A page stops at that notification only if it counts as a turn.
         const kinds =
           round === 3
-            ? ["rolled back", "late wake", ...Array.from({ length: 149 }, () => "one row")]
+            ? ["short", "rolled back", "late wake", ...Array.from({ length: 149 }, () => "one row")]
             : windowEdges
               ? ["short", "cancelled queued turn", "folds work", "long fold", "stopped"]
               : [
@@ -6236,6 +6240,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             id: runId,
             threadId,
             ordinal: run,
+            ...(round === 3 ? { projectTaskThreadId: run % 2 ? "script" : "canvas" } : {}),
             providerInstanceId,
             modelSelection,
             providerThreadId: null,
@@ -6441,6 +6446,37 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           sourceItemId: newest.sourceItemId,
           position: newest.position,
         });
+        if (round === 3) {
+          yield* sql`INSERT INTO core_project_tasks
+            (card_id,project_id,root_thread_id,seq_num,title,created_at,updated_at) VALUES
+            ('task:script', ${created.payload.projectId}, ${root}, 1, 'Script', ${nowIso}, ${nowIso}),
+            ('task:canvas', ${created.payload.projectId}, ${root}, 2, 'Canvas', ${nowIso}, ${nowIso})`;
+          const trace = traceSqlStatements();
+          const page = yield* history(firstCursor).pipe(Effect.withTracer(trace.tracer));
+          const ids = new Set(page.items.map(({ item }) => item.runId));
+          assert.isAbove(ids.size, 2);
+          const cards = page.historyCardRuns ?? [];
+          assert.lengthOf(cards, ids.size + 1);
+          assert.isFalse(ids.has(cards[0]!.id));
+          assert.equal(cards[0]!.ordinal + 1, cards[1]!.ordinal);
+          assert.sameMembers(
+            cards.slice(1).map((row) => row.id),
+            [...ids],
+          );
+          assert.deepEqual(
+            cards
+              .filter((row) => row.title)
+              .map(({ projectTaskThreadId, title }) => [projectTaskThreadId, title]),
+            [
+              ["script", "Script"],
+              ["canvas", "Canvas"],
+            ],
+          );
+          assert.lengthOf(
+            trace.statements.filter((q) => q.includes("core_project_tasks")),
+            1,
+          );
+        }
         const groups = new Map<string, string>();
         for (const [conversationOnly, workMode] of [
           [false, "deferred"],

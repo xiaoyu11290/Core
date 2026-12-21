@@ -3978,6 +3978,7 @@ export default function ChatView(props: ChatViewProps) {
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   workerRuns={isProjectTask ? serverProjection?.runs : undefined}
+                  historyCardRuns={isProjectTask ? serverProjection?.historyCardRuns : undefined}
                   workerParent={isProjectTask ? parentSubagentThreadRef : null}
                   projectMode={isMainConversation ? "brief" : null}
                   projectProjection={

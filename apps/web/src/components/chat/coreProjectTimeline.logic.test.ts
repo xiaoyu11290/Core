@@ -521,7 +521,7 @@ it("recovers old card transitions from assignments without inventing the history
   expect(result.get(MessageId.make("5"))).toMatchObject({
     previousTitle: "Canvas",
     title: "Deck",
-    historyMode: "fresh",
+    historyMode: "unknown",
   });
 });
 

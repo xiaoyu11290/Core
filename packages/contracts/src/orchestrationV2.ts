@@ -2196,7 +2196,21 @@ export const OrchestrationV2DomainEvent = Schema.Union([
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
+// Display-only predecessors never enter the operational runs array.
+const HistoryCardRuns = Schema.optionalKey(
+  Schema.Array(
+    Schema.Struct({
+      id: RunId,
+      ordinal: PositiveInt,
+      userMessageId: MessageId,
+      projectTaskThreadId: ThreadId,
+      title: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+
 export const OrchestrationV2ThreadProjection = Schema.Struct({
+  historyCardRuns: HistoryCardRuns,
   thread: OrchestrationV2AppThread,
   runs: Schema.Array(OrchestrationV2Run),
   attempts: Schema.Array(OrchestrationV2RunAttempt),
@@ -4246,6 +4260,7 @@ export type OrchestrationV2ThreadBoundedSnapshot = typeof OrchestrationV2ThreadB
 export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
+    historyCardRuns: HistoryCardRuns,
     items: projectedTurnItemArray(
       OrchestrationV2ProjectedTurnItem,
       OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({

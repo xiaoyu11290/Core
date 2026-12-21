@@ -2,6 +2,8 @@ import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars"
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   CoreProjectTimeline,
+  WorkerCardBoundaries,
+  workerCardBoundaries,
   ProjectTaskHistoryContext,
   projectBriefItems,
   projectTaskHistory,
@@ -51,7 +53,8 @@ import { ChangedFilesCard } from "./ChangedFilesTree";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
-import { makeStreamingTimelineFixture } from "../../test-fixtures";
+import { mergeOlderHistoryIntoProjection } from "@t3tools/client-runtime/state/thread-history-merge";
+import { makeThreadProjectionFixture, makeStreamingTimelineFixture } from "../../test-fixtures";
 import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -524,6 +527,84 @@ it("opens an explicitly referenced task separately from the execution chat", asy
     offset: 0,
   });
   useRightPanelStore.getState().closeAllSurfaces(host);
+});
+
+it("restores the script to canvas boundary when paging across the first visible dispatch", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const card = (ordinal: number) => ({
+    id: RunId.make("run-" + ordinal),
+    ordinal,
+    userMessageId: MessageId.make("message-" + ordinal),
+    projectTaskThreadId: ThreadId.make(ordinal < 9 ? "script" : "canvas"),
+    title: ordinal < 9 ? "英文演讲稿打印版Word整理" : "Obsidian 科研画布插件开发与安装",
+  });
+  const recent = [14, 16, 17].map((ordinal) => ({
+    ...card(ordinal),
+    threadId: projection.thread.id,
+    status: "completed" as const,
+    providerInstanceId: projection.thread.providerInstanceId,
+    modelSelection: projection.thread.modelSelection,
+    providerThreadId: null,
+    rootNodeId: null,
+    activeAttemptId: null,
+    requestedAt: projection.updatedAt,
+    startedAt: projection.updatedAt,
+    completedAt: projection.updatedAt,
+    checkpointId: null,
+    contextHandoffId: null,
+  }));
+  const initial = { ...projection, runs: recent };
+  const row = (ordinal: number) =>
+    v2Item("user_message", {
+      id: "item-" + ordinal,
+      messageId: "message-" + ordinal,
+      runId: "run-" + ordinal,
+      ordinal,
+    });
+  const first = mergeOlderHistoryIntoProjection(initial, [row(9)], undefined, [card(8), card(9)]);
+  const both = mergeOlderHistoryIntoProjection(first, [row(8)], undefined, [card(7), card(8)]);
+  const together = mergeOlderHistoryIntoProjection(initial, [row(8), row(9)], undefined, [
+    card(7),
+    card(8),
+    card(9),
+  ]);
+  const overlap = mergeOlderHistoryIntoProjection(first, [row(9)], undefined, [
+    { ...card(14), projectTaskThreadId: ThreadId.make("stale") },
+  ]);
+  const boundaries = workerCardBoundaries(first.runs, undefined, first.historyCardRuns);
+  expect(boundaries.size).toBe(1);
+  for (const loaded of [both, together, overlap]) {
+    expect(loaded.runs).toBe(recent);
+    expect(workerCardBoundaries(loaded.runs, undefined, loaded.historyCardRuns)).toEqual(
+      boundaries,
+    );
+  }
+  const entry = {
+    ...message(
+      "派单说明：已安排 [[worker]] 开发 Obsidian 科研画布主界面",
+      { createdBy: "agent", senderThreadId: ThreadId.make("project") },
+      "message-9",
+    ),
+    projectedItem: row(9),
+  };
+  const locale = "zh-CN";
+  await using screen = await render(
+    <WebI18nContext
+      value={{
+        locale,
+        appLocale: locale,
+        setAppLocale: () => {},
+        t: (key, values) => translateWebMessage(locale, key, values),
+      }}
+    >
+      <WorkerCardBoundaries value={boundaries}>
+        <MessagesTimeline {...baseProps()} timelineEntries={[entry]} />
+      </WorkerCardBoundaries>
+    </WebI18nContext>,
+  );
+  for (const label of [card(8).title, "→", card(9).title, "历史模式未知"])
+    await expect.element(screen.getByText(label, { exact: true })).toBeVisible();
 });
 
 it("separates card switches, folds dispatch markers and distinguishes same-name deliverables", async () => {

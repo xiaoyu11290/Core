@@ -44,6 +44,7 @@ import { MessagesTimeline } from "./MessagesTimeline";
  */
 export function ThreadTimeline({
   workerRuns,
+  historyCardRuns,
   workerParent,
   projectMode = null,
   projectProjection = null,
@@ -57,6 +58,7 @@ export function ThreadTimeline({
   detailLoading,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+  historyCardRuns?: OrchestrationV2ThreadProjection["historyCardRuns"];
   workerRuns?: OrchestrationV2ThreadProjection["runs"] | undefined;
   workerParent?: ScopedThreadRef | null;
   projectMode?: CoreTimelineMode | null;
@@ -81,7 +83,11 @@ export function ThreadTimeline({
       ((run.delegatedTaskId && !run.projectTaskThreadId) || (index > 0 && run.projectTaskThreadId)),
   );
   const parent = useQuietThreadProjection(legacy ? (workerParent ?? null) : null);
-  const boundaries = workerCardBoundaries(workerRuns, parent?.projection.subagents);
+  const boundaries = workerCardBoundaries(
+    workerRuns,
+    parent?.projection.subagents,
+    historyCardRuns,
+  );
   const quotaItems = useProjectQuotaItems(quotaScope);
   const cards = ownQuota ? [ownQuota, ...quotaItems] : quotaItems;
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
