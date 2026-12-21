@@ -4929,6 +4929,8 @@ describe("OrchestratorMcpService thread lookup", () => {
                 getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(target)),
                 sendToThread: (input) => {
                   inputs.push(input);
+                  assert.isUndefined(input.projectHandoff);
+                  assert.isUndefined(input.freshContext);
                   return Effect.succeed({
                     run: { id: RunId.make("run:sent"), status: "running" },
                     delivery: "started",
@@ -6198,6 +6200,14 @@ describe("OrchestratorMcpService thread stop", () => {
                   });
                 const plain = yield* direct("core:plain", "Recheck the notes");
                 assert.equal(plain.projectTaskThreadId, firstAck.projectTaskThreadId);
+                assert.isUndefined(plain.projectDispatch);
+                assert.isUndefined(plain.freshContext);
+                const listed = yield* mcp.listThreads(caller, { includeSubagents: true });
+                const profile = listed.threads.find(
+                  (item) => item.threadId === firstAck.childThreadId,
+                )?.workerProfile;
+                assert.equal(profile?.lastCard, "Release evidence");
+                assert.equal(profile?.cardCount, 1);
                 yield* worker.drain();
                 yield* Fiber.join(continuing);
                 const reuse = yield* mcp.sendToThread(
@@ -6326,6 +6336,46 @@ describe("OrchestratorMcpService thread stop", () => {
                 firstAck.childThreadId!,
               )).runs.find((run) => run.id === reused.runId)!;
               assert.notEqual(reusedRun.projectTaskThreadId, firstAck.projectTaskThreadId);
+              assert.isTrue(reusedRun.freshContext);
+              assert.equal(reusedRun.projectDispatch?.previousTaskId, firstAck.projectTaskThreadId);
+              assert.equal(reusedRun.projectDispatch?.previousTitle, "Release evidence");
+              assert.equal(reusedRun.projectDispatch?.title, "Write paper");
+              const replay = yield* mcp.sendToThread(caller, {
+                threadId: firstAck.childThreadId!,
+                message: "Research for paper",
+                newProjectTaskTitle: "Write paper",
+                stageTitle: "Research sources",
+                continueDispatch: true,
+                clientRequestId: "cross-task-paper",
+              });
+              assert.equal(replay.runId, reused.runId);
+              assert.equal(replay.taskId, reused.taskId);
+              assert.equal(replay.historyMode, "fresh");
+              assert.isTrue(replay.cardSwitch);
+              const conflict = yield* Effect.flip(
+                mcp.sendToThread(caller, {
+                  threadId: firstAck.childThreadId!,
+                  message: "Start fresh",
+                  projectTaskThreadId: firstAck.projectTaskThreadId!,
+                  freshContext: true,
+                  mode: "steer",
+                  clientRequestId: "cannot-steer-fresh",
+                }),
+              );
+              assert.equal(conflict.code, "invalid_request");
+              assert.include(conflict.message, "queue");
+              const implicitConflict = yield* Effect.flip(
+                mcp.sendToThread(caller, {
+                  threadId: firstAck.childThreadId!,
+                  message: "Resume original work",
+                  projectTaskThreadId: firstAck.projectTaskThreadId!,
+                  mode: "steer",
+                  clientRequestId: "cannot-steer-another-card",
+                }),
+              );
+              assert.include(implicitConflict.message, "新会话");
+              assert.isTrue(reused.cardSwitch);
+              assert.equal(reused.historyMode, "fresh");
               const paper = yield* gate.taskBoard({
                 ...boardInput,
                 activityTaskId: `task:${reusedRun.projectTaskThreadId}`,
@@ -6388,6 +6438,17 @@ describe("OrchestratorMcpService thread stop", () => {
               yield* worker.drain();
               yield* Fiber.join(paperStarted);
               const paperHistory = yield* engine.getThreadProjection(firstAck.childThreadId!);
+              const paperTurn = paperHistory.turnItems.find(
+                (item) => item.type === "user_message" && item.messageId === reused.messageId,
+              );
+              assert.equal(
+                paperTurn?.type === "user_message" && paperTurn.projectDispatch?.historyMode,
+                "fresh",
+              );
+              assert.notEqual(
+                paperHistory.runs.find((run) => run.id === reused.runId)?.providerThreadId,
+                activeComment.providerThreadId,
+              );
               if (checkQuotedRestart) {
                 const owner = firstAck.childThreadId!;
                 const a = firstAck.projectTaskThreadId!,
@@ -6591,6 +6652,8 @@ describe("OrchestratorMcpService thread stop", () => {
                 },
               );
               assert.equal(joinedExistingTask.projectTaskThreadId, lastAck.projectTaskThreadId);
+              assert.isTrue(joinedExistingTask.cardSwitch);
+              assert.equal(joinedExistingTask.historyMode, "fresh");
               const siblingWithReusedWorker = yield* gate.taskBoard({
                 ...boardInput,
                 activityTaskId: `task:${lastAck.projectTaskThreadId}`,
@@ -6624,17 +6687,35 @@ describe("OrchestratorMcpService thread stop", () => {
                 },
               );
               assert.equal(continued.projectTaskThreadId, reusedRun.projectTaskThreadId);
+              assert.isTrue(continued.cardSwitch);
+              assert.equal(continued.historyMode, "fresh");
               const returned = yield* mcp.sendToThread(
                 { ...scope, coreProjectMain: true },
                 {
                   threadId: firstAck.childThreadId!,
                   projectTaskThreadId: firstAck.projectTaskThreadId!,
                   message: "Return to gathering evidence",
+                  freshContext: false,
+                  reuseReason: "Keep the paper's evidence checklist",
                   continueDispatch: true,
                   clientRequestId: "return-to-gathering",
                 },
               );
               assert.equal(returned.projectTaskThreadId, firstAck.projectTaskThreadId);
+              assert.isTrue(returned.cardSwitch);
+              assert.equal(returned.historyMode, "continued");
+              const returnedRun = (yield* engine.getThreadProjection(
+                firstAck.childThreadId!,
+              )).runs.find((run) => run.id === returned.runId);
+              assert.equal(
+                returnedRun?.projectDispatch?.previousTaskId,
+                reusedRun.projectTaskThreadId,
+              );
+              assert.equal(
+                returnedRun?.projectDispatch?.reuseReason,
+                "Keep the paper's evidence checklist",
+              );
+              assert.notEqual(returnedRun?.freshContext, true);
               const staleReport = yield* Effect.flip(mcp.reviewProjectReport(reviewScope, verdict));
               assert.equal(staleReport.code, "invalid_request");
               const selectedAgain = yield* gate.taskBoard(boardInput);
@@ -6769,6 +6850,8 @@ describe("OrchestratorMcpService thread stop", () => {
                 });
                 yield* worker.drain();
                 assert.equal(implementation.projectTaskThreadId, card.projectTaskThreadId);
+                assert.isFalse(implementation.cardSwitch);
+                assert.equal(implementation.historyMode, "continued");
                 const view = yield* gate.taskBoard({
                   ...boardInput,
                   timeline: true,

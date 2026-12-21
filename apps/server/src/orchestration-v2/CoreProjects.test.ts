@@ -302,6 +302,65 @@ it.effect.each(["cancel", "choose", "deadline"] as const)(
   },
 );
 
+it.effect(
+  "loads candidate evidence in one statement without copying transcripts or path prefixes",
+  () =>
+    Effect.gen(function* () {
+      const gate = yield* CoreProjects;
+      const sql = yield* SqlClient.SqlClient;
+      const at = "2026-01-01T00:00:00.000Z";
+      const children = [ThreadId.make("old"), ThreadId.make("second")];
+      for (const child of children) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json,active_provider_thread_id)
+        VALUES (${child},${projectId},'worker','codex','auto','default',${at},${at},'{}',${child})`;
+        for (const key of ["slides", "script"]) {
+          yield* sql`INSERT INTO orchestration_v2_projection_subagents
+          (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,started_at,completed_at,updated_at,payload_json,task_artifact_paths)
+          VALUES (${child + key},${threadId},'node','codex',${child},'app_owned','completed',${at},${at},${at},
+          ${JSON.stringify({
+            projectTaskThreadId: key,
+            projectTaskTitle: key,
+            stageTitle: "Print",
+            prompt: "private prompt",
+            result:
+              child === "old" ? "完成校对。后文不应出现" : "See /Users/jane/Private Folder/report",
+          })},
+          ${"/Users/jane/a.docx\nC:\\Private\\b.pdf\n/c.png"})`;
+        }
+      }
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id,thread_id,provider_thread_id,node_id,ordinal,status,payload_json)
+      VALUES ('pt','second','second','node',1,'completed',${JSON.stringify({ tokenUsage: { usedTokens: 330, maxTokens: 800, updatedAt: at } })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES ('working','second',1,'codex','running',${at},'{"projectTaskThreadId":"script"}'),
+               ('later','second',2,'codex','queued',${at},'{"projectTaskThreadId":"slides"}')`;
+      let reads = 0;
+      const summaries = yield* gate.workerProfiles(threadId, children).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          reads++;
+          return Effect.succeed(statement);
+        }),
+      );
+      assert.equal(reads, 1);
+      assert.equal(summaries.size, 2);
+      const old = summaries.get(ThreadId.make("old"))!;
+      assert.equal(old.lastCard, "script");
+      assert.equal(old.lastStage, "Print");
+      assert.equal(old.cardCount, 2);
+      assert.equal(old.summary, "完成校对");
+      assert.deepEqual(old.artifacts, ["a.docx", "b.pdf"]);
+      assert.isNull(old.usage);
+      const second = summaries.get(ThreadId.make("second"))!;
+      assert.isUndefined(second.summary);
+      assert.equal(second.activeCard, "script");
+      assert.deepEqual(second.usage, { usedTokens: 330, maxTokens: 800, updatedAt: at });
+      assert.notInclude(JSON.stringify([...summaries]), "jane");
+      assert.equal((yield* gate.workerProfiles(ThreadId.make("unrelated"), children)).size, 0);
+    }).pipe(Effect.provide(testLayer([]))),
+);
+
 it.effect("reports only measured, current-project outcomes to the worker picker", () =>
   Effect.gen(function* () {
     const gate = yield* CoreProjects;

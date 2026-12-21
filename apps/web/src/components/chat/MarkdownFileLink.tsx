@@ -44,6 +44,7 @@ interface MarkdownFileLinkProps {
   line?: number | undefined;
   label: string;
   card?: boolean;
+  directory?: string | undefined;
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
@@ -70,6 +71,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   line,
   label,
   card = false,
+  directory,
   copyMarkdown,
   theme,
   threadRef,
@@ -396,8 +398,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{label}</span>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block truncate text-xs text-muted-foreground">
             {iconPath.split(".").at(-1)?.toUpperCase()}
+            {directory && (
+              <span className="ml-2 border-l border-border pl-2" dir="auto">
+                {directory}
+              </span>
+            )}
           </span>
         </span>
       </>
@@ -496,6 +503,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.line === next.line &&
     previous.label === next.label &&
     previous.card === next.card &&
+    previous.directory === next.directory &&
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&

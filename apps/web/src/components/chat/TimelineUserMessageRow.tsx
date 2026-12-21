@@ -10,7 +10,13 @@ import {
 } from "@t3tools/shared/markdownPipeline";
 import { findRevealRef } from "./markdownFindContext";
 import { getQuestionAnswerText } from "@t3tools/client-runtime/work-log/user-input";
-import { CoreProjectTimeline, ProjectTaskHistoryContext } from "./coreProjectTimeline";
+import {
+  CoreProjectTimeline,
+  ProjectTaskHistoryContext,
+  WorkerCardBoundaries,
+  type CardBoundary,
+  foldedDispatchSummary,
+} from "./coreProjectTimeline";
 import {
   type EnvironmentId,
   type MessageId,
@@ -272,13 +278,71 @@ function UserVideoAttachment({
   );
 }
 
+function CardSwitchRow({ boundary }: { boundary: CardBoundary }) {
+  const zh = useI18n().locale === "zh-CN";
+  const fresh = boundary.historyMode === "fresh";
+  const mode = fresh
+    ? zh
+      ? "新会话"
+      : "New session"
+    : boundary.historyMode === "continued"
+      ? zh
+        ? "延续历史"
+        : "History retained"
+      : zh
+        ? "历史模式未知"
+        : "History unknown";
+  return (
+    <div
+      className="my-4 border-t border-border pt-3 text-xs"
+      data-project-card-switch={boundary.historyMode}
+    >
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 truncate text-muted-foreground">
+          {boundary.previousTitle || (zh ? "上一任务" : "Previous task")}
+        </span>
+        <span className="text-muted-foreground">→</span>
+        <span className="min-w-0 truncate font-medium text-foreground">
+          {boundary.title || (zh ? "当前任务" : "Current task")}
+        </span>
+        <span
+          className={cn(
+            "ml-auto shrink-0 rounded-full px-2 py-1 font-medium",
+            fresh ? "bg-info/10 text-info" : "bg-muted text-muted-foreground",
+          )}
+        >
+          {mode}
+        </span>
+      </div>
+      {boundary.reuseReason && (
+        <p className="mt-1.5 line-clamp-2 wrap-anywhere text-muted-foreground">
+          {boundary.reuseReason}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+  const dispatch = item?.type === "user_message" ? item.projectDispatch : undefined;
+  const restored = use(WorkerCardBoundaries).get(row.message.id);
+  const boundary = dispatch?.previousTaskId
+    ? {
+        ...dispatch,
+        previousTitle: dispatch.previousTitle ?? restored?.previousTitle,
+        title: dispatch.title ?? restored?.title,
+      }
+    : restored;
   return (
     <>
-      {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
+      {boundary ? (
+        <CardSwitchRow boundary={boundary} />
+      ) : item?.type === "user_message" && item.freshContext ? (
+        <FreshSessionRow />
+      ) : null}
       {modelSwitch ? (
         <ModelSwitchRow environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
       ) : null}
@@ -614,10 +678,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   const promptLink = promptLinkFor(plainText);
   const foldSummary =
-    plainText
-      .split(/\r?\n/)
-      .find((line) => line.trim().length > 0)
-      ?.trim() ?? "";
+    (folded ? foldedDispatchSummary(plainText) : undefined) ??
+    plainText.trimStart().split(/\r?\n/u, 1)[0]?.trim() ??
+    "";
   const mediaCopyRecords = mediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);

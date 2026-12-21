@@ -207,7 +207,11 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionRun,
+  projectDispatchBoundary,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -2669,13 +2673,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const followsCurrent = followsCurrentConversation(queuedMessage);
-      const freshContext = queuedRun.freshContext === true;
+      const projectDispatch =
+        queuedRun.projectDispatch && queuedRun.projectTaskThreadId
+          ? projectDispatchBoundary(
+              projection,
+              queuedRun.projectTaskThreadId,
+              queuedRun.projectDispatch,
+              "start",
+            )
+          : undefined;
+      const freshContext = projectDispatch
+        ? projectDispatch.historyMode === "fresh"
+        : queuedRun.freshContext === true;
       const activeProviderThread = dispatchProviderThread(projection, queuedMessage, freshContext);
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // A run queued before a fresh run started is bound to the conversation that run left behind.
       const followsLatestContext =
         !freshContext &&
-        (followsCurrent || providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
+        (projectDispatch !== undefined ||
+          followsCurrent ||
+          providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
       const targetProviderThread = followsLatestContext
         ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
           !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
@@ -3019,6 +3036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        ...(projectDispatch ? { projectDispatch, freshContext } : {}),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -3071,6 +3089,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {}
             : { idleCompaction: queuedMessage.idleCompaction }),
         }),
+        ...(projectDispatch ? { projectDispatch } : {}),
         ...(freshContext ? { freshContext: true } : {}),
         providerThreadId: queuedProviderThread.id,
         inputIntent: "queued_turn",
@@ -6960,6 +6979,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     initialAssignmentId?: NodeId,
+    priorAssignments?: ReadonlyArray<OrchestrationV2Subagent>,
   ) {
     // A compacted thread reads every run and turn item, but attempts, nodes, messages and provider
     // turns only for its recent runs and the runs this command names. An idle compaction reads
@@ -7473,7 +7493,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "start_immediately" };
     }
-    const freshContext = command.freshContext === true;
+    const handoff = command.projectHandoff;
+    let projectDispatch =
+      handoff &&
+      continuedProjectTaskThreadId &&
+      command.createdBy === "agent" &&
+      command.senderThreadId &&
+      isProjectWorker(command.senderThreadId, previous)
+        ? projectDispatchBoundary(projection, continuedProjectTaskThreadId, {
+            title: command.projectTaskTitle,
+            requestedFreshContext: command.freshContext,
+            reuseReason: handoff.reuseReason,
+          })
+        : undefined;
+    if (projectDispatch?.previousTaskId && !projectDispatch.previousTitle) {
+      const previousKey = projectDispatch.previousTaskId;
+      const assignment = priorAssignments?.find((task) => task.projectTaskThreadId === previousKey);
+      projectDispatch = {
+        ...projectDispatch,
+        previousTitle:
+          assignment?.projectTaskTitle ??
+          (previousKey === previous.lineage.projectTaskThreadId ? previous.title : undefined),
+      };
+    }
+    const freshContext = projectDispatch
+      ? projectDispatch.historyMode === "fresh"
+      : command.freshContext === true;
+    if (freshContext && handoff?.steering) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "新会话不能引导当前轮。请另开执行者或等待本轮结束后排队派单。",
+      });
+    }
     if (
       freshContext &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -8075,6 +8127,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedProjectTaskThreadId
           ? { projectTaskThreadId: continuedProjectTaskThreadId }
           : {}),
+        ...(projectDispatch ? { projectDispatch } : {}),
         ...(freshContext ? { freshContext: true } : {}),
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -8500,6 +8553,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { projectTaskThreadId: continuedProjectTaskThreadId }
           : {}),
         ...wakeWorkStartedAt(projection, command),
+        ...(projectDispatch ? { projectDispatch } : {}),
         ...(freshContext ? { freshContext: true } : {}),
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -8587,6 +8641,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
+        ...(projectDispatch ? { projectDispatch } : {}),
         ...(freshContext ? { freshContext: true } : {}),
         ...(run.contextHandoffId === null ? modelSwitchSince(projection, modelSelection) : {}),
       };
@@ -9300,6 +9355,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(continuedProjectTaskThreadId
         ? { projectTaskThreadId: continuedProjectTaskThreadId }
         : {}),
+      ...(projectDispatch ? { projectDispatch } : {}),
       ...wakeWorkStartedAt(projection, command),
     };
     const attempt: OrchestrationV2RunAttempt = {
@@ -9384,6 +9440,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       text: dispatchText,
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
+      ...(projectDispatch ? { projectDispatch } : {}),
       ...(run.contextHandoffId === null
         ? modelSwitchSince(
             projection,
@@ -12256,7 +12313,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // Skipping compaction starts the message as its own turn; steering would join the current one.
-    if (queuedRun.freshContext === true) {
+    if (
+      queuedRun.freshContext === true ||
+      (queuedRun.projectDispatch &&
+        queuedRun.projectTaskThreadId &&
+        projectDispatchBoundary(
+          projection,
+          queuedRun.projectTaskThreadId,
+          queuedRun.projectDispatch,
+          "start",
+        ).historyMode === "fresh")
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -16161,6 +16228,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "citation" in record &&
             record.citation.threadId === thread.id,
         );
+        let priorAssignments: ReadonlyArray<OrchestrationV2Subagent> | undefined;
         let routedAssignment: OrchestrationV2Subagent | undefined;
         let routedTaskId = coreChild && hasQuote ? undefined : command.projectTaskThreadId;
         let chatOnly = coreChild && command.taskChatOnly === true && !hasQuote;
@@ -16211,7 +16279,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             routedTaskId = routing.taskId;
           }
         } else if (
-          coreChild &&
+          (coreChild || command.projectHandoff) &&
           routedTaskId &&
           command.createdBy === "agent" &&
           command.senderThreadId &&
@@ -16220,6 +16288,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const subagents = yield* readCoreChildAssignments(command.senderThreadId, thread.id).pipe(
             mapDispatchError(command),
           );
+          priorAssignments = subagents;
           const routing = resolveCoreChildFollowup(
             subagents,
             thread.id,
@@ -16257,7 +16326,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 deliveryIntent: undefined,
               }
             : attributed;
-        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        cancelUnsettledEffects = yield* dispatchMessage(
+          dispatched,
+          events,
+          effects,
+          undefined,
+          priorAssignments,
+        );
         if (!chatOnly) {
           yield* recordSubagentFollowup(dispatched, events, undefined, routedAssignment).pipe(
             mapDispatchError(command),

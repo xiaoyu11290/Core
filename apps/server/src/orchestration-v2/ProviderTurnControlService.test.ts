@@ -214,6 +214,7 @@ it.effect(
           goalDeliveriesAccepted: () => Effect.die("unused goalDeliveriesAccepted"),
           getTimelineCard: () => Effect.succeed(null),
           getChildBindings: () => Effect.succeed([]),
+          getWorkerProfiles: () => Effect.succeed(new Map()),
           getCoreTaskRouting: () => Effect.succeed(null),
           apply: () => Effect.void,
           getPendingAccountContinuations: () => Effect.succeed([]),

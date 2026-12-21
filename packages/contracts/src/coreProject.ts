@@ -20,6 +20,23 @@ import type {
   OrchestrationV2AppThreadLineage,
 } from "./orchestrationV2.ts";
 
+export const CoreWorkerProfile = Schema.Struct({
+  cardCount: NonNegativeInt,
+  lastCard: Schema.optional(Schema.String),
+  lastStage: Schema.optional(Schema.String),
+  summary: Schema.optional(Schema.String),
+  artifacts: Schema.Array(Schema.String),
+  activeCard: Schema.optional(Schema.String),
+  usage: Schema.NullOr(
+    Schema.Struct({
+      usedTokens: NonNegativeInt,
+      maxTokens: Schema.NullOr(NonNegativeInt),
+      updatedAt: Schema.String,
+    }),
+  ),
+});
+export type CoreWorkerProfile = typeof CoreWorkerProfile.Type;
+
 /** Relative to the checkout where the project thread performs its work. */
 export const CORE_PROJECT_ARTIFACTS_DIRECTORY = "artifacts";
 

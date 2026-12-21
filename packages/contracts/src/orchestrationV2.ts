@@ -741,7 +741,17 @@ const OrchestrationV2TaskQuote = Schema.Struct({
   snippet: Schema.String,
 });
 
+const ProjectDispatch = Schema.Struct({
+  title: Schema.optional(Schema.String),
+  previousTaskId: Schema.optional(ThreadId),
+  previousTitle: Schema.optional(Schema.String),
+  historyMode: Schema.Literals(["fresh", "continued"]),
+  requestedFreshContext: Schema.optional(Schema.Boolean),
+  reuseReason: Schema.optional(Schema.String),
+});
+
 export const OrchestrationV2Run = Schema.Struct({
+  projectDispatch: Schema.optional(ProjectDispatch),
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,
@@ -1772,6 +1782,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
+    projectDispatch: OrchestrationV2Run.fields.projectDispatch,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
     /** Same as the text of message `messageId`. */
@@ -2677,6 +2688,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
+    projectDispatch: OrchestrationV2Run.fields.projectDispatch,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
     context: Schema.optional(OrchestrationMessageContext),
@@ -3424,6 +3436,12 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    projectHandoff: Schema.optional(
+      Schema.Struct({
+        reuseReason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+        steering: Schema.optional(Schema.Boolean),
+      }),
+    ),
     taskChatOnly: Schema.optional(Schema.Boolean),
     sourceCardId: Schema.optional(TrimmedNonEmptyString),
     sourceNodeId: Schema.optional(TrimmedNonEmptyString),

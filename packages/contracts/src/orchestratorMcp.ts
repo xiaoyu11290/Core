@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { CoreWorkerProfile } from "./coreProject.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -185,7 +186,7 @@ const stageTitle = Schema.optional(
 const newProjectTaskTitle = Schema.optional(
   TrimmedNonEmptyString.check(Schema.isMaxLength(80)).annotate({
     description:
-      "Core project main: name the new card for an independently accepted deliverable, in the user's language. Mutually exclusive with projectTaskThreadId. Use title for the child chat and stageTitle for the assignment.",
+      "Core main: name an independent deliverable in the user's language. Excludes projectTaskThreadId. title names the chat, stageTitle the stage.",
   }),
 );
 
@@ -488,6 +489,7 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
 export const OrchestratorMcpThreadListItem = Schema.Struct({
+  workerProfile: Schema.optional(CoreWorkerProfile),
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,
@@ -648,7 +650,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   projectTaskThreadId: Schema.optional(
     ThreadId.annotate({
       description:
-        "Core main: assign this send to an existing project task. Required when this child has worked on multiple cards unless you supply newProjectTaskTitle.",
+        "Core main: existing card key. Specify it or newProjectTaskTitle for multi-card children.",
     }),
   ),
   sourceCardId: Schema.optional(TrimmedNonEmptyString),
@@ -657,11 +659,11 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
+  reuseReason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
   mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Start a new provider session without the thread's earlier context, like /clear. Never steers.",
+      description: "New session, never steer. Defaults on for card switches.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
@@ -669,6 +671,8 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
+  cardSwitch: Schema.optional(Schema.Boolean),
+  historyMode: Schema.optional(Schema.Literals(["fresh", "continued"])),
   threadId: ThreadId,
   projectTaskThreadId: Schema.optional(ThreadId),
   link: Schema.optional(Schema.String),

@@ -9,6 +9,7 @@ import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import { codexPluginInputs } from "@t3tools/shared/codexPluginMentions";
 import {
   prepareProjectIndex,
+  projectWorkerRoster,
   workerNoteDirectory,
   workerReportInScope,
   projectTaskBrief,
@@ -1456,18 +1457,43 @@ export const layer: Layer.Layer<
         const receipt = key ? acceptedProjectIndexes.get(key) : undefined;
         return receipt?.taskScope === taskScope ? receipt : undefined;
       };
-      const prepareBrief = (key: string | undefined) => {
+      let receiptKey = directoryKey(providerThread.nativeThreadRef?.nativeId);
+      const makeIndex = (key: string | undefined) =>
+        coordinator && showIndex
+          ? prepareProjectIndex(
+              coordinator,
+              memory,
+              requestText,
+              acceptedBrief(key)?.memory,
+              reusableChildThreads,
+            )
+          : undefined;
+      const initialIndex = makeIndex(receiptKey);
+      const coordinatorText = wantsVisual ? CHAT_CHART_HINT + "\n\n" + requestText : requestText;
+      const roster =
+        coreProjectMain && (showIndex || showTaskHistory)
+          ? projectWorkerRoster(
+              coordinator,
+              memory,
+              coordinatorText,
+              reusableChildThreads,
+              initialIndex?.referencedOwner,
+            )
+          : undefined;
+      const candidates = roster
+        ? new Set(
+            [...roster.active, ...roster.completed.map(({ task }) => task)].flatMap((task) =>
+              task.childThreadId && !task.remoteChild ? [task.childThreadId] : [],
+            ),
+          )
+        : undefined;
+      const workerProfiles = candidates?.size
+        ? yield* projectionStore
+            .getWorkerProfiles(projection.thread.id, [...candidates])
+            .pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const prepareBrief = (key: string | undefined, index = makeIndex(key)) => {
         const previousDirectory = acceptedBrief(key)?.directory;
-        const index =
-          coordinator && showIndex
-            ? prepareProjectIndex(
-                coordinator,
-                memory,
-                requestText,
-                acceptedBrief(key)?.memory,
-                reusableChildThreads,
-              )
-            : undefined;
         return {
           text: projectTurnText(
             coordinator && {
@@ -1477,7 +1503,7 @@ export const layer: Layer.Layer<
                 coordinator.dispatchDetail ?? configuration.success.coreDispatchDetail ?? "normal",
             },
             projection.thread,
-            wantsVisual ? CHAT_CHART_HINT + "\n\n" + requestText : requestText,
+            coordinatorText,
             memory,
             configuration.success.coreDefaultWorkerPolicy,
             workerBranch,
@@ -1485,6 +1511,8 @@ export const layer: Layer.Layer<
             {
               text: [routingBrief, index?.text, taskContext].filter(Boolean).join("\n"),
               referencedOwner: index?.referencedOwner,
+              roster,
+              workerProfiles,
             },
             reusableChildThreads,
             undefined,
@@ -1501,8 +1529,7 @@ export const layer: Layer.Layer<
           index,
         };
       };
-      let receiptKey = directoryKey(providerThread.nativeThreadRef?.nativeId);
-      let brief = prepareBrief(receiptKey);
+      let brief = prepareBrief(receiptKey, initialIndex);
       let userText = brief.text;
       // Native goal commands go verbatim; handoff history waits a turn.
       const goalCommand =

@@ -2,7 +2,11 @@ import { undispatchedOriginTitle } from "./CoreTaskTimeline.ts";
 import { goalDeliveriesAccepted } from "./CoreProjectTaskBoard.ts";
 import { projectDeliveryRevision, reportedFiles } from "@t3tools/shared/coreProjectMemory";
 import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
-import { readCoreTaskRouting, type CoreTaskRouting } from "./CoreTaskRouting.ts";
+import {
+  readWorkerProfiles,
+  readCoreTaskRouting,
+  type CoreTaskRouting,
+} from "./CoreTaskRouting.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -40,6 +44,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
+  CoreWorkerProfile,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
@@ -534,6 +539,10 @@ export interface ProjectionStoreV2Shape {
     readonly { key: string; preferred: number; status: string }[],
     ProjectionStoreV2Error
   >;
+  readonly getWorkerProfiles: (
+    root: ThreadId,
+    children: readonly ThreadId[],
+  ) => Effect.Effect<ReadonlyMap<ThreadId, CoreWorkerProfile>, ProjectionStoreV2Error>;
   readonly getCoreTaskRouting: (
     threadId: ThreadId,
     runId: RunId,
@@ -9510,6 +9519,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           preferred: number;
           status: string;
         }>`SELECT substr(b.card_id,6) AS key,b.is_user_default AS preferred,t.status FROM core_task_thread_bindings b JOIN core_project_tasks t USING(card_id) WHERE b.root_thread_id=${root} AND b.child_thread_id=${child}`.pipe(
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
+        ),
+      getWorkerProfiles: (root, children) =>
+        readWorkerProfiles(root, children).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
         ),
       getCoreTaskRouting: (threadId, runId) =>

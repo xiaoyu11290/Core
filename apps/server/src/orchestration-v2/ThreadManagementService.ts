@@ -153,6 +153,10 @@ export interface ThreadManagementSendInput {
   readonly messageId: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
+  readonly projectHandoff?: {
+    readonly reuseReason?: string | undefined;
+    readonly steering?: boolean | undefined;
+  };
   readonly continueDispatch?: boolean;
   readonly projectTaskThreadId?: ThreadId;
   readonly sourceCardId?: string;
@@ -966,7 +970,8 @@ const make = Effect.gen(function* () {
       text: input.text,
       attachments: input.attachments,
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      ...(input.freshContext ? { freshContext: true } : {}),
+      ...(input.projectHandoff ? { projectHandoff: input.projectHandoff } : {}),
+      ...(input.freshContext !== undefined ? { freshContext: input.freshContext } : {}),
       dispatchMode,
       ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
       createdBy: input.createdBy,

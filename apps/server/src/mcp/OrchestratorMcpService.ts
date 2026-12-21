@@ -4282,10 +4282,27 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
+      const core =
+        scope.coreProjectMain && parent && page.length
+          ? yield* Effect.serviceOption(CoreProjects)
+          : Option.none();
+      const profiles =
+        parent && Option.isSome(core)
+          ? yield* core.value
+              .workerProfiles(
+                parent.thread.id,
+                page.map((thread) => thread.id),
+              )
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) => {
+          const item = listItemFromShell(scope, shell, nowMs);
+          const workerProfile = profiles?.get(shell.id);
+          return workerProfile ? { ...item, workerProfile } : item;
+        }),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -4495,6 +4512,7 @@ const make = Effect.gen(function* () {
         input.newProjectTaskTitle && ownerRun
           ? newProjectTaskId(commandId)
           : (matched?.projectTaskThreadId ?? requestedTask ?? previous?.projectTaskThreadId);
+      let steering = false;
       const projectTaskTitle =
         input.newProjectTaskTitle ??
         registered?.title ??
@@ -4555,13 +4573,25 @@ const make = Effect.gen(function* () {
           const issue = coreTaskSendIssue(context, input.threadId);
           if (issue && !writingHandoff && !input.projectTaskThreadId && !input.newProjectTaskTitle)
             return yield* failure("invalid_request", issue);
-          if (context?.steering && context.owners.length && input.freshContext)
+          steering = !!context?.steering && context.owners.length > 0;
+          if (steering && input.freshContext)
             return yield* failure(
               "invalid_request",
-              "引导续办需要保留负责人已有的上下文。请省略 freshContext。",
+              "引导续办需要保留负责人已有的上下文。如需新会话，请另开子对话或等当前轮结束后排队。",
             );
         }
       }
+      const projectSend =
+        scope.coreProjectMain &&
+        ownerRun &&
+        parent &&
+        projectTaskThreadId &&
+        isProjectWorker(parent.thread.id, target.thread);
+      if (projectSend && (mode === "steer" || mode === "restart") && input.freshContext)
+        return yield* failure(
+          "invalid_request",
+          "新会话不能引导或重启当前轮，请用 queue 排队或新建子对话。",
+        );
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -4586,7 +4616,15 @@ const make = Effect.gen(function* () {
             : input.message,
           attachments: [],
           mode,
-          ...(input.freshContext ? { freshContext: true } : {}),
+          ...(projectSend
+            ? {
+                projectHandoff: {
+                  reuseReason: input.reuseReason,
+                  steering: steering || mode === "steer" || mode === "restart",
+                },
+              }
+            : {}),
+          ...(input.freshContext !== undefined ? { freshContext: input.freshContext } : {}),
           createdBy: "agent",
           creationSource: "mcp",
         })
@@ -4625,6 +4663,12 @@ const make = Effect.gen(function* () {
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: result.run.status,
+        ...(result.run.projectDispatch
+          ? {
+              cardSwitch: result.run.projectDispatch.previousTaskId !== undefined,
+              historyMode: result.run.projectDispatch.historyMode,
+            }
+          : {}),
         delivery: result.delivery,
         ...(handingOff ? { next: CORE_MANAGER_HANDOFF_NEXT } : {}),
       } satisfies OrchestratorMcpThreadSendResult;
