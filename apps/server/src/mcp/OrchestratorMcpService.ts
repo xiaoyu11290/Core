@@ -7,6 +7,7 @@ import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/C
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
 import {
   coreGuidanceMatches,
+  coreGuidancePhrases,
   coreRoutingText,
   coreModelAssignment,
   coreModelVisible,
@@ -423,15 +424,24 @@ function listCapabilityModels(input: {
       (!providerText.includes(term) || visible.some((model) => matchesTerm(model, term))),
   );
   if (modelTerms.length > 0) {
+    const phrases =
+      input.compact && modelTerms.length > 1 ? coreGuidancePhrases(modelTerms) : modelTerms;
     const byId: ServerProviderModel[] = [];
     const byNote: ServerProviderModel[] = [];
     const other: ServerProviderModel[] = [];
     for (const model of visible) {
-      if (!modelTerms.every((term) => matchesTerm(model, term))) continue;
+      let matched = modelTerms;
+      if (!modelTerms.every((term) => matchesTerm(model, term))) {
+        if (
+          phrases.length === modelTerms.length ||
+          !phrases.every((term) => matchesTerm(model, term))
+        )
+          continue;
+        matched = phrases;
+      }
       const note = input.savedNote(model.slug);
       if (modelTerms.includes(model.slug.toLowerCase())) byId.push(model);
-      else if (note && modelTerms.some((term) => coreGuidanceMatches(note, term)))
-        byNote.push(model);
+      else if (note && matched.some((term) => coreGuidanceMatches(note, term))) byNote.push(model);
       else other.push(model);
     }
     const matches = [...byId, ...byNote, ...other];

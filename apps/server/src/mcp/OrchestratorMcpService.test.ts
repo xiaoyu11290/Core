@@ -2178,6 +2178,8 @@ describe("OrchestratorMcpService provider resolution", () => {
                           "oc/m11": "复核论文",
                           "oc/m07": null,
                           "openai/gpt-6.2-sol": "仅核对图表",
+                          "oc-lookup": "资料检索与数据分析",
+                          "oc-web": "网页界面，不负责联网检索",
                         },
                       },
                     },
@@ -2266,6 +2268,24 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.deepEqual(front.providers[0]?.models, []);
         const chart = yield* capabilitiesWith("chart", true, scoped);
         assert.equal(chart.providers[0]?.models[0]?.usageNote, "仅核对图表");
+        const specialists = [{ ...catalog[1]!, models: [model("oc-web"), model("oc-lookup")] }];
+        for (const [search, id] of [
+          ["opencode web search", "oc-lookup"],
+          ["data analysis web search", "oc-lookup"],
+          ["oc-lookup web search", "oc-lookup"],
+          ["web ui", "oc-web"],
+        ] as const) {
+          const result = yield* capabilitiesWith(search, true, specialists);
+          assert.deepEqual(
+            result.providers[0]?.models.map((m) => m.id),
+            [id],
+            search,
+          );
+        }
+        const otherSpecialty = yield* capabilitiesWith("web search translation", true, specialists);
+        assert.deepEqual(otherSpecialty.providers[0]?.models, []);
+        const ordinary = yield* capabilitiesWith("web search", false, specialists);
+        assert.deepEqual(ordinary.providers[0]?.models, []);
         const worker = yield* capabilitiesWith("复核论文");
         assert.deepEqual(
           worker.providers.flatMap((p) => p.models),

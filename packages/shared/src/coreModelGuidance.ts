@@ -502,6 +502,17 @@ const specialtyByName = new Map(
   matchers.flatMap(({ group, pattern }) => group.map((name) => [name, pattern] as const)),
 );
 
+export function coreGuidancePhrases(words: readonly string[]) {
+  const phrases: string[] = [];
+  for (const word of words) {
+    const last = phrases.at(-1);
+    const pair = last && last + " " + word;
+    if (pair && specialtyByName.has(pair)) phrases[phrases.length - 1] = pair;
+    else phrases.push(word);
+  }
+  return phrases;
+}
+
 export function coreRoutingText(text: string) {
   return text
     .replaceAll("前后端", "前端和后端")
