@@ -114,7 +114,7 @@
   }
 }
 [data-project-heading]:is(:hover, :focus-within) [data-slot="project-monogram"] {
-  color: var(--foreground);
+  color: var(--info-foreground);
 }
 [data-project-heading][data-current] [data-slot="project-monogram"] {
   color: var(--ring);

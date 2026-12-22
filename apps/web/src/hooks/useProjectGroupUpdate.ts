@@ -103,8 +103,9 @@ export function useProjectGroupUpdate() {
   return { updateProjectGroup, canOrganizeProjectGroup };
 }
 
-/** Pin state for a project group, shared by every list that can pin or unpin a project. */
-export function useProjectPin() {
+type ProjectGroup = { readonly memberProjects: ReadonlyArray<ProjectGroupMember> };
+
+export function useProjectOrganization() {
   const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
   const environments = [...new Set(useProjects().map((project) => project.environmentId))].map(
     (environmentId) => ({ environmentId }),
@@ -113,24 +114,31 @@ export function useProjectPin() {
     environments,
     AuthOrchestrationOperateScope,
   );
-  type PinnableGroup = {
-    readonly memberProjects: ReadonlyArray<ProjectGroupMember>;
-    readonly pinned: boolean;
-  };
-  const canPinProjectGroup = (group: PinnableGroup) =>
+  const canOrganize = (group: ProjectGroup) =>
     canOrganizeProjectGroup(group.memberProjects) &&
     group.memberProjects.every((member) => operableEnvironmentIds.has(member.environmentId));
-  const setProjectGroupPinned = (group: PinnableGroup, pinned: boolean) => {
+  const setProjectGroupPinned = (group: ProjectGroup, pinned: boolean) => {
     void updateProjectGroup(
       group.memberProjects,
       { pinned },
       pinned ? "Failed to pin project" : "Failed to unpin project",
     );
   };
+  const setProjectGroupArchived = (group: ProjectGroup, archived: boolean) =>
+    updateProjectGroup(
+      group.memberProjects,
+      { archived },
+      archived ? "Failed to archive project" : "Failed to unarchive project",
+    );
+  return { canOrganize, setProjectGroupPinned, setProjectGroupArchived };
+}
+
+export function useProjectPin() {
+  const { canOrganize, setProjectGroupPinned } = useProjectOrganization();
   return {
-    canPinProjectGroup,
-    setProjectGroupPinned,
-    toggleProjectGroupPin: (group: PinnableGroup) => setProjectGroupPinned(group, !group.pinned),
+    canPinProjectGroup: canOrganize,
+    toggleProjectGroupPin: (group: ProjectGroup & { readonly pinned: boolean }) =>
+      setProjectGroupPinned(group, !group.pinned),
   };
 }
 

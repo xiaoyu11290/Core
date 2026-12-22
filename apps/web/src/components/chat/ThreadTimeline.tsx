@@ -6,6 +6,8 @@ import {
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
   CoreProjectTimeline,
+  workerCardBoundaries,
+  WorkerCardBoundaries,
   ProjectWorkerTargets,
   ProjectTaskHistoryContext,
   emptyProjectTaskHistory,
@@ -25,7 +27,7 @@ import type {
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
-import { useTimelineVisibleTurnItems } from "../../state/entities";
+import { useQuietThreadProjection, useTimelineVisibleTurnItems } from "../../state/entities";
 import {
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -41,6 +43,9 @@ import { MessagesTimeline } from "./MessagesTimeline";
  * assistant text reaches only its own row, through useAssistantMessageText.
  */
 export function ThreadTimeline({
+  workerRuns,
+  historyCardRuns,
+  workerParent,
   projectMode = null,
   projectProjection = null,
   quotaScope = null,
@@ -53,6 +58,9 @@ export function ThreadTimeline({
   detailLoading,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+  historyCardRuns?: OrchestrationV2ThreadProjection["historyCardRuns"];
+  workerRuns?: OrchestrationV2ThreadProjection["runs"] | undefined;
+  workerParent?: ScopedThreadRef | null;
   projectMode?: CoreTimelineMode | null;
   projectProjection?: Pick<
     OrchestrationV2ThreadProjection,
@@ -69,6 +77,17 @@ export function ThreadTimeline({
   syncing: boolean;
   detailLoading: boolean;
 }) {
+  const legacy = workerRuns?.some(
+    (run, index) =>
+      !run.projectDispatch &&
+      ((run.delegatedTaskId && !run.projectTaskThreadId) || (index > 0 && run.projectTaskThreadId)),
+  );
+  const parent = useQuietThreadProjection(legacy ? (workerParent ?? null) : null);
+  const boundaries = workerCardBoundaries(
+    workerRuns,
+    parent?.projection.subagents,
+    historyCardRuns,
+  );
   const quotaItems = useProjectQuotaItems(quotaScope);
   const cards = ownQuota ? [ownQuota, ...quotaItems] : quotaItems;
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
@@ -146,35 +165,37 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: cacheKey, entries });
   }, [cacheKey, detailLoading, entries]);
   return (
-    <CoreProjectTimeline value={projectMode}>
-      <ProjectTaskHistoryContext value={history}>
-        <ProjectWorkerTargets value={workers}>
-          <MessagesTimeline
-            {...timelineProps}
-            projectThoughtRuns={thoughtRuns}
-            footer={
-              cards.length ? (
-                <>
-                  {timelineProps.footer}
-                  <div className="chat-content-lane">
-                    {cards.map((item) => (
-                      <QuotaRecoveryCard key={item.id} item={item} />
-                    ))}
-                  </div>
-                </>
-              ) : (
-                timelineProps.footer
-              )
-            }
-            projectActivityLabel={
-              projectMode === "brief"
-                ? projectRunActivity(visibleTurnItems, timelineProps.runningRunId, locale)
-                : undefined
-            }
-            timelineEntries={displayedEntries}
-          />
-        </ProjectWorkerTargets>
-      </ProjectTaskHistoryContext>
-    </CoreProjectTimeline>
+    <WorkerCardBoundaries value={boundaries}>
+      <CoreProjectTimeline value={projectMode}>
+        <ProjectTaskHistoryContext value={history}>
+          <ProjectWorkerTargets value={workers}>
+            <MessagesTimeline
+              {...timelineProps}
+              projectThoughtRuns={thoughtRuns}
+              footer={
+                cards.length ? (
+                  <>
+                    {timelineProps.footer}
+                    <div className="chat-content-lane">
+                      {cards.map((item) => (
+                        <QuotaRecoveryCard key={item.id} item={item} />
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  timelineProps.footer
+                )
+              }
+              projectActivityLabel={
+                projectMode === "brief"
+                  ? projectRunActivity(visibleTurnItems, timelineProps.runningRunId, locale)
+                  : undefined
+              }
+              timelineEntries={displayedEntries}
+            />
+          </ProjectWorkerTargets>
+        </ProjectTaskHistoryContext>
+      </CoreProjectTimeline>
+    </WorkerCardBoundaries>
   );
 }

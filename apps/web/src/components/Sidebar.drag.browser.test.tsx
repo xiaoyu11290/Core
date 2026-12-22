@@ -59,6 +59,8 @@ it("shows the titled preview inside and outside search results from a collapsed 
     router: false,
   });
   const folder = page.getByRole("button", { name: /^(?:Collapse|Expand) render$/i });
+  await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+  await folder.click();
   await expect.element(folder).toHaveAttribute("aria-expanded", "true");
   // A removed row fades out as a clone without its test id, so match the live row only.
   const secondRow = page.getByTestId("sidebar-row-folder").filter({ hasText: second.title });

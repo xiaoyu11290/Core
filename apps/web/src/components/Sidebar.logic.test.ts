@@ -1644,14 +1644,15 @@ describe("resolveSidebarRouteReveal", () => {
 });
 
 describe("sidebarFolderExpansionKeys", () => {
-  it("honors a collapse the legacy sidebar saved under a member's cwd", () => {
+  it("honors expansion the legacy sidebar saved under a member's cwd", () => {
     const keys = sidebarFolderExpansionKeys({
       projectKey: "github.com/pingdotgg/t3code",
       memberProjects: [{ physicalProjectKey: "local:/code/t3code", workspaceRoot: "/code/t3code" }],
     });
     const cwdKey = keys.at(-1)!;
 
-    expect(resolveProjectExpanded({}, keys)).toBe(true);
+    expect(resolveProjectExpanded({}, keys)).toBe(false);
+    expect(resolveProjectExpanded({ [cwdKey]: true }, keys)).toBe(true);
     expect(resolveProjectExpanded({ [cwdKey]: false }, keys)).toBe(false);
     expect(resolveProjectExpanded({ [keys[0]!]: true, [cwdKey]: false }, keys)).toBe(true);
   });

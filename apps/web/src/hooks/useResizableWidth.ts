@@ -21,10 +21,6 @@ export interface UseResizableWidthOptions {
 export interface ResizableWidthHandlers {
   readonly ref: (node: HTMLElement | null) => (() => void) | undefined;
   readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => void;
 }
 
 /** Uses the current default until a width is chosen; persists on drag end, not every frame. */
@@ -109,10 +105,6 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     handlers: {
       ref: drag.ref,
       onPointerDown: drag.onPointerDown,
-      onPointerMove: drag.onPointerMove,
-      onPointerUp: drag.onPointerUp,
-      onPointerCancel: drag.onPointerCancel,
-      onLostPointerCapture: drag.onLostPointerCapture,
     },
   };
 }

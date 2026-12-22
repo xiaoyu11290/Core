@@ -1,6 +1,6 @@
 # Updating T3 Code
 
-> **Core 4.0 桌面版**会自动检查更新，也可以在「设置 → 关于」手动检查。Windows x64 可在应用内下载并安装。Apple Silicon Mac 用户请打开下载的 DMG，将 Core 拖到「应用程序」。如果下载源暂时不可用，请从 [GitHub Releases](https://github.com/xiaoyu11290/Core/releases/latest) 下载安装包。以下其他平台和应用商店的说明适用于上游 T3 Code。
+> **Core 桌面版**会自动检查更新，也可以在「设置 → 关于」手动检查。Windows x64 可在应用内下载并安装。Apple Silicon Mac 用户请打开下载的 DMG，将 Core 拖到「应用程序」。如果下载源暂时不可用，请从 [GitHub Releases](https://github.com/xiaoyu11290/Core/releases/latest) 下载安装包。以下其他平台和应用商店的说明适用于上游 T3 Code。
 
 The app you use and the server running your agents can be on different machines.
 When a server is behind your web or desktop app, the update button at the bottom

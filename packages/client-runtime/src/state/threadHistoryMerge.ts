@@ -82,11 +82,35 @@ function interleavePage(
   return merged;
 }
 
+function mergeHistoryCardRuns(
+  current: OrchestrationV2ThreadProjection,
+  incoming: OrchestrationV2ThreadProjection["historyCardRuns"],
+) {
+  if (!incoming?.length) return current;
+  const byId = new Map(current.historyCardRuns?.map((run) => [run.id, run]));
+  let changed = false;
+  for (const run of incoming) {
+    const prior = byId.get(run.id);
+    if (!prior) {
+      byId.set(run.id, run);
+      changed = true;
+    } else if (!prior.title && run.title && prior.projectTaskThreadId === run.projectTaskThreadId) {
+      byId.set(run.id, { ...prior, title: run.title });
+      changed = true;
+    }
+  }
+  return changed
+    ? { ...current, historyCardRuns: [...byId.values()].sort((a, b) => a.ordinal - b.ordinal) }
+    : current;
+}
+
 export function mergeOlderHistoryIntoProjection(
-  projection: OrchestrationV2ThreadProjection,
+  current: OrchestrationV2ThreadProjection,
   olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   work?: { readonly anchorId: string; readonly nextCursor: string | null },
+  historyCardRuns?: OrchestrationV2ThreadProjection["historyCardRuns"],
 ): OrchestrationV2ThreadProjection {
+  const projection = mergeHistoryCardRuns(current, historyCardRuns);
   if (olderItems.length === 0 && work === undefined) {
     return projection;
   }

@@ -6,6 +6,7 @@ import {
   managerProposalIssue,
   newCoreTaskIssue,
   readCoreTaskRouting,
+  readWorkerProfiles,
 } from "./CoreTaskRouting.ts";
 import * as Timeline from "./CoreTaskTimeline.ts";
 import type {
@@ -1178,6 +1179,11 @@ const make = Effect.gen(function* () {
     lookupMemory,
     remember,
     taskRouting,
+    workerProfiles: (root: ThreadId, children: readonly ThreadId[]) =>
+      readWorkerProfiles(root, children).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(errorOf),
+      ),
     taskBoardChanges,
     timelineReference,
     taskBoard,

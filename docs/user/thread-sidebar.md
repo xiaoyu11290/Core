@@ -9,8 +9,13 @@ Choose **New chat** to open the composer. The project selector above the input s
 current project. Use it to change projects, choose **No project**, or add a project before
 sending. Text you have already typed stays in the draft.
 
-The project row opens its main conversation. When the project has other chats or drafts, click
-its folder icon to expand them. Standalone chats appear below the projects. Open a conversation's **…** menu to
+Project folders start collapsed. Click a folder icon or project name to open its main
+conversation without changing the folder's state. The arrow expands or collapses the folder
+without switching chats. The sidebar remembers your choice for each project.
+**Main chat** stays first, above drafts and other chats.
+Use the compose button beside the project name to start a separate conversation.
+
+Standalone chats appear below the projects. Open a conversation's **…** menu to
 archive or delete it. Archived chats can be restored in **Settings → Projects → Archive**.
 
 Drag a project by its title or move a conversation within its project. With the row focused,

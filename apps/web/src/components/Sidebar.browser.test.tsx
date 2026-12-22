@@ -1,7 +1,9 @@
 import "../index.css";
+import { WebI18nProvider } from "../i18n/WebI18nProvider";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { expandedProject } from "../../test/expandedProject";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -21,7 +23,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { makeThreadFixture } from "../test-fixtures";
-import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useHandleNewThread, useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -141,6 +143,82 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+it("shows an empty project's main entry and updates its activity without adding a second row", async () => {
+  using stack = new DisposableStack();
+  const settings = getClientSettings();
+  const saved = useUiStateStore.getState();
+  const language = document.documentElement.lang;
+  stack.defer(() => {
+    __setClientSettingsForTests(settings);
+    useUiStateStore.setState(saved);
+    document.documentElement.lang = language;
+    vi.mocked(useProjects).mockReset();
+    vi.mocked(useQuietThreadShells).mockReset();
+    vi.mocked(useEnvironmentScope).mockReset();
+    vi.mocked(useNewThreadHandler).mockReset();
+  });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, language: "zh" });
+  const folder = project("legacy");
+  const draft = vi.fn();
+  vi.mocked(useNewThreadHandler).mockReturnValue(draft);
+  vi.mocked(useProjects).mockReturnValue([folder]);
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  useUiStateStore.setState({ projectExpandedById: {} });
+  const sidebar = () => (
+    <WebI18nProvider>
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </WebI18nProvider>
+  );
+  await using screen = await render(sidebar());
+  const left = screen.getByRole("navigation", { name: folder.title });
+  const home = left.getByRole("button", { name: "主对话", exact: true });
+  const toggle = left.element().querySelector<HTMLButtonElement>("[data-sidebar-disclosure-for]")!;
+  await expect.element(home).not.toBeInTheDocument();
+  await userEvent.click(toggle);
+  await expect.element(home).toBeVisible();
+  expect(draft).not.toHaveBeenCalled();
+  const main = {
+    ...threadShell(folder.id, 1),
+    id: ThreadId.make("core-main:legacy"),
+    lastVisitedAt: folder.createdAt,
+    latestRun: {
+      runId: RunId.make("main-run"),
+      status: "running" as const,
+      startedAt: folder.createdAt,
+      requestedAt: folder.createdAt,
+      completedAt: null,
+      assistantMessageId: null,
+    },
+  };
+  vi.mocked(useQuietThreadShells).mockReturnValue([main]);
+  await screen.rerender(sidebar());
+  await expect.element(home.getByRole("img", { name: "进行中" })).toBeVisible();
+  expect(left.element().querySelectorAll("[data-project-children] > li")).toHaveLength(1);
+  const completed = {
+    ...main,
+    latestRun: {
+      ...main.latestRun,
+      status: "completed" as const,
+      completedAt: "2026-01-02T00:00:00.000Z",
+    },
+  };
+  vi.mocked(useQuietThreadShells).mockReturnValue([completed]);
+  await screen.rerender(sidebar());
+  await expect.element(home.getByRole("img", { name: "已完成" })).toBeVisible();
+  await expect.element(home.getByRole("img", { name: "进行中" })).not.toBeInTheDocument();
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    { ...completed, lastVisitedAt: completed.latestRun.completedAt },
+  ]);
+  await screen.rerender(sidebar());
+  await expect.element(home.getByRole("img")).not.toBeInTheDocument();
+  vi.mocked(useProjects).mockReturnValue([{ ...folder, archivedAt: folder.createdAt }]);
+  await screen.rerender(sidebar());
+  await expect.element(left).not.toBeInTheDocument();
+});
+
 it("keeps ordinary chats within a narrow project group and navigates them in visible order", async () => {
   using stack = new DisposableStack();
   const savedUiState = useUiStateStore.getState();
@@ -202,9 +280,22 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
   const disclosure = left.getByRole("button", {
     name: new RegExp(`^(Collapse|Expand) ${active.title}$`),
   });
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+  await disclosure.click();
   await expect.element(row).toBeVisible();
   await expect.element(left.getByText(worker.title)).not.toBeInTheDocument();
   const nav = left.element() as HTMLElement;
+  // This server does not advertise projectOrganization.
+  await expect
+    .element(left.getByRole("button", { name: /^Archive project/ }))
+    .not.toBeInTheDocument();
+  const home = left.getByRole("button", { name: "Main chat", exact: true });
+  await expect.element(home).toHaveAttribute("aria-current", "page");
+  const bounds = () =>
+    [home.element(), row.element()].map((el) => el.getBoundingClientRect().toJSON());
+  const beforeHover = bounds();
+  await home.hover();
+  expect(bounds()).toEqual(beforeHover);
   expect(nav.scrollWidth).toBeLessThanOrEqual(nav.clientWidth);
   await userEvent.click(disclosure);
   await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
@@ -274,6 +365,7 @@ describe("sidebar render isolation", () => {
     using stack = new DisposableStack();
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const activeProject = project("active");
+    using _expanded = expandedProject(activeProject);
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
     const routeThreadRef: ScopedThreadRef = {
       environmentId: activeProject.environmentId,
@@ -348,6 +440,7 @@ describe("sidebar thread rename", () => {
     "ending an untouched rename with %s keeps a title that arrived while it was open",
     async (finish) => {
       const activeProject = project("active");
+      using _expanded = expandedProject(activeProject);
       const routeThreadRef: ScopedThreadRef = {
         environmentId: activeProject.environmentId,
         threadId: ThreadId.make("thread-0"),
@@ -398,6 +491,7 @@ describe("sidebar thread rename", () => {
 describe("sidebar thread menu", () => {
   it("tells the menu whether the keyboard opened it", async () => {
     const activeProject = project("active");
+    using _expanded = expandedProject(activeProject);
     const thread = threadShell(activeProject.id, 0);
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
@@ -452,6 +546,7 @@ describe("sidebar settled pagination", () => {
     }));
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const activeProject = project("active");
+    using _expanded = expandedProject(activeProject);
     const threads = Array.from({ length: 70 }, (_, index) =>
       makeThreadFixture({
         environmentId: activeProject.environmentId,
@@ -515,6 +610,7 @@ describe("sidebar settled pagination", () => {
 
 it("reorders conversations within a project without opening the dropped conversation", async () => {
   const folder = project("drag-order");
+  using _expanded = expandedProject(folder);
   const targetFolder = project("drop-target");
   const originalOrder = useUiStateStore.getState().projectOrder;
   const first = threadShell(folder.id, 1);
@@ -537,6 +633,8 @@ it("reorders conversations within a project without opening the dropped conversa
   );
   const nav = screen.getByRole("navigation", { name: folder.title }).element();
   const rows = () => [...nav.querySelectorAll("[data-thread-item] [data-sidebar-row]")];
+  const home = nav.querySelector("[data-project-children] > li:first-child button");
+  expect(home?.textContent).toBe("Main chat");
   expect(rows()).toHaveLength(2);
   const [from, to] = rows();
   const item = (row: Element) => row.closest("[data-thread-item]")!.getBoundingClientRect();
@@ -746,5 +844,6 @@ it("reorders conversations within a project without opening the dropped conversa
   (from as HTMLElement).focus();
   await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
   expect(rows()).toEqual([from, to]);
+  expect(nav.querySelector("[data-project-children] > li:first-child button")).toBe(home);
   expect(screen.router!.state.location.pathname).toBe(path);
 });

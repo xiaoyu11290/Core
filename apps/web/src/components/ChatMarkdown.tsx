@@ -957,6 +957,7 @@ function useChatMarkdownState({
     copyMarkdown: string,
     mediaSource?: string,
     card = false,
+    directory?: string,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1009,6 +1010,7 @@ function useChatMarkdownState({
         }
         copyMarkdown={copyMarkdown}
         card={card}
+        directory={directory}
         theme={resolvedTheme}
         threadRef={threadRef}
         onOpen={
@@ -1991,6 +1993,13 @@ const MarkdownSource = memo(function MarkdownSource({
   return <ChatMarkdownTextContext value={text}>{element}</ChatMarkdownTextContext>;
 });
 
+function compactParent(suffix: string | undefined) {
+  if (!suffix) return;
+  const parts = suffix.split("/");
+  // Keep the distinguishing ancestor even when the last few directories are identical.
+  return parts.length <= 3 ? suffix : parts[0] + "/…/" + parts.at(-1);
+}
+
 function ChatMarkdown({
   text,
   className,
@@ -2057,6 +2066,8 @@ function ChatMarkdown({
     : [];
   const images = deliverables.filter(([path]) => mediaKindFromPath(path) === "image");
   const files = deliverables.filter(([path]) => mediaKindFromPath(path) !== "image");
+  const directories =
+    files.length > 1 ? buildFileLinkParentSuffixByPath(files.map(([path]) => path)) : undefined;
 
   return (
     <Root
@@ -2107,7 +2118,13 @@ function ChatMarkdown({
         >
           {files.map(([path, meta]) => (
             <React.Fragment key={path}>
-              {componentState.fileLinkChip(meta, "", undefined, true)}
+              {componentState.fileLinkChip(
+                meta,
+                "",
+                undefined,
+                true,
+                compactParent(directories?.get(path.replaceAll("\\", "/"))),
+              )}
             </React.Fragment>
           ))}
         </div>

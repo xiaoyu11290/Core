@@ -2,11 +2,14 @@ import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars"
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   CoreProjectTimeline,
+  WorkerCardBoundaries,
+  workerCardBoundaries,
   ProjectTaskHistoryContext,
   projectBriefItems,
   projectTaskHistory,
   indexProjectAssignments,
 } from "./coreProjectTimeline";
+import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
 import { WebI18nContext } from "~/i18n/WebI18nContext";
 import { translateWebMessage } from "~/i18n/messages";
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
@@ -50,7 +53,8 @@ import { ChangedFilesCard } from "./ChangedFilesTree";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
-import { makeStreamingTimelineFixture } from "../../test-fixtures";
+import { mergeOlderHistoryIntoProjection } from "@t3tools/client-runtime/state/thread-history-merge";
+import { makeThreadProjectionFixture, makeStreamingTimelineFixture } from "../../test-fixtures";
 import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -523,6 +527,168 @@ it("opens an explicitly referenced task separately from the execution chat", asy
     offset: 0,
   });
   useRightPanelStore.getState().closeAllSurfaces(host);
+});
+
+it("restores the script to canvas boundary when paging across the first visible dispatch", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const card = (ordinal: number) => ({
+    id: RunId.make("run-" + ordinal),
+    ordinal,
+    userMessageId: MessageId.make("message-" + ordinal),
+    projectTaskThreadId: ThreadId.make(ordinal < 9 ? "script" : "canvas"),
+    title: ordinal < 9 ? "英文演讲稿打印版Word整理" : "Obsidian 科研画布插件开发与安装",
+  });
+  const recent = [14, 16, 17].map((ordinal) => ({
+    ...card(ordinal),
+    threadId: projection.thread.id,
+    status: "completed" as const,
+    providerInstanceId: projection.thread.providerInstanceId,
+    modelSelection: projection.thread.modelSelection,
+    providerThreadId: null,
+    rootNodeId: null,
+    activeAttemptId: null,
+    requestedAt: projection.updatedAt,
+    startedAt: projection.updatedAt,
+    completedAt: projection.updatedAt,
+    checkpointId: null,
+    contextHandoffId: null,
+  }));
+  const initial = { ...projection, runs: recent };
+  const row = (ordinal: number) =>
+    v2Item("user_message", {
+      id: "item-" + ordinal,
+      messageId: "message-" + ordinal,
+      runId: "run-" + ordinal,
+      ordinal,
+    });
+  const first = mergeOlderHistoryIntoProjection(initial, [row(9)], undefined, [card(8), card(9)]);
+  const both = mergeOlderHistoryIntoProjection(first, [row(8)], undefined, [card(7), card(8)]);
+  const together = mergeOlderHistoryIntoProjection(initial, [row(8), row(9)], undefined, [
+    card(7),
+    card(8),
+    card(9),
+  ]);
+  const overlap = mergeOlderHistoryIntoProjection(first, [row(9)], undefined, [
+    { ...card(14), projectTaskThreadId: ThreadId.make("stale") },
+  ]);
+  const boundaries = workerCardBoundaries(first.runs, undefined, first.historyCardRuns);
+  expect(boundaries.size).toBe(1);
+  for (const loaded of [both, together, overlap]) {
+    expect(loaded.runs).toBe(recent);
+    expect(workerCardBoundaries(loaded.runs, undefined, loaded.historyCardRuns)).toEqual(
+      boundaries,
+    );
+  }
+  const entry = {
+    ...message(
+      "派单说明：已安排 [[worker]] 开发 Obsidian 科研画布主界面",
+      { createdBy: "agent", senderThreadId: ThreadId.make("project") },
+      "message-9",
+    ),
+    projectedItem: row(9),
+  };
+  const locale = "zh-CN";
+  await using screen = await render(
+    <WebI18nContext
+      value={{
+        locale,
+        appLocale: locale,
+        setAppLocale: () => {},
+        t: (key, values) => translateWebMessage(locale, key, values),
+      }}
+    >
+      <WorkerCardBoundaries value={boundaries}>
+        <MessagesTimeline {...baseProps()} timelineEntries={[entry]} />
+      </WorkerCardBoundaries>
+    </WebI18nContext>,
+  );
+  for (const label of [card(8).title, "→", card(9).title, "历史模式未知"])
+    await expect.element(screen.getByText(label, { exact: true })).toBeVisible();
+});
+
+it("separates card switches, folds dispatch markers and distinguishes same-name deliverables", async () => {
+  setup();
+  await page.viewport(930, 710);
+  const worker = { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("execution") };
+  const dispatch = (id: string, text: string, historyMode: "fresh" | "continued") => ({
+    ...message(
+      "派单说明：已安排 [[worker]] " + text + "\n\n核对相关产物。",
+      { createdBy: "agent", senderThreadId: ThreadId.make("project") },
+      id,
+    ),
+    projectedItem: v2Item("user_message", {
+      id,
+      messageId: id,
+      freshContext: historyMode === "fresh",
+      projectDispatch: {
+        previousTaskId: "card-" + id,
+        historyMode,
+        previousTitle: historyMode === "fresh" ? "英文演讲稿打印版" : "科研画布插件开发",
+        title: historyMode === "fresh" ? "科研画布插件开发" : "画布安装与验收",
+        reuseReason:
+          historyMode === "continued" ? "沿用画布接口约定与未完成的联调步骤。" : undefined,
+      },
+    }),
+  });
+  const entries = [
+    message(
+      "英文讲稿打印版已整理完成。[工作区成品](./artifacts/english-defense-ppt/Defense_Script.docx) · [打印预览](./preview/Defense_Script.pdf) · [桌面副本](./Desktop/英语演讲汇报/Defense_Script.docx) · [再次查看](./Desktop/英语演讲汇报/Defense_Script.docx)",
+      { role: "assistant" },
+      "script",
+    ),
+    dispatch("ui", "开发科研画布主界面与交互。", "fresh"),
+    message(
+      "科研画布主界面已完成，节点拖动、缩放与连线通过验证。",
+      { role: "assistant" },
+      "canvas",
+    ),
+    dispatch("install", "整合画布模块并验证安装。", "continued"),
+  ];
+  const container = document.createElement("div");
+  container.style.cssText = "height: 710px; width: 930px; display:flex; flex-direction:column";
+  container.className = "bg-background text-foreground";
+  const locale = "zh-CN";
+  await using screen = await render(
+    <WebI18nContext
+      value={{
+        locale,
+        appLocale: locale,
+        setAppLocale: () => {},
+        t: (key, values) => translateWebMessage(locale, key, values),
+      }}
+    >
+      <MessagesTimeline
+        {...baseProps()}
+        routeThreadKey={scopedThreadKey(worker)}
+        markdownCwd="/workspace"
+        timelineEntries={entries}
+      />
+    </WebI18nContext>,
+    { container },
+  );
+  await expect.element(screen.getByText("新会话", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("延续历史", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("沿用画布接口约定与未完成的联调步骤。")).toBeVisible();
+  expect(container.querySelectorAll("[data-deliverable-file]")).toHaveLength(3);
+  const files = container.querySelector("[data-deliverable-files]")!.textContent!;
+  expect(files).toContain("english-defense-ppt");
+  expect(files).toContain("英语演讲汇报");
+  expect(files).not.toContain("/workspace");
+  expect(files).not.toContain("preview");
+  expect(container.textContent).not.toContain("[[worker]]");
+  const folded = screen.getByText(/开发科研画布主界面与交互/);
+  await expect.element(folded).toBeVisible();
+  if (import.meta.env.VITE_CAPTURE_REUSE === "1") {
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/reuse-light.png" });
+    const original = getThemeSnapshot().appearanceMode;
+    using _theme = { [Symbol.dispose]: () => setAppearanceMode(original) };
+    setAppearanceMode("dark");
+    await document.fonts.ready;
+    await page.screenshot({ path: "node_modules/.cache/task-timeline/reuse-dark.png" });
+  }
+  await folded.click();
+  await expect.element(screen.getByText(/\[\[worker\]\]/)).toBeVisible();
 });
 
 it("previews delivered images and deduplicates files in the execution chat", async () => {

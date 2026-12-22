@@ -382,7 +382,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message any thread within your modes. `auto` starts idle threads, steers active turns or queues. `queue` adds a turn, `steer` updates mid-turn, `restart` interrupts and restarts. Core: prefer a qualified idle child, even across cards. Use projectTaskThreadId to continue (even closed), newProjectTaskTitle for new output. Each dispatch has its own taskId. Cite its exact `link` inline.",
+    "Message within your modes. auto starts, steers or queues; queue adds a turn, steer updates, restart interrupts. Core: continue via projectTaskThreadId (even closed). For handoff to another card or newProjectTaskTitle, give reuseReason. Only set freshContext:false if history is essential. Cite exact link; keep taskId.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,

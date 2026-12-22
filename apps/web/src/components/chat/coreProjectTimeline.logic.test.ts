@@ -16,6 +16,8 @@ import { taskBodyText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { expect, it } from "vite-plus/test";
 import { linkedTaskIds, projectReply } from "./projectReply";
 import {
+  foldedDispatchSummary,
+  workerCardBoundaries,
   dispatchSummary,
   indexProjectAssignments,
   projectTaskHistory,
@@ -486,4 +488,51 @@ it("does not expand a stage into the final report while another required assignm
     env,
   );
   expect(later.reports.get(f.runId)?.stageOnly).toBe(false);
+});
+
+it("recovers old card transitions from assignments without inventing the history mode", () => {
+  const task = (id: string, title: string) => ({
+    id,
+    childThreadId: "worker",
+    projectTaskThreadId: id,
+    projectTaskTitle: title,
+  });
+  const run = (id: string, delegatedTaskId: string) => ({
+    threadId: "worker",
+    userMessageId: id,
+    delegatedTaskId,
+    status: "completed",
+  });
+  const history = [
+    run("1", "a"),
+    run("2", "a"),
+    { ...run("3", "b"), status: "queued" },
+    run("4", "b"),
+    { ...run("5", "a"), freshContext: true },
+  ] as never;
+  expect(workerCardBoundaries(history, undefined).size).toBe(0);
+  const result = workerCardBoundaries(history, [task("a", "Deck"), task("b", "Canvas")] as never);
+  expect(result.size).toBe(2);
+  expect(result.get(MessageId.make("4"))).toMatchObject({
+    previousTitle: "Deck",
+    title: "Canvas",
+    historyMode: "unknown",
+  });
+  expect(result.get(MessageId.make("5"))).toMatchObject({
+    previousTitle: "Canvas",
+    title: "Deck",
+    historyMode: "unknown",
+  });
+});
+
+it("only resolves worker placeholders in the first dispatch sentence", () => {
+  expect(foldedDispatchSummary("Dispatch: Ask [[worker]] to check.\nMore")).toBe(
+    "Ask the worker to check.",
+  );
+  expect(foldedDispatchSummary("本次任务：示例\n派单说明：安排 [[worker]]")).toBeUndefined();
+  expect(
+    foldedDispatchSummary(
+      "Act as the writer sub-agent for this task.\n派单说明：请 [[worker]] 核对",
+    ),
+  ).toBe("请执行者核对");
 });

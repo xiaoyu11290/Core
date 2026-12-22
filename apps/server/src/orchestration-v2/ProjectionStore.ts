@@ -2,7 +2,11 @@ import { undispatchedOriginTitle } from "./CoreTaskTimeline.ts";
 import { goalDeliveriesAccepted } from "./CoreProjectTaskBoard.ts";
 import { projectDeliveryRevision, reportedFiles } from "@t3tools/shared/coreProjectMemory";
 import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
-import { readCoreTaskRouting, type CoreTaskRouting } from "./CoreTaskRouting.ts";
+import {
+  readWorkerProfiles,
+  readCoreTaskRouting,
+  type CoreTaskRouting,
+} from "./CoreTaskRouting.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -40,6 +44,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
+  CoreWorkerProfile,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
@@ -431,7 +436,7 @@ const inheritsForkConversation = ({
 
 export type ProjectionRecordField = Exclude<
   keyof OrchestrationV2ThreadProjection,
-  "thread" | "updatedAt" | "visibleTurnItems"
+  "thread" | "updatedAt" | "visibleTurnItems" | "historyCardRuns"
 >;
 export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
   OrchestrationV2ThreadProjection,
@@ -534,6 +539,10 @@ export interface ProjectionStoreV2Shape {
     readonly { key: string; preferred: number; status: string }[],
     ProjectionStoreV2Error
   >;
+  readonly getWorkerProfiles: (
+    root: ThreadId,
+    children: readonly ThreadId[],
+  ) => Effect.Effect<ReadonlyMap<ThreadId, CoreWorkerProfile>, ProjectionStoreV2Error>;
   readonly getCoreTaskRouting: (
     threadId: ThreadId,
     runId: RunId,
@@ -1235,6 +1244,17 @@ type ShellItemCountRow = {
   readonly item_count: number;
   readonly runless_item_count: number;
 };
+
+const encodeHistoryCards = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        projectTaskThreadId: Schema.optional(ThreadId),
+        delegatedTaskId: Schema.optional(NodeId),
+      }),
+    ),
+  ),
+);
 
 const encodeTimelineSources = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -7369,6 +7389,71 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
     );
 
+    const historyCardRuns = Effect.fn("ProjectionStore.historyCardRuns")(function* (
+      { thread, runs }: ProjectionRecords<"runs">,
+      items: readonly OrchestrationV2ProjectedTurnItem[],
+    ) {
+      const root = thread.lineage.parentThreadId;
+      if (!root || thread.lineage.relationshipToParent !== "subagent") return [];
+      const ids = new Set<RunId>();
+      for (const { sourceThreadId, item } of items)
+        if (sourceThreadId === thread.id && item.runId) ids.add(item.runId);
+      if (!ids.size) return [];
+
+      const selected: OrchestrationV2Run[] = [];
+      let previous: OrchestrationV2Run | undefined;
+      for (const run of runs) {
+        if (
+          run.status === "queued" ||
+          run.status === "rolled_back" ||
+          (run.status === "cancelled" && !run.startedAt) ||
+          (!run.projectTaskThreadId && !run.delegatedTaskId)
+        )
+          continue;
+        if (ids.has(run.id)) {
+          if (!selected.length && previous) selected.push(previous);
+          selected.push(run);
+        }
+        previous = run;
+      }
+      if (!selected.length) return [];
+      const wanted = yield* encodeHistoryCards(
+        selected.map(({ projectTaskThreadId, delegatedTaskId }) => ({
+          projectTaskThreadId,
+          delegatedTaskId,
+        })),
+      );
+      const rows = yield* sql<{ position: number; card: string | null; title: string | null }>`
+        WITH page AS (
+          SELECT w.key AS position, coalesce(json_extract(w.value,'$.projectTaskThreadId'),
+            json_extract(s.payload_json,'$.projectTaskThreadId'),s.child_thread_id) AS card,
+            json_extract(s.payload_json,'$.projectTaskTitle') AS assigned_title
+          FROM json_each(${wanted}) w
+          LEFT JOIN orchestration_v2_projection_subagents s
+            ON s.subagent_id=json_extract(w.value,'$.delegatedTaskId') AND s.child_thread_id=${thread.id} AND s.thread_id=${root}
+        )
+        SELECT p.position, p.card, coalesce(t.title,p.assigned_title) AS title
+        FROM page p LEFT JOIN core_project_tasks t ON t.card_id='task:'||p.card
+          AND t.root_thread_id=${root} AND t.project_id=${thread.projectId}
+        ORDER BY p.position`;
+      const titled = new Set<string>();
+      return rows.flatMap(({ position, card, title }) => {
+        const run = selected[position];
+        if (!run || !card) return [];
+        const label = title && !titled.has(card) ? title : undefined;
+        if (label) titled.add(card);
+        return [
+          {
+            id: run.id,
+            ordinal: run.ordinal,
+            userMessageId: run.userMessageId,
+            projectTaskThreadId: ThreadId.make(card),
+            ...(label ? { title: label } : {}),
+          },
+        ];
+      });
+    });
+
     const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
       threadId,
       cursor,
@@ -7387,7 +7472,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : null;
             const full =
               local === null ? yield* readSnapshotTimelineIndex(threadId, withWork) : null;
-            if ((local ?? full)?.records.thread.deletedAt !== null)
+            const timeline = local ?? full;
+            if (!timeline || timeline.records.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             const revisions = yield* sql<{
               sequence: number;
@@ -7595,11 +7681,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ...row,
               position,
             }));
+            const visible = conversationOnly
+              ? pageItems.filter((row) => isConversationHistoryItem(row.item))
+              : pageItems;
+            const cards = yield* historyCardRuns(timeline.records, visible);
             return {
               snapshotSequence,
-              items: conversationOnly
-                ? pageItems.filter((row) => isConversationHistoryItem(row.item))
-                : pageItems,
+              items: visible,
+              ...(cards.length ? { historyCardRuns: cards } : {}),
               nextCursor: bounded.hasMoreHistory ? bounded.nextCursor : page.nextCursor,
               hasMoreHistory: bounded.hasMoreHistory || page.hasMoreHistory,
             };
@@ -9510,6 +9599,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           preferred: number;
           status: string;
         }>`SELECT substr(b.card_id,6) AS key,b.is_user_default AS preferred,t.status FROM core_task_thread_bindings b JOIN core_project_tasks t USING(card_id) WHERE b.root_thread_id=${root} AND b.child_thread_id=${child}`.pipe(
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
+        ),
+      getWorkerProfiles: (root, children) =>
+        readWorkerProfiles(root, children).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
         ),
       getCoreTaskRouting: (threadId, runId) =>

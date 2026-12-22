@@ -5,10 +5,12 @@ import {
   type OrchestrationV2Subagent,
   type RunId,
   type CoreDispatchDetail,
+  type CoreWorkerProfile,
 } from "@t3tools/contracts";
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { latestShellContextUsageSql } from "./shellContextUsageSql.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
 export interface CoreTaskOwner {
@@ -397,3 +399,84 @@ export function latestCoreTaskForOwner(
         right.updatedAt.epochMilliseconds - left.updatedAt.epochMilliseconds,
     )[0];
 }
+
+function shortLabel(text: string | null) {
+  if (!text) return undefined;
+  const label = text
+    .split(/[\n。！？]|[.!?]\s/u, 1)[0]
+    ?.replace(/\s+/gu, " ")
+    .trim();
+  // Omit path-bearing lines altogether. Paths may contain spaces and Markdown escapes.
+  return label &&
+    !/[/\\@]|(?:https?|file):|(?:password|api[_-]?key|token|密码|密钥)\s*[:=：]/iu.test(label)
+    ? label.slice(0, 72)
+    : undefined;
+}
+
+export const readWorkerProfiles = Effect.fn("CoreTaskRouting.workerProfiles")(function* (
+  root: ThreadId,
+  children: readonly ThreadId[],
+) {
+  const profiles = new Map<ThreadId, CoreWorkerProfile>();
+  if (!children.length) return profiles;
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    child: string;
+    cardCount: number;
+    card: string | null;
+    stage: string | null;
+    summary: string | null;
+    files: string | null;
+    active: string | null;
+    used: number | null;
+    capacity: number | null;
+    at: string | null;
+  }>`
+    WITH history AS (
+      SELECT child_thread_id AS child, subagent_id AS id,
+        coalesce(json_extract(payload_json,'$.projectTaskThreadId'),child_thread_id) AS card,
+        row_number() OVER (PARTITION BY child_thread_id
+          ORDER BY status='pending', coalesce(started_at,updated_at) DESC, rowid DESC) AS position
+      FROM orchestration_v2_projection_subagents
+      WHERE thread_id=${root} AND origin='app_owned' AND status!='cancelled'
+        AND ${sql.in("child_thread_id", children)}
+        AND coalesce(json_extract(payload_json,'$.createdBy'),'agent')!='user'
+    ), latest AS (
+      SELECT child, count(DISTINCT card) AS cardCount, max(CASE WHEN position=1 THEN id END) AS id
+      FROM history GROUP BY child
+    ), details AS MATERIALIZED (
+      SELECT l.child,l.cardCount,coalesce(json_extract(s.payload_json,'$.projectTaskTitle'),json_extract(s.payload_json,'$.title')) AS card,
+        json_extract(s.payload_json,'$.stageTitle') AS stage,substr(json_extract(s.payload_json,'$.result'),1,180) AS summary,
+        s.task_artifact_paths AS files,
+        (SELECT json_extract(r.payload_json,'$.projectTaskThreadId') FROM orchestration_v2_projection_runs r
+          WHERE r.thread_id=l.child AND r.status IN ('running','starting','preparing','waiting')
+          ORDER BY r.ordinal DESC LIMIT 1) AS active,
+        (${sql.literal(latestShellContextUsageSql)}) AS usage
+      FROM latest l JOIN orchestration_v2_projection_subagents s ON s.subagent_id=l.id
+      JOIN orchestration_v2_projection_threads t ON t.thread_id=l.child
+    )
+    SELECT child,cardCount,card,stage,summary,files,active,
+      json_extract(usage,'$.usedTokens') AS used,json_extract(usage,'$.maxTokens') AS capacity,
+      json_extract(usage,'$.updatedAt') AS at FROM details`;
+  for (const row of rows) {
+    const artifacts = new Set<string>();
+    for (const path of row.files?.split("\n") ?? []) {
+      const name = path.split(/[\\/]/u).at(-1)?.trim();
+      if (name && !name.includes("@")) artifacts.add(name.slice(-64));
+      if (artifacts.size === 2) break;
+    }
+    profiles.set(ThreadId.make(row.child), {
+      cardCount: row.cardCount,
+      lastCard: shortLabel(row.card),
+      lastStage: shortLabel(row.stage),
+      summary: shortLabel(row.summary),
+      artifacts: [...artifacts],
+      activeCard: row.active ?? undefined,
+      usage:
+        row.used !== null && row.at
+          ? { usedTokens: row.used, maxTokens: row.capacity, updatedAt: row.at }
+          : null,
+    });
+  }
+  return profiles;
+});

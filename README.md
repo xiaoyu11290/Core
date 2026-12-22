@@ -5,7 +5,7 @@
 
 Tell the main chat what you want to achieve. Core uses your model notes to suggest who should do each task, then brings the results back for review. You can change the assignments before work starts or follow up with the agent responsible for a particular file.
 
-**Core 4.0** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Download for Windows x64](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
+**Core 0.4.0 (source)** · **Published downloads (v4.0.0)** · [Download for Apple Silicon Mac](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Download for Windows x64](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [Changelog](CHANGELOG.md) · [简体中文](README.zh-CN.md)
 
 > **Core is in beta.** We’d love feedback on installation, agent connections, and project imports. [Report a bug](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [Share an idea](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
@@ -66,7 +66,7 @@ Keep preferences you use everywhere as defaults. Override them for an individual
 
 ### Updating Core
 
-Core 4.0 checks a download mirror that syncs every 30 minutes. On Windows, download and install updates in the app. On Mac, choose **Download Mac installer** and open the DMG to install the update. If the mirror is offline or still syncing, download the [latest release on GitHub](https://github.com/xiaoyu11290/Core/releases/latest).
+Core checks a download mirror that syncs every 30 minutes. On Windows, download and install updates in the app. On Mac, choose **Download Mac installer** and open the DMG to install the update. If the mirror is offline or still syncing, download the [latest release on GitHub](https://github.com/xiaoyu11290/Core/releases/latest).
 
 ## Beta and feedback
 

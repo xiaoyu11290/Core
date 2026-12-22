@@ -572,9 +572,38 @@ describe("native project coordination", () => {
       "mixed",
       false,
       true,
-      { text: "" },
+      {
+        text: "",
+        workerProfiles: new Map([
+          [
+            child,
+            {
+              cardCount: 2,
+              lastCard: "Slides",
+              lastStage: "Render",
+              summary: "Printed proof",
+              artifacts: ["talk.docx", "talk.pdf"],
+              usage: null,
+            },
+          ],
+          [
+            busy,
+            {
+              cardCount: 1,
+              activeCard: key,
+              artifacts: [],
+              usage: { usedTokens: 275, maxTokens: 1000, updatedAt: "2026-01-01T00:00:00Z" },
+            },
+          ],
+        ]),
+      },
       new Set([child, busy]),
     );
+    expect(brief).toContain(
+      "参与2卡 最近=Slides Render Printed proof talk.docx talk.pdf 上下文=未知",
+    );
+    expect(brief).toContain("活动卡=" + key + " 上下文=275/1000 @2026-01-01T00:00:00Z");
+    expect(brief).toContain("reuseReason");
     expect(brief).toContain("同一成果的修订和追问交回原负责人");
     expect(brief).toContain("用 orchestrator_capabilities 核对接入和型号");
     expect(brief).toContain("算法优势对比 · child");

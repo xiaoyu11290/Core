@@ -14,6 +14,7 @@ import {
   getClientSettings,
 } from "~/hooks/useSettings";
 import { startI18n } from "~/i18n/runtime";
+import { expandedProject } from "../../test/expandedProject";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -60,6 +61,7 @@ it("uses the current language each time a sidebar context menu opens", async () 
   window.localStorage.setItem("chat_thread_sidebar_open", "true");
   const thread = threadWithHistory("locale-menu", 1);
   using _environment = installFakeEnvironment([thread]);
+  using _expanded = expandedProject();
   const previousSettings = getClientSettings();
   using _settings = {
     [Symbol.dispose]() {

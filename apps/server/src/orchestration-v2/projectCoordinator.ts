@@ -22,6 +22,7 @@ import { coreTaskLabelMentioned } from "./CoreTaskRouting.ts";
 import * as Context from "effect/Context";
 import {
   CORE_PROJECT_ARTIFACTS_DIRECTORY,
+  type CoreWorkerProfile,
   coreTaskRole,
   isProjectWorker,
 } from "@t3tools/contracts";
@@ -409,6 +410,89 @@ export function editorialWorker(
   return match;
 }
 
+// Rank once before enriching only the rows that fit in the coordinator prompt.
+export function projectWorkerRoster(
+  config: ProjectCoordinator,
+  previous: ReadonlyArray<OrchestrationV2Subagent>,
+  text: string,
+  reusableChildThreads?: ReadonlySet<ThreadId>,
+  referencedOwner?: ThreadId,
+) {
+  const active = previous
+    .filter(
+      (t) =>
+        t.origin === "app_owned" &&
+        !isDirectProjectDiscussion(t) &&
+        t.childThreadId &&
+        ["pending", "running", "waiting"].includes(t.status),
+    )
+    .toSorted(
+      (a, b) =>
+        Number(b.status === "waiting") - Number(a.status === "waiting") ||
+        b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds,
+    );
+  const completed: { task: OrchestrationV2Subagent; closed: boolean }[] = [];
+  if (reusableChildThreads) {
+    const busy = new Set(active.map((task) => task.childThreadId));
+    const request = text.slice(0, 2048);
+    const terms = projectSearchTerms(request.normalize("NFKC").toLowerCase());
+    const candidates = visibleAssignments(config, previous)
+      .flatMap((task) => {
+        const childId = task.childThreadId;
+        const disposition = config.taskDispositions?.[task.id];
+        if (
+          task.origin !== "app_owned" ||
+          task.createdBy === "user" ||
+          task.status !== "completed" ||
+          task.remoteChild ||
+          !childId ||
+          busy.has(childId) ||
+          !reusableChildThreads.has(childId) ||
+          typeof disposition === "object"
+        )
+          return [];
+        const key = task.projectTaskThreadId ?? childId;
+        const labels = [task.projectTaskTitle, task.stageTitle, task.title];
+        const exact = labels.some((label) => coreTaskLabelMentioned(request, label));
+        const title = labels.join(" ").normalize("NFKC").toLowerCase();
+        let score = 0;
+        for (const term of terms) if (term.length > 1 && title.includes(term)) score++;
+        return [
+          {
+            task,
+            childId,
+            key,
+            score:
+              Math.min(50, score) +
+              (exact ? 100 : 0) +
+              (childId === referencedOwner ? 75 : 0) +
+              (request.includes(key) ? 200 : 0),
+            closed: disposition === "closed",
+          },
+        ];
+      })
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          b.task.updatedAt.epochMilliseconds - a.task.updatedAt.epochMilliseconds,
+      );
+    const listed = new Set<string>();
+    const owners = new Set<ThreadId>();
+    // Reserve room for different specialties when one conversation owns many recent cards.
+    for (const fill of [false, true]) {
+      for (const { task, childId, key, closed, score } of candidates) {
+        if (completed.length >= 8) break;
+        const slot = childId + "\0" + key;
+        if (listed.has(slot) || (!fill && !score && owners.has(childId))) continue;
+        listed.add(slot);
+        owners.add(childId);
+        completed.push({ task, closed });
+      }
+    }
+  }
+  return { active: active.slice(0, 6), activeCount: active.length, completed };
+}
+
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
   thread: CoreConversationRef & {
@@ -420,7 +504,12 @@ export function projectTurnText(
   defaultPolicy: NonNullable<ProjectCoordinator["workerPolicy"]> = "mixed",
   workerBranch = false,
   showIndex = true,
-  preparedIndex?: { text: string; referencedOwner?: ThreadId | undefined },
+  preparedIndex?: {
+    text: string;
+    referencedOwner?: ThreadId | undefined;
+    roster?: ReturnType<typeof projectWorkerRoster> | undefined;
+    workerProfiles?: ReadonlyMap<ThreadId, CoreWorkerProfile> | undefined;
+  },
   reusableChildThreads?: ReadonlySet<ThreadId>,
   sharedWorkerNotes?: ServerSettings["coreModelUsageNotes"],
   reviewingDelivery = false,
@@ -517,7 +606,7 @@ export function projectTurnText(
           : config.dispatchDetail === "detailed"
             ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。各执行者职责互不重叠。"
             : "正常分派每轮最多四位。按独立产物或验证职责分工。",
-        "先按可独立验收的交付划分任务。资料搜集、编写、复核若服务于同一交付，共用一张卡。新卡用 newProjectTaskTitle 命名交付，后续分工使用回执中的 projectTaskThreadId。先查下方既有分工，优先复用同项目内专长和模型合适的空闲子对话。用 t3_thread_send 指定 threadId。续办已结项任务、补做或让已有执行者加入另一张卡，传目标卡 projectTaskThreadId。独立新交付复用同一人，改传 newProjectTaskTitle，两者互斥。一个子对话可以先后参与多张卡，勿把上次任务当成本次归属。查阅旧结果无需重开。没有合适人选、需要隔离或并行独立复核时才用 delegate_task 新建，同卡加人填 independentWork.reason 为 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。根据引用、交付文件和回报确认旧任务归属。新产物按专长选人并附原文件。独立部分可并行，同一文件由一人写入。有依赖的派单用 afterTaskId 传递结果，同时明确归属。",
+        "先选交付，再选模型，最后选历史。调研、制作、复核服务同一交付时共用一张卡。新卡用 newProjectTaskTitle，已有卡用回执的 projectTaskThreadId，二者互斥。参考既有分工、产物和上下文用量自主判断。new：无历史依赖或独立复核用 delegate_task 新开，可选同模型。同卡加人填 independentWork.reason 为 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。continue：同卡续办或返工用 t3_thread_send 指定 threadId 和原卡键，默认保留历史。handoff：跨卡接力若沿用旧窗，指定目标卡或新卡名，须填 reuseReason 简述依赖的产物或步骤，默认 freshContext=true，附必要摘要和文件。只有必须继承完整历史时才显式传 freshContext=false。空闲、同模型均不足以说明需要旧历史。查阅旧结果无需重开。独立部分可并行，同一文件由一人写入。新建有依赖的分工用 afterTaskId 传递结果。",
         "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，同卡可同时执行的分工合成一次确认，第一项填 task、title、target，其余写进 parallel 数组，每项包含 task、title、target、independentWork。整组共用一个稳定的 clientRequestId 和权限。不能独立开工的留到依赖完成。跨卡分次派单时前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用「派单说明：已安排 [[worker]] 核对源文件。」或 Dispatch: 写一句具体分工，含一个 [[worker]]，系统在句尾附本次任务卡；详情另起一行。生图任务原样传描述和参考图。",
         "仅当用户明确逐行输入「待办：内容」或「/todo 内容」时，用 t3_project_task create 或 split 和 registerTodo:true 登记纯待办，excerpt 逐字填写该行内容，等用户要求执行再派单。continue 仅校验有执行历史的卡，不能重开。查旧产物用 lookup_archive。最终交付后 complete。",
         "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，逐项写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
@@ -534,19 +623,35 @@ export function projectTurnText(
   ]
     .filter(Boolean)
     .join("\n");
-  const active = previous
-    .filter(
-      (t) =>
-        t.origin === "app_owned" &&
-        !isDirectProjectDiscussion(t) &&
-        t.childThreadId &&
-        ["pending", "running", "waiting"].includes(t.status),
-    )
-    .toSorted(
-      (a, b) =>
-        Number(b.status === "waiting") - Number(a.status === "waiting") ||
-        b.updatedAt.epochMilliseconds - a.updatedAt.epochMilliseconds,
-    );
+  const roster =
+    preparedIndex?.roster ??
+    projectWorkerRoster(config, previous, text, reusableChildThreads, index?.referencedOwner);
+  const { active } = roster;
+  const described = new Set<ThreadId>();
+  const profileLine = (task: OrchestrationV2Subagent) => {
+    if (!task.childThreadId || described.has(task.childThreadId)) return;
+    const info = preparedIndex?.workerProfiles?.get(task.childThreadId);
+    if (!info) return;
+    described.add(task.childThreadId);
+    const { usage } = info;
+    return [
+      `参与${info.cardCount}卡`,
+      info.activeCard &&
+        info.activeCard !== task.projectTaskThreadId &&
+        "活动卡=" + info.activeCard,
+      info.lastCard &&
+        info.lastCard !== task.projectTaskTitle &&
+        info.lastCard !== task.title &&
+        "最近=" + info.lastCard,
+      info.lastStage && info.lastStage !== task.stageTitle && info.lastStage,
+      info.summary,
+      ...info.artifacts,
+      "上下文=" +
+        (usage ? `${usage.usedTokens}/${usage.maxTokens ?? "?"} @${usage.updatedAt}` : "未知"),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
   const assignmentRef = (task: OrchestrationV2Subagent) =>
     [
       (task.title || task.prompt.split("\n", 1)[0] || "").replace(/\s+/g, " ").slice(0, 100),
@@ -558,82 +663,26 @@ export function projectTurnText(
       task.stageTitle && `阶段=${task.stageTitle.slice(0, 80)}`,
       task.modelSelection?.instanceId ?? task.providerInstanceId,
       task.executedModel ?? task.modelSelection?.model ?? task.model,
+      profileLine(task),
     ]
       .filter(Boolean)
       .join(" · ");
   const assignments = active
-    .slice(0, 6)
     .map((t) => {
       const state =
         t.status === "waiting" ? "等待中" : t.status === "pending" ? "待执行" : "执行中";
       return state + " · " + assignmentRef(t);
     })
     .join("\n");
-  const completed: string[] = [];
-  if (reusableChildThreads) {
-    const busy = new Set(active.map((task) => task.childThreadId));
-    const request = text.slice(0, 2048);
-    const terms = projectSearchTerms(request.normalize("NFKC").toLowerCase());
-    const candidates = visibleAssignments(config, previous)
-      .flatMap((task) => {
-        const childId = task.childThreadId;
-        const disposition = config.taskDispositions?.[task.id];
-        if (
-          task.origin !== "app_owned" ||
-          task.createdBy === "user" ||
-          task.status !== "completed" ||
-          task.remoteChild ||
-          !childId ||
-          busy.has(childId) ||
-          !reusableChildThreads.has(childId) ||
-          typeof disposition === "object"
-        )
-          return [];
-        const key = task.projectTaskThreadId ?? childId;
-        const labels = [task.projectTaskTitle, task.stageTitle, task.title];
-        const exact = labels.some((label) => coreTaskLabelMentioned(request, label));
-        const title = labels.join(" ").normalize("NFKC").toLowerCase();
-        let score = 0;
-        for (const term of terms) if (term.length > 1 && title.includes(term)) score++;
-        return [
-          {
-            task,
-            childId,
-            key,
-            score:
-              Math.min(50, score) +
-              (exact ? 100 : 0) +
-              (childId === index?.referencedOwner ? 75 : 0) +
-              (request.includes(key) ? 200 : 0),
-            closed: disposition === "closed",
-          },
-        ];
-      })
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          b.task.updatedAt.epochMilliseconds - a.task.updatedAt.epochMilliseconds,
-      );
-    const listed = new Set<string>();
-    const owners = new Set<ThreadId>();
-    // Reserve room for different specialties when one conversation owns many recent cards.
-    for (const fill of [false, true]) {
-      for (const { task, childId, key, closed, score } of candidates) {
-        if (completed.length >= 8) break;
-        const slot = childId + "\0" + key;
-        if (listed.has(slot) || (!fill && !score && owners.has(childId))) continue;
-        listed.add(slot);
-        owners.add(childId);
-        completed.push((closed ? "已结项 · " : "") + assignmentRef(task));
-      }
-    }
-  }
+  const completed = roster.completed.map(
+    ({ task, closed }) => (closed ? "已结项 · " : "") + assignmentRef(task),
+  );
   return [
     role,
     collectCodexPluginMentions(text).length > 0 &&
       "用户在本条消息中点选了 Codex 插件。需要插件的工作交给支持该插件的 Codex 子对话，在给它的任务中原样保留对应的 [@名称](plugin://...) 引用。",
     assignments &&
-      `现有分工（共 ${active.length} 项，优先列出等待中的任务；按需查看对应子对话）：\n${assignments}`,
+      `现有分工（共 ${roster.activeCount} 项，优先列出等待中的任务；按需查看对应子对话）：\n${assignments}`,
     completed.length > 0 &&
       "可复用的子对话和任务（同一人可能列出多张卡，按本轮目标选择）：\n" + completed.join("\n"),
     ...shared,

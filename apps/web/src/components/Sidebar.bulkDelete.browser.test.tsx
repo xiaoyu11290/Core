@@ -20,6 +20,7 @@ import {
   updateClientSettings,
   getClientSettings,
 } from "~/hooks/useSettings";
+import { expandedProject } from "../../test/expandedProject";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -95,6 +96,7 @@ it("uses settlement locale for sidebar bulk delete failures", async () => {
     title: "Second literal {target}",
   };
   using _environment = installFakeEnvironment([thread, second]);
+  using _expanded = expandedProject();
   const previousSelection = useThreadSelectionStore.getState();
   using _selection = {
     [Symbol.dispose]() {

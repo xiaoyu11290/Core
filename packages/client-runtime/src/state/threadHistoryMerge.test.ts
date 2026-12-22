@@ -1,4 +1,9 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import {
+  RunId,
+  MessageId,
+  ThreadId,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
@@ -40,6 +45,29 @@ function row(index: number): OrchestrationV2ProjectedTurnItem {
 }
 
 describe("threadHistoryMerge", () => {
+  it("merges overlapping card runs without replacing active runs or reloading old pages", () => {
+    const card = (ordinal: number) => ({
+      id: RunId.make("run-" + ordinal),
+      ordinal,
+      userMessageId: MessageId.make("m-" + ordinal),
+      projectTaskThreadId: ThreadId.make(ordinal < 9 ? "script" : "canvas"),
+    });
+    const initial = { ...v2Projection, visibleTurnItems: [row(12)] };
+    const legacy = mergeOlderHistoryIntoProjection(initial, [row(9)]);
+    expect(legacy.historyCardRuns).toBeUndefined();
+    const first = mergeOlderHistoryIntoProjection(legacy, [row(9)], undefined, [card(8), card(9)]);
+    expect(first.historyCardRuns).toEqual([card(8), card(9)]);
+    const older = mergeOlderHistoryIntoProjection(first, [row(8)], undefined, [
+      card(7),
+      { ...card(8), title: "Script" },
+    ]);
+    expect(older.historyCardRuns).toEqual([card(7), { ...card(8), title: "Script" }, card(9)]);
+    expect(older.runs).toBe(initial.runs);
+    expect(mergeOlderHistoryIntoProjection(older, [row(8)], undefined, [card(7), card(8)])).toBe(
+      older,
+    );
+  });
+
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
     const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];

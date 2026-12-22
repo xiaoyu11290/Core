@@ -449,6 +449,22 @@ describe("upstream UI localization", () => {
     expect(translateWebSource("en", "Queue message")).toBe("Queue message");
   });
 
+  it("distinguishes project archive and restore with literal project names", () => {
+    const name = "EMOTrans $& {work}";
+    expect(translateWebMessage("en", "project.archiveAction", { name })).toBe(
+      `Archive project “${name}”`,
+    );
+    expect(translateWebMessage("en", "project.unarchiveAction", { name })).toBe(
+      `Unarchive project “${name}”`,
+    );
+    expect(translateWebMessage("zh-CN", "project.archiveAction", { name })).toBe(
+      `归档项目“${name}”`,
+    );
+    expect(translateWebMessage("zh-CN", "project.unarchiveAction", { name })).toBe(
+      `取消归档项目“${name}”`,
+    );
+  });
+
   it("preserves user-provided project names and counts in new upstream controls", () => {
     expect(
       translateWebMessage("zh-CN", "upstream.sidebar.projectFilter", { project: "feature/API-v2" }),

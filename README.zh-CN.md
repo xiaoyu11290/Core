@@ -5,7 +5,7 @@
 
 把目标告诉 Core 的主对话。它会参考你给模型写的备注，拆分任务、推荐执行者，再把回报汇总给你。你可以在开工前换模型，也可以直接找负责某个文件的 AI 接着改。
 
-**Core 4.0** · [Apple Silicon Mac 下载](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Windows x64 下载](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [更新日志](CHANGELOG.md) · [English](README.md)
+**Core 源码版 0.4.0** · **已发布版本下载（v4.0.0）** · [Apple Silicon Mac 下载](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-arm64.dmg) · [Windows x64 下载](https://github.com/xiaoyu11290/Core/releases/download/v4.0.0/Core-4.0.0-x64.exe) · [更新日志](CHANGELOG.md) · [English](README.md)
 
 > **Core 目前是测试版。** 欢迎反馈安装、Agent 接入和项目导入中遇到的问题。[报告问题](https://github.com/xiaoyu11290/Core/issues/new?template=bug_report.yml) · [提出建议](https://github.com/xiaoyu11290/Core/issues/new?template=feature_request.yml)
 
@@ -66,7 +66,7 @@
 
 ### 更新 Core
 
-Core 4.0 会优先从镜像检查更新，镜像每 30 分钟同步一次。Windows 可在应用内下载并安装。Mac 用户点击「下载 Mac 安装包」，打开 DMG 后手动安装。如果镜像尚未同步或暂时不可用，可以直接从 [GitHub 最新发行版](https://github.com/xiaoyu11290/Core/releases/latest) 下载。
+Core 会优先从镜像检查更新，镜像每 30 分钟同步一次。Windows 可在应用内下载并安装。Mac 用户点击「下载 Mac 安装包」，打开 DMG 后手动安装。如果镜像尚未同步或暂时不可用，可以直接从 [GitHub 最新发行版](https://github.com/xiaoyu11290/Core/releases/latest) 下载。
 
 ## 测试版与反馈
 
