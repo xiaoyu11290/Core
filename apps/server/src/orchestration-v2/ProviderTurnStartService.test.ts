@@ -2991,15 +2991,16 @@ effectIt.effect.each([
 );
 
 effectIt.effect.each([
-  { control: "/goal all checks pass", active: true },
-  { control: "/goal pause", active: false },
-  { control: "/goal clear", active: false },
+  { control: "/goal all checks pass", active: true, report: "worker report" },
+  { control: "/goal pause", active: false, report: "worker report" },
+  { control: "/goal clear", active: false, report: "worker report" },
+  { control: "/goal pause", active: false, report: "待办：worker report" },
 ])(
-  "uses the current portable project goal when a worker reports after $control",
-  ({ control, active }) =>
+  "uses the current portable project goal for $report after $control",
+  ({ control, active, report }) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
-        text: "worker report",
+        text: report,
         nativeGoals: false,
         goalDriver: "antigravity",
         projectIndex: true,
@@ -3042,7 +3043,9 @@ effectIt.effect.each([
       });
       yield* harness.start;
       const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
-      expect(prompt).toContain("worker report");
+      expect(prompt).toContain(report);
+      expect(prompt).toContain("t3_project_review");
+      expect(prompt).not.toContain("registerTodo=true");
       expect(prompt).not.toContain("本轮用户请求：");
       expect(prompt?.includes("Conversation goal: all checks pass")).toBe(active);
     }),

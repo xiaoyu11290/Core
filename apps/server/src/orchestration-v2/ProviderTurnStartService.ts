@@ -1293,7 +1293,7 @@ export const layer: Layer.Layer<
               .filter(Boolean)
               .join("\n\n");
       // The task service checks every todo excerpt against the unexpanded composer line.
-      const registeringTodo = coreProjectMain && isCoreTodoOnly(providerMessage.text);
+      const registeringTodo = mainUserRequest && isCoreTodoOnly(providerMessage.text);
       const turnText =
         registeringTodo || (!currentGoalControl && isCoreSlashCommand(providerMessage.text))
           ? providerMessage.text
@@ -1549,28 +1549,33 @@ export const layer: Layer.Layer<
             },
             projection.thread,
             coordinatorText,
-            memory,
-            configuration.success.coreDefaultWorkerPolicy,
-            workerBranch,
-            showIndex,
             {
-              text: [index?.text, taskContext].filter(Boolean).join("\n"),
-              directRequest: mainUserRequest && turnText === providerMessage.text,
-              routingBrief,
-              roster,
-              workerProfiles,
+              kind: reviewingDelivery
+                ? "delivery"
+                : mainUserRequest && turnText === providerMessage.text
+                  ? "request"
+                  : "event",
+              previous: memory,
+              defaultPolicy: configuration.success.coreDefaultWorkerPolicy,
+              workerBranch,
+              showIndex,
+              preparedIndex: {
+                text: [index?.text, taskContext].filter(Boolean).join("\n"),
+                routingBrief,
+                roster,
+                workerProfiles,
+              },
+              reusableChildThreads,
+              discussion,
+              routingNotes:
+                directory === undefined
+                  ? undefined
+                  : {
+                      directory,
+                      accepted: directoryContent === previousDirectory,
+                      replaced: !!previousDirectory && directoryContent !== previousDirectory,
+                    },
             },
-            reusableChildThreads,
-            undefined,
-            reviewingDelivery,
-            discussion,
-            directory === undefined
-              ? undefined
-              : {
-                  directory,
-                  accepted: directoryContent === previousDirectory,
-                  replaced: !!previousDirectory && directoryContent !== previousDirectory,
-                },
           ),
           index,
         };

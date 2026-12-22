@@ -497,6 +497,25 @@ export function projectMainRequest(text: string) {
   return "本轮用户请求：\n" + text;
 }
 
+interface ProjectTurnContext {
+  readonly kind?: "request" | "event" | "delivery";
+  readonly previous?: ReadonlyArray<OrchestrationV2Subagent>;
+  readonly defaultPolicy?: ProjectCoordinator["workerPolicy"];
+  readonly workerBranch?: boolean;
+  readonly showIndex?: boolean;
+  readonly preparedIndex?: {
+    text: string;
+    routingBrief?: string | undefined;
+    referencedReports?: ReadonlySet<string> | undefined;
+    roster?: ReturnType<typeof projectWorkerRoster> | undefined;
+    workerProfiles?: ReadonlyMap<ThreadId, CoreWorkerProfile> | undefined;
+  };
+  readonly reusableChildThreads?: ReadonlySet<ThreadId> | undefined;
+  readonly sharedWorkerNotes?: ServerSettings["coreModelUsageNotes"];
+  readonly discussion?: OrchestrationV2Subagent | undefined;
+  readonly routingNotes?: { directory: string; accepted: boolean; replaced?: boolean } | undefined;
+}
+
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
   thread: CoreConversationRef & {
@@ -504,27 +523,25 @@ export function projectTurnText(
     readonly projectPlanDirection?: string | undefined;
   },
   text: string,
-  previous: ReadonlyArray<OrchestrationV2Subagent> = [],
-  defaultPolicy: NonNullable<ProjectCoordinator["workerPolicy"]> = "mixed",
-  workerBranch = false,
-  showIndex = true,
-  preparedIndex?: {
-    text: string;
-    directRequest?: boolean;
-    routingBrief?: string | undefined;
-    referencedReports?: ReadonlySet<string> | undefined;
-    roster?: ReturnType<typeof projectWorkerRoster> | undefined;
-    workerProfiles?: ReadonlyMap<ThreadId, CoreWorkerProfile> | undefined;
-  },
-  reusableChildThreads?: ReadonlySet<ThreadId>,
-  sharedWorkerNotes?: ServerSettings["coreModelUsageNotes"],
-  reviewingDelivery = false,
-  discussion?: OrchestrationV2Subagent,
-  routingNotes?: { directory: string; accepted: boolean; replaced?: boolean },
+  {
+    kind = "request",
+    previous = [],
+    defaultPolicy = "mixed",
+    workerBranch = false,
+    showIndex = true,
+    preparedIndex,
+    reusableChildThreads,
+    sharedWorkerNotes,
+    discussion,
+    routingNotes,
+  }: ProjectTurnContext = {},
 ): string {
-  if (!config?.enabled || !config.rootThreadId || isCoreSlashCommand(text)) return text;
+  const reviewingDelivery = kind === "delivery";
+  if (!config?.enabled || !config.rootThreadId || (!reviewingDelivery && isCoreSlashCommand(text)))
+    return text;
   const root = config.rootThreadId === thread.id;
-  if (root && isCoreTodoOnly(text)) return projectTodoBrief(text, config.instructions);
+  if (root && kind === "request" && isCoreTodoOnly(text))
+    return projectTodoBrief(text, config.instructions);
   const taskRole = coreTaskRole(config.rootThreadId, thread);
   const child = taskRole === "worker" || isProjectWorker(config.rootThreadId, thread);
   if (!root && !child && !workerBranch) return text;
@@ -673,7 +690,7 @@ export function projectTurnText(
     completed.length > 0 &&
       "可复用的子对话和任务（同一人可能列出多张卡，按本轮目标选择）：\n" + completed.join("\n"),
     ...shared,
-    reviewingDelivery || preparedIndex?.directRequest === false ? text : projectMainRequest(text),
+    kind === "request" ? projectMainRequest(text) : text,
   ]
     .filter(Boolean)
     .join("\n\n");

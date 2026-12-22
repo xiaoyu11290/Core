@@ -1140,14 +1140,7 @@ export const buildMessages = (sample: Sample) => {
                 lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
               },
           userText,
-          [],
-          "mixed",
-          false,
-          true,
-          undefined,
-          undefined,
-          undefined,
-          testCase.setup.reviewingDelivery,
+          { kind: testCase.setup.reviewingDelivery ? "delivery" : "request" },
         )
       : userText;
   const prompt =

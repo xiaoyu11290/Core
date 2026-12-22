@@ -126,20 +126,9 @@ describe("native project coordination", () => {
     const offline = workerNoteDirectory(notes, {}, request, false);
     expect(offline).toContain(entries[31]![1]);
     expect(offline).not.toContain("orchestrator_capabilities");
-    expect(
-      projectTurnText(
-        config,
-        rootThread,
-        request,
-        [],
-        "mixed",
-        false,
-        true,
-        undefined,
-        undefined,
-        notes,
-      ),
-    ).toContain(request);
+    expect(projectTurnText(config, rootThread, request, { sharedWorkerNotes: notes })).toContain(
+      request,
+    );
   });
   it("prioritizes the requested work over excluded actions and the subject of the input", () => {
     const pool = {
@@ -301,34 +290,17 @@ describe("native project coordination", () => {
       modelUsageNotes: { writing: { editor: "Polish speaker notes", layout: null } },
     };
     const shared = { writing: { editor: "Superseded preference", layout: "Build slides" } };
-    const main = projectTurnText(
-      { ...config, ...notes },
-      rootThread,
-      "检查",
-      [],
-      "mixed",
-      false,
-      true,
-      undefined,
-      undefined,
-      shared,
-    );
+    const main = projectTurnText({ ...config, ...notes }, rootThread, "检查", {
+      sharedWorkerNotes: shared,
+    });
     expect(main).toContain("Polish speaker notes");
     expect(main.endsWith("\n\n本轮用户请求：\n检查")).toBe(true);
     expect(main).toContain("Build slides");
-    const returned = projectTurnText(
-      { ...config, ...notes },
-      rootThread,
-      "worker result",
-      [],
-      "mixed",
-      false,
-      false,
-      undefined,
-      undefined,
-      shared,
-      true,
-    );
+    const returned = projectTurnText({ ...config, ...notes }, rootThread, "worker result", {
+      showIndex: false,
+      sharedWorkerNotes: shared,
+      kind: "delivery",
+    });
     expect(returned).toContain("t3_project_review");
     expect(returned).toContain("worker result");
     expect(returned).not.toContain("本轮用户请求：");
@@ -359,9 +331,7 @@ describe("native project coordination", () => {
         lineage: { parentThreadId: child, rootThreadId: root, relationshipToParent: "fork" },
       },
       "继续整理",
-      [],
-      "mixed",
-      true,
+      { workerBranch: true },
     );
     for (const brief of [main, worker, branch]) {
       expect(brief).toContain("引用页码");
@@ -603,16 +573,16 @@ describe("native project coordination", () => {
       status: "waiting" as const,
       title: "等待工作范围",
     };
-    const text = projectTurnText(config, rootThread, "继续", [
-      active,
-      waiting,
-      { ...active, status: "cancelled", title: "取消项目" },
-    ]);
+    const text = projectTurnText(config, rootThread, "继续", {
+      previous: [active, waiting, { ...active, status: "cancelled", title: "取消项目" }],
+    });
     expect(text).toContain("共 2 项");
     expect(text.indexOf("等待中 · 等待工作范围")).toBeLessThan(text.indexOf("执行中 · 核对账本"));
     expect(text).not.toContain(active.prompt);
     expect(text).not.toContain("取消项目");
-    expect(projectTurnText(config, childThread, "继续", [active])).not.toContain("现有分工");
+    expect(projectTurnText(config, childThread, "继续", { previous: [active] })).not.toContain(
+      "现有分工",
+    );
   });
   it("offers the most recent completed owner for a revision without resurrecting archived tasks", () => {
     const completed: OrchestrationV2Subagent = {
@@ -687,15 +657,9 @@ describe("native project coordination", () => {
       completed,
     ];
     const request = "我指的是宏观层面的优势，再从那个角度提炼一下";
-    const brief = projectTurnText(
-      config,
-      rootThread,
-      request,
-      tasks,
-      "mixed",
-      false,
-      true,
-      {
+    const brief = projectTurnText(config, rootThread, request, {
+      previous: tasks,
+      preparedIndex: {
         text: "",
         workerProfiles: new Map([
           [
@@ -720,8 +684,8 @@ describe("native project coordination", () => {
           ],
         ]),
       },
-      new Set([child, busy]),
-    );
+      reusableChildThreads: new Set([child, busy]),
+    });
     expect(brief).toContain("参与2卡");
     expect(brief).not.toMatch(/Slides|Printed proof|talk.docx/);
     expect(brief).toContain("活动卡=" + key + " 上下文=275/1000 @2026-01-01T00:00:00Z");
@@ -749,43 +713,22 @@ describe("native project coordination", () => {
       const result = projectWorkerRoster(config, history, request, eligible);
       expect.soft(result.completed.map(({ task }) => task.id)).toEqual([owner]);
     }
-    const roster = projectTurnText(
-      config,
-      rootThread,
-      "继续修改算法优势对比",
-      history,
-      "mixed",
-      false,
-      true,
-      undefined,
-      eligible,
-    );
+    const roster = projectTurnText(config, rootThread, "继续修改算法优势对比", {
+      previous: history,
+      reusableChildThreads: eligible,
+    });
     expect(roster).toContain("算法优势对比 · child");
     expect(roster.match(/taskId=/g)).toHaveLength(1);
     expect(roster).not.toContain("预算核对");
-    const unrelated = projectTurnText(
-      config,
-      rootThread,
-      "给我讲讲微积分",
-      history,
-      "mixed",
-      false,
-      true,
-      undefined,
-      eligible,
-    );
+    const unrelated = projectTurnText(config, rootThread, "给我讲讲微积分", {
+      previous: history,
+      reusableChildThreads: eligible,
+    });
     expect(unrelated).not.toContain("taskId=");
-    const followup = projectTurnText(
-      config,
-      rootThread,
-      "继续",
-      history,
-      "mixed",
-      false,
-      true,
-      undefined,
-      eligible,
-    );
+    const followup = projectTurnText(config, rootThread, "继续", {
+      previous: history,
+      reusableChildThreads: eligible,
+    });
     expect(followup).toContain("预算核对 13");
     expect(followup.match(/taskId=/g)).toHaveLength(2);
     const old = {
@@ -850,12 +793,7 @@ describe("native project coordination", () => {
       },
       rootThread,
       "校准的误差怎么改进",
-      [...history, old, another, deleted],
-      "mixed",
-      false,
-      true,
-      undefined,
-      eligible,
+      { previous: [...history, old, another, deleted], reusableChildThreads: eligible },
     );
     expect(matches).toContain("projectTaskThreadId=project-task:v2:card");
     expect(matches).toContain("已结项");
@@ -940,11 +878,8 @@ describe("native project coordination", () => {
     expect(prepareProjectIndex(config, [], "继续", removed.receipt, eligible).text).toContain(
       projectReportId(old.id),
     );
-    const byFile = projectTurnText(
-      config,
-      rootThread,
-      "修改 comparison.pdf",
-      [
+    const byFile = projectTurnText(config, rootThread, "修改 comparison.pdf", {
+      previous: [
         ...Array.from({ length: 10 }, (_, i) => ({
           ...another,
           projectTaskThreadId: ThreadId.make("wrong-card-" + i),
@@ -952,40 +887,22 @@ describe("native project coordination", () => {
         })),
         report,
       ],
-      "mixed",
-      false,
-      true,
-      undefined,
-      eligible,
-    );
+      reusableChildThreads: eligible,
+    });
     expect(byFile).toContain("projectTaskThreadId=" + key);
     expect(byFile).not.toContain("wrong-card");
-    const busyElsewhere = projectTurnText(
-      config,
-      rootThread,
-      "继续修改算法优势对比",
-      [report, { ...another, status: "running" as const }],
-      "mixed",
-      false,
-      true,
-      undefined,
-      eligible,
-    );
+    const busyElsewhere = projectTurnText(config, rootThread, "继续修改算法优势对比", {
+      previous: [report, { ...another, status: "running" as const }],
+      reusableChildThreads: eligible,
+    });
     expect(busyElsewhere).toContain("projectTaskThreadId=" + key);
     expect(busyElsewhere).toContain("projectTaskThreadId=other-deck");
     for (const query of ["按新的预算继续核对", "开始新的任务"]) {
       expect(
-        projectTurnText(
-          config,
-          rootThread,
-          query,
-          history,
-          "mixed",
-          false,
-          true,
-          undefined,
-          eligible,
-        ),
+        projectTurnText(config, rootThread, query, {
+          previous: history,
+          reusableChildThreads: eligible,
+        }),
       ).not.toContain("算法优势对比 · child");
     }
   });
@@ -1016,7 +933,7 @@ describe("native project coordination", () => {
             "明细".repeat(3000)
           : "其他记录 " + i,
     }));
-    const brief = projectTurnText(config, childThread, "查找数据 汇总.md", reports);
+    const brief = projectTurnText(config, childThread, "查找数据 汇总.md", { previous: reports });
     expect(brief).toContain("数据 汇总.md");
     expect(brief).toContain("t3_project_memory");
     expect(brief).not.toMatch(/PRIVATE|明细|historical-long-id/);
@@ -1026,11 +943,7 @@ describe("native project coordination", () => {
         { ...config, memoryAutoRecall: false },
         thread,
         "查找数据 汇总.md",
-        reports,
-        "mixed",
-        false,
-        true,
-        { text: "项目记忆索引 probe" },
+        { previous: reports, preparedIndex: { text: "项目记忆索引 probe" } },
       );
       expect(paused).not.toContain("项目记忆索引 probe");
     }
@@ -1127,8 +1040,10 @@ describe("native project coordination", () => {
     expect(delta.text).toContain("已移出");
     expect(delta.text).not.toContain("metrics.json");
     expect(prepareProjectIndex(changed, [], "继续", delta.receipt).text).toBe("");
-    const followup = projectTurnText(changed, childThread, "再核对", [], "mixed", false, true, {
-      text: "",
+    const followup = projectTurnText(changed, childThread, "再核对", {
+      preparedIndex: {
+        text: "",
+      },
     });
     expect(followup).toContain("引用页码");
     expect(followup).not.toContain("项目记忆索引（");
