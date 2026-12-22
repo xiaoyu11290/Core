@@ -1,3 +1,4 @@
+import { ProjectArchiveButton } from "./ProjectArchiveButton";
 import { useDirectoryReorder } from "./directoryReorder";
 import { setSidebarDragImage } from "./sidebarDragImage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -46,6 +47,7 @@ export function ProjectWorkspaceNavigation({
   mainThread,
   pinned,
   onTogglePinned,
+  onArchive,
   editProject,
   revealFolder,
   conversationCount,
@@ -70,6 +72,7 @@ export function ProjectWorkspaceNavigation({
   mainBound: boolean;
   mainThread?: EnvironmentThreadShell | undefined;
   pinned?: boolean;
+  onArchive?: (() => Promise<unknown>) | undefined;
   onTogglePinned?: (() => void) | undefined;
   editProject: () => void;
   revealFolder?: (() => void) | undefined;
@@ -261,6 +264,17 @@ export function ProjectWorkspaceNavigation({
                 "opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100 pointer-coarse:opacity-100",
             )}
           >
+            {!project.isScratch && onArchive && (
+              <ProjectArchiveButton
+                rowId={rowId}
+                name={label}
+                archived={false}
+                onArchive={() => {
+                  closeCard();
+                  return onArchive();
+                }}
+              />
+            )}
             {!project.isScratch && (
               <PopoverTrigger
                 render={

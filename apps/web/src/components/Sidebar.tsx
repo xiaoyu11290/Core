@@ -143,7 +143,7 @@ import {
 } from "../hooks/useThreadActions";
 import { useAtomCommand } from "../state/use-atom-command";
 import { shellEnvironment } from "../state/shell";
-import { useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { useProjectOrganization } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
@@ -1371,7 +1371,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
     },
   );
-  const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
+  const { canOrganize, setProjectGroupPinned, setProjectGroupArchived } = useProjectOrganization();
+  const projectArchiveAction = (group: SidebarProjectSnapshot) =>
+    !group.isScratch && canOrganize(group)
+      ? () => setProjectGroupArchived(group, !group.archived)
+      : undefined;
   const navigateToThread = (threadRef: ScopedThreadRef) => {
     highlightConversation(scopedThreadKey(threadRef));
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
@@ -1446,7 +1450,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ]
                 : []),
-              ...(canPinProject(group)
+              ...(canOrganize(group)
                 ? [
                     {
                       id: group.pinned ? "unpin" : "pin",
@@ -3186,6 +3190,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         isRenaming={renamingThreadKey === threadKey}
         renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
         onContextMenu={handleThreadContextMenu}
+        onArchive={archiveSidebarThread}
         onSettle={attemptSettle}
         onActionSweepStart={startActionSweep}
         onUnsettle={attemptUnsettle}
@@ -3326,8 +3331,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   pinned={group.pinned}
                   conversationCount={allRows.length}
                   isMobile={isMobile}
+                  onArchive={projectArchiveAction(group)}
                   onTogglePinned={
-                    canPinProject(group)
+                    canOrganize(group)
                       ? () => setProjectGroupPinned(group, !group.pinned)
                       : undefined
                   }
@@ -3568,6 +3574,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 group={folder.group}
                                 collapsed={folder.collapsed}
                                 hiddenThreads={folder.hiddenThreads}
+                                onArchive={projectArchiveAction(folder.group)}
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
                                 onContextMenu={handleProjectFolderContextMenu}

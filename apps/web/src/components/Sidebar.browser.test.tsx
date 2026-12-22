@@ -205,6 +205,10 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
   await expect.element(row).toBeVisible();
   await expect.element(left.getByText(worker.title)).not.toBeInTheDocument();
   const nav = left.element() as HTMLElement;
+  // This server does not advertise projectOrganization.
+  await expect
+    .element(left.getByRole("button", { name: /^Archive project/ }))
+    .not.toBeInTheDocument();
   expect(nav.scrollWidth).toBeLessThanOrEqual(nav.clientWidth);
   await userEvent.click(disclosure);
   await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");

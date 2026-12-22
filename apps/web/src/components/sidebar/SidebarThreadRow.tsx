@@ -32,6 +32,7 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
+  threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -48,6 +49,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  ArchiveIcon,
   ArrowRightLeftIcon,
   CheckIcon,
   CircleAlertIcon,
@@ -603,6 +605,7 @@ type SidebarThreadRowProps = {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onArchive: (threadRef: ScopedThreadRef, title: string) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -1273,6 +1276,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    const canArchive =
+      inFolder && canOperateThread && !isRenaming && threadRuntimeCanArchive(thread.runtime);
     return (
       <li
         data-thread-item={threadKey}
@@ -1377,7 +1382,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <span
                   className={cn(
                     "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",
-                    hasUnsentDraft ? "min-w-12" : inFolder && "[[data-project-children]_&]:min-w-6",
+                    canArchive && hasUnsentDraft
+                      ? "min-w-18"
+                      : canArchive || hasUnsentDraft
+                        ? "min-w-12"
+                        : inFolder && "[[data-project-children]_&]:min-w-6",
                     props.sweepAction !== null && "hidden",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   )}
@@ -1442,6 +1451,30 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       </span>
                     )}
                   </span>
+                  {canArchive && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            aria-label={t("sidebar.action.archive")}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              props.onArchive(threadRef, thread.title);
+                            }}
+                            className={cn(
+                              "pointer-events-none absolute inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-none hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100 group-focus-within/sidebar-row:pointer-events-auto group-focus-within/sidebar-row:opacity-100 pointer-coarse:hidden",
+                              hasUnsentDraft ? "end-12" : "end-6",
+                            )}
+                          />
+                        }
+                      >
+                        <ArchiveIcon aria-hidden className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">{t("sidebar.action.archive")}</TooltipPopup>
+                    </Tooltip>
+                  )}
                   {discardDraftButton}
                   {inFolder ? (
                     <button
