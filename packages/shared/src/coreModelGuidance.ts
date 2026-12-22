@@ -578,7 +578,7 @@ const requestedActions = [
   ["数学", /求解|计算(?!机)|求.{0,8}(?:概率|面积|长度)|\b(?:calculate|solve|compute)\b/iu],
 ] as const;
 
-function asksForCalculatedQuantity(text: string) {
+function questionQuantityCount(text: string) {
   // Don't count dates or a quoted reference following the question as operands.
   const question = text.split(/[?？]/u, 1)[0] ?? "";
   if (
@@ -586,11 +586,13 @@ function asksForCalculatedQuantity(text: string) {
       question,
     )
   )
-    return false;
+    return undefined;
   const quantities = question
     .replace(/(?<!\d)(?:19|20)\d{2}(?!\d)/gu, " ")
-    .match(/\d+(?:[.,]\d+)*/gu);
-  return (quantities?.length ?? 0) >= 2;
+    .match(
+      /\d+(?:[.,]\d+)*|[一二两三四五六七八九十百千万](?=[个位本张次元天秒米倍人件箱]|小时|分钟)|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|twice|double|triple|half|quarter)\b/giu,
+    );
+  return quantities?.length ?? 0;
 }
 
 // Rank the requested operation above the subject of quoted or attached material.
@@ -622,10 +624,11 @@ export function coreRoutingRequest(text: string) {
       action = specialty;
     }
   }
+  const quantities = action ? undefined : questionQuantityCount(prose);
   if (
     !action &&
     (/\d\s*(?:[+÷×*/^=]|%\s*of)\s*\d|∫|[a-z]\(x\)\s*=/iu.test(lead) ||
-      asksForCalculatedQuantity(prose) ||
+      (quantities ?? 0) >= 2 ||
       (/\d/u.test(lead) &&
         /有多少种|等于多少|一共多少|\bhow many (?:ways|different)\b/iu.test(lead)))
   )
@@ -639,9 +642,10 @@ export function coreRoutingRequest(text: string) {
   if (
     !action &&
     !topics.length &&
-    /有哪些|是什么|在哪(?:里|儿)|\b(?:what (?:is|are|was|were)|where can|in what year|how (?:many|much))\b/iu.test(
-      lead,
-    )
+    (quantities === 0 ||
+      /有哪些|是什么|在哪(?:里|儿)|\b(?:what (?:is|are|was|were)|where can|in what year)\b/iu.test(
+        lead,
+      ))
   )
     action = "搜索";
   return {
