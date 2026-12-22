@@ -18,6 +18,7 @@ import {
   updateClientSettings,
   getClientSettings,
 } from "~/hooks/useSettings";
+import { expandedProject } from "../../test/expandedProject";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -85,6 +86,7 @@ it("uses settlement locale for sidebar archive failures", async () => {
     title: "Literal $& {sidebar} title",
   };
   using _environment = installFakeEnvironment([thread]);
+  using _expanded = expandedProject();
   const previousSettings = getClientSettings();
   using _settings = {
     [Symbol.dispose]() {

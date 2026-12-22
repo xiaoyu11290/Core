@@ -73,6 +73,7 @@ it("keeps the pinned conversation above a later completion without stealing focu
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
   const folder = screen.getByRole("navigation", { name: "render", exact: true });
+  await folder.getByRole("button", { name: "Expand render" }).click();
   const targetLabel = folder.getByText(target.title, { exact: true });
   await expect.element(targetLabel).toBeVisible();
   const pinnedNode = targetLabel.element().closest<HTMLElement>("[data-sidebar-row]")!;
@@ -111,11 +112,18 @@ it("keeps the pinned conversation above a later completion without stealing focu
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
 
-  // A deliberate directory drag still wins over automatic pin ordering.
+  // Manual reordering applies within the pinned group.
+  await act(() =>
+    emitShellThreadUpdate(other, { pinnedAt: later, pinOrderKey: "W", updatedAt: later }),
+  );
+  await expect.poll(() => readThreadShell(otherRef)?.pinOrderKey).toBe("W");
+  expect(visibleOrder()).toEqual(keys);
   const otherNode = folder
     .getByText(other.title, { exact: true })
     .element()
     .closest<HTMLElement>("[data-sidebar-row]")!;
+  const destination = otherNode.getBoundingClientRect();
+  const landingY = destination.top + destination.height * 0.75;
   const transfer = new DataTransfer();
   await act(() => {
     for (const [type, node] of [
@@ -124,7 +132,12 @@ it("keeps the pinned conversation above a later completion without stealing focu
       ["drop", otherNode],
     ] as const) {
       node.dispatchEvent(
-        new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+        new DragEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: transfer,
+          clientY: landingY,
+        }),
       );
     }
   });

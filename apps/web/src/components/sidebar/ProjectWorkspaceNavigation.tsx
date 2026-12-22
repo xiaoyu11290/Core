@@ -26,7 +26,7 @@ import { cn } from "~/lib/utils";
 import type { SidebarProjectGroupMember } from "../../sidebarProjectGrouping";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import { useEnvironmentScope } from "../../state/session";
-import { resolveProjectExpanded, useUiStateStore } from "../../uiStateStore";
+import { useUiStateStore } from "../../uiStateStore";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -40,6 +40,7 @@ import { type projectActivityLabel, taskPageSize } from "./projectTaskState";
 
 export function ProjectWorkspaceNavigation({
   project,
+  expanded,
   conversations,
   moreCount,
   showMore,
@@ -67,6 +68,7 @@ export function ProjectWorkspaceNavigation({
   onReorderConversation,
 }: {
   project: SidebarProjectGroupMember;
+  expanded: boolean;
   conversations: readonly EnvironmentThreadShell[];
   moreCount: number;
   showMore: () => void;
@@ -115,9 +117,6 @@ export function ProjectWorkspaceNavigation({
   const copy = (source: string) => translateWebSource(locale, source);
   const canRead = useEnvironmentScope(project.environmentId, AuthOrchestrationReadScope);
   const canOpenNew = useEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope);
-  const expanded = useUiStateStore((state) =>
-    resolveProjectExpanded(state.projectExpandedById, [project.physicalProjectKey]),
-  );
   const older = useOlderSettledShelf({
     scopes: [{ environmentId: project.environmentId, projectIds: [project.id] }],
     expanded: canRead && expanded,
@@ -135,6 +134,7 @@ export function ProjectWorkspaceNavigation({
   );
   const hasChildren = !project.isScratch || conversations.length > 0 || hasDraft || unloaded > 0;
   const headingActive = active && !expanded;
+  const mainActive = active && expanded;
   const mainWorking =
     expanded &&
     (activityLabel === "sidebar.status.working" ||
@@ -442,14 +442,14 @@ export function ProjectWorkspaceNavigation({
                   data-project-main=""
                   data-sidebar-row={rootKey ?? `${rowId}:main`}
                   data-sidebar-parent={rowId}
-                  aria-current={active && expanded ? "page" : undefined}
+                  aria-current={mainActive ? "page" : undefined}
                   aria-label={t("projectActivity.manager")}
                   aria-description={mainStatus}
                   disabled={!mainBound && !canOpenNew}
                   onClick={enterMain}
                   className={cn(
                     "hover-feedback flex h-8 w-full items-center gap-2 rounded-lg ps-3 pe-2.5 text-start text-sm text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50",
-                    active
+                    mainActive
                       ? "core-directory-selected font-medium"
                       : "hover:bg-sidebar-row-hover focus-visible:bg-sidebar-row-hover",
                   )}

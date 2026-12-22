@@ -9,8 +9,10 @@ Choose **New chat** to open the composer. The project selector above the input s
 current project. Use it to change projects, choose **No project**, or add a project before
 sending. Text you have already typed stays in the draft.
 
-Click a project name to open its main conversation. Click the arrow beside the name to expand
-the project without switching chats. **Main chat** stays first, above drafts and other chats.
+Project folders start collapsed. Click a folder icon or project name to open its main
+conversation without changing the folder's state. The arrow expands or collapses the folder
+without switching chats. The sidebar remembers your choice for each project.
+**Main chat** stays first, above drafts and other chats.
 Use the compose button beside the project name to start a separate conversation.
 
 Standalone chats appear below the projects. Open a conversation's **…** menu to

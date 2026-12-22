@@ -3,6 +3,7 @@ import { WebI18nProvider } from "../i18n/WebI18nProvider";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { expandedProject } from "../../test/expandedProject";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -174,9 +175,7 @@ it("shows an empty project's main entry and updates its activity without adding 
   await using screen = await render(sidebar());
   const left = screen.getByRole("navigation", { name: folder.title });
   const home = left.getByRole("button", { name: "主对话", exact: true });
-  await expect.element(home).toBeVisible();
   const toggle = left.element().querySelector<HTMLButtonElement>("[data-sidebar-disclosure-for]")!;
-  await userEvent.click(toggle);
   await expect.element(home).not.toBeInTheDocument();
   await userEvent.click(toggle);
   await expect.element(home).toBeVisible();
@@ -281,6 +280,8 @@ it("keeps ordinary chats within a narrow project group and navigates them in vis
   const disclosure = left.getByRole("button", {
     name: new RegExp(`^(Collapse|Expand) ${active.title}$`),
   });
+  await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+  await disclosure.click();
   await expect.element(row).toBeVisible();
   await expect.element(left.getByText(worker.title)).not.toBeInTheDocument();
   const nav = left.element() as HTMLElement;
@@ -364,6 +365,7 @@ describe("sidebar render isolation", () => {
     using stack = new DisposableStack();
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const activeProject = project("active");
+    using _expanded = expandedProject(activeProject);
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
     const routeThreadRef: ScopedThreadRef = {
       environmentId: activeProject.environmentId,
@@ -438,6 +440,7 @@ describe("sidebar thread rename", () => {
     "ending an untouched rename with %s keeps a title that arrived while it was open",
     async (finish) => {
       const activeProject = project("active");
+      using _expanded = expandedProject(activeProject);
       const routeThreadRef: ScopedThreadRef = {
         environmentId: activeProject.environmentId,
         threadId: ThreadId.make("thread-0"),
@@ -488,6 +491,7 @@ describe("sidebar thread rename", () => {
 describe("sidebar thread menu", () => {
   it("tells the menu whether the keyboard opened it", async () => {
     const activeProject = project("active");
+    using _expanded = expandedProject(activeProject);
     const thread = threadShell(activeProject.id, 0);
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
@@ -542,6 +546,7 @@ describe("sidebar settled pagination", () => {
     }));
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     const activeProject = project("active");
+    using _expanded = expandedProject(activeProject);
     const threads = Array.from({ length: 70 }, (_, index) =>
       makeThreadFixture({
         environmentId: activeProject.environmentId,
@@ -605,6 +610,7 @@ describe("sidebar settled pagination", () => {
 
 it("reorders conversations within a project without opening the dropped conversation", async () => {
   const folder = project("drag-order");
+  using _expanded = expandedProject(folder);
   const targetFolder = project("drop-target");
   const originalOrder = useUiStateStore.getState().projectOrder;
   const first = threadShell(folder.id, 1);

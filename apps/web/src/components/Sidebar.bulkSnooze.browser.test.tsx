@@ -19,6 +19,7 @@ import {
   updateClientSettings,
   getClientSettings,
 } from "~/hooks/useSettings";
+import { expandedProject } from "../../test/expandedProject";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -90,6 +91,7 @@ it.each(["unknown", "unsupported", "raw", "empty", "interrupted"] as const)(
       title: "Second literal {target}",
     };
     using _environment = installFakeEnvironment([thread, second]);
+    using _expanded = expandedProject();
     const previousSelection = useThreadSelectionStore.getState();
     using _selection = {
       [Symbol.dispose]() {

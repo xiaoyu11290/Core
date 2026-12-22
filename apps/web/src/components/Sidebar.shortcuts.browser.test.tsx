@@ -10,6 +10,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { expandedProject } from "../../test/expandedProject";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -48,6 +49,7 @@ vi.mock(import("~/state/server"), async (original) => {
 it("leaves thread shortcuts and their hints to the preview when their rules exclude it", async () => {
   const [first, second] = [threadWithHistory("thread-a", 1), threadWithHistory("thread-b", 1)];
   using _environment = installFakeEnvironment([first, second]);
+  using _expanded = expandedProject();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,

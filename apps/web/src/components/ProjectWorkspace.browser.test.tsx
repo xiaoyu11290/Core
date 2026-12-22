@@ -63,7 +63,7 @@ async function openWorkspace() {
   });
   useUiStateStore.setState({ projectExpandedById: {} });
   await page.viewport(1440, 900);
-  const main = { ...threadWithHistory("project-main", 1), title: "Research workspace" };
+  const main = { ...threadWithHistory(`core-main:${PROJECT_ID}`, 1), title: "Research workspace" };
   const child = {
     ...threadWithHistory("project-review", 1),
     workerOf: main.id,
@@ -160,7 +160,7 @@ async function openWorkspace() {
     });
   });
   stack.use(answerRpc("orchestration.launchThread", launch));
-  const path = `/${ENVIRONMENT_ID}/${main.id}`;
+  const path = `/${ENVIRONMENT_ID}/${encodeURIComponent(main.id)}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
   // AppRoot mounts its own router.
@@ -193,6 +193,11 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
   const left = screen.getByRole("navigation", { name: "render", exact: true });
   const header = left.getByRole("button", { name: "render", exact: true });
   const mainEditor = screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true });
+  await expect.element(mainEditor).toBeVisible();
+  await expect.element(header).toHaveAttribute("aria-current", "page");
+  const expand = left.getByRole("button", { name: "Expand render" });
+  await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+  await expand.click();
   await expect.element(mainEditor).toBeVisible();
   const newChat = screen.getByRole("button", { name: "New chat", exact: true });
   const newProject = screen.getByRole("button", { name: "New project", exact: true });
@@ -373,7 +378,6 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     const projectButton = header.element() as HTMLElement;
     projectButton.focus();
     await userEvent.keyboard("{ArrowLeft}");
-    const expand = left.getByRole("button", { name: "Expand render" });
     await expect.element(expand, { timeout: 2500 }).toHaveAttribute("aria-expanded", "false");
     await userEvent.keyboard("{ArrowRight}");
     await expect.element(collapse).toHaveAttribute("aria-expanded", "true");
@@ -398,11 +402,40 @@ it("opens the main chat without a dashboard and keeps linked discussions and the
     await session.send("Emulation.setEmulatedMedia", { features: [] });
   }
   await expect.element(planEditor).toBeVisible();
-  await header.click();
+  await userEvent.click(
+    header.element().querySelector<HTMLElement>('[data-slot="project-monogram"]')!,
+  );
+  await expect.poll(() => router.state.location.pathname).toBe(workspace.path);
+  await expect.element(expand).toHaveAttribute("aria-expanded", "false");
   await expect.element(left.getByText(second.title)).not.toBeInTheDocument();
   await expect.element(mainEditor).toHaveTextContent("Keep this draft");
   await expect.element(header).toHaveAttribute("aria-current", "page");
   expect(draftIds()).toEqual(initialDrafts);
+  expect(workspace.launch).not.toHaveBeenCalled();
+  expect(workspace.openProject).not.toHaveBeenCalled();
+});
+
+it("moves the main selection to the first row and keeps the folder open on title clicks", async () => {
+  await using workspace = await openWorkspace();
+  const { screen, second, router, path } = workspace;
+  const left = screen.getByRole("navigation", { name: "render", exact: true });
+  const header = left.getByRole("button", { name: "render", exact: true });
+  const home = left.getByRole("button", { name: "Main chat", exact: true });
+  await expect.element(header).toHaveAttribute("aria-current", "page");
+  const heading = header.element().closest("[data-project-heading]")!;
+  expect(heading.classList.contains("core-directory-selected")).toBe(true);
+  await left.getByRole("button", { name: "Expand render" }).click();
+  await expect.element(home).toHaveAttribute("aria-current", "page");
+  expect(heading.classList.contains("core-directory-selected")).toBe(false);
+  expect(home.element().classList.contains("core-directory-selected")).toBe(true);
+  await left.getByText(second.title, { exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
+  await header.getByText("render", { exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toBe(path);
+  await expect.element(home).toHaveAttribute("aria-current", "page");
+  await expect.element(left.getByRole("button", { name: "Collapse render" })).toBeVisible();
+  expect(workspace.launch).not.toHaveBeenCalled();
+  expect(workspace.openProject).not.toHaveBeenCalled();
 });
 
 it("keeps the draft and destination separate across project and standalone chat actions", async () => {
@@ -422,6 +455,7 @@ it("keeps the draft and destination separate across project and standalone chat 
     router,
   } = workspace;
   const left = screen.getByRole("navigation", { name: "render", exact: true });
+  await left.getByRole("button", { name: "Expand render" }).click();
   await left.getByText(second.title, { exact: true }).click();
   const planEditor = screen.getByRole("textbox", { name: "Message " + second.title, exact: true });
   await planEditor.fill("Keep the plan");
@@ -538,7 +572,7 @@ it("keeps the draft and destination separate across project and standalone chat 
   const unbound = screen.getByRole("navigation", { name: "New workspace" });
   await expect.element(unbound.getByText(newMain.title, { exact: true })).not.toBeInTheDocument();
   const mainEntry = unbound.getByRole("button", { name: "Main chat", exact: true });
-  await unbound.getByRole("button", { name: "Collapse New workspace" }).click();
+  await expect.element(mainEntry).not.toBeInTheDocument();
   await unbound.getByRole("button", { name: "Expand New workspace" }).click();
   expect(openProject).not.toHaveBeenCalled();
   await mainEntry.click();
@@ -550,7 +584,9 @@ it("keeps the draft and destination separate across project and standalone chat 
   openCommandPalette({});
   await page.getByRole("option", { name: /^New chat/ }).click();
   await expect.element(destination).toHaveTextContent("New workspace");
+  await left.getByRole("button", { name: "Collapse render" }).click();
   await left.getByRole("button", { name: "New thread in render", exact: true }).click();
+  await expect.element(left.getByRole("button", { name: "Collapse render" })).toBeVisible();
   await expect.element(destination).toHaveTextContent("render");
   await draftEditor.fill("My separate project conversation");
   expect(left.element().querySelector("[data-project-children] > li:first-child button")).toBe(

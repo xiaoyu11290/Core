@@ -1328,7 +1328,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       rows,
       moreCount: Math.min(taskPageSize, allRows.length - rows.length),
       limit,
-      expanded: resolveProjectExpanded(expandedProjects, [member.physicalProjectKey]),
+      expanded: resolveProjectExpanded(
+        expandedProjects,
+        [member.physicalProjectKey],
+        member.isScratch,
+      ),
     };
   });
   const scopedProjectKeys = directory.length || revealWidensScope ? null : chosenScopeProjectKeys;
@@ -3316,6 +3320,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 rootKey,
                 rootId,
                 mainThread,
+                expanded,
                 rows,
                 allRows,
                 orderKey,
@@ -3326,6 +3331,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 <ProjectWorkspaceNavigation
                   key={member.physicalProjectKey}
                   project={member}
+                  expanded={expanded}
                   label={label}
                   mainThread={mainThread ?? undefined}
                   pinned={group.pinned}

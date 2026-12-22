@@ -68,7 +68,9 @@ it("archives a project or a single conversation without activating the row", asy
       useUiStateStore.setState({ projectExpandedById: expanded });
     },
   };
-  useUiStateStore.setState({ projectExpandedById: {} });
+  useUiStateStore.setState({
+    projectExpandedById: { [`${ENVIRONMENT_ID}:/workspace/EMOTrans`]: true },
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     appLocale: "en",

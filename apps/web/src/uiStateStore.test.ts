@@ -64,7 +64,7 @@ describe("uiStateStore pure functions", () => {
       false,
     );
     expect(resolveProjectExpanded({ [legacyKey]: false }, ["new-logical", legacyKey])).toBe(false);
-    expect(resolveProjectExpanded({}, ["new-logical"])).toBe(true);
+    expect(resolveProjectExpanded({}, ["new-logical"])).toBe(false);
   });
 
   it("sets expansion for every stable key belonging to a logical project", () => {
@@ -167,7 +167,7 @@ describe("parsePersistedState", () => {
     expect(parsed.projectOrder).toEqual([projectBKey, projectAKey]);
     expect(resolveProjectExpanded(parsed.projectExpandedById, [projectAKey])).toBe(true);
     expect(resolveProjectExpanded(parsed.projectExpandedById, [projectBKey])).toBe(false);
-    expect(resolveProjectExpanded(parsed.projectExpandedById, ["unknown"])).toBe(true);
+    expect(resolveProjectExpanded(parsed.projectExpandedById, ["unknown"])).toBe(false);
   });
 });
 
@@ -271,6 +271,18 @@ describe("uiStateStore persistence", () => {
     ) as PersistedUiState;
 
     expect(persisted.sidebarProjectScopeKey).toBe("github.com/pingdotgg/t3code");
+  });
+
+  it("restores only projects explicitly expanded after a reload", () => {
+    const initial = makeUiState();
+    const opened = setProjectExpanded(initial, "local:/one", true);
+    persistState(setProjectExpanded(opened, "local:/two", false));
+    const { projectExpandedById } = parsePersistedState(
+      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}") as PersistedUiState,
+    );
+    expect(resolveProjectExpanded(projectExpandedById, ["local:/one"])).toBe(true);
+    expect(resolveProjectExpanded(projectExpandedById, ["local:/two"])).toBe(false);
+    expect(resolveProjectExpanded(projectExpandedById, ["local:/new"])).toBe(false);
   });
 
   it("keeps legacy projects omitted from the expanded list collapsed across a save and reload", () => {
