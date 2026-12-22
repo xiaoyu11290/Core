@@ -85,6 +85,104 @@ const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(functio
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.layer", (it) => {
+  it.effect(
+    "changes a paired phone's scopes, closes old sockets and keeps its credential usable",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const owner = yield* sessions.issue({ subject: "owner" });
+        const scopes = ["orchestration:read", "orchestration:operate", "filesystem:read"] as const;
+        const phone = yield* sessions.issue({
+          subject: "one-time-token",
+          method: "bearer-access-token",
+          client: { deviceType: "mobile", label: "Core iPhone · Google Cloud" },
+          scopes,
+        });
+        const ticket = yield* sessions.issueWebSocketToken(phone.sessionId);
+        const oldSocket = yield* sessions
+          .awaitInvalidation(phone.sessionId, undefined, scopes)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const read = ["orchestration:read"] as const;
+        const input = { sessionId: phone.sessionId, expectedScopes: scopes, scopes: read };
+        const admin = { sessionId: owner.sessionId, scopes: owner.scopes };
+        expect(
+          yield* sessions.updateMobileScopes({ ...admin, sessionId: phone.sessionId }, input),
+        ).toBe(false);
+        expect(
+          yield* sessions.updateMobileScopes(
+            { ...admin, scopes: ["access:write", "orchestration:read"] },
+            input,
+          ),
+        ).toBe(false);
+        expect(yield* sessions.updateMobileScopes({ ...admin, scopes }, input)).toBe(false);
+        for (const denied of [
+          [],
+          ["filesystem:read"],
+          ["orchestration:read", "orchestration:read"],
+          ["orchestration:read", "access:write"],
+        ] as const) {
+          expect(yield* sessions.updateMobileScopes(admin, { ...input, scopes: denied })).toBe(
+            false,
+          );
+        }
+        expect(yield* sessions.updateMobileScopes(admin, input)).toBe(true);
+        yield* Fiber.join(oldSocket);
+        yield* sessions.awaitInvalidation(phone.sessionId, undefined, scopes);
+        expect((yield* sessions.verify(phone.token)).scopes).toEqual(read);
+        expect((yield* sessions.verifyWebSocketToken(ticket.token)).scopes).toEqual(read);
+        expect(yield* sessions.updateMobileScopes(admin, { ...input, scopes })).toBe(false);
+        expect(
+          yield* sessions.updateMobileScopes(admin, { ...input, expectedScopes: read, scopes }),
+        ).toBe(true);
+        expect((yield* sessions.verify(phone.token)).scopes).toEqual(scopes);
+        yield* sessions.revoke(phone.sessionId);
+        expect(yield* sessions.updateMobileScopes(admin, input)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect(
+    "limits mobile grant changes to the admin's scope and ordinary mobile bearer sessions",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const owner = yield* sessions.issue({ subject: "owner" });
+        const admin = { sessionId: owner.sessionId, scopes: owner.scopes };
+        const read = ["orchestration:read"] as const;
+        const grant = ["orchestration:read", "filesystem:read"] as const;
+        const data = {
+          subject: "one-time-token",
+          method: "bearer-access-token",
+          client: { deviceType: "mobile" },
+          scopes: read,
+        } as const;
+        for (const invalid of [
+          { client: { deviceType: "desktop" } },
+          { method: "browser-session-cookie" },
+          { subject: "cloud-connect" },
+          { method: "dpop-access-token", proofKeyThumbprint: "key" },
+        ] as const) {
+          const client = yield* sessions.issue({ ...data, ...invalid });
+          expect(
+            yield* sessions.updateMobileScopes(admin, {
+              sessionId: client.sessionId,
+              expectedScopes: read,
+              scopes: grant,
+            }),
+          ).toBe(false);
+        }
+        const local = yield* sessions.issue(data);
+        const input = { sessionId: local.sessionId, expectedScopes: read, scopes: grant };
+        expect(
+          yield* sessions.updateMobileScopes(
+            { ...admin, scopes: ["access:write", "orchestration:read"] },
+            input,
+          ),
+        ).toBe(false);
+        expect(yield* sessions.updateMobileScopes(admin, input)).toBe(true);
+        expect((yield* sessions.verify(local.token)).scopes).toEqual(grant);
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
   it.effect.each(["revoke", "revokeAllExcept", "replace"] as const)(
     "invalidates every connection for a session on %s and leaves other sessions active",
     (operation) =>

@@ -29,6 +29,7 @@ import {
   AuthMcpTokenResult,
   AuthPairingCredentialResult,
   AuthRevokeClientSessionInput,
+  AuthUpdateMobileScopesInput,
   AuthRevokePairingLinkInput,
   AuthApproveConnectDeviceInput,
   AuthApproveConnectDeviceResult,
@@ -144,6 +145,7 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "pairing_link_revoke_failed",
   "client_sessions_load_failed",
   "client_session_revoke_failed",
+  "mobile_scope_update_failed",
   "connect_device_approve_failed",
   "connect_device_revoke_failed",
   "project_snapshot_failed",
@@ -638,6 +640,14 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       headers: OptionalBearerHeaders,
       payload: AuthRevokePairingLinkInput,
       success: AuthPairingLinkRevokeResult,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("updateMobileScopes", "/api/auth/clients/mobile-scopes", {
+      headers: OptionalBearerHeaders,
+      payload: AuthUpdateMobileScopesInput,
+      success: Schema.Struct({ updated: Schema.Boolean }),
       error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

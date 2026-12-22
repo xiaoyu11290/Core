@@ -73,7 +73,7 @@ export function OfficePreview({
           attachment,
           signal,
         });
-        if (!preview) return;
+        if (!preview) throw new Error(unavailable);
         if (signal.aborted) {
           preview.dispose();
           return;
@@ -89,7 +89,13 @@ export function OfficePreview({
     const step = await chunks.current?.next();
     if (!step || step.done || signal.aborted) return;
     const { base64, size } = step.value;
-    web.current?.injectJavaScript(`window.receiveOffice("${format}",${size},"${base64}");true;`);
+    web.current?.injectJavaScript(
+      `if (window.top === window && location.href === "${reader.uri}" && typeof window.receiveOffice === "function") {
+        window.receiveOffice("${format}",${size},"${base64}");
+      } else {
+        window.ReactNativeWebView.postMessage("failed");
+      } true;`,
+    );
   }
 
   async function receive(message: string) {
@@ -151,8 +157,12 @@ export function OfficePreview({
             source={reader}
             originWhitelist={["*"]}
             onShouldStartLoadWithRequest={({ url }) => url === reader.uri}
+            onLoad={({ nativeEvent }) => {
+              void receive(nativeEvent.url === reader.uri ? "ready" : "failed");
+            }}
             onMessage={({ nativeEvent }) => {
-              if (nativeEvent.url === reader.uri) void receive(nativeEvent.data);
+              // Android may only report the opaque file origin for postMessage.
+              if (started.current && nativeEvent.data !== "ready") void receive(nativeEvent.data);
             }}
             onRenderProcessGone={() => void receive("failed")}
             onError={() => void receive("failed")}

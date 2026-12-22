@@ -1,5 +1,7 @@
 import { ClipboardWriteError } from "~/hooks/useCopyToClipboard";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import { MobileRelaySettings } from "./MobileRelaySettings";
 import { AsyncResult } from "effect/reactivity";
 import { AuthAccessWriteScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -11,6 +13,9 @@ import { translateWebMessage } from "~/i18n/messages";
 import { endpointDefaultPreferenceKey } from "./ConnectionsSettings.logic";
 import {
   EnvironmentId,
+  AuthSessionId,
+  CoreMobileRelayScopes,
+  CoreMobileRelayLabel,
   managedCapabilityDenial,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
@@ -36,6 +41,8 @@ const state = vi.hoisted(() => ({
   locale: "en" as "en" | "zh-CN",
   grant: true,
   create: vi.fn(),
+  update: vi.fn(),
+  discard: vi.fn(),
   toast: vi.fn(),
   created: vi.fn(),
   revoke: vi.fn(),
@@ -64,7 +71,11 @@ vi.mock("../../state/use-atom-command", async (original) => {
     useAtomCommand: (...args: Parameters<typeof actual.useAtomCommand>) =>
       args[0] === authEnvironment.createPairingCredential
         ? state.create
-        : actual.useAtomCommand(...args),
+        : args[0] === authEnvironment.updateMobileScopes
+          ? state.update
+          : args[0] === authEnvironment.revokePairingLink
+            ? state.discard
+            : actual.useAtomCommand(...args),
   };
 });
 vi.mock("~/state/session", async (original) => ({
@@ -177,6 +188,8 @@ it("localizes producer-marked endpoint rows and QR choices without changing sele
         />
       </section>
       <PairingClientsList
+        environmentId={localId}
+        delegatableScopes={[]}
         servedByEnvironment
         endpointUrl={core.httpBaseUrl}
         endpoints={endpoints}
@@ -391,6 +404,8 @@ function copyCodeSurface(locale: "en" | "zh-CN") {
       }}
     >
       <PairingClientsList
+        environmentId={localId}
+        delegatableScopes={[]}
         servedByEnvironment={false}
         endpointUrl={null}
         endpoints={[]}
@@ -594,4 +609,119 @@ it("reveals the dummy pairing code without copying when clipboard is absent", as
   expect(state.create).not.toHaveBeenCalled();
   expect(state.created).not.toHaveBeenCalled();
   expect(state.revoke).not.toHaveBeenCalled();
+});
+
+it("edits only the paired phone and keeps a stale selection from overwriting fresh permissions", async () => {
+  setup([]);
+  const sessionId = AuthSessionId.make("paired-device");
+  state.update.mockReset().mockResolvedValue(AsyncResult.success({ updated: false }));
+  await using screen = await render(
+    <PairingClientsList
+      environmentId={serviceId}
+      delegatableScopes={[...CoreMobileRelayScopes, AuthAccessWriteScope]}
+      servedByEnvironment
+      endpointUrl={null}
+      endpoints={[]}
+      defaultEndpointKey={null}
+      isLoading={false}
+      pairingLinks={[]}
+      createdPairingCredentials={new Map()}
+      sharedPairingLinkId={null}
+      clientSessions={[
+        {
+          sessionId,
+          method: "bearer-access-token",
+          subject: "one-time-token",
+          client: { deviceType: "mobile", label: CoreMobileRelayLabel },
+          scopes: CoreMobileRelayScopes,
+          issuedAt: "2026-06-11T03:22:00Z",
+          expiresAt: "2027-06-11T03:22:00Z",
+          lastConnectedAt: null,
+          connected: true,
+          current: false,
+        },
+      ]}
+      revokingPairingLinkId={null}
+      revokingClientSessionId={null}
+      onRevokePairingLink={vi.fn()}
+      onRevokeClientSession={vi.fn()}
+      canRevoke
+    />,
+  );
+  await screen.getByRole("button", { name: "Edit permissions" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByRole("checkbox", { name: /View environment/ })).toBeDisabled();
+  await expect
+    .element(dialog.getByRole("checkbox", { name: /Manage access/ }))
+    .not.toBeInTheDocument();
+  await dialog.getByRole("checkbox", { name: /Operate tasks/ }).click();
+  await dialog.getByRole("button", { name: "Save permissions" }).click();
+  await expect.element(dialog.getByRole("alert")).toBeVisible();
+  expect(state.update).toHaveBeenCalledExactlyOnceWith({
+    environmentId: serviceId,
+    input: {
+      sessionId,
+      expectedScopes: CoreMobileRelayScopes,
+      scopes: [AuthOrchestrationReadScope, "filesystem:read"],
+    },
+  });
+});
+
+it("pairs in the desktop dialog with a limited grant and retires unused codes on cancel or failed exchange", async () => {
+  setup([]);
+  const status = {
+    enabled: true,
+    local: true,
+    connected: true,
+    expires: 4_100_000_000_000,
+    pending: 0,
+    devices: 1,
+    error: "",
+  } as const;
+  const code = "2345ABCDEFGH";
+  const pending = 4_000_000_000_000;
+  const manage = vi
+    .fn()
+    .mockResolvedValue(status)
+    .mockResolvedValueOnce(status)
+    .mockResolvedValueOnce({
+      ...status,
+      pending,
+      url: "https://relay.example.org/pair#token=" + "a".repeat(43),
+      expiresAt: pending,
+    })
+    .mockResolvedValueOnce({ ...status, pending });
+  state.discard.mockReset().mockResolvedValue(AsyncResult.success({ revoked: true }));
+  state.create.mockReset().mockResolvedValue(
+    AsyncResult.success({
+      id: "phone",
+      credential: code,
+      expiresAt: DateTime.makeUnsafe(pending),
+    }),
+  );
+  await using screen = await render(
+    <MobileRelaySettings environmentId={localId} manage={manage} canPair networkEnabled />,
+  );
+  const create = screen.getByRole("button", { name: "Create QR code" });
+  await create.click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByRole("button", { name: "Copy link" })).toBeVisible();
+  expect(state.create).toHaveBeenCalledExactlyOnceWith({
+    environmentId: localId,
+    input: { label: CoreMobileRelayLabel, scopes: CoreMobileRelayScopes },
+  });
+  expect(manage).toHaveBeenCalledWith({ action: "invite", code });
+  await expect.element(dialog).not.toHaveTextContent(code);
+  await dialog.getByRole("button", { name: "Cancel pairing" }).click();
+  await expect.element(create).toBeEnabled();
+  expect(manage).toHaveBeenCalledWith({ action: "cancel" });
+  expect(state.discard).toHaveBeenCalledExactlyOnceWith({
+    environmentId: localId,
+    input: { id: "phone" },
+  });
+  manage.mockRejectedValueOnce(new Error("relay disconnected"));
+  await create.click();
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  expect(state.discard).toHaveBeenCalledTimes(2);
+  await expect.element(dialog).not.toBeInTheDocument();
 });

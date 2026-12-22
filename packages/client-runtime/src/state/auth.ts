@@ -6,6 +6,7 @@ import type {
   AuthAccessStreamSnapshotEvent,
   AuthCreatePairingCredentialInput,
   AuthRevokeClientSessionInput,
+  AuthUpdateMobileScopesInput,
   AuthRevokePairingLinkInput,
 } from "@t3tools/contracts";
 import { WS_METHODS } from "@t3tools/contracts";
@@ -110,6 +111,17 @@ export function createAuthEnvironmentAtoms<R, E>(
           url: (urls) => urls.revokePairingLink(),
           timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.revokePairingLink({ headers, payload: input }),
+        }),
+    }),
+    updateMobileScopes: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-update-mobile-scopes",
+      execute: (input: AuthUpdateMobileScopesInput) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.updateMobileScopes(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) => client.updateMobileScopes({ headers, payload: input }),
         }),
     }),
     revokeClient: createEnvironmentCommand(runtime, {

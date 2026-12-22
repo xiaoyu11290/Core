@@ -10,6 +10,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import {
   AuthClientMetadataDeviceType,
   AuthEnvironmentScopes,
+  AuthUpdateMobileScopesInput,
   AuthSessionId,
   ServerAuthSessionMethod,
 } from "@t3tools/contracts";
@@ -75,6 +76,11 @@ export const ListActiveAuthSessionsInput = Schema.Struct({
 });
 export type ListActiveAuthSessionsInput = typeof ListActiveAuthSessionsInput.Type;
 
+const UpdateMobileScopes = Schema.Struct({
+  ...AuthUpdateMobileScopesInput.fields,
+  now: Schema.DateTimeUtcFromString,
+});
+
 export const RevokeAuthSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
@@ -117,6 +123,9 @@ export class AuthSessionRepository extends Context.Service<
     readonly listActive: (
       input: ListActiveAuthSessionsInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionRecord>, AuthSessionRepositoryError>;
+    readonly updateMobileScopes: (
+      input: typeof UpdateMobileScopes.Type,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     readonly revoke: (
       input: RevokeAuthSessionInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
@@ -336,6 +345,22 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const updateMobileScopeRows = SqlSchema.findAll({
+    Request: UpdateMobileScopes,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ sessionId, expectedScopes, scopes, now }) =>
+      sql`
+        UPDATE auth_sessions
+        SET scopes = ${JSON.stringify(scopes)}
+        WHERE session_id = ${sessionId}
+          AND scopes = ${JSON.stringify(expectedScopes)}
+          AND revoked_at IS NULL
+          AND expires_at > ${now}
+          AND proof_key_thumbprint IS NULL
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
   const revokeSessionRows = SqlSchema.findAll({
     Request: RevokeAuthSessionInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
@@ -485,6 +510,18 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const updateMobileScopes: AuthSessionRepository["Service"]["updateMobileScopes"] = (input) =>
+    updateMobileScopeRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.updateMobileScopes:query",
+          "AuthSessionRepository.updateMobileScopes:decodeRows",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const revoke: AuthSessionRepository["Service"]["revoke"] = (input) =>
     revokeSessionRows(input).pipe(
       Effect.mapError(
@@ -552,6 +589,7 @@ export const make = Effect.gen(function* () {
     createIfAbsent,
     getById,
     listActive,
+    updateMobileScopes,
     revoke,
     revokeAllExcept,
     setLastConnectedAt,

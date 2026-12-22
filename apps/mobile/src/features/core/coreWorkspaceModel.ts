@@ -180,6 +180,22 @@ export function landingConversation(
   return last?.id ?? chats.rootId ?? chats.conversations[0]?.id;
 }
 
+export function shouldSwitchConversationPage(
+  destination: "chat" | "list",
+  x: number,
+  y: number,
+  velocityX: number,
+) {
+  const sign = destination === "list" ? 1 : -1;
+  const distance = x * sign;
+  const speed = velocityX * sign;
+  return (
+    distance > Math.abs(y) * 1.6 &&
+    speed > -300 &&
+    (distance >= 72 || (distance >= 36 && speed >= 560))
+  );
+}
+
 export function needsReply(t: EnvironmentThreadShell) {
   return t.hasPendingApprovals || t.hasPendingUserInput || !!t.pendingSubagentRequest;
 }

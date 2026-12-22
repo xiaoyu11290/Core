@@ -1,5 +1,9 @@
 import {
   AuthSessionId,
+  AuthAccessWriteScope,
+  AuthOrchestrationReadScope,
+  mobileScopeOptions,
+  type AuthUpdateMobileScopesInput,
   AuthStandardClientScopes,
   AuthEnvironmentScopes,
   type AuthClientMetadata,
@@ -326,6 +330,15 @@ export class ActiveSessionsListError extends Schema.TaggedError<ActiveSessionsLi
   }
 }
 
+export class SessionScopeUpdateError extends Schema.TaggedError<SessionScopeUpdateError>()(
+  "SessionScopeUpdateError",
+  { sessionId: AuthSessionId, ...sessionCredentialInternalErrorContext },
+) {
+  override get message(): string {
+    return "Failed to update mobile session permissions.";
+  }
+}
+
 export class SessionRevocationError extends Schema.TaggedError<SessionRevocationError>()(
   "SessionRevocationError",
   {
@@ -369,6 +382,7 @@ export const SessionCredentialInternalError = Schema.Union([
   WebSocketTokenIssueError,
   WebSocketTokenVerificationError,
   ActiveSessionsListError,
+  SessionScopeUpdateError,
   SessionRevocationError,
   OtherSessionsRevocationError,
   ProofKeySessionsError,
@@ -421,10 +435,15 @@ export class SessionStore extends Context.Service<
       SessionCredentialInternalError
     >;
     readonly streamChanges: Stream.Stream<SessionCredentialChange>;
+    readonly updateMobileScopes: (
+      admin: Pick<IssuedSession, "sessionId" | "scopes">,
+      input: AuthUpdateMobileScopesInput,
+    ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     /** Completes when a live socket's session is revoked or expires without a renewal for its DPoP key. */
     readonly awaitInvalidation: (
       sessionId: AuthSessionId,
       proofKeyThumbprint?: string,
+      socketScopes?: ReadonlyArray<AuthEnvironmentScope>,
     ) => Effect.Effect<void, SessionCredentialVerificationError>;
     readonly revoke: (
       sessionId: AuthSessionId,
@@ -1005,6 +1024,43 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new ActiveSessionsListError({ cause })),
   );
 
+  const updateMobileScopes: SessionStore["Service"]["updateMobileScopes"] = Effect.fn(
+    "SessionStore.updateMobileScopes",
+  )(function* (admin, input) {
+    const { sessionId, scopes } = input;
+    if (
+      admin.sessionId === sessionId ||
+      !admin.scopes.includes(AuthAccessWriteScope) ||
+      !scopes.includes(AuthOrchestrationReadScope) ||
+      new Set(scopes).size !== scopes.length ||
+      !scopes.every((scope) => admin.scopes.includes(scope))
+    )
+      return false;
+    const failure = (cause: unknown) => new SessionScopeUpdateError({ sessionId, cause });
+    const target = yield* loadActiveSession(sessionId).pipe(Effect.mapError(failure));
+    if (
+      Option.isNone(target) ||
+      !target.value.scopes.every((scope) => admin.scopes.includes(scope))
+    )
+      return false;
+    const allowed: ReadonlyArray<AuthEnvironmentScope> = mobileScopeOptions(target.value);
+    if (!scopes.every((scope) => allowed.includes(scope))) return false;
+    const now = yield* DateTime.now;
+    return yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const saved = yield* authSessions.updateMobileScopes({ ...input, now });
+        if (!saved) return false;
+        const current = yield* loadActiveSession(sessionId);
+        if (Option.isNone(current)) {
+          yield* emitRemoved(sessionId);
+          return false;
+        }
+        yield* emitUpsert(current.value);
+        return true;
+      }),
+    ).pipe(Effect.mapError(failure));
+  });
+
   const revoke: SessionStore["Service"]["revoke"] = Effect.fn("SessionStore.revoke")(
     function* (sessionId) {
       const revokedAt = yield* DateTime.now;
@@ -1084,6 +1140,7 @@ const make = Effect.gen(function* () {
   const awaitInvalidation = Effect.fn(function* (
     sessionId: AuthSessionId,
     proofKeyThumbprint?: string,
+    socketScopes?: ReadonlyArray<AuthEnvironmentScope>,
   ) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -1103,20 +1160,29 @@ const make = Effect.gen(function* () {
         // and the rows decide: revocations are written before they are published, and
         // clientRemoved also reports an expired session losing its last socket.
         const chain = [sessionId];
-        const nextRemoval = Effect.gen(function* () {
+        const granted = socketScopes ?? original.value.scopes;
+        const nextChange = Effect.gen(function* () {
           while (true) {
             const change = yield* PubSub.take(subscription);
             if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
+            if (change.type === "clientUpserted" && change.clientSession.sessionId === sessionId)
+              return;
           }
         });
         let current = original.value;
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
           if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) return;
+          const latest = Option.getOrThrow(rows[0]!);
+          if (
+            granted.length !== latest.scopes.length ||
+            !granted.every((scope) => latest.scopes.includes(scope))
+          )
+            return;
           const now = yield* DateTime.now;
           const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
-            yield* Effect.raceFirst(nextRemoval, Effect.sleep(Duration.millis(remaining)));
+            yield* Effect.raceFirst(nextChange, Effect.sleep(Duration.millis(remaining)));
             continue;
           }
           const successorId =
@@ -1148,6 +1214,7 @@ const make = Effect.gen(function* () {
     issueWebSocketToken,
     verifyWebSocketToken,
     listActive,
+    updateMobileScopes,
     awaitInvalidation,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);

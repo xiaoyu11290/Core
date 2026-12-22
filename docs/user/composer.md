@@ -280,6 +280,54 @@ you had typed in the composer before starting the edit is restored afterwards. I
 message starts or is removed while you are editing, the edit ends: changed content moves into the
 composer when it is empty, and is discarded otherwise.
 
+## Shared plugins
+
+On the computer running your Core environment, open **Settings → Plugins**
+in the desktop app or web client. Choose a service. For Notion, Feishu and
+Canva, select **Connect** and grant access in the browser. Return to Core
+to try a search. Core saves the connection in that environment and renews
+it when the service supports it. Switching agents or models keeps the
+connection. If you previously selected an agent account, connect the
+service directly once.
+
+You can also enable 12306 train tickets, city weather, arXiv, OpenAlex,
+Hugging Face and Microsoft Learn without signing in. Check the publisher
+before searching. Community services receive the search terms you enter.
+
+Open **Add → Advanced** for plugins that need your own app credentials
+or API key. Once configured, they appear in your main plugin list.
+
+- For Gmail, Google Drive and Google Calendar, enable the relevant
+  [Google Workspace service](https://developers.google.com/workspace/guides/configure-mcp-servers)
+  and import the JSON for your Google desktop OAuth client.
+- For Outlook, register a desktop app in Microsoft Entra with
+  `http://localhost` as its redirect URI and enter the client ID.
+- GitHub accepts a personal access token or a registered OAuth app.
+  Amap needs a Web Service API key.
+
+Use **+ → Shared plugins** in a chat to search, preview results and add
+selected items to your draft for any model. Searches are read-only.
+
+Choose what agents can do with each connection in **Settings → Plugins**.
+
+- **Manual only** lets you choose what to share from the composer.
+- **Search only** also lets agents look up matching items and see summaries.
+- **Full access** lets agents use the actions the service offers to your
+  account. For example, ask an agent to read a Notion page and append a
+  summary. Select **View available actions** to check what the service
+  offers. The service can still restrict access to individual items.
+  Some connections ask you to authorize additional permissions.
+
+The setting applies across projects, including child conversations and
+scheduled runs with Core tool access. Results go to the model. Actions
+that can make changes, including sending or deleting content, require
+a full-access conversation outside Plan mode. In a restricted conversation,
+only actions explicitly marked read-only can run.
+
+Older connections keep their previous setting. Disable a plugin to pause
+access or remove its connection to delete saved credentials. To revoke
+access at the service, use that service’s account settings.
+
 ## Commands and skills
 
 Type `/` for commands or `$` to add a skill from the selected environment and
@@ -289,7 +337,7 @@ provider. On mobile, both are also available before starting a thread on
 The slash menu also includes skills unless you turn off **Settings → General →
 Show skills in slash menu**. Only skills enabled for the provider are listed.
 
-After you add or change skills, plugins, or MCP servers, use **Restart agent
+After you change a provider’s own skills, plugins, or MCP servers, use **Restart agent
 session** in the command palette on web and desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 

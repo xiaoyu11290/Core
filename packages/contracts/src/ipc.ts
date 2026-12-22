@@ -10,7 +10,12 @@ import type {
   BrowserImportSource,
   BrowserImportSourceId,
 } from "./browserImport.ts";
-import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
+import {
+  AuthAccessTokenResult,
+  AuthSessionState,
+  PAIRING_CODE_ALPHABET,
+  PAIRING_CODE_LENGTH,
+} from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
@@ -522,6 +527,30 @@ export const PersistedSavedEnvironmentRecordSchema = Schema.Struct({
   ),
 });
 export type PersistedSavedEnvironmentRecord = typeof PersistedSavedEnvironmentRecordSchema.Type;
+
+export const DesktopMobileRelayRequestSchema = Schema.Union([
+  Schema.Struct({ action: Schema.Literals(["status", "verify", "on", "off", "cancel"]) }),
+  Schema.Struct({
+    action: Schema.Literal("invite"),
+    code: Schema.String.check(
+      Schema.isPattern(new RegExp(`^[${PAIRING_CODE_ALPHABET}]{${PAIRING_CODE_LENGTH}}$`)),
+    ),
+  }),
+]);
+export type DesktopMobileRelayRequest = typeof DesktopMobileRelayRequestSchema.Type;
+
+export const DesktopMobileRelayStateSchema = Schema.Struct({
+  enabled: Schema.Boolean,
+  local: Schema.Boolean,
+  connected: Schema.Boolean,
+  devices: Schema.Int,
+  pending: Schema.Int,
+  expires: Schema.Int,
+  error: Schema.Literals(["", "paused", "expired", "desktop", "offline", "busy", "link"]),
+  url: Schema.optionalKey(Schema.String),
+  expiresAt: Schema.optionalKey(Schema.Int),
+});
+export type DesktopMobileRelayState = typeof DesktopMobileRelayStateSchema.Type;
 
 export type DesktopServerExposureMode = "local-only" | "network-accessible";
 
@@ -1167,6 +1196,7 @@ export interface DesktopBridge {
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
   setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
+  manageMobileRelay?: (input: DesktopMobileRelayRequest) => Promise<DesktopMobileRelayState | null>;
   setTailscaleServeEnabled: (input: {
     readonly enabled: boolean;
     readonly port?: number;

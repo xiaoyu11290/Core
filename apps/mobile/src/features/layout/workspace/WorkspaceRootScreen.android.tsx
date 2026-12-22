@@ -1,5 +1,5 @@
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
-import { AndroidConversationList } from "./AndroidConversationList";
+import { AndroidConversationList, useCoreConversationList } from "./AndroidConversationList";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
@@ -35,6 +35,7 @@ export function WorkspaceRootScreen() {
 }
 
 function WorkspaceRoot() {
+  const showCoreList = useCoreConversationList();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const { layout, startNewTask, workspacePageWidth } = useAdaptiveWorkspaceLayout();
   const workspace = useWorkspaceTabs()!;
@@ -89,7 +90,9 @@ function WorkspaceRoot() {
               <WorkspaceNoTabs />
             )
           ) : (
-            <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
+            <WorkspaceAppBarScope
+              enabled={!layout.usesSplitView && !(tab === "threads" && showCoreList)}
+            >
               <WorkspaceTabPanes
                 tabs={TABS}
                 selected={tab}

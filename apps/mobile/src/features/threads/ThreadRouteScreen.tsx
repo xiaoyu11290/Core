@@ -3,6 +3,7 @@ import { localizeMobileString } from "../../i18n/mobileStrings";
 import * as Dialog from "../../components/ui/Dialog";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useCurrentTaskLink } from "../core/coreQueries";
+import { ConversationSwipe } from "../core/ConversationSwipe";
 import { corePhone } from "../core/corePhone";
 import {
   conversationRoot,
@@ -247,7 +248,9 @@ function UnavailableThreadDraftRedirect(props: { readonly environmentId: Environ
 }
 
 export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
-  return (
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const backToList = useWorkspaceBackNavigation();
+  const screen = (
     <ThreadScreenHost>
       {props.route.params?.draft ? (
         <NewTaskDraftRouteScreen
@@ -258,6 +261,12 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
         <LiveThreadRouteController {...props} />
       )}
     </ThreadScreenHost>
+  );
+  if (!corePhone || props.inspectorPresentation || layout.variant !== "compact") return screen;
+  return (
+    <ConversationSwipe destination="list" onNavigate={backToList}>
+      {screen}
+    </ConversationSwipe>
   );
 }
 

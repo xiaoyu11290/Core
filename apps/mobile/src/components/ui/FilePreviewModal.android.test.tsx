@@ -9,6 +9,9 @@ import * as strings from "../../i18n/mobileStrings";
 
 const harness = vi.hoisted(() => ({
   run: vi.fn(),
+  inject: vi.fn(),
+  loadReader: vi.fn<(url: string) => void>(),
+  readerMessage: vi.fn<(data: string) => void>(),
   share: vi.fn(),
   sources: [] as unknown[],
   imagePages: [] as { uri?: string }[],
@@ -20,7 +23,30 @@ vi.mock("expo-constants", () => ({
   default: { expoConfig: { extra: { androidPersonalBuild: true } } },
 }));
 vi.mock("react-native-webview", () => ({
-  WebView: ({ source }: { source: { uri: string } }) => createElement("output", null, source.uri),
+  WebView: ({
+    source,
+    ref,
+    onLoad,
+    onMessage,
+  }: {
+    source: { uri: string };
+    ref: { current: unknown };
+    onLoad?: (event: { nativeEvent: { url: string } }) => void;
+    onMessage: (event: { nativeEvent: { url: string; data: string } }) => void;
+  }) => {
+    ref.current = { injectJavaScript: harness.inject };
+    harness.loadReader.mockImplementation((url) => onLoad?.({ nativeEvent: { url } }));
+    harness.readerMessage.mockImplementation((data) =>
+      onMessage({ nativeEvent: { url: "null", data } }),
+    );
+    return createElement("output", null, source.uri);
+  },
+}));
+vi.mock("../../lib/officePreview", () => ({
+  async *officeChunks() {
+    yield { size: 4, base64: "AQID" };
+    yield { size: 4, base64: "BA==" };
+  },
 }));
 
 vi.mock("react-native", () => ({
@@ -155,6 +181,10 @@ vi.mock("../MediaVideoPlayer", () => ({ MediaVideoPlayer: () => null }));
 vi.mock("./Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../lib/attachmentDownload", () => ({
   openAttachmentInViewer: vi.fn(),
+  downloadAttachmentForPreview: vi.fn(async () => ({
+    uri: "file:///local/report.pptx",
+    dispose: vi.fn(),
+  })),
   downloadAndShareAttachment: vi.fn(),
   nativeViewerErrorMessage: () => "",
   shareLocalAttachment: vi.fn(),
@@ -436,6 +466,16 @@ it("keeps a PowerPoint in Core without exposing the authenticated URL to a WebVi
       "file:///android_asset/core-office/index.html",
     );
     expect(container.textContent).not.toContain("signed=yes");
+    await act(async () => {
+      harness.loadReader("https://untrusted.invalid/");
+      harness.readerMessage("ready");
+    });
+    expect(harness.inject).not.toHaveBeenCalled();
+    await act(async () => harness.loadReader("file:///android_asset/core-office/index.html"));
+    expect(harness.inject).toHaveBeenCalledWith(expect.stringContaining("AQID"));
+    await act(async () => harness.readerMessage("next"));
+    expect(harness.inject).toHaveBeenLastCalledWith(expect.stringContaining("BA=="));
+    expect(harness.inject.mock.calls.flat().join("")).not.toContain("signed=yes");
     expect(openAttachmentInViewer).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());

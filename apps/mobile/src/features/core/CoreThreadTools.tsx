@@ -194,13 +194,20 @@ export function CoreThreadTools({
   return (
     <Modal
       presentationStyle="pageSheet"
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="slide"
       visible={shown}
       allowSwipeDismissal
       onRequestClose={() => (subpage ? setSubpage(null) : leave())}
       onDismiss={done}
     >
-      <View style={ui.grow}>
+      <View
+        style={[
+          ui.grow,
+          { backgroundColor: c.card, paddingTop: Platform.OS === "android" ? insets.top : 0 },
+        ]}
+      >
         <KeyboardAvoidingView
           accessibilityElementsHidden={!!subpage}
           pointerEvents={subpage ? "none" : "auto"}
@@ -334,7 +341,13 @@ export function CoreThreadTools({
         </KeyboardAvoidingView>
         {subpage ? (
           <View
-            style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+            style={{
+              position: "absolute",
+              top: Platform.OS === "android" ? insets.top : 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+            }}
             accessibilityViewIsModal
           >
             {typeof subpage === "object" && "path" in subpage ? (

@@ -9,11 +9,13 @@ import { PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useState } from "react";
 import {
   AuthAccessWriteScope,
+  mobileScopeOptions,
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthFilesystemReadScope,
   AuthStandardClientScopes,
   AuthTerminalReadScope,
+  AuthTerminalOperateScope,
   type AuthEnvironmentScope,
   type AuthGrantScope,
   type AuthPairingCredentialResult,
@@ -598,7 +600,162 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   );
 });
 
-type ConnectedClientListRowProps = {
+type MobileAccessProps = {
+  environmentId: EnvironmentId;
+  delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
+};
+
+function MobileAccessButton({
+  environmentId,
+  delegatableScopes,
+  client,
+}: MobileAccessProps & { client: ServerClientSessionRecord }) {
+  const { locale } = useI18n();
+  const zh = locale === "zh-CN";
+  const [editing, setEditing] = useState<{
+    original: ReadonlyArray<AuthEnvironmentScope>;
+    selected: ReadonlyArray<AuthGrantScope>;
+  } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  const update = useAtomCommand(authEnvironment.updateMobileScopes, { reportFailure: false });
+  const allowed = mobileScopeOptions(client).filter((scope) => delegatableScopes.includes(scope));
+  if (
+    !allowed.includes(AuthOrchestrationReadScope) ||
+    !client.scopes.every((scope) => delegatableScopes.includes(scope))
+  )
+    return null;
+  const title = zh ? "修改权限" : "Edit permissions";
+  const changed =
+    editing &&
+    (editing.original.length !== editing.selected.length ||
+      !editing.selected.every((scope) => editing.original.includes(scope)));
+  const save = async () => {
+    if (!editing || !changed || saving) return;
+    setSaving(true);
+    const result = await update({
+      environmentId,
+      input: {
+        sessionId: client.sessionId,
+        expectedScopes: editing.original,
+        scopes: editing.selected,
+      },
+    });
+    setSaving(false);
+    if (result._tag === "Success" && result.value.updated) {
+      setEditing(null);
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: zh ? "已更新手机权限" : "Mobile permissions updated",
+        }),
+      );
+    } else if (result._tag === "Success" || !isAtomCommandInterrupted(result)) setError(true);
+  };
+  return (
+    <Dialog
+      open={!!editing}
+      onOpenChange={(open) => {
+        if (saving) return;
+        setError(false);
+        setEditing(
+          open
+            ? {
+                original: client.scopes,
+                selected: allowed.filter(
+                  (scope) => client.scopes.includes(scope) || scope === AuthOrchestrationReadScope,
+                ),
+              }
+            : null,
+        );
+      }}
+    >
+      <DialogTrigger
+        render={
+          <Button size="xs" variant="outline">
+            {title}
+          </Button>
+        }
+      />
+      {editing ? (
+        <DialogPopup className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {client.client.label ?? client.client.os ?? (zh ? "手机" : "Mobile")} · {title}
+            </DialogTitle>
+            <DialogDescription>
+              {zh
+                ? "保存后，这台手机会自动重新连接。无需重新扫码。"
+                : "The phone will reconnect automatically. No new pairing code is needed."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {PAIRING_SCOPE_OPTIONS.filter(({ scope }) => allowed.includes(scope)).map(
+                ({ scope, title: label, description }) => (
+                  <label key={scope} className="flex items-start gap-2">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={editing.selected.includes(scope)}
+                      disabled={
+                        saving ||
+                        scope === AuthOrchestrationReadScope ||
+                        (scope === AuthTerminalOperateScope &&
+                          !allowed.includes(AuthTerminalReadScope))
+                      }
+                      onCheckedChange={(checked) =>
+                        setEditing({
+                          ...editing,
+                          selected: togglePairingScopeSelection(
+                            editing.selected,
+                            scope,
+                            checked === true,
+                          ),
+                        })
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium">
+                        {translateWebSource(locale, label)}
+                      </span>
+                      <span className="block text-xs leading-snug text-muted-foreground">
+                        {translateWebSource(locale, description)}
+                      </span>
+                    </span>
+                  </label>
+                ),
+              )}
+            </div>
+            {editing.selected.includes(AuthAccessWriteScope) ? (
+              <p className="mt-3 text-xs text-destructive">
+                {zh
+                  ? "这台手机也能授权其他设备。"
+                  : "This phone can grant access to other devices."}
+              </p>
+            ) : null}
+            {error ? (
+              <p role="alert" className="mt-3 text-xs text-destructive">
+                {zh
+                  ? "未保存。请检查电脑连接和当前权限，重新打开后再试。"
+                  : "Could not save. Check your connection and reopen permissions."}
+              </p>
+            ) : null}
+          </DialogPanel>
+          <DialogFooter>
+            <Button size="sm" variant="outline" disabled={saving} onClick={() => setEditing(null)}>
+              {zh ? "取消" : "Cancel"}
+            </Button>
+            <Button size="sm" disabled={!changed || saving || error} onClick={() => void save()}>
+              {zh ? "保存权限" : "Save permissions"}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      ) : null}
+    </Dialog>
+  );
+}
+
+type ConnectedClientListRowProps = MobileAccessProps & {
   clientSession: ServerClientSessionRecord;
   revokingClientSessionId: string | null;
   onRevokeSession: (sessionId: ServerClientSessionRecord["sessionId"]) => void;
@@ -606,6 +763,8 @@ type ConnectedClientListRowProps = {
 };
 
 const ConnectedClientListRow = memo(function ConnectedClientListRow({
+  environmentId,
+  delegatableScopes,
   clientSession,
   revokingClientSessionId,
   onRevokeSession,
@@ -674,6 +833,13 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
           </p>
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          {canRevoke && mobileScopeOptions(clientSession).length > 0 ? (
+            <MobileAccessButton
+              environmentId={environmentId}
+              delegatableScopes={delegatableScopes}
+              client={clientSession}
+            />
+          ) : null}
           {!clientSession.current ? (
             <Button
               size="xs"
@@ -941,7 +1107,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   );
 });
 
-type PairingClientsListProps = {
+type PairingClientsListProps = MobileAccessProps & {
   servedByEnvironment: boolean;
   endpointUrl: string | null | undefined;
   endpoints: ReadonlyArray<AdvertisedEndpoint>;
@@ -959,6 +1125,8 @@ type PairingClientsListProps = {
 };
 
 export const PairingClientsList = memo(function PairingClientsList({
+  environmentId,
+  delegatableScopes,
   servedByEnvironment,
   endpointUrl,
   endpoints,
@@ -995,6 +1163,8 @@ export const PairingClientsList = memo(function PairingClientsList({
 
       {clientSessions.map((clientSession) => (
         <ConnectedClientListRow
+          environmentId={environmentId}
+          delegatableScopes={delegatableScopes}
           key={clientSession.sessionId}
           clientSession={clientSession}
           revokingClientSessionId={revokingClientSessionId}

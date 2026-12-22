@@ -24,7 +24,7 @@ const appVersion =
   (isPersonalRelease ? "1.3.0" : APP_VARIANT === "community" ? "0.1.10-zh.1" : "2.3.0");
 const androidVersionCode = Number.parseInt(
   isAndroidPersonalBuild
-    ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "130")
+    ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "132")
     : APP_VARIANT === "community"
       ? (repoEnv.T3CODE_MOBILE_VERSION_CODE?.trim() ?? "1000418")
       : "1",

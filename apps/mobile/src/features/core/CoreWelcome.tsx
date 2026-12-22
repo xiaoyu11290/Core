@@ -248,7 +248,7 @@ export function CoreWelcome({
                   [
                     "qrcode.viewfinder",
                     Platform.OS === "android" ? "用安卓手机配对" : "用 iPhone 配对",
-                    "同一 Wi-Fi 下扫 Core 的二维码。使用蜂窝网络时，扫 Mac 上「外网配对」生成的二维码。",
+                    "同一 Wi-Fi 下扫局域网配对码。使用蜂窝网络时，在同一页点「外网配对」，再用手机扫码。",
                   ],
                 ] as const
               ).map(([icon, title, detail]) => (

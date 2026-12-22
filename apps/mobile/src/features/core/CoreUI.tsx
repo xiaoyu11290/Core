@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -506,7 +507,14 @@ export function Sheet({
   const c = useCoreTheme();
   const insets = useSafeAreaInsets();
   const content = (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.background }}>
+    <KeyboardAvoidingView
+      behavior="padding"
+      style={{
+        flex: 1,
+        backgroundColor: c.background,
+        paddingTop: !embedded && Platform.OS === "android" ? insets.top : 0,
+      }}
+    >
       <View style={[ui.row, { paddingHorizontal: 10, paddingTop: 10, paddingBottom: 6 }]}>
         {back ? (
           <IconButton name="chevron.left" label="返回" onPress={back} />
@@ -553,6 +561,8 @@ export function Sheet({
   return (
     <Modal
       presentationStyle="pageSheet"
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="slide"
       visible
       onRequestClose={back ?? close}

@@ -518,6 +518,22 @@ export const layer = HttpApiBuilder.group(
         ),
       )
       .handle(
+        "updateMobileScopes",
+        Effect.fn("environment.auth.updateMobileScopes")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          const actor = yield* requireEnvironmentScope(AuthAccessWriteScope);
+          const updated = yield* sessions
+            .updateMobileScopes(
+              { sessionId: actor.sessionId, scopes: [...actor.scopes] },
+              args.payload,
+            )
+            .pipe(
+              Effect.catch((error) => failEnvironmentInternal("mobile_scope_update_failed", error)),
+            );
+          return { updated };
+        }),
+      )
+      .handle(
         "revokeClient",
         Effect.fn("environment.auth.revokeClient")(
           function* (args) {

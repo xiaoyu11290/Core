@@ -291,7 +291,7 @@ function PairingForm({
               </View>
               <Text localize={false} className="px-2 text-sm leading-normal text-foreground-muted">
                 {relay
-                  ? "用 Mac 上的「外网配对」生成二维码，在这里扫码。12 位配对码只在 Mac 上使用。"
+                  ? "在 Mac 的 Core 中打开「设置 → 设备共享与访问 → 外网配对」，在这里扫码。"
                   : "在电脑 Core 的「设备共享与访问」里创建链接，扫描二维码。离开家里或办公室后，请用外网连接。"}
               </Text>
             </View>
@@ -489,7 +489,9 @@ function PairingScanCard(props: {
           )}
         </View>
         <Text className={cn("text-center text-sm", light ? "text-black/70" : "text-white/80")}>
-          {props.relay ? "Mac → 外网配对" : "Scan a link from Settings → Sharing & access in Core"}
+          {props.relay
+            ? "Core → 设备共享与访问 → 外网配对"
+            : "Scan a link from Settings → Sharing & access in Core"}
         </Text>
       </View>
     </Pressable>

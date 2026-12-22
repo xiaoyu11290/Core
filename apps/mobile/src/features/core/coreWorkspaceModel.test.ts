@@ -10,6 +10,7 @@ import { makeThreadShellFixture } from "../../test-fixtures";
 import {
   directoryConversations,
   landingConversation,
+  shouldSwitchConversationPage,
   taskGroup,
   projectConversations,
   projectDirectory,
@@ -219,4 +220,13 @@ it("puts a request awaiting the owner before an untouched project main chat", ()
     ],
   );
   expect(rows.map((p) => p.id)).toEqual([project.id, empty.id]);
+});
+
+it("navigates between the list and a chat on intentional horizontal swipes only", () => {
+  expect(shouldSwitchConversationPage("list", 88, 12, 12)).toBe(true);
+  expect(shouldSwitchConversationPage("chat", -48, 2, -800)).toBe(true);
+  expect(shouldSwitchConversationPage("chat", 88, 12, 120)).toBe(false);
+  expect(shouldSwitchConversationPage("list", 64, 98, 800)).toBe(false);
+  expect(shouldSwitchConversationPage("list", 20, 3, 800)).toBe(false);
+  expect(shouldSwitchConversationPage("list", 88, 3, -800)).toBe(false);
 });

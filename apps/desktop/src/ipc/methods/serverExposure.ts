@@ -1,11 +1,15 @@
 import {
   AdvertisedEndpoint,
+  DesktopMobileRelayRequestSchema,
+  DesktopMobileRelayStateSchema,
   DesktopServerExposureModeSchema,
   DesktopServerExposureStateSchema,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { requestMobileRelay } from "../../backend/MobileRelay.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopServerExposure from "../../backend/DesktopServerExposure.ts";
 import * as IpcChannels from "../channels.ts";
@@ -38,6 +42,26 @@ export const setServerExposureMode = DesktopIpc.makeIpcMethod({
       yield* lifecycle.relaunch(`serverExposureMode=${mode}`);
     }
     return change.state;
+  }),
+});
+
+class MobileRelayUnavailable extends Schema.TaggedError<MobileRelayUnavailable>()(
+  "MobileRelayUnavailable",
+  {},
+) {}
+
+export const manageMobileRelay = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.MANAGE_MOBILE_RELAY_CHANNEL,
+  payload: DesktopMobileRelayRequestSchema,
+  result: Schema.NullOr(DesktopMobileRelayStateSchema),
+  handler: Effect.fn("desktop.ipc.serverExposure.mobileRelay")(function* (input) {
+    if ((yield* HostProcess.Platform) !== "darwin") return null;
+    const home = yield* HostProcess.HomeDirectory;
+    return yield* Effect.tryPromise({
+      try: () =>
+        requestMobileRelay(input, home + "/Library/Application Support/Core-iPhone/GoogleRelay"),
+      catch: () => new MobileRelayUnavailable({}),
+    });
   }),
 });
 

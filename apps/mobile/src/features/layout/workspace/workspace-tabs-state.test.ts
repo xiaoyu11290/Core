@@ -241,6 +241,7 @@ vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
 }));
 vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
 vi.mock("./AndroidConversationList", () => ({
+  useCoreConversationList: () => false,
   AndroidConversationList: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({

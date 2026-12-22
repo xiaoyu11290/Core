@@ -1,5 +1,5 @@
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
-import { AndroidConversationList } from "./AndroidConversationList";
+import { AndroidConversationList, useCoreConversationList } from "./AndroidConversationList";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
@@ -22,6 +22,7 @@ import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.and
 
 /** The Home route in the sidebar column: the selected tab's list. */
 export function AndroidWorkspaceSidebar() {
+  const showCoreList = useCoreConversationList();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const workspace = useWorkspaceTabs()!;
   const enabled = useEnabledNavigationTabs();
@@ -38,7 +39,7 @@ export function AndroidWorkspaceSidebar() {
   const context = { ...workspace, bottomClearance };
   if (enabled.length === 0) return <WorkspaceNoTabs />;
   return (
-    <WorkspaceAppBarScope>
+    <WorkspaceAppBarScope enabled={!(workspace.state.selectedTab === "threads" && showCoreList)}>
       <WorkspaceTabPanes
         tabs={NAVIGATION_TAB_ORDER}
         selected={workspace.state.selectedTab}

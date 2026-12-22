@@ -473,6 +473,36 @@ export const AuthRevokePairingLinkInput = Schema.Struct({
 });
 export type AuthRevokePairingLinkInput = typeof AuthRevokePairingLinkInput.Type;
 
+export const AuthUpdateMobileScopesInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  expectedScopes: AuthEnvironmentScopes,
+  scopes: AuthEnvironmentScopes,
+});
+export type AuthUpdateMobileScopesInput = typeof AuthUpdateMobileScopesInput.Type;
+
+export const CoreMobileRelayLabel = "Core · 外网配对";
+export const CoreMobileRelayScopes = [
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  AuthFilesystemReadScope,
+] as const;
+
+export function mobileScopeOptions(
+  session: Pick<AuthClientSession, "current" | "method" | "subject" | "client">,
+): ReadonlyArray<AuthGrantScope> {
+  if (
+    session.current ||
+    session.method !== "bearer-access-token" ||
+    session.subject !== "one-time-token" ||
+    !["mobile", "tablet"].includes(session.client.deviceType)
+  )
+    return [];
+  const label = session.client.label;
+  return label === CoreMobileRelayLabel || label?.endsWith(" · Google Cloud")
+    ? CoreMobileRelayScopes
+    : AuthStandardClientScopes;
+}
+
 export const AuthRevokeClientSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
 });

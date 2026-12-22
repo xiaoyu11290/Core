@@ -14,6 +14,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  CoreMobileRelayScopes,
   type AuthClientSession,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
@@ -54,6 +55,7 @@ import {
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
+import { MobileRelaySettings } from "./MobileRelaySettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
@@ -1165,24 +1167,27 @@ function ConnectionsSettingsContent({
   const renderPairingClientsList = (
     pairingLinks: typeof visibleDesktopPairingLinks,
     clientSessions: typeof desktopClientSessions,
-  ) => (
-    <PairingClientsList
-      servedByEnvironment={isPrimaryAccess}
-      endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={visibleDesktopAdvertisedEndpoints}
-      defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
-      isLoading={isLoadingDesktopAccessManagement}
-      pairingLinks={pairingLinks}
-      createdPairingCredentials={createdPairingCredentials}
-      sharedPairingLinkId={newestPairingLinkId}
-      clientSessions={clientSessions}
-      revokingPairingLinkId={revokingDesktopPairingLinkId}
-      revokingClientSessionId={revokingDesktopClientSessionId}
-      onRevokePairingLink={handleRevokeDesktopPairingLink}
-      onRevokeClientSession={requestRevokeClientSession}
-      canRevoke={canWriteAccess}
-    />
-  );
+  ) =>
+    accessEnvironmentId === null ? null : (
+      <PairingClientsList
+        environmentId={accessEnvironmentId}
+        delegatableScopes={currentSessionScopes ?? []}
+        servedByEnvironment={isPrimaryAccess}
+        endpointUrl={desktopServerExposureState?.endpointUrl}
+        endpoints={visibleDesktopAdvertisedEndpoints}
+        defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
+        isLoading={isLoadingDesktopAccessManagement}
+        pairingLinks={pairingLinks}
+        createdPairingCredentials={createdPairingCredentials}
+        sharedPairingLinkId={newestPairingLinkId}
+        clientSessions={clientSessions}
+        revokingPairingLinkId={revokingDesktopPairingLinkId}
+        revokingClientSessionId={revokingDesktopClientSessionId}
+        onRevokePairingLink={handleRevokeDesktopPairingLink}
+        onRevokeClientSession={requestRevokeClientSession}
+        canRevoke={canWriteAccess}
+      />
+    );
   const renderAuthorizedClients = () => (
     <>
       {desktopAccessManagementError ? (
@@ -1370,6 +1375,20 @@ function ConnectionsSettingsContent({
             {canManageLocalBackend && desktopBridge ? (
               <>
                 {renderNetworkAccessRow()}
+                {desktopBridge.manageMobileRelay &&
+                canManageRelay &&
+                canWriteAccess &&
+                accessEnvironmentId &&
+                remoteClientsDenial === undefined ? (
+                  <MobileRelaySettings
+                    environmentId={accessEnvironmentId}
+                    manage={desktopBridge.manageMobileRelay}
+                    networkEnabled={isLocalBackendNetworkAccessible}
+                    canPair={CoreMobileRelayScopes.every((scope) =>
+                      currentSessionScopes?.includes(scope),
+                    )}
+                  />
+                ) : null}
                 {renderEndpointRows()}
                 {renderTailscaleRow()}
                 {renderWslRow()}

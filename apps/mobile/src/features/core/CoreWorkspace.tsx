@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
+import { ConversationSwipe } from "./ConversationSwipe";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAppActive } from "../../lib/appState";
 import { uuidv4 } from "../../lib/uuid";
@@ -404,175 +405,190 @@ function Project({
     },
   };
   const status = online ? (writable ? "已连接" : "只读") : linked ? "连接中" : "已断开";
+  const resumeId = landingConversation(chats, lastThreadId);
   return (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor: c.card,
-        paddingTop: insets.top,
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
+    <ConversationSwipe
+      destination="chat"
+      enabled={active && !overlay && !!resumeId}
+      onNavigate={() => {
+        if (resumeId) openThread(resumeId);
       }}
     >
-      <View style={[ui.row, { paddingLeft: 20, paddingRight: 10, minHeight: 54 }]}>
-        <View style={ui.grow}>
-          <Brand />
-        </View>
-        <IconButton name="ellipsis" label="更多选项" onPress={() => setOverlay("menu")} />
-        <IconButton
-          name="square.and.pencil"
-          label="新建对话"
-          disabled={!writable}
-          onPress={newChat}
-        />
-      </View>
-      <Touch
-        label={"切换项目，" + project.title + (otherWaiting ? "，其他项目有待答复或审批" : "")}
-        onPress={showPicker}
+      <View
         style={{
-          ...ui.row,
-          marginHorizontal: 17,
-          marginTop: 6,
-          marginBottom: 5,
-          paddingHorizontal: 15,
-          minHeight: 62,
-          gap: 12,
-          borderRadius: 16,
-          borderWidth: 1,
-          borderColor: c.rim,
-          backgroundColor: c.hero,
+          flex: 1,
+          backgroundColor: c.card,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         }}
       >
-        <Glyph name="folder.fill" size={21} color={c.action} />
-        <View style={[ui.grow, { gap: 2 }]}>
-          <Text style={[ui.name, { color: c.text, fontWeight: "700" }]} numberOfLines={1}>
-            {project.title}
-          </Text>
-          <View style={{ ...ui.row, gap: 6 }}>
-            <View
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: 4,
-                backgroundColor: online ? c.green : c.amber,
-              }}
-            />
-            <Text
-              style={[ui.meta, { color: c.muted, fontSize: 12, flexShrink: 1 }]}
-              numberOfLines={1}
-            >
-              {env?.environmentLabel ?? "电脑"} · {status}
-            </Text>
+        <View style={[ui.row, { paddingLeft: 20, paddingRight: 10, minHeight: 54 }]}>
+          <View style={ui.grow}>
+            <Brand />
           </View>
+          <IconButton name="ellipsis" label="更多选项" onPress={() => setOverlay("menu")} />
+          <IconButton
+            name="square.and.pencil"
+            label="新建对话"
+            disabled={!writable}
+            onPress={newChat}
+          />
         </View>
-        {otherWaiting ? (
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.hot }} />
-        ) : null}
-        <Glyph name="chevron.up.chevron.down" size={14} color={c.muted} />
-      </Touch>
-      {!online || !canOperate ? (
-        <View style={{ ...ui.row, paddingHorizontal: 18, minHeight: 46 }}>
-          <Touch
-            onPress={connections}
-            label={status + "，检查电脑连接"}
-            style={{ ...ui.row, ...ui.grow, minHeight: 44 }}
-          >
-            <Glyph
-              name={online ? "lock" : linked ? "wifi" : "wifi.slash"}
-              color={c.muted}
-              size={14}
-            />
-            <Text style={[ui.meta, { color: c.muted, flexShrink: 1 }]}>
-              {online
-                ? "当前仅可查看"
-                : env?.isEnabled === false
-                  ? "已暂停连接"
-                  : linked
-                    ? "正在自动重连"
-                    : "检查电脑连接"}
+        <Touch
+          label={"切换项目，" + project.title + (otherWaiting ? "，其他项目有待答复或审批" : "")}
+          onPress={showPicker}
+          style={{
+            ...ui.row,
+            marginHorizontal: 17,
+            marginTop: 6,
+            marginBottom: 5,
+            paddingHorizontal: 15,
+            minHeight: 62,
+            gap: 12,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: c.rim,
+            backgroundColor: c.hero,
+          }}
+        >
+          <Glyph name="folder.fill" size={21} color={c.action} />
+          <View style={[ui.grow, { gap: 2 }]}>
+            <Text style={[ui.name, { color: c.text, fontWeight: "700" }]} numberOfLines={1}>
+              {project.title}
             </Text>
-          </Touch>
-          {!online ? (
-            <Action
-              compact
-              icon="arrow.clockwise"
-              title={env?.isEnabled === false ? "启用连接" : "立即重连"}
-              onPress={() => void retryEnvironment(environmentId)}
-            />
+            <View style={{ ...ui.row, gap: 6 }}>
+              <View
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 4,
+                  backgroundColor: online ? c.green : c.amber,
+                }}
+              />
+              <Text
+                style={[ui.meta, { color: c.muted, fontSize: 12, flexShrink: 1 }]}
+                numberOfLines={1}
+              >
+                {env?.environmentLabel ?? "电脑"} · {status}
+              </Text>
+            </View>
+          </View>
+          {otherWaiting ? (
+            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.hot }} />
           ) : null}
-        </View>
-      ) : null}
-      <CoreConversationTree
-        mode="directory"
-        project={project}
-        chats={chats}
-        root={root}
-        active={ready}
-        writable={writable}
-        actions={actions}
-        mainEnabled={mainEnabled}
-        allChats={allChats}
-        newChat={newChat}
-        bottom={insets.bottom + 82}
-      />
-      {overlay === "menu" ? (
-        <Sheet title={project.title} close={close}>
-          <Group>
-            <Row
-              icon="desktopcomputer"
-              title={env?.environmentLabel ?? "电脑连接"}
-              detail={status + " · 管理连接"}
-              onPress={afterMenu(connections)}
-            />
-            <Rule />
-            <Row
-              icon="magnifyingglass"
-              title="搜索所有对话"
-              detail="跨项目搜索、置顶与归档"
-              onPress={afterMenu(allChats)}
-            />
-            <Rule />
-            <Row
-              icon="folder.badge.plus"
-              title="添加项目"
-              onPress={afterMenu(() => nav.navigate("AddProject"))}
-            />
-          </Group>
-          <Group>
-            {config?.environment.capabilities.coreProjectTasks ? (
-              <>
-                <Row
-                  icon="slider.horizontal.3"
-                  title="项目设置"
-                  onPress={() => setOverlay("settings")}
-                />
-                <Rule />
-              </>
+          <Glyph name="chevron.up.chevron.down" size={14} color={c.muted} />
+        </Touch>
+        {!online || !canOperate ? (
+          <View style={{ ...ui.row, paddingHorizontal: 18, minHeight: 46 }}>
+            <Touch
+              onPress={connections}
+              label={status + "，检查电脑连接"}
+              style={{ ...ui.row, ...ui.grow, minHeight: 44 }}
+            >
+              <Glyph
+                name={online ? "lock" : linked ? "wifi" : "wifi.slash"}
+                color={c.muted}
+                size={14}
+              />
+              <Text style={[ui.meta, { color: c.muted, flexShrink: 1 }]}>
+                {online
+                  ? "当前仅可查看"
+                  : env?.isEnabled === false
+                    ? "已暂停连接"
+                    : linked
+                      ? "正在自动重连"
+                      : "检查电脑连接"}
+              </Text>
+            </Touch>
+            {!online ? (
+              <Action
+                compact
+                icon="arrow.clockwise"
+                title={env?.isEnabled === false ? "启用连接" : "立即重连"}
+                onPress={() => void retryEnvironment(environmentId)}
+              />
             ) : null}
-            {root && config?.environment.capabilities.coreProjectMemory ? (
-              <>
-                <Row icon="brain" title="项目记忆" onPress={() => setOverlay("memory")} />
-                <Rule />
-              </>
-            ) : null}
-            <Row icon="chart.bar" title="用量" onPress={() => setOverlay("usage")} />
-            <Rule />
-            <Row icon="gearshape" title="设置" onPress={afterMenu(() => tab("settings"))} />
-          </Group>
-        </Sheet>
-      ) : null}
-      {overlay === "settings" ? <CoreProjectSettings project={project} close={close} /> : null}
-      {overlay === "memory" ? (
-        <CoreMemory active={ready} project={project} root={root} actions={actions} close={close} />
-      ) : null}
-      {overlay === "usage" ? (
-        <Sheet title="用量" close={close}>
-          <CoreUsageCard project={project} active={ready} startWithProject />
-          <Group>
-            <Row icon="chart.bar" title="模型用量" onPress={afterMenu(() => tab("usage"))} />
-          </Group>
-        </Sheet>
-      ) : null}
-    </View>
+          </View>
+        ) : null}
+        <CoreConversationTree
+          mode="directory"
+          project={project}
+          chats={chats}
+          root={root}
+          active={ready}
+          writable={writable}
+          actions={actions}
+          mainEnabled={mainEnabled}
+          allChats={allChats}
+          newChat={newChat}
+          bottom={insets.bottom + 82}
+        />
+        {overlay === "menu" ? (
+          <Sheet title={project.title} close={close}>
+            <Group>
+              <Row
+                icon="desktopcomputer"
+                title={env?.environmentLabel ?? "电脑连接"}
+                detail={status + " · 管理连接"}
+                onPress={afterMenu(connections)}
+              />
+              <Rule />
+              <Row
+                icon="magnifyingglass"
+                title="搜索所有对话"
+                detail="跨项目搜索、置顶与归档"
+                onPress={afterMenu(allChats)}
+              />
+              <Rule />
+              <Row
+                icon="folder.badge.plus"
+                title="添加项目"
+                onPress={afterMenu(() => nav.navigate("AddProject"))}
+              />
+            </Group>
+            <Group>
+              {config?.environment.capabilities.coreProjectTasks ? (
+                <>
+                  <Row
+                    icon="slider.horizontal.3"
+                    title="项目设置"
+                    onPress={() => setOverlay("settings")}
+                  />
+                  <Rule />
+                </>
+              ) : null}
+              {root && config?.environment.capabilities.coreProjectMemory ? (
+                <>
+                  <Row icon="brain" title="项目记忆" onPress={() => setOverlay("memory")} />
+                  <Rule />
+                </>
+              ) : null}
+              <Row icon="chart.bar" title="用量" onPress={() => setOverlay("usage")} />
+              <Rule />
+              <Row icon="gearshape" title="设置" onPress={afterMenu(() => tab("settings"))} />
+            </Group>
+          </Sheet>
+        ) : null}
+        {overlay === "settings" ? <CoreProjectSettings project={project} close={close} /> : null}
+        {overlay === "memory" ? (
+          <CoreMemory
+            active={ready}
+            project={project}
+            root={root}
+            actions={actions}
+            close={close}
+          />
+        ) : null}
+        {overlay === "usage" ? (
+          <Sheet title="用量" close={close}>
+            <CoreUsageCard project={project} active={ready} startWithProject />
+            <Group>
+              <Row icon="chart.bar" title="模型用量" onPress={afterMenu(() => tab("usage"))} />
+            </Group>
+          </Sheet>
+        ) : null}
+      </View>
+    </ConversationSwipe>
   );
 }
