@@ -1,7 +1,7 @@
+import { providerConstraints } from "@t3tools/shared/coreWorkerNotes";
 import {
   projectWorkerCatalog,
   projectWorkerModels,
-  providerConstraints,
 } from "../orchestration-v2/projectWorkerCatalog.ts";
 import { coreTaskSendIssue, latestCoreTaskForOwner } from "../orchestration-v2/CoreTaskRouting.ts";
 import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";

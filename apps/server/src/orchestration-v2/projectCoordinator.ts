@@ -4,12 +4,7 @@ import {
   isCoreTodoOnly,
   quietChildReceipt,
 } from "@t3tools/shared/coreProjectRole";
-import {
-  coreAssignmentTopics,
-  coreNoteSpecialties,
-  coreRoutingRequest,
-  coreRoutingText,
-} from "@t3tools/shared/coreModelGuidance";
+import { rankCoreWorkerNotes } from "@t3tools/shared/coreWorkerNotes";
 import {
   indexLine,
   projectDeliveryRevision,
@@ -290,9 +285,7 @@ function* workerNotes(shared: WorkerNotes, project: WorkerNotes) {
   }
 }
 
-// Budget the serialized directory in UTF-8 bytes, not characters or estimated tokens.
-// Rows are atomic: a truncated routing preference can reverse the user's constraint.
-export const WORKER_DIRECTORY_BYTES = 1536;
+export { WORKER_DIRECTORY_BYTES } from "@t3tools/shared/coreWorkerNotes";
 export function workerNoteDirectory(
   shared: WorkerNotes,
   project: WorkerNotes,
@@ -300,77 +293,15 @@ export function workerNoteDirectory(
   canSearch = false,
 ) {
   if (!Object.keys(project ?? {}).length && !Object.keys(shared ?? {}).length) return "";
-  const { positive: needle, prose, topics, actionPattern } = coreRoutingRequest(request);
-  const terms = new Set<string>();
-  for (const [word] of coreRoutingText(prose).matchAll(
-    /[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\d_.-])+/gu,
-  )) {
-    if (terms.size >= 48) break;
-    if (/^\p{Script=Han}/u.test(word)) {
-      for (let i = 0; i + 1 < word.length && terms.size < 48; i++) terms.add(word.slice(i, i + 2));
-    } else if (word.length > 1) terms.add(word);
-  }
-  const candidates: { score: number; row: string }[] = [];
-  let total = 0;
-  const mentions = (id: string) => {
-    const key = id.toLowerCase();
-    if (!key) return false;
-    for (let pos = needle.indexOf(key); pos >= 0; pos = needle.indexOf(key, pos + 1)) {
-      const before = needle[pos - 1] ?? "";
-      const after = needle[pos + key.length] ?? "";
-      if (
-        !/[a-z0-9_-]/.test(before) &&
-        !/[a-z0-9_-]/.test(after) &&
-        !(after === "." && /[0-9]/.test(needle[pos + key.length + 1] ?? ""))
-      )
-        return true;
-    }
-    return false;
-  };
-  const keywords = [...terms].map((term) => {
-    if (/\p{Script=Han}/u.test(term)) return (text: string) => text.includes(term);
-    const word = new RegExp("(?<![a-z0-9])" + RegExp.escape(term) + "(?![a-z0-9])");
-    return (text: string) => word.test(text);
-  });
-  for (const { instanceId, model, note } of workerNotes(shared, project)) {
-    total++;
-    // Bound the hot top-k list even for projects with thousands of saved notes.
-    // Oversized IDs are never split or emitted partially.
-    if (instanceId.length + model.length + note.length > WORKER_DIRECTORY_BYTES) continue;
-    const body = coreRoutingText(coreNoteSpecialties(note).toLowerCase());
-    const matched = topics.length
-      ? coreAssignmentTopics(body).filter((group) => topics.includes(group)).length
-      : 0;
-    const exact = keywords.reduce((n, matches) => n + Number(matches(body)), 0);
-    const score =
-      (mentions(model) ? 1000 + Math.min(90, model.length) : 0) +
-      (mentions(instanceId) ? 200 : 0) +
-      (actionPattern?.test(body) ? 20 : 0) +
-      4 * matched +
-      2 * exact +
-      (matched || exact ? 3 : 1);
-    const row = JSON.stringify([instanceId, model, note]);
-    if (Buffer.byteLength(row, "utf8") > WORKER_DIRECTORY_BYTES - 128) continue;
-    if (candidates.length === 12 && score < candidates[11]!.score) continue;
-    const i = candidates.findIndex((old) => old.score < score);
-    candidates.splice(i < 0 ? candidates.length : i, 0, { score, row });
-    if (candidates.length > 12) candidates.pop();
-  }
-  const more = canSearch
-    ? "更多分工备注用 orchestrator_capabilities 按专长或型号搜索。"
-    : "只列部分分工备注；未列出不表示不适用。";
-  const byteSize = (s: string) => Buffer.byteLength(s, "utf8");
-  const rows: string[] = [];
-  let bytes = 0;
-  for (const { row } of candidates) {
-    const n = byteSize(row) + Number(rows.length > 0);
-    if (rows.length < 8 && bytes + n <= WORKER_DIRECTORY_BYTES - byteSize(more) - 1) {
-      rows.push(row);
-      bytes += n;
-    }
-  }
-  if (total > rows.length) rows.push(more);
-  return rows.join("\n");
+  const { rows, more } = rankCoreWorkerNotes(
+    workerNotes(shared, project),
+    request,
+    canSearch,
+    (text) => Buffer.byteLength(text, "utf8"),
+  );
+  const lines = rows.map(({ row }) => row);
+  if (more) lines.push(more);
+  return lines.join("\n");
 }
 
 export function projectTaskBrief(

@@ -10,6 +10,7 @@
     "./deepSeekHarness": "./src/deepSeekHarness.ts",
     "./coreWorkflows": "./src/coreWorkflows.ts",
     "./coreRoutingQuota": "./src/coreRoutingQuota.ts",
+    "./coreWorkerNotes": "./src/coreWorkerNotes.ts",
     "./coreModelGuidance": "./src/coreModelGuidance.ts",
     "./chatChart": "./src/chatChart.ts",
     "./coreProjectQuestions": "./src/coreProjectQuestions.ts",

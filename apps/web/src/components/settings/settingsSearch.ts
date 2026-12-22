@@ -385,7 +385,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "core-enabled-models",
     title: "Available models",
     to: "/settings/models",
-    searchTerms: ["enable model 可用模型 启用模型 模型选择 模型分工 推理强度 排除模型 已调整"],
+    searchTerms: [
+      "enable model 可用模型 启用模型 模型选择 模型分工 推理强度 排除模型 已调整",
+      "try a task assignment preview 试分工 分工预览",
+    ],
   },
   {
     id: "core-model-notes",

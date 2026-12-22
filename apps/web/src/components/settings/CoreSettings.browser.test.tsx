@@ -58,6 +58,7 @@ vi.mock("../../state/environments", async (original) => ({
         displayName: duplicateOrder ? "Review desk" : "Codex",
         installed: true,
         enabled: true,
+        auth: { status: "authenticated" },
         models: [
           {
             slug: "gpt-6.2-sol",
@@ -87,6 +88,7 @@ vi.mock("../../state/environments", async (original) => ({
               displayName: duplicateOrder ? "Review desk" : "Studio Codex",
               installed: true,
               enabled: true,
+              auth: { status: "authenticated" },
               models: [{ slug: "gpt-6.2-sol", name: "Sol" }],
             },
           ]
@@ -176,6 +178,12 @@ it("reveals only shared assignment controls when landing from settings search", 
     .not.toBeInTheDocument();
   await preferences.click();
   await expect.element(preferences).not.toBeChecked();
+  await expect.element(screen.getByRole("button", { name: "Try a task" })).not.toBeInTheDocument();
+  await preferences.click();
+  await screen.getByRole("button", { name: "Try a task" }).click();
+  const preview = screen.getByRole("region", { name: "Assignment preview" });
+  await expect.element(preview.getByRole("textbox")).not.toBeInTheDocument();
+  await expect.element(preview.getByText(/Save a note for an enabled model/)).toBeVisible();
 });
 
 it("saves advertised reasoning levels at the selected scope", async () => {
@@ -272,6 +280,39 @@ function routingFixture() {
     },
   });
 }
+
+it("tries a task locally against enabled project notes and can open a match without changing settings", async () => {
+  const settings = applyServerSettingsPatch(routingFixture(), {
+    coreModelUsageNotes: { codex: { simple: "Translate books and review charts" } },
+  });
+  using _noteFixture = vi.spyOn(noteSettings, "read").mockReturnValue(settings);
+  update.mockReset();
+  projectScope.mockReturnValue(true);
+  await using screen = await render(<CoreSettings modelsOnly />);
+  const toggle = screen.getByRole("button", { name: "Try a task" });
+  await toggle.click();
+  const preview = screen.getByRole("region", { name: "Assignment preview" });
+  const task = preview.getByRole("textbox", { name: "Sample task" });
+  for (const text of ["receipts", "frontend", "private"]) {
+    await task.fill(text);
+    await expect.element(preview.getByText("No clear match")).toBeVisible();
+  }
+  await task.fill("charts");
+  await expect.element(preview.getByText("Tied matches")).toBeVisible();
+  await task.fill("Translate a chart for this book");
+  await expect.element(preview.getByText("Translate books and review charts")).toBeVisible();
+  await expect
+    .element(preview.getByText("Review charts for accessibility"))
+    .not.toBeInTheDocument();
+  await task.fill("gpt-6.2-sol translate");
+  await preview.getByRole("button", { name: "View note for Sol · Codex" }).click();
+  await expect
+    .element(screen.getByRole("textbox", { name: /Sol Project note/ }))
+    .toHaveValue("Review charts for accessibility");
+  await toggle.click();
+  await expect.element(preview).not.toBeInTheDocument();
+  expect(update).not.toHaveBeenCalled();
+});
 
 it("finds an effective routing note without opening editors and restores inherited search after clearing an override", async () => {
   let settings = routingFixture();

@@ -35,6 +35,8 @@ import { configuredProviderIcon } from "../../providerInstances";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { projectModelName } from "../../deepSeekHarness";
 import { useState } from "react";
+import { ModelAssignmentPreview, type PreviewNote } from "./ModelAssignmentPreview";
+import { providerConstraints } from "@t3tools/shared/coreWorkerNotes";
 import { ModelNoteDrafts, ModelNoteInput } from "./ModelNoteInput";
 import { useAtomValue } from "@effect/atom-react";
 import { useUpdateEnvironmentModelPreferences } from "../../hooks/useSettings";
@@ -429,6 +431,7 @@ function ModelDirectory({
   const [catalog, setCatalog] = useState<ProviderInstanceId | null>(null);
   const [displayNotes, setDisplayNotes] = useState(true);
   const showNotes = editingProjectNotes || displayNotes;
+  const [preview, setPreview] = useState(false);
   const capabilities = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities,
@@ -453,6 +456,7 @@ function ModelDirectory({
   const accounts = configuredProviderAccounts(settings, providers);
   const selectedAccount = accounts.find((account) => account.instanceId === initialProvider);
   const visibleAccounts = selectedAccount ? [selectedAccount] : accounts;
+  const previewNotes: PreviewNote[] = [];
   const specialties = new Set<string>();
   const matches = visibleAccounts.flatMap(({ provider, displayName, marker, name }) => {
     const displayModel = (model: (typeof provider.models)[number]) =>
@@ -467,6 +471,20 @@ function ModelDirectory({
     const id = provider.instanceId;
     const override = projectId ? settings.projectSettingsOverrides[projectId] : undefined;
     const preferred = projectId ? override?.defaultModelSelection : settings.defaultModelSelection;
+    if (preview && showNotes && enabled && !providerConstraints(provider, true).length) {
+      for (const model of provider.models) {
+        if (!checked(model)) continue;
+        const { effective } = routingNote(id, model.slug);
+        if (effective) {
+          previewNotes.push({
+            instanceId: id,
+            model: model.slug,
+            label: displayModel(model) + " · " + name,
+            note: effective,
+          });
+        }
+      }
+    }
     const models = provider.models.filter((model) => {
       if (filter === "enabled" && (!enabled || !checked(model))) return false;
       if (filter === "customized") {
@@ -594,6 +612,7 @@ function ModelDirectory({
                   checked={displayNotes}
                   onCheckedChange={(value) => {
                     setDisplayNotes(value);
+                    setPreview(false);
                     setEditing(null);
                   }}
                 />
@@ -684,6 +703,16 @@ function ModelDirectory({
                 {label}
               </Button>
             ))}
+            {showNotes && (
+              <Button
+                size="xs"
+                variant={preview ? "secondary" : "ghost-muted"}
+                aria-expanded={preview}
+                onClick={() => setPreview(!preview)}
+              >
+                {zh ? "试分工" : "Try a task"}
+              </Button>
+            )}
             {specialtyFilters.length > 0 && <span className="mx-1 h-3 border-l" />}
             {specialtyFilters.map((s) => {
               const selected = needle === s.toLowerCase();
@@ -700,6 +729,16 @@ function ModelDirectory({
               );
             })}
           </div>
+        )}
+        {showNotes && preview && (
+          <ModelAssignmentPreview
+            notes={previewNotes}
+            onView={({ instanceId, model }) => {
+              setFilter("all");
+              setSearch(instanceId + " " + model);
+              setEditing(JSON.stringify([projectId, instanceId, model]));
+            }}
+          />
         )}
         {!matches.length && (
           <div
