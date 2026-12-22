@@ -562,6 +562,10 @@ export function projectTodoBrief(text: string, instructions?: string) {
     .join("\n\n");
 }
 
+export function projectMainRequest(text: string) {
+  return "本轮用户请求：\n" + text;
+}
+
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
   thread: CoreConversationRef & {
@@ -575,6 +579,7 @@ export function projectTurnText(
   showIndex = true,
   preparedIndex?: {
     text: string;
+    directRequest?: boolean;
     routingBrief?: string | undefined;
     referencedReports?: ReadonlySet<string> | undefined;
     roster?: ReturnType<typeof projectWorkerRoster> | undefined;
@@ -733,11 +738,11 @@ export function projectTurnText(
     collectCodexPluginMentions(text).length > 0 &&
       "用户在本条消息中点选了 Codex 插件。需要插件的工作交给支持该插件的 Codex 子对话，在给它的任务中原样保留对应的 [@名称](plugin://...) 引用。",
     assignments &&
-      `现有分工（共 ${roster.activeCount} 项，优先列出等待中的任务；按需查看对应子对话）：\n${assignments}`,
+      `现有分工（共 ${roster.activeCount} 项，优先列出点名和等待中的任务）：\n${assignments}`,
     completed.length > 0 &&
       "可复用的子对话和任务（同一人可能列出多张卡，按本轮目标选择）：\n" + completed.join("\n"),
     ...shared,
-    text,
+    reviewingDelivery || preparedIndex?.directRequest === false ? text : projectMainRequest(text),
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -293,6 +293,7 @@ describe("native project coordination", () => {
       shared,
     );
     expect(main).toContain("Polish speaker notes");
+    expect(main.endsWith("\n\n本轮用户请求：\n检查")).toBe(true);
     expect(main).toContain("Build slides");
     const returned = projectTurnText(
       { ...config, ...notes },
@@ -309,6 +310,7 @@ describe("native project coordination", () => {
     );
     expect(returned).toContain("t3_project_review");
     expect(returned).toContain("worker result");
+    expect(returned).not.toContain("本轮用户请求：");
     expect(returned).not.toContain("orchestrator_capabilities");
     expect(returned).toContain("[[core:acknowledged]]");
     expect(returned).not.toContain("Polish speaker notes");
@@ -326,6 +328,7 @@ describe("native project coordination", () => {
     );
     expect(manager).toContain("Core delegate_task");
     expect(worker).not.toContain("delegate_task");
+    expect(worker).not.toContain("本轮用户请求：");
     const existing = { ...rootThread, id: child };
     const adopted = projectTurnText(config, existing, "接着核对");
     const branch = projectTurnText(

@@ -13,6 +13,7 @@ import {
   workerNoteDirectory,
   workerReportInScope,
   projectTaskBrief,
+  projectMainRequest,
   projectTurnText,
   type ProjectMemoryReceipt,
 } from "./projectCoordinator.ts";
@@ -1255,6 +1256,15 @@ export const layer: Layer.Layer<
         return goal + "\n\nCurrent request:\n" + providerMessage.text;
       };
       const managedGoal = executionChild ? null : projection.thread.managedGoal;
+      const mainUserRequest =
+        coreProjectMain &&
+        providerMessage.createdBy === "user" &&
+        providerMessage.creationSource !== "server" &&
+        !currentGoalControl &&
+        !providerMessage.notification &&
+        !providerMessage.delegatedCompletion &&
+        !providerMessage.scheduledTaskId &&
+        !providerMessage.senderThreadId;
       const managedText =
         managedGoal === undefined
           ? undefined
@@ -1276,24 +1286,25 @@ export const layer: Layer.Layer<
                   : managedGoal?.status === "active"
                     ? "根据当前目标安排下一步。"
                     : "告知用户当前目标状态。"
-                : providerMessage.text,
+                : managedGoal && mainUserRequest
+                  ? projectMainRequest(providerMessage.text)
+                  : providerMessage.text,
             ]
               .filter(Boolean)
               .join("\n\n");
       // The task service checks every todo excerpt against the unexpanded composer line.
       const registeringTodo = coreProjectMain && isCoreTodoOnly(providerMessage.text);
+      const turnText =
+        registeringTodo || (!currentGoalControl && isCoreSlashCommand(providerMessage.text))
+          ? providerMessage.text
+          : (managedText ??
+            (goalDriver || (providerMessage.createdBy !== "user" && !projectReport)
+              ? providerMessage.text
+              : portableGoalText()));
       const requestText = registeringTodo
         ? providerMessage.text
         : projectComposerContextForProvider({
-            text:
-              managedText !== undefined &&
-              (currentGoalControl || !isCoreSlashCommand(providerMessage.text))
-                ? managedText
-                : goalDriver ||
-                    (providerMessage.createdBy !== "user" && !projectReport) ||
-                    (isCoreSlashCommand(providerMessage.text) && !currentGoalControl)
-                  ? providerMessage.text
-                  : portableGoalText(),
+            text: turnText,
             records: providerMessage.context?.records ?? [],
           });
       const lineage = projection.thread.lineage;
@@ -1544,6 +1555,7 @@ export const layer: Layer.Layer<
             showIndex,
             {
               text: [index?.text, taskContext].filter(Boolean).join("\n"),
+              directRequest: mainUserRequest && turnText === providerMessage.text,
               routingBrief,
               roster,
               workerProfiles,

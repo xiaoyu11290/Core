@@ -2390,7 +2390,7 @@ effectIt.effect("does not use a finished goal to select memory for an unrelated 
     yield* h.start;
     const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
     expect(prompt).toContain(objective);
-    expect(prompt).toContain(text);
+    expect(prompt?.endsWith(objective + "\n\n本轮用户请求：\n" + text)).toBe(true);
     expect(prompt).not.toContain("核对导入账本");
   }),
 );
@@ -2409,6 +2409,7 @@ effectIt.effect("keeps explicit todo registration separate from active goals and
     yield* h.start;
     const prompt = h.startTurn.mock.calls[0]?.[0].message.text;
     expect(prompt).toContain("registerTodo=true");
+    expect(prompt).not.toContain("本轮用户请求：");
     expect(prompt?.endsWith(text)).toBe(true);
     expect(prompt).not.toContain(objective);
     expect(prompt).not.toContain("threadId=existing-worker");
@@ -2546,6 +2547,8 @@ effectIt.effect(
         expect(ranked).not.toContain(notes.codex["专家0"]);
         expect(ranked).not.toContain(notes.codex["专家31"]);
         expect(quoted).toContain(terminal);
+        expect(quoted).toContain("本轮用户请求：\n" + request);
+        expect(quoted?.split("本轮用户请求：")).toHaveLength(2);
         expect(quoted).not.toContain(notes.codex["专家28"]);
         expect(quoted).not.toContain(notes.codex["专家29"]);
         expect(historical).toContain(objective);
@@ -2559,6 +2562,10 @@ effectIt.effect(
         expect(disabled).not.toContain(changed);
         for (const prompt of prompts) {
           expect(prompt).toContain("你是项目负责人");
+          if (prompt !== quoted)
+            expect(
+              prompt.endsWith("本轮用户请求：\n" + (prompt === ranked ? reordered : request)),
+            ).toBe(true);
           if (prompt !== ranked) expect(prompt).toContain(request);
           expect(prompt).not.toContain("omitted");
           expect(prompt).not.toContain("removed");
@@ -3036,6 +3043,7 @@ effectIt.effect.each([
       yield* harness.start;
       const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
       expect(prompt).toContain("worker report");
+      expect(prompt).not.toContain("本轮用户请求：");
       expect(prompt?.includes("Conversation goal: all checks pass")).toBe(active);
     }),
 );
