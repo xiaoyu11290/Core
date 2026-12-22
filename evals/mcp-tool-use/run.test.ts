@@ -731,6 +731,18 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
   assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
   assert.notEqual(prompt?.text, childCase.prompt);
+
+  const receipt = decodeDeviceCase(
+    JSON.stringify({
+      ...childCase,
+      setup: { role: "top", coreProjectMain: true, reviewingDelivery: true },
+      prompt: "Delegated task export-limit [completed]: 25 rows",
+    }),
+  );
+  const review = buildMessages(makeSample(receipt, base)).at(-1)?.content.at(-1)?.text;
+  assert.include(String(review), receipt.prompt);
+  assert.include(String(review), "[[core:acknowledged]]");
+  assert.notInclude(String(review), "本轮用户请求：");
 });
 
 it("lists link tools only while a case turns the beta on, and sends chips as T3 projects them", () => {

@@ -319,6 +319,8 @@ export const McpToolUseCase = Schema.Struct({
     context: Schema.optional(Schema.String),
     /** Applies Core's project coordinator instructions to a top-level user turn. */
     coreProjectMain: Schema.optional(Schema.Boolean),
+    /** Deliver a worker's completion to the coordinator instead of a new user request. */
+    reviewingDelivery: Schema.optional(Schema.Boolean),
     modelUsageNotes: Schema.optional(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
@@ -1138,6 +1140,14 @@ export const buildMessages = (sample: Sample) => {
                 lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
               },
           userText,
+          [],
+          "mixed",
+          false,
+          true,
+          undefined,
+          undefined,
+          undefined,
+          testCase.setup.reviewingDelivery,
         )
       : userText;
   const prompt =
