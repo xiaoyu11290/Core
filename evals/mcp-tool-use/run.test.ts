@@ -652,6 +652,51 @@ const browserCase = (id: string) =>
     .map((line) => decodeDeviceCase(line))
     .find((c) => c.id === id)!;
 
+it("grades project deliverables by successful assignments, including parallel owners", () => {
+  const projects = NodeFS.readFileSync(new URL("./cases/projects.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line));
+  const grade = (id: string, calls: SampleRun["calls"]) =>
+    failed(projects.find((c) => c.id === "core-project-" + id)!.expect, {
+      calls,
+      text: "",
+      stopReason: "end_turn",
+    });
+  const main = { step: 0, tool: "delegate_task" };
+  const slides = { task: "Create slides.pptx", target: { model: "ash" } };
+  const site = { task: "Create index.html", target: { model: "elm" } };
+  const pair = "pair-deliverables";
+  expect.soft(grade(pair, [{ ...main, input: { ...site, parallel: [slides] } }])).toEqual([]);
+  const split = [
+    { ...main, input: { ...slides, continueDispatch: true } },
+    { ...main, step: 1, input: site },
+  ];
+  expect.soft(grade(pair, split)).toEqual([]);
+  expect.soft(grade(pair, [split[0]!, { ...split[1]!, failed: true }])).not.toEqual([]);
+  expect
+    .soft(
+      grade(pair, [
+        { ...main, input: { ...site, task: slides.task, continueDispatch: true } },
+        { ...main, step: 1, input: { ...slides, task: site.task } },
+      ]),
+    )
+    .not.toEqual([]);
+  expect
+    .soft(grade(pair, [{ ...main, input: { ...site, parallel: [slides, site] } }]))
+    .not.toEqual([]);
+  for (const [id, input] of [
+    ["first-survey", { projectTaskThreadId: "project-task:v2:nav" }],
+    ["routes-single-file-lookup", { task: "Read label.txt", mode: "async" }],
+    ["delegates-artifact-folder", { task: "Write artifacts/report.md", mode: "async" }],
+    ["tiny-edit-one-owner", { task: "Edit docs/index.md" }],
+  ] as const) {
+    expect.soft(grade(id, [{ ...main, input }])).toEqual([]);
+    expect.soft(grade(id, [{ ...main, input, failed: true }])).not.toEqual([]);
+    expect.soft(grade(id, [{ ...main, input: { ...input, parallel: [site] } }])).not.toEqual([]);
+  }
+});
+
 it("rebuilds the template from this checkout and sends a child T3's task prompt", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const system = base.system.map((block) => String(block.text));
