@@ -4262,6 +4262,8 @@ const CORE_LABELS: Readonly<Record<string, string>> = {
   Connections: "设备共享与访问",
   Environments: "设备共享与访问",
   "Add environment": "连接电脑",
+  "This connection cannot control this task. You can still edit your draft.":
+    "当前只读，草稿会保留。可在电脑端「设备共享与访问 → 已授权客户端」修改权限。",
   "T3 Code": "Core",
 };
 

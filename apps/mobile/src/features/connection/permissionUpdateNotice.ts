@@ -8,6 +8,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironmentPresentation } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
+import { corePhone } from "../core/corePhone";
 
 const storageKey = "t3code.permission-update.v1";
 
@@ -42,6 +43,9 @@ async function loadDismissedEnvironmentIds(): Promise<Set<string>> {
  * the legacy permission set. App-lifetime; presents one dialog at a time.
  */
 export function installPermissionUpdateNotice(): () => void {
+  // Core can deliberately grant read-only access and edit it in place without pairing again.
+  if (corePhone) return () => {};
+
   let dismissed: Set<string> | null = null;
   const shownThisLaunch = new Set<string>();
   let showing = false;
