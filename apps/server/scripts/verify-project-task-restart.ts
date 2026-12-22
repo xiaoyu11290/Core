@@ -47,6 +47,8 @@ const args = process.argv.slice(2);
 if (args.length === 1 && ["--help", "-h"].includes(args[0]!)) {
   console.log(`Offline Core backend verification (run from the repository root):
   node apps/server/scripts/verify-project-task-restart.ts              Explicit user delegation and persistence
+  node apps/server/scripts/verify-project-task-restart.ts --immediate  One agent dispatch without a confirmation prompt
+  node apps/server/scripts/verify-project-task-restart.ts --parallel   Two workers on one card, one manager wake across restart
   node apps/server/scripts/verify-project-task-restart.ts --interrupt  Agent tool proposal, approval, interruption and idempotent retry
   node apps/server/scripts/verify-project-task-restart.ts --isolation  Two projects with identical card and stage titles, switching before/after restart
   node apps/server/scripts/verify-project-task-restart.ts --crash-reopen  Kill only the fixture backend with an unanswered child question and check recovery
@@ -60,12 +62,21 @@ The script terminates only its own fixture backend and removes its temporary pro
 const queuedCrashScenario = args.includes("--queued-crash-reopen");
 const crashScenario = queuedCrashScenario || args.includes("--crash-reopen");
 const interruptionScenario = args.includes("--interrupt");
-const agentScenario = interruptionScenario || crashScenario;
+const parallelScenario = args.includes("--parallel");
+const immediateScenario = parallelScenario || args.includes("--immediate");
+const agentScenario = immediateScenario || interruptionScenario || crashScenario;
 const isolationScenario = args.includes("--isolation");
 NodeAssert.ok(
   args.length <= 1 &&
     args.every((arg) =>
-      ["--interrupt", "--isolation", "--crash-reopen", "--queued-crash-reopen"].includes(arg),
+      [
+        "--immediate",
+        "--parallel",
+        "--interrupt",
+        "--isolation",
+        "--crash-reopen",
+        "--queued-crash-reopen",
+      ].includes(arg),
     ),
   "Unknown argument",
 );
@@ -262,6 +273,7 @@ const snapshotSchema = Schema.Struct({
         runId: Schema.NullOr(RunId),
         role: Schema.String,
         text: Schema.String,
+        delegatedCompletion: Schema.optional(Schema.Struct({ taskIds: Schema.Array(NodeId) })),
       }),
     ),
     turnItems: Schema.Array(
@@ -368,7 +380,7 @@ async function createJourney(
         }, "replay parent awaiting input"),
       );
       NodeAssert.ok(run.rootNodeId);
-      if (agentScenario) {
+      if (agentScenario && !immediateScenario) {
         const proposal = yield* api["core.proposals"]({ threadId: root }).pipe(
           Stream.filter((xs) => xs.length > 0),
           Stream.runHead,
@@ -386,7 +398,7 @@ async function createJourney(
         const firstProposal = proposal.value[0]!;
         NodeAssert.equal(firstProposal.recommendation.instanceId, instanceId);
         yield* api["core.decision"]({ id: firstProposal.id, threadId: root, action: "accept" });
-      } else
+      } else if (!agentScenario)
         yield* api["orchestration.dispatchCommand"]({
           type: "delegated_task.request",
           commandId: cmd(),
@@ -405,19 +417,22 @@ async function createJourney(
           completionWake: "settled_only",
         });
       const input = { projectId, rootThreadId: root, closedOffset: 0 };
-      const ready = yield* Effect.gen(function* () {
+      const deliveryOnBoard = Effect.gen(function* () {
         for (let n = 0; n < 180; n++) {
           const board = yield* api["core.taskBoard"](input);
           const row = [...board.open, ...board.closed].find((t) => t.title === "Offline QA task");
           if (row) {
             const detailed = yield* api["core.taskBoard"]({ ...input, activityTaskId: row.id });
-            const delivery = detailed.activity?.entries.find(
-              (e) => e.kind === "delivery" && e.text.trim(),
-            );
             const worker = detailed.activity?.members.find(
               (m) => m.threadId !== null && m.stageTitle === "Verification",
             );
-            if (delivery && worker?.threadId)
+            const deliveries =
+              detailed.activity?.entries.filter((e) => e.kind === "delivery" && e.text.trim()) ??
+              [];
+            const delivery = parallelScenario
+              ? deliveries.find((e) => e.memberId === worker?.id)
+              : deliveries[0];
+            if (delivery && worker?.threadId && (!parallelScenario || deliveries.length >= 2))
               return {
                 root,
                 taskId: row.id,
@@ -430,17 +445,60 @@ async function createJourney(
         }
         throw Error("No completed worker delivery on task board");
       });
+      const ready = yield* immediateScenario
+        ? Effect.raceFirst(
+            deliveryOnBoard,
+            api["core.proposals"]({ threadId: root }).pipe(
+              Stream.filter((xs) => xs.length > 0),
+              Stream.runHead,
+              Effect.andThen(Effect.die("Unexpected confirmation for immediate dispatch")),
+            ),
+          )
+        : deliveryOnBoard;
       const before = yield* Effect.promise(() => snapshot(ready.childId, first.headers));
       NodeAssert.equal(before.thread.lineage.parentThreadId, root);
       const result = before.messages.find(
         (m) => m.role === "assistant" && m.text.trim() === ready.delivery.trim(),
       );
       NodeAssert.ok(result, "Task board does not match the child's reply");
+      if (parallelScenario) {
+        const review = yield* Effect.promise(() =>
+          until(async () => {
+            const p = await snapshot(root, first.headers);
+            const wake = p.messages.find((m) => m.delegatedCompletion);
+            if (!wake?.runId) return;
+            verifyParallelDelivery(p);
+            const pending = p.runtimeRequests.find(
+              (r) =>
+                r.status === "pending" &&
+                r.responseCapability.type === "live" &&
+                p.nodes.some((node) => node.id === r.nodeId && node.runId === wake.runId),
+            );
+            return pending && { id: pending.id, runId: wake.runId };
+          }, "combined manager delivery"),
+        );
+        yield* api["orchestration.dispatchCommand"]({
+          type: "runtime-request.respond",
+          commandId: cmd(),
+          threadId: root,
+          requestId: review.id,
+          answers: { schema_vs_ui_flexibility: "Strict schemas (Recommended)" },
+        });
+        yield* Effect.promise(() =>
+          until(async () => {
+            const p = await snapshot(root, first.headers);
+            return p.runs.some((r) => r.id === review.runId && r.status === "completed");
+          }, "completed manager review"),
+        );
+      }
       const parentProjection = yield* Effect.promise(() => snapshot(root, first.headers));
+      if (parallelScenario) verifyParallelDelivery(parentProjection);
       const initialAssignments = parentProjection.subagents.filter(
         (a) => a.childThreadId === ready.childId,
       );
       NodeAssert.equal(initialAssignments.length, 1);
+      if (immediateScenario && !parallelScenario)
+        NodeAssert.equal(parentProjection.subagents.length, 1);
       NodeAssert.equal(initialAssignments[0]?.createdBy, agentScenario ? "agent" : "user");
       NodeAssert.equal(initialAssignments[0]?.origin, "app_owned");
       let pendingAtCrash: { id: RuntimeRequestId; runId: RunId } | null = null;
@@ -448,7 +506,7 @@ async function createJourney(
         null;
       let interrupted: RunId | null = null;
       let retry: RunId | null = null;
-      if (agentScenario) {
+      if (agentScenario && !immediateScenario) {
         const progressQuery = {
           ...input,
           activityTaskId: ready.taskId,
@@ -635,6 +693,15 @@ async function createJourney(
   );
 }
 
+function verifyParallelDelivery(parent: Awaited<ReturnType<typeof snapshot>>) {
+  const tasks = parent.subagents;
+  NodeAssert.equal(tasks.length, 2);
+  NodeAssert.equal(new Set(tasks.map((t) => t.childThreadId)).size, 2);
+  const wakes = parent.messages.flatMap((message) => message.delegatedCompletion ?? []);
+  NodeAssert.equal(wakes.length, 1);
+  NodeAssert.deepEqual(wakes[0]?.taskIds.toSorted(), tasks.map((t) => t.id).sort());
+}
+
 type Journey = Awaited<ReturnType<typeof createJourney>>;
 async function verifyFocusedProjects(second: Backend, ordered: readonly Journey[]) {
   await Effect.runPromise(
@@ -665,6 +732,13 @@ async function verifyFocusedProjects(second: Backend, ordered: readonly Journey[
         NodeAssert.equal(deliveries?.length, 1);
         NodeAssert.equal(deliveries?.[0]?.text, expected.delivery);
         const parentAgain = yield* Effect.promise(() => snapshot(expected.root, second.headers));
+        if (parallelScenario) {
+          verifyParallelDelivery(parentAgain);
+          NodeAssert.equal(
+            board.activity?.entries.filter((entry) => entry.kind === "delivery").length,
+            2,
+          );
+        }
         NodeAssert.deepEqual(
           parentAgain.subagents
             .filter((a) => a.childThreadId === expected.childId)
@@ -989,6 +1063,7 @@ try {
     JSON.stringify({
       removedDefaultProviderInstances: BUILT_IN_DRIVERS.map((d) => d.driverKind),
       coreConfirmationSeconds: 30,
+      coreImmediateDispatch: immediateScenario,
       providerInstances: {
         ...(agentScenario
           ? {
@@ -1006,6 +1081,7 @@ try {
                     marker,
                     origin,
                     workspace,
+                    ...(parallelScenario ? ["parallel"] : []),
                   ],
                 },
               },
@@ -1049,6 +1125,12 @@ try {
     console.log(
       "PASS: two projects with identical task/stage titles isolate card, parent/child messages and delivery IDs through A → B → A on one connection before and after restart.",
     );
+  if (parallelScenario)
+    console.log(
+      "PASS: two workers, one project card and one combined manager wake before and after restart.",
+    );
+  else if (immediateScenario)
+    console.log("PASS: one agent assignment reached the board without a confirmation prompt.");
   if (interruptionScenario)
     console.log(
       "PASS: interrupted child revision preserves prior delivery; duplicate retry and backend restart keep exactly one retry run.",

@@ -104,6 +104,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   coreProjectThreadSearch: Schema.optionalKey(Schema.Boolean),
   coreProjectMemory: Schema.optionalKey(Schema.Boolean),
   coreProjectMemoryControls: Schema.optionalKey(Schema.Boolean),
+  coreImmediateDispatch: Schema.optionalKey(Schema.Boolean),
   coreDecisionReview: Schema.optionalKey(Schema.Boolean),
   coreProjectTasks: Schema.optionalKey(Schema.Boolean),
   coreWorkbench: Schema.optionalKey(Schema.Boolean),

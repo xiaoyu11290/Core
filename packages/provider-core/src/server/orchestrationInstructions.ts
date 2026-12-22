@@ -34,7 +34,7 @@ const CORE_MAIN_TASK_ROUTING = `## Core project main chat
 
 ${CORE_PROJECT_DIRECTOR}
 
-For each ready assignment, continue its owner with t3_thread_send or actually CALL delegate_task to create it. Set continueDispatch on all but the last assignment. Write the answer the user needs now. For a routine delivery, use the worker’s exact Markdown link when referring to its work, and give the usable result or entry point and any limitation that matters. Lead with the outcome. Split distinct updates into short bullets and link the evidence once. Give the recommendation and its trade-offs when asked for advice. When progress actually needs the user’s choice, call t3_pending_request with action=ask to present the options in the question dialog. Keep the chat reply to a short explanation and end the turn.`;
+Use t3_pending_request to ask for decisions. When referring to an agent, use its supplied link. For a requested interactive preview, have the owner publish it and pass the report entryId as taskId to html_render.`;
 
 export function orchestrationSectionsForTurn(coreProjectMain = false): ReadonlyArray<string> {
   return coreProjectMain ? [CORE_MAIN_TASK_ROUTING] : T3_CODE_ORCHESTRATION_SECTIONS;

@@ -2186,6 +2186,80 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
+    it.effect("reserves one manager wake for parallel deliveries on the same project card", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        const now = yield* DateTime.now;
+        const runId = RunId.make("run:project-batch");
+        const first = NodeId.make("node:project-batch:first");
+        const second = NodeId.make("node:project-batch:second");
+        yield* seedParentWithTerminalTask({
+          threadId: reportRoot,
+          projectId: reportProject,
+          runId,
+          rootNodeId: NodeId.make("node:project-batch:root"),
+          taskId: first,
+          deliveryState: "pending",
+          completionWake: "always",
+          parentRunStatus: "completed",
+          now,
+        });
+        const seeded = (yield* orchestrator.getThreadProjection(reportRoot)).subagents[0]!;
+        const { completionDelivery: _delivery, ...active } = seeded;
+        const task = (id: NodeId, status: "running" | "completed") => ({
+          id: EventId.make(`event:${id}:${status}`),
+          type: "subagent.updated" as const,
+          threadId: reportRoot,
+          runId,
+          nodeId: id,
+          driver,
+          occurredAt: now,
+          payload: {
+            ...(status === "completed" ? seeded : active),
+            id,
+            status,
+            projectTaskThreadId: ThreadId.make("project-task:v2:batch"),
+            childThreadId: ThreadId.make("child:" + id),
+            result: status === "completed" ? "verified" : null,
+            completedAt: status === "completed" ? now : null,
+          },
+        });
+        yield* sink.write({ events: [task(first, "completed"), task(second, "running")] });
+        const release = (taskId: NodeId) =>
+          orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make("command:release:" + taskId),
+            parentThreadId: reportRoot,
+            taskId,
+            observedByRunId: null,
+          });
+        using offered = vi.spyOn(requests, "offer");
+        yield* release(first);
+        const reserved = (yield* orchestrator.getThreadProjection(reportRoot)).runs[0]!
+          .delegatedCompletion!.delivery!;
+        assert.deepEqual(reserved.taskIds, [first]);
+        yield* orchestrator.recoverDelegatedTasks;
+        assert.lengthOf(offered.mock.calls, 0);
+        yield* sink.write({ events: [task(second, "completed")] });
+        yield* release(second);
+        assert.lengthOf(offered.mock.calls, 1);
+        const wake = yield* requests.take;
+        assert.equal(wake.delegatedCompletion?.messageId, reserved.messageId);
+        const combined = (yield* orchestrator.getThreadProjection(reportRoot)).runs[0]!
+          .delegatedCompletion!.delivery!;
+        assert.deepEqual(combined.taskIds, [first, second]);
+        for (const taskId of combined.taskIds)
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.dispose",
+            commandId: CommandId.make("command:read-batch:" + taskId),
+            parentThreadId: reportRoot,
+            taskId,
+          });
+      }),
+    );
+
     it.effect("recovers a reserved delivery without loading conversation history", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;

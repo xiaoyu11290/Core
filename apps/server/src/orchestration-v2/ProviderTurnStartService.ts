@@ -5,7 +5,7 @@ import { projectWorkerCatalog, runModelDisabled } from "./projectWorkerCatalog.t
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { CHAT_CHART_HINT, requestsInlineVisual } from "@t3tools/shared/chatChart";
 import { coreTaskRoutingBrief } from "./CoreTaskRouting.ts";
-import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
+import { isCoreSlashCommand, isCoreTodoOnly } from "@t3tools/shared/coreProjectRole";
 import { codexPluginInputs } from "@t3tools/shared/codexPluginMentions";
 import {
   prepareProjectIndex,
@@ -33,6 +33,7 @@ import {
   isCompactionCommandMessage,
   coreTaskRole,
   isProjectWorker,
+  isIndependentProjectTaskId,
   usesCoreChildMode,
   isCoreProjectModeCommand,
   isProjectTaskBranch,
@@ -1305,7 +1306,9 @@ export const layer: Layer.Layer<
         (workerBranch ||
           projectTaskRole !== undefined ||
           isProjectWorker(rootId, projection.thread));
+      const registeringTodo = coreProjectMain && isCoreTodoOnly(requestText);
       const showIndex =
+        !registeringTodo &&
         !!rootId &&
         coordinator?.memoryAutoRecall !== false &&
         (coreProjectMain || projectWorker) &&
@@ -1313,18 +1316,29 @@ export const layer: Layer.Layer<
         !providerMessage.delegatedCompletion &&
         !isCoreSlashCommand(requestText);
       const showTaskHistory =
+        !registeringTodo &&
         !!rootId &&
         coreProjectMain &&
         providerMessage.createdBy === "user" &&
         !providerMessage.notification &&
         !isCoreSlashCommand(requestText);
+      const routing = showTaskHistory
+        ? yield* projectionStore
+            .getCoreTaskRouting(projection.thread.id, run.id, providerMessage.text)
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
+      const routingBrief = coreTaskRoutingBrief(routing);
+      const selectedTask =
+        routing?.referencedTaskIds?.length === 1 ? routing.referencedTaskIds[0] : undefined;
       const owner = forkParent && workerBranch ? forkParent.id : projection.thread.id;
       const reports =
         (showIndex || showTaskHistory) && rootId
           ? (yield* projectionStore.getThreadRecords(rootId, ["subagents"], {
               completedAppOwnedReportsOnly: true,
               ...(coreProjectMain
-                ? {}
+                ? selectedTask && isIndependentProjectTaskId(selectedTask)
+                  ? { reportTaskThreadId: selectedTask }
+                  : {}
                 : run.projectTaskThreadId && coordinator?.reportReviews
                   ? { reportTaskThreadId: run.projectTaskThreadId }
                   : { subagentChildThreadIds: [owner] }),
@@ -1383,14 +1397,6 @@ export const layer: Layer.Layer<
               reports,
             )
           : "";
-      const routingBrief =
-        coreProjectMain && showIndex
-          ? coreTaskRoutingBrief(
-              yield* projectionStore
-                .getCoreTaskRouting(projection.thread.id, run.id)
-                .pipe(Effect.orElseSucceed(() => null)),
-            )
-          : "";
       const directoryKey = (nativeId: string | null | undefined) =>
         nativeId
           ? JSON.stringify([
@@ -1413,6 +1419,7 @@ export const layer: Layer.Layer<
           providerMessage.notification?.outcome === "failed" ||
           providerMessage.notification?.outcome === "cancelled");
       const showsWorkerNotes =
+        !registeringTodo &&
         !!coordinator?.enabled &&
         (coreProjectMain || projectTaskRole === "manager") &&
         !workerBranch &&
@@ -1466,6 +1473,7 @@ export const layer: Layer.Layer<
               requestText,
               acceptedBrief(key)?.memory,
               reusableChildThreads,
+              routing?.referencedTaskIds,
             )
           : undefined;
       const initialIndex = makeIndex(receiptKey);
@@ -1475,9 +1483,10 @@ export const layer: Layer.Layer<
           ? projectWorkerRoster(
               coordinator,
               memory,
-              coordinatorText,
+              requestText,
               reusableChildThreads,
-              initialIndex?.referencedOwner,
+              initialIndex?.referencedReports,
+              routing?.referencedTaskIds,
             )
           : undefined;
       const candidates = roster
@@ -1487,11 +1496,12 @@ export const layer: Layer.Layer<
             ),
           )
         : undefined;
-      const workerProfiles = candidates?.size
-        ? yield* projectionStore
-            .getWorkerProfiles(projection.thread.id, [...candidates])
-            .pipe(Effect.orElseSucceed(() => undefined))
-        : undefined;
+      const workerProfiles =
+        showIndex && candidates?.size
+          ? yield* projectionStore
+              .getWorkerProfiles(projection.thread.id, [...candidates])
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
       const prepareBrief = (key: string | undefined, index = makeIndex(key)) => {
         const previousDirectory = acceptedBrief(key)?.directory;
         return {
@@ -1509,8 +1519,8 @@ export const layer: Layer.Layer<
             workerBranch,
             showIndex,
             {
-              text: [routingBrief, index?.text, taskContext].filter(Boolean).join("\n"),
-              referencedOwner: index?.referencedOwner,
+              text: [index?.text, taskContext].filter(Boolean).join("\n"),
+              routingBrief,
               roster,
               workerProfiles,
             },

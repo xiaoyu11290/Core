@@ -41,7 +41,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { CoreMark } from "../CoreMark";
 import { ProjectWorkerLink, WorkerStatusRing, WorkerLinkTask } from "../chat/ProjectWorkerLink";
-import { dispatchSummary, stripDispatchRole } from "../chat/coreProjectTimeline";
+import { dispatchSummary, stripDispatchRole } from "@t3tools/shared/coreTaskText";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";

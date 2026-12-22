@@ -3,6 +3,7 @@ import { projectWorkerCatalog } from "./projectWorkerCatalog.ts";
 import { coreReasoningDescriptor } from "@t3tools/shared/coreModelGuidance";
 import {
   CoreProposalRevisionConflict,
+  dispatchWorkerLimit,
   managerProposalIssue,
   newCoreTaskIssue,
   readCoreTaskRouting,
@@ -30,6 +31,7 @@ import {
   ProviderInstanceId,
   CoreProjectError,
   NodeId,
+  coreConfirmationDelay,
   coreProjectMainThreadId,
   coreTaskRole,
   type ThreadId,
@@ -73,7 +75,6 @@ import { ThreadLaunchService } from "./ThreadLaunchService.ts";
 type Dispatch = Extract<OrchestrationV2Command, { type: "delegated_task.request" }>;
 interface DispatchRequest {
   readonly cmd: Dispatch;
-  readonly choices: ReadonlyArray<ModelSelection>;
   readonly routing?:
     | { readonly independent: boolean; readonly specialistHandoff?: true }
     | undefined;
@@ -98,10 +99,7 @@ const isCoreProjectError = Schema.is(CoreProjectError);
 const isRevisionConflict = Schema.is(CoreProposalRevisionConflict);
 const errorOf = (e: unknown) =>
   isCoreProjectError(e) ? e : err(e instanceof Error ? e.message : String(e));
-export function dispatchChoices(
-  providers: ReadonlyArray<ServerProvider>,
-  recommended: ModelSelection,
-) {
+function dispatchChoices(providers: ReadonlyArray<ServerProvider>, recommended: ModelSelection) {
   const choices: ModelSelection[] = [recommended];
   for (const provider of providers)
     for (const model of provider.models) {
@@ -219,6 +217,7 @@ const make = Effect.gen(function* () {
               detail: c.dispatchDetail ?? conf.coreDispatchDetail,
               independent: cmd.coreRouting?.independent ?? false,
               specialistHandoff: cmd.coreRouting?.specialistHandoff,
+              projectTaskThreadId: cmd.projectTaskThreadId,
               title: cmd.title,
               ...(cmd.coreRouting ? { revision: cmd.coreRouting.revision } : {}),
             });
@@ -424,9 +423,7 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           if (input.action === "shown" && r.deadline === null) {
             const conf = yield* settings.getSettings;
-            const seconds =
-              conf.projectCoordinators[r.project_id]?.confirmationSeconds ??
-              conf.coreConfirmationSeconds;
+            const seconds = coreConfirmationDelay(conf, conf.projectCoordinators[r.project_id]);
             const deadline = now + seconds * 1000;
             yield* sql`UPDATE core_dispatch SET deadline=${deadline} WHERE id=${r.id}`;
             yield* cardChanges.publish(r.thread_id);
@@ -510,6 +507,7 @@ const make = Effect.gen(function* () {
   const requestBatch = Effect.fn("core.requestBatch")(function* (
     projectId: ProjectId,
     items: readonly DispatchRequest[],
+    catalog: ReadonlyArray<ServerProvider>,
   ) {
     if (!items.length || items.length > 6) return yield* err("一次最多确认 6 项分工。");
     const cmd = items[0]!.cmd;
@@ -552,27 +550,23 @@ const make = Effect.gen(function* () {
         const channelThreadId = coordinator.rootThreadId;
         const detail = coordinator.dispatchDetail ?? config.coreDispatchDetail;
         const current = context?.ownsCurrentRun ? context.owners.length : 0;
-        if (
-          batchId &&
-          (!isRootDispatch ||
-            current + items.length >
-              (detail === "simple" ? 2 : detail === "detailed" ? Infinity : 4))
-        )
+        if (batchId && (!isRootDispatch || current + items.length > dispatchWorkerLimit(detail)))
           return yield* err("请从项目主对话按当前分工人数上限派单。");
         const now = yield* Clock.currentTimeMillis;
-        const deadline =
-          now + (coordinator.confirmationSeconds ?? config.coreConfirmationSeconds) * 1000;
+        const delay = coreConfirmationDelay(config, coordinator);
+        const deadline = now + delay * 1000;
         const lead = cmd;
-        const save = Effect.forEach(items, ({ cmd, choices, routing }, position) =>
+        const save = Effect.forEach(items, ({ cmd, routing }, position) =>
           Effect.gen(function* () {
             if (cmd.parentThreadId !== lead.parentThreadId || cmd.parentRunId !== lead.parentRunId)
               return yield* err("同组分工须来自同一轮项目主对话。");
             const independent = routing?.independent ?? false;
             if (isRootDispatch) {
               const issue = newCoreTaskIssue(context, {
-                detail: coordinator.dispatchDetail ?? config.coreDispatchDetail,
+                detail,
                 independent,
                 specialistHandoff: routing?.specialistHandoff,
+                projectTaskThreadId: cmd.projectTaskThreadId,
                 title: cmd.title,
               });
               if (issue) return yield* err(issue);
@@ -591,11 +585,23 @@ const make = Effect.gen(function* () {
                 }
               : cmd;
 
-            yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created,deadline,batch_id,batch_position)
-          VALUES(${cmd.commandId},${channelThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(checkedCommand)},${yield* Schema.encodeEffect(choicesJson)(choices)},'pending',${now},${deadline},${batchId},${batchId ? position : null})`;
+            const picked =
+              delay === 0 ? yield* Schema.encodeEffect(selectionJson)(cmd.modelSelection) : null;
+            const alternatives = picked
+              ? "[]"
+              : yield* Schema.encodeEffect(choicesJson)(
+                  dispatchChoices(catalog, cmd.modelSelection),
+                );
+            yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created,deadline,batch_id,batch_position,picked_json)
+          VALUES(${cmd.commandId},${channelThreadId},${projectId},${yield* Schema.encodeEffect(commandJson)(checkedCommand)},${alternatives},${picked ? "accepted" : "pending"},${now},${deadline},${batchId},${batchId ? position : null},${picked})`;
           }),
         );
         yield* batchId ? sql.withTransaction(save) : save;
+        if (delay === 0) {
+          if (batchId) yield* runBatch(yield* group(batchId));
+          else yield* execute(cmd.commandId);
+          return;
+        }
         yield* schedule({ id: cmd.commandId, thread_id: channelThreadId }, deadline);
         yield* cardChanges.publish(channelThreadId);
       }).pipe(Effect.uninterruptible, Effect.mapError(errorOf)),
@@ -609,10 +615,10 @@ const make = Effect.gen(function* () {
   const request = Effect.fn("core.request")(function* (
     projectId: ProjectId,
     cmd: Dispatch,
-    choices: ReadonlyArray<ModelSelection>,
+    catalog: ReadonlyArray<ServerProvider>,
     routing?: DispatchRequest["routing"],
   ) {
-    return (yield* requestBatch(projectId, [{ cmd, choices, routing }])).taskId;
+    return (yield* requestBatch(projectId, [{ cmd, routing }], catalog)).taskId;
   });
   const modelHistory = Effect.fn("core.modelHistory")(function* (projectId: ProjectId) {
     const config = (yield* settings.getSettings).projectCoordinators[projectId];

@@ -1,12 +1,14 @@
-import { CORE_TASK_MANAGER, quietChildReceipt } from "@t3tools/shared/coreProjectRole";
-import { coreRoutingQuota } from "@t3tools/shared/coreRoutingQuota";
+import {
+  CORE_TASK_MANAGER,
+  isCoreSlashCommand,
+  isCoreTodoOnly,
+  quietChildReceipt,
+} from "@t3tools/shared/coreProjectRole";
 import {
   coreAssignmentTopics,
-  coreModelAssignment,
   coreNoteSpecialties,
   coreRoutingText,
 } from "@t3tools/shared/coreModelGuidance";
-import { isCoreSlashCommand } from "@t3tools/shared/coreProjectRole";
 import {
   indexLine,
   projectDeliveryRevision,
@@ -32,7 +34,7 @@ import type {
   OrchestrationV2GoalCommand,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
-  OrchestratorMcpDelegateTaskInput,
+  OrchestratorMcpTarget,
   OrchestrationV2Subagent,
   CoreConversationRef,
   ProjectCoordinator,
@@ -49,7 +51,10 @@ export class ConfirmedProjectDispatch extends Context.Reference<CommandId | null
 ) {}
 
 // Only directory versions are cached. The project settings and task projections own the records.
-export type ProjectMemoryReceipt = ReadonlyMap<string, string>;
+export type ProjectMemoryReceipt = ReadonlyMap<
+  string,
+  { readonly version: string; readonly taskId: ThreadId | null }
+>;
 
 function visibleAssignments(config: ProjectCoordinator, tasks: readonly OrchestrationV2Subagent[]) {
   if (!config.taskDispositions) return tasks;
@@ -69,54 +74,97 @@ export function prepareProjectIndex(
   query: string,
   accepted: ProjectMemoryReceipt = new Map(),
   reusableChildThreads?: ReadonlySet<ThreadId>,
+  referencedTaskIds?: readonly ThreadId[],
 ) {
   const entries = projectMemoryEntries(config, visibleAssignments(config, tasks));
-  const matches = searchProjectMemory(entries, query);
-  const selected = matches.length
-    ? matches.slice(0, 6)
-    : /继续|开始|接着|恢复|resume|continue/i.test(query)
-      ? entries.filter((e) => e.id.startsWith("d/")).slice(0, 2)
-      : [];
-  const request = query.toLowerCase();
-  const owners = new Set<ThreadId>();
-  if (reusableChildThreads && request.trim()) {
-    for (const entry of matches) {
-      if (!entry.id.startsWith("r/") || !reusableChildThreads.has(entry.source)) continue;
-      if (
-        request.includes(entry.title.toLowerCase()) ||
-        entry.files.some((file) => {
-          const name = file
-            .split(/[\\/]/u)
-            .at(-1)
-            ?.replace(/(?:[#:]L?\d+(?:-L?\d+)?)$/iu, "");
-          return Boolean(name && request.includes(name.toLowerCase()));
-        })
-      ) {
-        owners.add(entry.source);
-        if (owners.size > 1) break;
+  const scoped = referencedTaskIds?.length
+    ? entries.filter(
+        (entry) =>
+          entry.decision || referencedTaskIds.includes(entry.projectTaskThreadId ?? entry.source),
+      )
+    : entries;
+  const request = query.normalize("NFKC").toLowerCase().replaceAll("\\", "/");
+  // Resolve paths per file. A full path to one report must not hide a second named attachment.
+  const files = new Map<string, { exact: string[]; named: string[] }>();
+  if (request.includes(".")) {
+    for (const entry of scoped) {
+      if (entry.decision) continue;
+      for (const file of entry.files) {
+        const path = file
+          .normalize("NFKC")
+          .toLowerCase()
+          .replaceAll("\\", "/")
+          .replace(/(?:[#:]l?\d+(?:-l?\d+)?)$/u, "");
+        const name = path.split("/").at(-1);
+        if (!name || !request.includes(name) || !coreTaskLabelMentioned(request, name)) continue;
+        const hits = files.get(name) ?? { exact: [], named: [] };
+        if (path.includes("/") && request.includes(path)) hits.exact.push(entry.id);
+        else hits.named.push(entry.id);
+        files.set(name, hits);
       }
     }
   }
+  const byFile = new Set(
+    [...files.values()].flatMap(({ exact, named }) => (exact.length ? exact : named)),
+  );
+  const matches = byFile.size
+    ? [
+        ...scoped.filter((entry) => byFile.has(entry.id)),
+        ...searchProjectMemory(
+          scoped.filter((entry) => entry.decision),
+          query,
+        ),
+      ]
+    : searchProjectMemory(scoped, query);
+  const referencedReports = new Set(
+    matches
+      .filter(
+        (entry) =>
+          !entry.decision &&
+          reusableChildThreads?.has(entry.source) &&
+          (byFile.has(entry.id) || coreTaskLabelMentioned(request, entry.title)),
+      )
+      .map((entry) => entry.id),
+  );
+  const selected = matches.length
+    ? matches.slice(0, 6)
+    : referencedTaskIds?.length
+      ? scoped.filter((entry) => entry.id.startsWith("r/")).slice(0, 4)
+      : /继续|开始|接着|恢复|resume|continue/i.test(query)
+        ? entries.filter((e) => e.id.startsWith("d/")).slice(0, 2)
+        : [];
   const next = new Map(accepted);
-  const currentIds = new Set(entries.map((entry) => entry.id));
-  const removed = [...accepted.keys()].filter((id) => !currentIds.has(id));
+  const currentIds = new Set(scoped.map((entry) => entry.id));
+  // An explicit card lookup says nothing about reports on other cards.
+  const removed = [...accepted].flatMap(([id, { taskId }]) =>
+    currentIds.has(id) ||
+    (taskId && referencedTaskIds?.length && !referencedTaskIds.includes(taskId))
+      ? []
+      : [id],
+  );
   for (const id of removed) next.delete(id);
   const lines: string[] = [];
   for (const entry of selected) {
     const line = indexLine(entry);
     const version = memoryEntryVersion(entry);
-    if (accepted.get(entry.id) !== version) lines.push(line);
+    if (accepted.get(entry.id)?.version !== version) lines.push(line);
     next.delete(entry.id);
-    next.set(entry.id, version);
+    next.set(entry.id, {
+      version,
+      taskId: entry.decision ? null : (entry.projectTaskThreadId ?? entry.source),
+    });
   }
   while (next.size > 32) next.delete(next.keys().next().value!);
   return {
-    receipt: next as ProjectMemoryReceipt,
-    referencedOwner: owners.size === 1 ? owners.values().next().value : undefined,
+    receipt: next,
+    referencedReports,
     text: [
       removed.length > 0 &&
         "已移出项目索引的条目：" + removed.join("、") + "。以当前项目记录为准。",
-      lines.length > 0 && "项目记忆索引（共 " + entries.length + " 项）：\n" + lines.join("\n"),
+      lines.length > 0 &&
+        (referencedTaskIds?.length
+          ? "有关任务及项目决定：\n"
+          : "项目记忆索引（共 " + entries.length + " 项）：\n") + lines.join("\n"),
     ]
       .filter(Boolean)
       .join("\n"),
@@ -372,58 +420,24 @@ export function workerReportInScope(
   return run.delegatedTaskId !== undefined && run.delegatedTaskId === report.id;
 }
 
-export function isEditorialAssignment(text: string) {
-  const action =
-    /(?:需要|要|另加|补)(?:一份|一篇|一段)?(?:逐页|口语化|学术|汇报|配套|自然的|的)*(?:演讲稿|讲稿|发言稿|口播稿|逐字稿)(?=$|[，,、\s])|(?:写|撰写|起草|拟[一份篇]|提供|准备|生成|整理成|改成|改为|做|交付).{0,32}(?:演讲稿|讲稿|发言稿|口播稿|逐字稿)|(?:润色|改写|重写).{0,16}(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿)|(?:文稿|稿件|文章|文本|正文|文档|论文|摘要|段落|讲稿).{0,10}(?:润色|口语化|改写)|\b(?:write|draft|prepare|provide|create|produce|deliver)\b.{0,45}\b(?:speech|speaker notes|speaking script|talk script)\b|\b(?:polish|rewrite|copyedit|edit the prose of)\b.{0,24}\b(?:draft|prose|speech|manuscript|paper|abstract|document)\b/iu;
-  return text
-    .split(/[。；;！？!?\n]/u)
-    .some(
-      (clause) =>
-        action.test(clause) &&
-        !/(?:不用|不要|无需|不需要|禁止|不负责|do not|don't|no need to).{0,12}(?:写|润色|改写|提供|生成|讲稿|发言稿|口播稿|逐字稿|write|draft|polish|rewrite)/iu.test(
-          clause,
-        ),
-    );
-}
-
-export function editorialWorker(
-  task: string,
-  shared: WorkerNotes,
-  project?: WorkerNotes,
-  available?: (instance: string, model: string) => boolean,
-) {
-  if (!isEditorialAssignment(task)) return undefined;
-  let match: { instanceId: string; model: string } | undefined;
-  for (const { instanceId, model, note } of workerNotes(shared, project)) {
-    const specializes = note
-      .split(/[，,。；;！!\n]/u)
-      .some(
-        (part) =>
-          /润色|文稿编辑|文案写作|论文写作|逻辑重组|演讲稿|讲稿写作|copyedit|proofread|editorial|speechwrit|(?:polish|edit|write|writing).{0,24}(?:prose|text|speech|manuscript|speaker notes|document)|academic writing/iu.test(
-            part,
-          ) && !/(?:不|勿|避免|禁止|排除|仅做排版|\b(?:not|never|avoid|except|no)\b)/iu.test(part),
-      );
-    if (!specializes || (available && !available(instanceId, model))) continue;
-    if (match) return undefined;
-    match = { instanceId, model };
-  }
-  return match;
-}
-
 // Rank once before enriching only the rows that fit in the coordinator prompt.
 export function projectWorkerRoster(
   config: ProjectCoordinator,
   previous: ReadonlyArray<OrchestrationV2Subagent>,
   text: string,
   reusableChildThreads?: ReadonlySet<ThreadId>,
-  referencedOwner?: ThreadId,
+  referencedReports?: ReadonlySet<string>,
+  referencedTaskIds?: readonly ThreadId[],
 ) {
-  const active = previous
+  const visible = visibleAssignments(config, previous);
+  const active = visible
     .filter(
       (t) =>
         t.origin === "app_owned" &&
         !isDirectProjectDiscussion(t) &&
         t.childThreadId &&
+        (!referencedTaskIds?.length ||
+          referencedTaskIds.includes(t.projectTaskThreadId ?? t.childThreadId)) &&
         ["pending", "running", "waiting"].includes(t.status),
     )
     .toSorted(
@@ -433,10 +447,16 @@ export function projectWorkerRoster(
     );
   const completed: { task: OrchestrationV2Subagent; closed: boolean }[] = [];
   if (reusableChildThreads) {
-    const busy = new Set(active.map((task) => task.childThreadId));
+    const slot = (task: OrchestrationV2Subagent) =>
+      task.childThreadId + "\0" + (task.projectTaskThreadId ?? task.childThreadId);
+    const listed = new Set(active.map(slot));
     const request = text.slice(0, 2048);
     const terms = projectSearchTerms(request.normalize("NFKC").toLowerCase());
-    const candidates = visibleAssignments(config, previous)
+    const continuation =
+      /^(?:请)?(?:继续|接着|恢复|上次|刚才|再改|重做|进度|resume\b|continue\b|try again\b|status\b)/iu.test(
+        request.trim(),
+      );
+    const candidates = visible
       .flatMap((task) => {
         const childId = task.childThreadId;
         const disposition = config.taskDispositions?.[task.id];
@@ -446,27 +466,27 @@ export function projectWorkerRoster(
           task.status !== "completed" ||
           task.remoteChild ||
           !childId ||
-          busy.has(childId) ||
+          listed.has(slot(task)) ||
           !reusableChildThreads.has(childId) ||
           typeof disposition === "object"
         )
           return [];
         const key = task.projectTaskThreadId ?? childId;
+        if (referencedTaskIds?.length && !referencedTaskIds.includes(key)) return [];
         const labels = [task.projectTaskTitle, task.stageTitle, task.title];
         const exact = labels.some((label) => coreTaskLabelMentioned(request, label));
         const title = labels.join(" ").normalize("NFKC").toLowerCase();
         let score = 0;
         for (const term of terms) if (term.length > 1 && title.includes(term)) score++;
+        const referenced =
+          referencedReports?.size && referencedReports.has(projectReportId(task.id));
+        const byKey = referencedTaskIds?.includes(key) || request.includes(key);
+        if (!exact && !referenced && !byKey && !score && !continuation) return [];
         return [
           {
             task,
-            childId,
-            key,
             score:
-              Math.min(50, score) +
-              (exact ? 100 : 0) +
-              (childId === referencedOwner ? 75 : 0) +
-              (request.includes(key) ? 200 : 0),
+              Math.min(50, score) + (exact ? 100 : 0) + (referenced ? 150 : 0) + (byKey ? 200 : 0),
             closed: disposition === "closed",
           },
         ];
@@ -476,22 +496,32 @@ export function projectWorkerRoster(
           b.score - a.score ||
           b.task.updatedAt.epochMilliseconds - a.task.updatedAt.epochMilliseconds,
       );
-    const listed = new Set<string>();
-    const owners = new Set<ThreadId>();
-    // Reserve room for different specialties when one conversation owns many recent cards.
-    for (const fill of [false, true]) {
-      for (const { task, childId, key, closed, score } of candidates) {
-        if (completed.length >= 8) break;
-        const slot = childId + "\0" + key;
-        if (listed.has(slot) || (!fill && !score && owners.has(childId))) continue;
-        listed.add(slot);
-        owners.add(childId);
-        completed.push({ task, closed });
-      }
+    // A filename identifies a report, not every card ever handled by its author.
+    const best = candidates[0]?.score ?? 0;
+    const threshold = best >= 100 ? 100 : best > 0 ? 1 : 0;
+    for (const { task, closed, score } of candidates) {
+      if (completed.length >= (best ? 4 : 2) || score < threshold) break;
+      if (listed.has(slot(task))) continue;
+      listed.add(slot(task));
+      completed.push({ task, closed });
     }
   }
   return { active: active.slice(0, 6), activeCount: active.length, completed };
 }
+
+const dispatchGuide = [
+  "需新调查、改动或制作时再派单。小任务一人做完并自查。只交代目标、必要输入、授权边界、验收标准和停止条件。不要附加报告、扩展优化或例行二审。只要方案就明确只读范围。Plan 和 Goal 留在主对话，执行者用 interactionMode=default。",
+  "按可独立验收的交付物建卡，调研、制作、修改共用一张。新交付用 newProjectTaskTitle，续办用 projectTaskThreadId，二选一。阶段目标变化才改 stageTitle。先查相关记录，按文件和任务区分同一人的不同工作，不按最近一次猜。歧义影响行动才问。",
+  "同卡修订用 t3_thread_send 带 threadId 和原卡键，只说变化。跨卡确有依赖才复用，给 reuseReason 和必要材料，默认 freshContext=true。查旧成果用 t3_project_memory 或 t3_project_task lookup_archive，不重开。",
+  "新执行者用 delegate_task，mode:async。task 首行用「派单说明：已安排 [[worker]] 核对源文件。」这样的短句，要求另起一行。生图原样传描述和参考图。派单写明产物路径约定。",
+  "确实能分头交付或需要独立复核时才加人。同卡能立即开工的放入 parallel，independentWork 写明独立成果或 independent_review 的证据。一个文件一人写。依赖就绪再用 afterTaskId 交接。仅还有下一单时传 continueDispatch:true，派完结束本轮，等待自动唤醒。",
+].join("\n");
+
+const resumedDispatchGuide = [
+  "只派需要新调查或执行的工作。小事一人自查，给目标、边界、验收和停止条件，不附加二审。Plan 和 Goal 留在主对话，只要方案就只读。",
+  "按交付物建卡。先查原任务和文件，修订用 t3_thread_send 带 projectTaskThreadId 给原负责人，只说变化。新交付用 newProjectTaskTitle。跨卡复用给 reuseReason。",
+  "新执行者用 delegate_task 异步派单，首行写简短派单说明。仅独立工作才并行。同一文件一人写。仅还有下一单时传 continueDispatch:true，派完等待唤醒。",
+].join("\n");
 
 export function projectTurnText(
   config: ProjectCoordinator | undefined,
@@ -506,7 +536,8 @@ export function projectTurnText(
   showIndex = true,
   preparedIndex?: {
     text: string;
-    referencedOwner?: ThreadId | undefined;
+    routingBrief?: string | undefined;
+    referencedReports?: ReadonlySet<string> | undefined;
     roster?: ReturnType<typeof projectWorkerRoster> | undefined;
     workerProfiles?: ReadonlyMap<ThreadId, CoreWorkerProfile> | undefined;
   },
@@ -518,6 +549,14 @@ export function projectTurnText(
 ): string {
   if (!config?.enabled || !config.rootThreadId || isCoreSlashCommand(text)) return text;
   const root = config.rootThreadId === thread.id;
+  if (root && isCoreTodoOnly(text))
+    return [
+      config.instructions?.trim(),
+      "仅登记待办，不执行。逐条调用 t3_project_task，action=create，registerTodo=true，title 简述事项，excerpt 逐字填写标记后的内容。确认成功后简短告知用户。",
+      text,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   const taskRole = coreTaskRole(config.rootThreadId, thread);
   const child = taskRole === "worker" || isProjectWorker(config.rootThreadId, thread);
   if (!root && !child && !workerBranch) return text;
@@ -535,44 +574,29 @@ export function projectTurnText(
       ]
         .filter(Boolean)
         .join("\n");
-  const editor =
-    noteDirectory && (config.workerPolicy ?? defaultPolicy) === "mixed"
-      ? editorialWorker(text, sharedWorkerNotes, config.modelUsageNotes)
-      : undefined;
   const index =
     config.memoryAutoRecall !== false && showIndex
       ? (preparedIndex ??
         prepareProjectIndex(config, previous, text, undefined, reusableChildThreads))
       : undefined;
-  const teamwork =
-    (config.workerPolicy ?? defaultPolicy) === "mixed" &&
-    "新任务优先由至少两个不同模型协作。把能独立制作的部分分开并行，约定接口，同一文件只由一人写。若只有一个产物，安排另一模型独立核对需求、证据或成品。依赖成品的复核等产物就绪后再派。尊重用户指定和只读要求。没有合适的第二模型、额度不足或确无独立工作时可单人完成，禁止为凑人数重复派单。";
   const shared = [
-    config.instructions?.trim() && "用户确认的项目要求：\n" + config.instructions.trim(),
-    !root &&
-      taskRole !== "manager" &&
+    config.instructions?.trim() && "项目要求：\n" + config.instructions.trim(),
+    !reviewingDelivery &&
       thread.interactionMode !== "plan" &&
-      "交付独立 HTML 网页时，用 html_render 将成品展示在本任务对话，供上级按回执引用。用户明确只要文件时按其要求。",
-    thread.interactionMode !== "plan" &&
-      (root || taskRole === "manager"
-        ? "派发需要生成文件的任务时，在任务说明中请执行者"
-        : "需要生成文件且当前权限允许写入时，") +
-        `将工作中生成的报告、图表等独立产物保存在当前任务工作区根目录的 ${CORE_PROJECT_ARTIFACTS_DIRECTORY}/，需要分类时按任务或用途创建或复用子目录，交付时给出实际文件链接。用户指定的路径优先。修订和引用已有文件时沿用原路径，源码遵循项目结构。`,
-    "历史决定和成果可用 t3_project_memory 搜索，按 entryId 读取。文件位置用于溯源，询问现状时核验。",
+      `独立产物存入工作区 ${CORE_PROJECT_ARTIFACTS_DIRECTORY}/，交付实际链接。用户指定路径优先，修订沿用原文件，源码遵循项目结构。`,
     index?.text,
   ].filter(Boolean);
   const directDiscussion =
     discussion &&
     isDirectProjectDiscussion(discussion) &&
-    `这条用户消息经 Core 归到已有任务${discussion.projectTaskTitle ? `「${discussion.projectTaskTitle}」` : ""}${discussion.stageTitle ? `的「${discussion.stageTitle}」阶段` : ""}。${taskRole === "manager" ? "直接答复已确认的事项，新调查交给执行者" : "在子对话直接答疑"}，保留用户补充的具体要求。只讨论选项时不修改；用户明确要求且属于本任务已授权范围的局部修订，由本任务原执行者落实并核验。不扩大文件或权限范围。新交付、跨卡调整、需要批准或冲突的约束，交主对话决定。仅回报结论、产物和需决定事项，不转发整段讨论。用户没有指定纯正文、代码或固定格式时，用自然的第一句话概括本阶段截至目前的有效进展。点明对象、最新约束、已形成的结论或尚待确认的分歧，替换被纠正的旧说法，区分建议、预览、实际修改和验收。不要额外加模板或重复总结。`;
+    `用户在此讨论${discussion.projectTaskTitle ? "「" + discussion.projectTaskTitle + "」" : "已有任务"}${discussion.stageTitle ? "的「" + discussion.stageTitle + "」阶段" : ""}。只讨论选项时不修改。明确授权的局部修订由本任务原执行者落实并核验。遵守最新约束，跨任务或超出授权的部分交主对话决定。`;
   if (workerBranch) return [...shared, text].join("\n\n");
   if (taskRole === "manager")
     return [
       CORE_TASK_MANAGER,
-      teamwork,
       directDiscussion,
       routingText,
-      "用户指定的模型适用于整个任务链，逐级传递。未指定且项目设置为继承时，执行者默认沿用经理的模型。用 orchestrator_capabilities 核对可用模型。为每项分工指定目标、输入、权限、产物和验收条件。说明只读要求，安排互不重叠的文件写入。并行派发多项执行分工时，前几项设 continueDispatch:true，最后一项设为 false 后等待执行回报。复用自己已有的执行者可用 t3_thread_send。收到执行回报后核对验收条件，必要时安排补做。回报正文汇总结果、文件链接、核验和未完成事项。",
+      "一项工作由一人执行并自查。只拆能独立交付或确需独立验证的部分。同一文件一人写。用 t3_thread_send 续办，用户指定的模型和范围逐级传递。",
       ...shared,
       text,
     ]
@@ -580,57 +604,59 @@ export function projectTurnText(
       .join("\n\n");
   if (child)
     return [
-      ...(taskRole === "worker"
-        ? ["你是执行智能体，亲自完成分配的工作，在本会话向派单的上级回报执行结果、证据和阻塞。"]
-        : []),
+      "你是本项任务的执行者。只做本次明确分配的部分，完成最小必要检查后停止，不扩展交付、重复调查或自行派单。只读要求优先。用户可直接在这里提问。",
       directDiscussion,
-      "你是本项任务的执行者，在共享工作区按验收条件执行。用户在此讨论选项时先答疑；明确要求的局部修订按引用所属任务处理。涉及其他任务、项目目标或已有授权冲突时，暂停受影响的部分，把原话和待决定事项报给主对话。回报实际结果、可复查的文件和未满足的条件；比较结论带数值、单位和基准。运行过程留在本对话。",
+      index?.text && "需要原文时用 t3_project_memory 按 entryId 读取，历史文件须核实。",
+      "回报先说实际结果，再给可核验证据、文件和仍影响交付的问题。比较带基准与单位，过程留在本对话。用户指定格式优先。",
+      thread.interactionMode !== "plan" &&
+        "交付独立网页用 html_render 在本对话展示，用户只要文件时除外。",
       ...shared,
       text,
-    ].join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   const role = [
+    "你是项目负责人，直接和用户沟通。先弄清用户现在需要答案、决定还是交付。能凭现有信息解释、给建议、排优先级或回答进度，就直接答。讨论、偏好和假设不立项。",
+    "先说结论。小事一两句话，交付给可用入口，说明影响使用的限制。复杂决定给建议和关键取舍。按用户要求展开细节或全文，平时不逐人转述、不贴过程清单、不重复链接。只在用户问进度或出现重要变化时用 send_to_user。",
+    "需要用户决定才用 t3_pending_request ask，给简短选项和推荐。子对话提问先 read，有依据则 respond，否则保留 threadId 和 requestId 转问。权限由用户批准。",
     thread.interactionMode === "plan" &&
-      "主对话的 Plan 开关只描述主对话。子对话始终用普通执行模式。只要求方案时保持只读；收到明确实施授权后再派实施任务。" +
+      "主对话保持 Plan，只派只读工作，明确授权实施后才能改动。" +
         (thread.projectPlanDirection
-          ? "最初方向：" + thread.projectPlanDirection + "。后续用户修订优先。"
+          ? "最初方向：" + thread.projectPlanDirection + "。以用户最新要求为准。"
           : ""),
-    routingText,
-    "你是项目负责人。执行即立项（Execution-Anchored）。普通聊天、需求表达、嘱咐偏好、方案讨论、假设和事实核实一律不立项，不调用 t3_project_task、不派单、不重开。例如「下次修复后直接打开最新版」是对未来的偏好。已知结果直接答复。用户明确要求现在执行时，才把调查、制作、讲解已有交付物或制定新方案交给子对话。需要实际执行时，同一成果的修订和追问交回原负责人。",
-    "只有实际调用 delegate_task 或 t3_thread_send 派发执行时才立项或续办。独立新交付各用 newProjectTaskTitle，已有任务从首次调研到实施、复核沿用 projectTaskThreadId，用 stageTitle 区分阶段。sourceCardId 只引用来源。不要先登记再派单。",
-    "用户在主对话直接输入也能继续旧任务。用本轮上下文、任务名、阶段名、相关文件及回报确定任务。已完成的交付若要修订，沿用原 projectTaskThreadId，复用负责的子对话，同一验收目标的补充或返工沿用阶段名，回到较早阶段时用它已有的 stageTitle。只有验收目标或产物进入新步骤时才命名新阶段。只问已知结果时直接答复。两个任务都合理且动作取决于选哪一个时，用 t3_pending_request 请用户选任务；不要按最近任务猜测。子对话中的讨论不等于执行；已授权的同任务局部修订由原执行者落实，核对回执后不要重复派单。跨任务或新增范围由你处理。",
-    !reviewingDelivery &&
-      [
-        teamwork,
-        config.dispatchDetail === "simple"
-          ? "简单分派每轮最多两位，优先安排制作与独立检查。"
-          : config.dispatchDetail === "detailed"
-            ? "仔细分派：把复杂交付拆成可逐项验收的阶段，写清每步产物、依赖和复核方法。各执行者职责互不重叠。"
-            : "正常分派每轮最多四位。按独立产物或验证职责分工。",
-        "先选交付，再选模型，最后选历史。调研、制作、复核服务同一交付时共用一张卡。新卡用 newProjectTaskTitle，已有卡用回执的 projectTaskThreadId，二者互斥。参考既有分工、产物和上下文用量自主判断。new：无历史依赖或独立复核用 delegate_task 新开，可选同模型。同卡加人填 independentWork.reason 为 separate_deliverable 或 independent_review，deliverable 写明独立产物或复核证据。continue：同卡续办或返工用 t3_thread_send 指定 threadId 和原卡键，默认保留历史。handoff：跨卡接力若沿用旧窗，指定目标卡或新卡名，须填 reuseReason 简述依赖的产物或步骤，默认 freshContext=true，附必要摘要和文件。只有必须继承完整历史时才显式传 freshContext=false。空闲、同模型均不足以说明需要旧历史。查阅旧结果无需重开。独立部分可并行，同一文件由一人写入。新建有依赖的分工用 afterTaskId 传递结果。",
-        "新建用 delegate_task（mode:async），给目标、输入、授权和验收条件，同卡可同时执行的分工合成一次确认，第一项填 task、title、target，其余写进 parallel 数组，每项包含 task、title、target、independentWork。整组共用一个稳定的 clientRequestId 和权限。不能独立开工的留到依赖完成。跨卡分次派单时前几项 continueDispatch:true，最后一项 continueDispatch:false 结束本轮。只重试失败项。title 命名执行对话，stageTitle 命名本阶段，标题用用户语言。任务首行用「派单说明：已安排 [[worker]] 核对源文件。」或 Dispatch: 写一句具体分工，含一个 [[worker]]，系统在句尾附本次任务卡；详情另起一行。生图任务原样传描述和参考图。",
-        "仅当用户明确逐行输入「待办：内容」或「/todo 内容」时，用 t3_project_task create 或 split 和 registerTodo:true 登记纯待办，excerpt 逐字填写该行内容，等用户要求执行再派单。continue 仅校验有执行历史的卡，不能重开。查旧产物用 lookup_archive。最终交付后 complete。",
-        "Plan 和 Goal 由主对话维护。子对话统一用 interactionMode=default。只要方案或调研时，逐项写明只读范围和交付要求。用户确认实施后再安排改动。只用 t3_project_remember 保存用户确认的长期要求。",
-        (config.workerPolicy ?? defaultPolicy) !== "inherit"
-          ? "用户指定的模型优先。否则按验收要求和 usageNote 选专业匹配的执行者，用 orchestrator_capabilities 核对接入和型号。同类分工可参考 projectHistory，查看完成与失败、验收与退回次数、典型用时，样本少时以任务要求为准。比较能达标者的消耗、额度与重置时间；共享额度只计一次，缺读数为未知。通常省略 target.options 的思考强度以继承设置。"
-          : "新分工默认继承主会话模型；确需更换时先调用 orchestrator_capabilities 并参考 usageNote。",
-      ].join("\n"),
-    "子对话提问用 t3_pending_request read；有项目依据就 respond，需要用户选择就携原 threadId 和 requestId 用 ask。主对话自己的决定用 action=ask、questions 列出互斥选项、影响和有依据的推荐。提交问题后等待。",
-    "用户正在子对话讨论时，让原负责人继续答疑；设想不等于实施授权。只把明确的局部修改归到对应交付，有跨任务冲突就带上两项要求请用户取舍。权限审批由用户决定。等待决定或依赖期间可继续其他已获授权的独立工作。",
-    "阶段整理写入工作记录。只有用户要求进度，或出现影响交付的关键变化时才用 send_to_user 告知；需要用户决定时走提问。",
-    "额度受限时保留原派单，说明可用的恢复选项；预计重置时间不是恢复凭证。断线、超时或缺回执时先查原轮次和实际产物，再决定是否重试。用户停止的工作等明确续办。过期回报、旧版文件和缺少验证的输出不能用来验收当前版本。",
-    reviewingDelivery &&
-      "交付回执带 entryId、revision 和完整回报时核对实物与验收条件，用 t3_project_review 记录版本、证据和 accepted 或 needs_work。交付回报的版本缺失或已变时，用 t3_project_memory 读取。已成功结束的子对话用户评论、引用或 direct discussion 只需纳入上下文，无须验收也无须在主对话回复；已由原执行者处理的同范围修订不要重复派单；需跨任务协调或扩展范围时再用 t3_thread_send 带原任务键和阶段交回负责人。独立新产物先查模型 usageNote 再分工。部分成果可以推进已就绪的后续阶段；只在所有必要条件满足时宣告完成。",
+    reviewingDelivery
+      ? [
+          "按派单核对验收条件和实物。完整回报有 entryId 和 revision 时用 t3_project_review 记录证据和 accepted 或 needs_work。版本缺失、已变或涉及文件，先按 entryId 读 t3_project_memory。未核验不能报完成。",
+          "只把缺口交回原负责人，用 t3_thread_send 带原 projectTaskThreadId。已有局部修订勿重派。必要分工全部通过后一次汇总。展示已发布网页用 html_render，taskId 填回执 entryId。",
+          `普通讨论、重复成功回执或同一交付仍在执行且无需用户处理时，仅返回 ${quietChildReceipt}。中断、失败、取消、等待需说明影响和恢复条件。额度、断线或超时先查原工作，用户停止后等明确续办。`,
+        ].join("\n")
+      : [
+          routingNotes?.accepted ? resumedDispatchGuide : dispatchGuide,
+          config.dispatchDetail === "simple"
+            ? "尽量单人完成，每轮最多两位。"
+            : config.dispatchDetail === "detailed"
+              ? "复杂工作分阶段验收，明确依赖与检查。"
+              : "每轮最多四位，人数按需要决定。",
+          (config.workerPolicy ?? defaultPolicy) === "mixed"
+            ? "用户指定模型优先。否则按专长、历史表现、消耗和可用额度选能胜任的模型，小改优先轻量。已知可用型号直接填 target 的 providerInstanceId 和 model。选择不明确时用 orchestrator_capabilities 按型号或专长查，强度沿用设置。"
+            : "默认沿用主对话模型，用户指定优先。换模型先查 orchestrator_capabilities。",
+          "派单即立项。仅「待办：内容」或「/todo 内容」用 t3_project_task create 或 split，registerTodo:true，填写标题和标记后的逐字 excerpt。长期决定经用户确认才用 t3_project_remember。",
+          routingText,
+          preparedIndex?.routingBrief,
+        ]
+          .filter(Boolean)
+          .join("\n"),
   ]
     .filter(Boolean)
     .join("\n");
   const roster =
     preparedIndex?.roster ??
-    projectWorkerRoster(config, previous, text, reusableChildThreads, index?.referencedOwner);
+    projectWorkerRoster(config, previous, text, reusableChildThreads, index?.referencedReports);
   const { active } = roster;
   const described = new Set<ThreadId>();
   const profileLine = (task: OrchestrationV2Subagent) => {
     if (!task.childThreadId || described.has(task.childThreadId)) return;
-    const info = preparedIndex?.workerProfiles?.get(task.childThreadId);
+    const info = index && preparedIndex?.workerProfiles?.get(task.childThreadId);
     if (!info) return;
     described.add(task.childThreadId);
     const { usage } = info;
@@ -639,15 +665,8 @@ export function projectTurnText(
       info.activeCard &&
         info.activeCard !== task.projectTaskThreadId &&
         "活动卡=" + info.activeCard,
-      info.lastCard &&
-        info.lastCard !== task.projectTaskTitle &&
-        info.lastCard !== task.title &&
-        "最近=" + info.lastCard,
-      info.lastStage && info.lastStage !== task.stageTitle && info.lastStage,
-      info.summary,
-      ...info.artifacts,
-      "上下文=" +
-        (usage ? `${usage.usedTokens}/${usage.maxTokens ?? "?"} @${usage.updatedAt}` : "未知"),
+      ...(info.cardCount === 1 ? [info.summary, ...info.artifacts] : []),
+      usage && `上下文=${usage.usedTokens}/${usage.maxTokens ?? "?"} @${usage.updatedAt}`,
     ]
       .filter(Boolean)
       .join(" ");
@@ -686,49 +705,33 @@ export function projectTurnText(
     completed.length > 0 &&
       "可复用的子对话和任务（同一人可能列出多张卡，按本轮目标选择）：\n" + completed.join("\n"),
     ...shared,
-    reviewingDelivery &&
-      `按任务核对每轮回报和证据，所需分工全部验收后再汇总交付。及时说明阻塞、待用户决定的事项。只有已完成的普通评论、引用、direct/active_exchange 讨论或已汇报的重复成功回执才返回 ${quietChildReceipt}，不在主对话回复。`,
-    "主对话负责安排、调度、验收和与用户沟通。派单和阶段进展只用一两句交代分工及影响，如「已安排 [执行](#core-worker-1) 核对文件，详情见 [记录](#core-task-1)。」",
-    "最终交付要让用户在主对话就能看清结果。先给整体结论和验收范围，再分点列出关键数据、实际改动或校验的文件与路径、如何访问或复验、遗留限制和待确认项。依据回执与实测说明，缺证据就标明未验证，不编造。不能只报文件数量或让用户点链接。把子对话和任务链接各自然嵌入正文一次，不另列链接。只用回执给出的编号，勿按对话旧名猜任务。中断、取消、超时、失败、等待必须明说状态、原因（未知就说明）、已有进度、影响和续办条件，禁止静默或只贴链接。无编号时用原 Markdown link。网页、图解和交互报告交给执行者制作、预览并发布。用户要求在这里查看时，收到交付后按回执里的 html_render 调用，用原样的短编号 entryId（r/…）作 taskId。若任务只交了文件，请原执行者在任务对话内调用 html_render 展示。",
-    editor &&
-      `本轮文稿工作匹配用户备注中的 ${editor.instanceId} / ${editor.model}。如用户未另行点名且该模型可用，请由它负责文字，把原有素材交给它。`,
     text,
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
-export function projectDispatchIssue(
-  input: OrchestratorMcpDelegateTaskInput,
-  providers: ReadonlyArray<
-    Pick<ServerProvider, "instanceId" | "models" | "driver" | "usageLimits">
-  >,
-  now: number,
-): string | undefined {
-  const target = input.target;
-  if (!target?.providerInstanceId || !target.model) {
-    return "请依据任务选择模型，用 orchestrator_capabilities 查看可用选项，在 target 里明确填写 providerInstanceId 和 model。";
-  }
-  const model = providers
-    .find((p) => p.instanceId === target.providerInstanceId)
-    ?.models.find((m) => m.slug === target.model);
-  if (!model) return "选定的模型当前不可用，请查看项目可用模型后重新选择。";
-  if (!input.lightweightUse && coreModelAssignment(model.slug) === "bounded") {
-    const alternatives = providers.flatMap((provider) =>
-      provider.models
-        .filter(
-          (candidate) =>
-            !candidate.isLegacy &&
-            coreModelAssignment(candidate.slug) === "delivery" &&
-            coreRoutingQuota(provider, candidate.slug, now)?.remainingPercent !== 0,
-        )
-        .map((candidate) => candidate.slug),
-    );
-    if (alternatives.length) {
-      return `${model.slug} 默认承担小改动和辅助核对。制作成品请根据 usageNote 重选，例如 ${[...new Set(alternatives)].slice(0, 5).join("、")}。确属小任务、用户指定或需要此模型独有工具时，填写对应的 lightweightUse。`;
+export function projectDispatchTarget(
+  requested: OrchestratorMcpTarget | undefined,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "models">>,
+): OrchestratorMcpTarget | undefined {
+  let match: OrchestratorMcpTarget | undefined;
+  for (const provider of providers) {
+    if (requested?.providerInstanceId && requested.providerInstanceId !== provider.instanceId)
+      continue;
+    if (requested?.driverKind && requested.driverKind !== provider.driver) continue;
+    for (const model of provider.models) {
+      if (
+        requested?.model &&
+        requested.model !== model.slug &&
+        !model.aliases?.some((alias) => alias.toLowerCase() === requested.model?.toLowerCase())
+      )
+        continue;
+      if (match) return undefined;
+      match = { ...requested, providerInstanceId: provider.instanceId, model: model.slug };
     }
   }
-  return undefined;
+  return match;
 }
 
 export function childReportParticipation(

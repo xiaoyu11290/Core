@@ -5,7 +5,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
-import { CoreProjectTimeline } from "./coreProjectTimeline";
+import { ProjectMainContext } from "./projectTimelineContext";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { useChatCanvas } from "./ChatCanvasContext";
@@ -652,8 +652,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
-  const projectMode = useContext(CoreProjectTimeline);
-  const toolCallVisibility = projectMode
+  const isProjectMain = useContext(ProjectMainContext);
+  const toolCallVisibility = isProjectMain
     ? "showAll"
     : findActive && preferredToolCallVisibility === "zen"
       ? "hideAll"
@@ -755,7 +755,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
-    projectConversationOnly: projectMode === "brief",
+    projectConversationOnly: isProjectMain,
     presentationLocale: incrementalLocale,
     timelineEntries,
     pendingApprovalRequestIds,
@@ -794,7 +794,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           (row.message.runId ?? row.projectedItem?.item.runId) === projectReport.runId,
       ));
   const showPrivateActivity =
-    projectMode === "brief" &&
+    isProjectMain &&
     !awaitingUser &&
     !pendingApprovalRequestIds.size &&
     !isCompacting &&
@@ -1436,7 +1436,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   });
   const responseRun = (row: MessagesTimelineRow | undefined) => {
-    if ((!mainChatAvatars && projectMode !== "brief") || !row) return undefined;
+    if ((!mainChatAvatars && !isProjectMain) || !row) return undefined;
     switch (row.kind) {
       case "message":
       case "assistant-meta":
@@ -1463,7 +1463,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const previous = rows[index - 1];
     const startsResponse = run !== undefined && run !== responseRun(previous);
     const startsNextTurn =
-      projectMode === "brief" &&
+      isProjectMain &&
       item.kind === "message" &&
       item.message.role === "user" &&
       previous !== undefined &&
@@ -1474,11 +1474,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className="messages-timeline-row-frame"
           data-project-turn-start={startsNextTurn || undefined}
           data-response-start={
-            startsResponse && index > 0
-              ? projectMode === "brief"
-                ? "project"
-                : "standard"
-              : undefined
+            startsResponse && index > 0 ? (isProjectMain ? "project" : "standard") : undefined
           }
           onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
           onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1502,9 +1498,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               />
             )}
             <div
-              className={
-                projectMode === "brief" && run !== undefined ? "project-response-body" : undefined
-              }
+              className={isProjectMain && run !== undefined ? "project-response-body" : undefined}
             >
               <AudioPreviewUnmountContext value={onAudioUnmount}>
                 <TimelineRowContent row={item} />
@@ -1578,7 +1572,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
-            data-project-timeline={projectMode ?? undefined}
+            data-project-timeline={isProjectMain || undefined}
           >
             {onCiteAssistantText && citationThreadRef ? (
               <AssistantSelectionToolbar

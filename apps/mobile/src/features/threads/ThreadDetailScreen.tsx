@@ -226,6 +226,7 @@ import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import type { CompanionRun } from "@t3tools/client-runtime/composer-companions";
 
 export interface ThreadDetailScreenProps {
+  readonly onOpenProjectTask?: ((card: string) => void) | undefined;
   readonly header?: React.ReactNode;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
@@ -1534,6 +1535,7 @@ function ThreadDetailBody(
                   }
                   contentPresentation={props.contentPresentation}
                   threadTitle={props.selectedThread.title}
+                  onOpenProjectTask={props.onOpenProjectTask}
                   coreMain={projectRole === "main"}
                   coreWorker={projectRole === "worker"}
                   latestRun={props.activityRun}

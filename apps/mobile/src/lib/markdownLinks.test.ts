@@ -3,6 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 
 describe("resolveMarkdownLinkPresentation", () => {
+  it("keeps project card links out of workspace file actions", () => {
+    const href = "/home/core-main%3Atest?projectTask=task%3Aproject-task%3Av2%3Apage";
+    expect(resolveMarkdownLinkPresentation(href)).toEqual({ kind: "link", href });
+    expect(resolveMarkdownLinkPresentation("/home/notes.md?projectTask=other")).toMatchObject({
+      kind: "file",
+    });
+  });
+
   it("opens relative directory links as workspace paths", () => {
     expect(resolveMarkdownLinkPresentation("src/")).toMatchObject({
       kind: "file",

@@ -3,12 +3,15 @@ import {
   type ScopedThreadRef,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
-import { projectReceiptSummary, projectDeliveryDetails } from "@t3tools/shared/coreTaskText";
+import { projectReceiptSummary, projectResultHighlights } from "@t3tools/shared/coreTaskText";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { formatThreadLink, parseThreadLinkHref, threadLinkRefs } from "@t3tools/shared/threadLinks";
-import { fromMarkdown } from "mdast-util-from-markdown";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
 import type { Nodes } from "mdast";
-import { projectTaskHref, readProjectTaskHref } from "./projectTaskHref";
+import { projectTaskHref, readProjectTaskHref } from "./projectTaskHref.ts";
+
+const markdown = unified().use(remarkParse);
 
 type Evidence = Pick<
   OrchestrationV2Subagent,
@@ -42,7 +45,7 @@ function links(text: string, source?: object) {
       });
     } else if ("children" in node) node.children.forEach(visit);
   };
-  visit(fromMarkdown(text));
+  visit(markdown.parse(text));
   if (source) linkCache.set(source, { text, spans });
   return spans;
 }
@@ -62,6 +65,17 @@ export function linkedTaskIds(text: string, root: ScopedThreadRef) {
   return ids;
 }
 
+export function projectTaskMarkdown(
+  root: ScopedThreadRef,
+  id: string,
+  taskTitle: string | null | undefined,
+  zh: boolean,
+) {
+  const title =
+    taskTitle?.replace(/[[\]\\<>\r\n]/gu, " ").trim() || (zh ? "本次任务" : "this task");
+  return `[${title}](${projectTaskHref(root, id)})`;
+}
+
 function references(task: Evidence, root: ScopedThreadRef, zh: boolean) {
   const ref = task.childThreadId
     ? { environmentId: root.environmentId, threadId: task.childThreadId }
@@ -71,11 +85,8 @@ function references(task: Evidence, root: ScopedThreadRef, zh: boolean) {
     : zh
       ? "执行者"
       : "The worker";
-  const title =
-    task.projectTaskTitle?.replace(/[[\]\\<>\r\n]/gu, " ").trim() ||
-    (zh ? "本次任务" : "this task");
   const card = task.projectTaskThreadId
-    ? `[${title}](${projectTaskHref(root, coreTaskCardId(task.projectTaskThreadId))})`
+    ? projectTaskMarkdown(root, coreTaskCardId(task.projectTaskThreadId), task.projectTaskTitle, zh)
     : undefined;
   return { worker, card };
 }
@@ -89,7 +100,6 @@ export function projectReply(
     dispatch?: boolean;
     source?: object;
     partial?: boolean;
-    stageOnly?: boolean | undefined;
   },
 ) {
   let cursor = 0,
@@ -179,19 +189,28 @@ export function projectReply(
         return false;
     }
   });
-  if (!hollow && !missingState) {
-    const only = evidence.length === 1 ? evidence[0] : undefined;
-    if (
-      !options?.stageOnly &&
-      only?.status === "completed" &&
-      !body.trim().includes("\n") &&
-      prose.length < 90 &&
-      /已完成|已核对|已校验|验收通过|详见|详情见|verified|completed|detailsin/iu.test(prose)
-    ) {
-      const details = projectDeliveryDetails(only.result);
-      if (details.includes("\n")) return body.trim() + "\n\n" + details;
+  if (!hollow && !missingState) return body.trim();
+  const first = evidence[0];
+  const sharedCard = refs[0]?.card;
+  if (
+    hollow &&
+    sharedCard &&
+    first &&
+    evidence.length > 1 &&
+    evidence.every(
+      (item) =>
+        item?.status === "completed" && item.projectTaskThreadId === first.projectTaskThreadId,
+    )
+  ) {
+    const results = evidence.map((task) => projectResultHighlights(task?.result, zh));
+    if (results.every(({ outcome, pending }) => outcome || pending)) {
+      const pending = new Set(results.map(({ pending }) => pending).filter(Boolean));
+      const lead = zh
+        ? `${sharedCard} 的 ${results.length} 项分工已返回。`
+        : `${results.length} results are in for ${sharedCard}.`;
+      const outcomes = [...new Set(results.map(({ outcome }) => outcome).filter(Boolean))];
+      return [lead, ...outcomes.slice(0, 2), ...pending].join(zh ? "" : " ");
     }
-    return body.trim();
   }
   const retained =
     !hollow &&
@@ -214,7 +233,7 @@ export function projectReply(
             : "The same worker"
           : ref.worker;
       workers.add(ref.worker);
-      return [projectReceiptSummary(task, worker, card, zh, options?.stageOnly)];
+      return [projectReceiptSummary(task, worker, card, zh)];
     })
     .join("\n\n");
   return (

@@ -327,7 +327,7 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory, useTaskSourceHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ProjectPermissionContext } from "./chat/projectPermissionContext";
-import { projectReportActivity } from "./chat/coreProjectTimeline";
+import { projectReportActivity } from "@t3tools/client-runtime/coreProjectTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -3980,7 +3980,7 @@ export default function ChatView(props: ChatViewProps) {
                   workerRuns={isProjectTask ? serverProjection?.runs : undefined}
                   historyCardRuns={isProjectTask ? serverProjection?.historyCardRuns : undefined}
                   workerParent={isProjectTask ? parentSubagentThreadRef : null}
-                  projectMode={isMainConversation ? "brief" : null}
+                  isProjectMain={isMainConversation}
                   projectProjection={
                     isMainConversation && serverConfig?.environment.capabilities.coreProjectTasks
                       ? serverProjection

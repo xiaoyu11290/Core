@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getSettingsSearchTargetScope,
   legacySettingsRedirect,
+  settingsSearchDestination,
   SETTINGS_NAV_GROUPS,
   SETTINGS_SEARCH_ITEMS,
 } from "./settingsSearch";
@@ -172,6 +173,17 @@ describe("settings scope navigation", () => {
     await router.navigate({ to: "/settings/source-control", hash: "source-control-writing-style" });
     expect(router.state.location.search).toEqual(checkoutSearch);
     expect(router.state.location.hash).toBe("source-control-writing-style");
+    const instanceId = ProviderInstanceId.make("codex-work");
+    await router.navigate(
+      settingsSearchDestination({
+        id: "agent/remote-server/codex-work",
+        targetId: "providers",
+        title: "Codex Work",
+        to: "/settings/providers",
+        provider: { machine: EnvironmentId.make(checkoutSearch.machine), instanceId },
+      }),
+    );
+    expect(router.state.location.search).toEqual({ ...checkoutSearch, instanceId });
     await router.navigate({ to: "/settings/projects", hash: "project-defaults" });
     expect(router.state.location.search).toEqual(checkoutSearch);
   });

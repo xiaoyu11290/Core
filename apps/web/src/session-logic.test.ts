@@ -25,7 +25,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
-import { projectBriefItems, projectRunActivity } from "./components/chat/coreProjectTimeline";
+import { projectBriefItems, projectRunActivity } from "@t3tools/client-runtime/coreProjectTimeline";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";

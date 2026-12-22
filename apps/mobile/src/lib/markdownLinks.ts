@@ -1,7 +1,7 @@
+import { readProjectTaskHref } from "@t3tools/client-runtime/projectTaskHref";
 import { fileBasename } from "@t3tools/shared/path";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
-  inlineCodeFilePathCandidate,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -254,6 +254,7 @@ export function resolveMarkdownFileIcon(value: string): MarkdownFileIcon {
 
 export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPresentation {
   const normalized = normalizeMarkdownLinkDestination(href);
+  if (readProjectTaskHref(normalized)) return { kind: "link", href: normalized };
   try {
     const parsed = new URL(normalizeNativeMarkdownUrl(normalized));
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
@@ -285,13 +286,4 @@ export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPrese
         ? normalized
         : null,
   };
-}
-
-export function resolveMarkdownInlineCodePresentation(
-  content: string,
-): Extract<MarkdownLinkPresentation, { readonly kind: "file" }> | null {
-  const candidate = inlineCodeFilePathCandidate(content);
-  if (candidate === null) return null;
-  const presentation = resolveMarkdownLinkPresentation(candidate);
-  return presentation.kind === "file" ? presentation : null;
 }

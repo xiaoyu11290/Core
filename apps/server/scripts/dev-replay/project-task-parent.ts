@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
-const [marker, origin, workspace] = process.argv.slice(2);
+const [marker, origin, workspace, scenario] = process.argv.slice(2);
 if (
   !marker?.startsWith("offline-first-use-") ||
   !origin ||
@@ -61,8 +61,23 @@ NodeReadline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on("
         title: "Offline reviewer",
         newProjectTaskTitle: "Offline QA task",
         stageTitle: "Verification",
-        lightweightUse: "bounded_task",
         mode: "async",
+        ...(scenario === "parallel"
+          ? {
+              parallel: [
+                {
+                  task: "List command output for the local fixture",
+                  title: "Offline output",
+                  stageTitle: "Evidence",
+                  target: { providerInstanceId: "devReplay", model: "command-output" },
+                  independentWork: {
+                    deliverable: "Command transcript",
+                    reason: "separate_deliverable",
+                  },
+                },
+              ],
+            }
+          : {}),
         clientRequestId: marker,
       }),
     ],

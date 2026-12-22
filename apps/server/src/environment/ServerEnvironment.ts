@@ -234,6 +234,7 @@ export const make = Effect.gen(function* () {
       requiredWorktreeBootstrap: true,
       coreProjectMemory: true,
       coreProjectMemoryControls: true,
+      coreImmediateDispatch: true,
       coreDecisionReview: true,
       coreProjectTasks: true,
       coreWorkbench: true,

@@ -546,6 +546,7 @@ export interface ProjectionStoreV2Shape {
   readonly getCoreTaskRouting: (
     threadId: ThreadId,
     runId: RunId,
+    request?: string,
   ) => Effect.Effect<CoreTaskRouting | null, ProjectionStoreV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -9606,8 +9607,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: root, cause })),
         ),
-      getCoreTaskRouting: (threadId, runId) =>
-        readCoreTaskRouting(threadId, runId).pipe(
+      getCoreTaskRouting: (threadId, runId, request) =>
+        readCoreTaskRouting(threadId, runId, request).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
         ),

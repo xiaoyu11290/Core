@@ -3,6 +3,7 @@ import {
   ProjectId,
   CoreProjectError,
   CoreSnapshotContext,
+  coreConfirmationDelay,
   CORE_SNAPSHOT_FILE_LIMIT,
   type CoreSnapshot,
   type CoreVersionHistory,
@@ -151,10 +152,9 @@ export const makeHistory = Effect.gen(function* () {
             },
             {
               label: "confirmation",
-              value: String(coordinator.confirmationSeconds ?? settings.coreConfirmationSeconds),
+              value: String(coreConfirmationDelay(settings, coordinator)),
             },
             { label: "memory", value: String(coordinator.memoryAutoRecall ?? true) },
-            { label: "timeline", value: coordinator.timelineMode ?? settings.coreTimelineMode },
           ]
         : [],
       truncated:

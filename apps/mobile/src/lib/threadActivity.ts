@@ -1,3 +1,9 @@
+import {
+  indexProjectAssignments,
+  projectTaskHistory,
+  projectBriefItems,
+} from "@t3tools/client-runtime/coreProjectTimeline";
+import { MOBILE_LOCALE } from "../i18n/mobileStrings";
 import { formatMobileMessage } from "../i18n/mobileDisplayStrings";
 import type {
   ThreadPendingApproval,
@@ -46,6 +52,8 @@ import {
 } from "@t3tools/shared/t3McpToolPresentation";
 import type {
   ChatAttachment,
+  EnvironmentId,
+  OrchestrationV2ThreadProjection,
   MessageId,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -2260,7 +2268,17 @@ interface ThreadFeedBuild {
  * Keep one cache per on-screen feed across renders to reuse unchanged prefixes during streaming.
  * Sharing it between threads would make their results evict each other.
  */
+interface MainChatFeed {
+  readonly environmentId: EnvironmentId;
+  readonly activeRunId: RunId | null;
+  readonly projection: Pick<OrchestrationV2ThreadProjection, "subagents" | "messages" | "runs">;
+}
+
 export interface ThreadFeedCache {
+  mainChat?: MainChatFeed & {
+    input: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+    rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  };
   feedBuild: ThreadFeedBuild | null;
   presentation: ThreadFeedPresentationBuild | null;
 }
@@ -2327,9 +2345,60 @@ function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>
   return index;
 }
 
+function mainChatRows(
+  input: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  main: MainChatFeed,
+  cache: ThreadFeedCache | undefined,
+) {
+  const { environmentId, activeRunId, projection } = main;
+  const previous = cache?.mainChat;
+  if (
+    previous &&
+    previous.input === input &&
+    previous.environmentId === environmentId &&
+    previous.activeRunId === activeRunId &&
+    previous.projection.subagents === projection.subagents &&
+    previous.projection.messages === projection.messages &&
+    previous.projection.runs === projection.runs
+  )
+    return previous.rows;
+  const index = indexProjectAssignments(projection.subagents);
+  const history = projectTaskHistory(
+    input,
+    projection.messages,
+    index,
+    environmentId,
+    projection.runs,
+  );
+  const rows = projectBriefItems(
+    input,
+    activeRunId,
+    environmentId,
+    MOBILE_LOCALE,
+    history.reports,
+    index.discussions,
+    index.agents,
+    "inline",
+  );
+  if (cache)
+    cache.mainChat = {
+      input,
+      rows,
+      environmentId,
+      activeRunId,
+      projection: {
+        messages: projection.messages,
+        runs: projection.runs,
+        subagents: projection.subagents,
+      },
+    };
+  return rows;
+}
+
 export function buildThreadFeed(
-  visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   options?: {
+    readonly projectMain?: MainChatFeed | undefined;
     readonly anchoredMessages?: ReadonlyArray<LocalThreadMessage>;
     readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
@@ -2337,6 +2406,10 @@ export function buildThreadFeed(
     readonly cache?: ThreadFeedCache;
   },
 ): ThreadFeedEntry[] {
+  const visibleTurnItems = options?.projectMain
+    ? mainChatRows(items, options.projectMain, options.cache)
+    : items;
+  if (options?.cache?.mainChat && !options.projectMain) delete options.cache.mainChat;
   const anchoredMessages = options?.anchoredMessages ?? [];
   const attemptByRootNodeId = new Map(
     (options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),

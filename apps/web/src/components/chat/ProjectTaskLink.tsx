@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { projectTaskHref } from "./projectTaskHref";
+import { projectTaskHref } from "@t3tools/client-runtime/projectTaskHref";
 import { ListChecksIcon } from "lucide-react";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ContextChip, ContextChipLabel } from "../ContextChip";

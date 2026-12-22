@@ -1,3 +1,4 @@
+import { readProjectTaskHref } from "@t3tools/client-runtime/projectTaskHref";
 import { formatMobileMessage } from "../../i18n/mobileDisplayStrings";
 import { localizeMobileString } from "../../i18n/mobileStrings";
 import { Button } from "../../components/ui/Button";
@@ -343,6 +344,7 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly onOpenProjectTask?: ((card: string) => void) | undefined;
   readonly coreMain?: boolean;
   readonly coreWorker?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -3181,6 +3183,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     markdownLinkRequest.current?.abort();
     const request = new AbortController();
     markdownLinkRequest.current = request;
+    const task = readProjectTaskHref(href);
+    if (task) {
+      if (
+        props.coreMain &&
+        task.root.environmentId === props.environmentId &&
+        task.root.threadId === props.threadId &&
+        props.onOpenProjectTask
+      ) {
+        void Haptics.selectionAsync();
+        props.onOpenProjectTask(task.id);
+      } else {
+        Dialog.alert("无法在这里打开任务", "请在任务所属项目的主对话中查看。");
+      }
+      return;
+    }
     const skill = enrichedSkillReference(href, props.skills);
     if (skill) {
       const instructionsPath = enrichedSkillInstructionsPath(skill);

@@ -123,7 +123,7 @@ export function shouldRestoreNativeSearch(tab: WorkspaceTabState, keepsEmptySear
   return tab.searchMode === "active" || tab.query !== "" || keepsEmptySearchOpen;
 }
 
-export const WORKSPACE_TOOLBAR = { height: 48, expandedGap: 10, edge: 16, gap: 8 };
+const WORKSPACE_SEARCH_HEIGHT = 48;
 export const WORKSPACE_DOCK = { height: 48, tabsWidth: 176, gap: 12, bottomGap: 6 };
 
 export function workspaceDockBottomClearance(input: {
@@ -142,15 +142,9 @@ export function workspaceSearchBottomClearance(input: {
   // AboveKeyboard lifts the field to an 8-point gap above the keyboard.
   return (
     Math.max(bottom, input.keyboardHeight > 0 ? input.keyboardHeight + 8 : 0) +
-    WORKSPACE_TOOLBAR.height +
+    WORKSPACE_SEARCH_HEIGHT +
     16
   );
-}
-
-export function workspaceToolbarHeight(mode: WorkspaceSearchMode): number {
-  return mode === "expanded"
-    ? WORKSPACE_TOOLBAR.height * 2 + WORKSPACE_TOOLBAR.expandedGap
-    : WORKSPACE_TOOLBAR.height;
 }
 
 export const NATIVE_WORKSPACE_TAB_SLOTS = [

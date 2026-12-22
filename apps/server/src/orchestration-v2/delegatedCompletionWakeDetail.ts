@@ -1,6 +1,14 @@
-import { projectReceiptSummary, projectDeliveryDetails } from "@t3tools/shared/coreTaskText";
+import {
+  isTaskReceipt,
+  projectReceiptSummary,
+  projectDeliveryDetails,
+} from "@t3tools/shared/coreTaskText";
 import { reviewFilePaths } from "./CoreReviewFiles.ts";
-import type { OrchestrationV2Subagent, ProjectCoordinator } from "@t3tools/contracts";
+import {
+  isIndependentProjectTaskId,
+  type OrchestrationV2Subagent,
+  type ProjectCoordinator,
+} from "@t3tools/contracts";
 import {
   isDirectProjectDiscussion,
   projectReportId,
@@ -38,6 +46,41 @@ function shortExcerpt(value: string, max: number): string {
   return value.slice(0, left) + gap + value.slice(right);
 }
 
+export function waitForProjectSiblings(
+  ids: readonly string[],
+  assignments: readonly OrchestrationV2Subagent[],
+) {
+  const group = new Set(ids);
+  const results = assignments.filter((task) => group.has(task.id));
+  const card = results[0]?.projectTaskThreadId;
+  if (!card || !isIndependentProjectTaskId(card) || results.length !== group.size) return false;
+  if (
+    results.some(
+      (task) =>
+        task.projectTaskThreadId !== card ||
+        task.status !== "completed" ||
+        !task.result?.trim() ||
+        isTaskReceipt(task.result) ||
+        /^Child task (?:ended with status|completed without)/iu.test(task.result) ||
+        task.createdBy !== "agent" ||
+        task.childConversation ||
+        task.origin !== "app_owned",
+    )
+  )
+    return false;
+  return assignments.some(
+    (task) =>
+      task.projectTaskThreadId === card &&
+      task.runId === results[0]?.runId &&
+      task.origin === "app_owned" &&
+      task.createdBy === "agent" &&
+      task.completionWake === "always" &&
+      !task.childConversation &&
+      task.status === "running" &&
+      (!task.completionDelivery || task.completionDelivery.state === "pending"),
+  );
+}
+
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 
 export function delegatedCompletionWakeDetail(
@@ -52,8 +95,6 @@ export function delegatedCompletionWakeDetail(
       const contact = task?.childConversation
         ? ` [user participation in child: ${task.childConversation}]`
         : "";
-      // A direct discussion is kept intact on the child/card. A terminal error or
-      // an actual delegated delivery keeps the existing full-size evidence path.
       const compact = !!project && task?.status === "completed" && isDirectProjectDiscussion(task);
       const discussion =
         project && task && isDirectProjectDiscussion(task)
@@ -64,7 +105,7 @@ export function delegatedCompletionWakeDetail(
       const card = task?.projectTaskThreadId ? `[记录](#core-task-${index + 1})` : undefined;
       const guidance =
         !compact && project && task?.origin === "app_owned"
-          ? ` [本次分工 ${JSON.stringify(shortExcerpt(task.projectTaskTitle || task.stageTitle || "", 160))}，句内引用 ${worker} ${card ?? ""}]` +
+          ? ` [本次分工 ${JSON.stringify(shortExcerpt(task.projectTaskTitle || task.stageTitle || "", 160))}${task.projectTaskThreadId ? " projectTaskThreadId=" + task.projectTaskThreadId : ""} ${worker} ${card ?? ""}]` +
             (task.status === "completed" && task.result?.trim()
               ? ""
               : " 请核实并据实说明，勿静默。" + projectReceiptSummary(task, worker, card, true))
@@ -94,11 +135,16 @@ export function delegatedCompletionWakeDetail(
           source && /\.html?\b|\bhtml_render\b|网页/iu.test(task.result)
             ? ` To show this assignment's published page, call html_render(${JSON.stringify({ taskId: entryId })}).`
             : "";
-        if (Buffer.byteLength(task.result) <= remainingBytes) {
+        // File-backed reports must be fetched again for the live file revision.
+        const files = source && reviewFilePaths(task.result).length > 0;
+        if (
+          Buffer.byteLength(task.result) <=
+          (files ? Math.min(1200, remainingBytes) : remainingBytes)
+        ) {
           if (source) {
             const revision = reportRevision({ id: entryId, source, text: task.result });
             header += ` sourceThreadId=${source} entryId=${entryId}`;
-            if (reviewFilePaths(task.result).length) {
+            if (files) {
               header += ". Read t3_project_memory for the current file revision before review";
             } else {
               header += ` revision=${revision}`;
@@ -114,26 +160,15 @@ export function delegatedCompletionWakeDetail(
           }
         }
         if (source) {
-          const excerpt = projectDeliveryDetails(task.result);
-          const preview = excerpt && Buffer.byteLength(excerpt) <= remainingBytes ? excerpt : "";
+          const excerpt = files ? task.result : projectDeliveryDetails(task.result);
+          const preview =
+            remainingBytes >= 256 ? shortExcerpt(excerpt, Math.min(1200, remainingBytes)) : "";
           remainingBytes -= Buffer.byteLength(preview);
-          return `${label}. Read t3_project_memory with entryId=${entryId} for the report and revision.${showPage}${preview ? "\n交付摘录（验收前须读完整回报）\n" + preview : ""}`;
+          return `${label} sourceThreadId=${source}. Read t3_project_memory with entryId=${entryId} for the report and revision.${showPage}${preview ? "\n交付摘录（验收前须读完整回报）\n" + preview : ""}`;
         }
       }
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
-  const delivery =
-    project &&
-    tasks.some(
-      (task) =>
-        taskIds.includes(task.id) &&
-        task.origin === "app_owned" &&
-        task.status === "completed" &&
-        !isDirectProjectDiscussion(task),
-    );
-  return delivery
-    ? receipts +
-        "\n\n仍有必要分工未验收时只简报进展。最终交付先给结论，再逐项说明关键数据、文件路径、访问或复验步骤、遗留限制与待确认项。句内引用本次执行和任务，勿只报数量或链接。"
-    : receipts;
+  return receipts;
 }

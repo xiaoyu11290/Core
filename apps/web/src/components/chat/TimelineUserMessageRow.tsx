@@ -11,12 +11,12 @@ import {
 import { findRevealRef } from "./markdownFindContext";
 import { getQuestionAnswerText } from "@t3tools/client-runtime/work-log/user-input";
 import {
-  CoreProjectTimeline,
+  ProjectMainContext,
   ProjectTaskHistoryContext,
   WorkerCardBoundaries,
   type CardBoundary,
-  foldedDispatchSummary,
-} from "./coreProjectTimeline";
+} from "./projectTimelineContext";
+import { foldedDispatchSummary } from "@t3tools/client-runtime/coreProjectTimeline";
 import {
   type EnvironmentId,
   type MessageId,
@@ -533,7 +533,7 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
 }
 
 function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const projectMain = use(CoreProjectTimeline) === "brief";
+  const projectMain = use(ProjectMainContext);
   const { t: residualT } = useI18n();
   const { locale: incrementalLocale } = useI18n();
   const ctx = use(TimelineRowCtx);

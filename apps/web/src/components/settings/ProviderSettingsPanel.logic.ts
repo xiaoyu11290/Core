@@ -1,3 +1,5 @@
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { duplicateAccountMarkers } from "../chat/ProviderModelPicker.logic";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   AuthProvidersManageScope,
@@ -7,8 +9,35 @@ import {
   type ProviderInstanceId,
   sessionGrantsScope,
   type ServerSettings,
+  type ServerProvider,
   type SessionGrantInput,
 } from "@t3tools/contracts";
+
+export function configuredProviderAccounts(
+  settings: ServerSettings,
+  providers: readonly ServerProvider[],
+) {
+  const accounts = providers
+    .filter(
+      (provider) =>
+        provider.installed || Object.hasOwn(settings.providerInstances, provider.instanceId),
+    )
+    .map((provider) => ({
+      provider,
+      instanceId: provider.instanceId,
+      displayName: resolveProviderInstanceDisplayName(provider),
+    }));
+  // Resolve duplicate names before the list is filtered by search or by a deep link.
+  const markers = duplicateAccountMarkers(accounts);
+  return accounts.map((account) => {
+    const marker = markers.get(account.instanceId);
+    return {
+      ...account,
+      marker,
+      name: marker ? account.displayName + " " + marker : account.displayName,
+    };
+  });
+}
 
 export interface ProviderEnvironmentOptionLike {
   readonly environmentId: EnvironmentId;

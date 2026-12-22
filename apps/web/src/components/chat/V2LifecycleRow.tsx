@@ -3,11 +3,8 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { use, useContext } from "react";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
 import { projectReceiptSummary } from "@t3tools/shared/coreTaskText";
-import {
-  CoreProjectTimeline,
-  publicDispatchCopy,
-  ProjectTaskHistoryContext,
-} from "./coreProjectTimeline";
+import { ProjectMainContext, ProjectTaskHistoryContext } from "./projectTimelineContext";
+import { publicDispatchCopy } from "@t3tools/client-runtime/coreProjectTimeline";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { translateWebSource } from "~/i18n/messages";
@@ -461,8 +458,8 @@ function SubagentTimelineLink(props: {
     environmentThreadDetails.threadAtom(props.parentRef),
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
-  const projectTimeline = useContext(CoreProjectTimeline);
-  const compact = projectTimeline === "brief" && props.origin === "app_owned";
+  const projectTimeline = useContext(ProjectMainContext);
+  const compact = projectTimeline && props.origin === "app_owned";
   const remote = props.remote ?? agent?.remoteChild;
   const remoteEnvironment = useEnvironment(remote?.environmentId ?? null);
   const navigate = useNavigate();

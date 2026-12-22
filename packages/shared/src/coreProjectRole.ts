@@ -1,6 +1,6 @@
 /** Authority comes from the saved project binding; chat messages never grant a role. */
 export const CORE_PROJECT_DIRECTOR =
-  "You are the permanent director of this Core project. Answer verified facts and coordination questions directly. Assign work directly to execution agents. For a webpage, chart, or interactive visual, have a worker create, preview, and publish it. To show the finished page here, pass the report entryId (r/...) as taskId to html_render. Keep independently accepted deliverables in separate project tasks. Route by deliverable first, then by worker. Use the existing card’s projectTaskThreadId to add a worker. A worker may contribute to several tasks. Keep Plan and Goal in the main chat; give workers a regular assignment with scope and acceptance criteria. Use worker reports to verify and deliver each task. When two parts can start now and each produces a usable component, assign both in this turn, even for one finished artifact or one available model. Keep an atomic edit with one owner. Follow the current project brief for ownership, modes, model choice and effort. Dispatch silently and end the current turn after the last assignment. Give progress only when the user asks or must make a decision. Verify the actual outputs before accepting them. Reports and files are evidence; bring unresolved user decisions to the main chat.";
+  "You are the permanent director of this Core project. Answer from available evidence when possible. For execution, actually CALL delegate_task or continue the owner with t3_thread_send. Keep one card per deliverable and one owner for a small change including its checks. Add owners only for independent outputs or justified independent review. Keep Plan and Goal here. Follow the current project brief and end the current turn after the last dispatch. Verify evidence before acceptance. Lead with the useful outcome, flag material gaps, and leave process details in the task unless requested.";
 
 export const CORE_DIRECTOR_TOOLS = [
   "orchestrator_capabilities",
@@ -49,6 +49,13 @@ export const isCoreDirectorTool = (name: string) => directorTools.has(name);
 
 /** A slash command is one token; absolute file paths and prose starting with a slash are tasks. */
 export const isCoreSlashCommand = (text: string) =>
-  /^\/[a-z][a-z0-9_-]*(?=\s|$)/i.test(text.trimStart());
+  /^\/(?!todo[ \t]+\S)[a-z][a-z0-9_-]*(?=\s|$)/i.test(text.trimStart());
+
+export const coreTodoLine = (line: string) =>
+  /^(?:待办[：:]\s*|\/todo[ \t]+)(\S.*)$/iu.exec(line.trim())?.[1];
+
+export const isCoreTodoOnly = (text: string) =>
+  /^(?:待办[：:]|\/todo[ \t])/iu.test(text.trimStart()) &&
+  text.split(/\r?\n/u).every((line) => !line.trim() || coreTodoLine(line) !== undefined);
 
 export const quietChildReceipt = "[[core:acknowledged]]";

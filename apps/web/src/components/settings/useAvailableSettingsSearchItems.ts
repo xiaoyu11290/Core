@@ -5,13 +5,22 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible, supportsEnvironmentRouting } from "./ConnectionsSettings.logic";
-import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
+import { useI18n } from "~/i18n/WebI18nContext";
 import {
+  configuredProviderAccounts,
+  isProviderSettingsEnvironmentAvailable,
+} from "./ProviderSettingsPanel.logic";
+import {
+  type SettingsSearchItem,
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
@@ -60,7 +69,9 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
-  return filterAvailableSettingsSearchItems({
+  const { locale } = useI18n();
+  const providers = useEnvironmentProviders();
+  const items = filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,
@@ -75,4 +86,42 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
   });
+  const shortcuts: SettingsSearchItem[] = [];
+  const zh = locale === "zh-CN";
+  for (const { environmentId: machine, label, connection, serverConfig } of environments) {
+    if (!serverConfig || connection.phase !== "connected") continue;
+    const qualifier = environments.length > 1 ? " · " + label : "";
+    for (const { instanceId, provider, name } of configuredProviderAccounts(
+      serverConfig.settings,
+      providers.get(machine) ?? [],
+    )) {
+      const key = encodeURIComponent(machine) + "/" + encodeURIComponent(instanceId);
+      const target = { machine, instanceId };
+      shortcuts.push(
+        {
+          id: "agent/" + key,
+          title: name + (zh ? " 账号与连接" : " accounts and connection") + qualifier,
+          to: "/settings/providers",
+          targetId: "providers",
+          provider: target,
+          searchTerms: [
+            provider.driver,
+            "账号 登录 切换 额度 配置 连接 路径 account login switch usage quota setup path",
+          ],
+        },
+        {
+          id: "models/" + key,
+          title: name + (zh ? " 模型与分工" : " models and roles") + qualifier,
+          to: "/settings/models",
+          targetId: "core-enabled-models",
+          provider: target,
+          searchTerms: [
+            provider.driver,
+            "模型 备注 分工 强度 自定义 model notes effort roles custom",
+          ],
+        },
+      );
+    }
+  }
+  return shortcuts.length ? [...items, ...shortcuts] : items;
 }

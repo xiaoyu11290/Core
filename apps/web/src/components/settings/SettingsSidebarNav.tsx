@@ -59,6 +59,7 @@ import { translateWebSource } from "../../i18n/messages";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import {
   searchSettings,
+  settingsSearchDestination,
   localizeSettingsSection,
   translateSettingsSearchTitle,
   revealSettingsSearchTarget,
@@ -257,13 +258,12 @@ export function SettingsSidebarNav({ pathname, onBack }: { pathname: string; onB
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
-    if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
+    if (!item.provider && pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
       scrollToSettingsTarget(targetId);
       return;
     }
     void navigate({
-      to: item.to,
-      hash: targetId,
+      ...settingsSearchDestination(item),
       replace: pathname === item.to,
       hashScrollIntoView: false,
       state: { settingsTargetHighlight: true },

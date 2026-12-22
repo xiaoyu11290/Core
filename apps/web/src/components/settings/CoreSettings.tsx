@@ -1,10 +1,13 @@
 import { DefaultRuntimeModeSetting } from "./ProjectDefaultsSettings";
 import { Link } from "@tanstack/react-router";
-import { ChevronUpIcon, PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
+import { configuredProviderAccounts } from "./ProviderSettingsPanel.logic";
+import { ArrowLeftIcon, ChevronUpIcon, PencilIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { useI18n } from "../../i18n/WebI18nContext";
 import { translateWebSource } from "../../i18n/messages";
 import { useGT } from "gt-react";
 import {
+  coreAssignmentTopics,
+  coreNoteSpecialties,
   coreGuidanceMatches,
   coreModelVisible,
   coreReasoningDescriptor,
@@ -13,6 +16,9 @@ import {
 } from "@t3tools/shared/coreModelGuidance";
 import {
   CORE_CONFIRMATION_SECONDS,
+  coreConfirmationDelay,
+  projectConfirmationOverride,
+  projectConfirmationPatch,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   isManagedDriverAllowed,
@@ -26,7 +32,6 @@ import {
 } from "@t3tools/contracts";
 import { configuredProviderIcon } from "../../providerInstances";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { duplicateAccountMarkers } from "../chat/ProviderModelPicker.logic";
 import { projectModelName } from "../../deepSeekHarness";
 import { useState } from "react";
 import { ModelNoteDrafts, ModelNoteInput } from "./ModelNoteInput";
@@ -97,7 +102,7 @@ function RefreshModelList({
   instanceId,
 }: {
   environmentId: EnvironmentId;
-  instanceId?: ProviderInstanceId;
+  instanceId?: ProviderInstanceId | undefined;
 }) {
   const { t } = useI18n();
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
@@ -204,37 +209,45 @@ function TaskAssignment({ target, disabled, save, forProject }: CoordinationEdit
     { value: "mixed", label: gt("Choose by task") },
     { value: "inherit", label: gt("Prefer the main chat model") },
   ] as const;
-  const durations = CORE_CONFIRMATION_SECONDS.map((seconds) => ({
+  const supportsImmediate = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.coreImmediateDispatch,
+  );
+  const delayLabel = (seconds: number) =>
+    seconds === 0 ? (zh ? "立即开始" : "Start immediately") : gt("{seconds} seconds", { seconds });
+  const durations = (
+    supportsImmediate ? [0, ...CORE_CONFIRMATION_SECONDS] : CORE_CONFIRMATION_SECONDS
+  ).map((seconds) => ({
     value: String(seconds),
-    label: gt("{seconds} seconds", { seconds }),
+    label: delayLabel(seconds),
   }));
 
   const detailOptions = [
     {
       value: "simple",
-      label: zh ? "简单" : "Simple",
+      label: zh ? "单人优先" : "Solo first",
       hint: zh
-        ? "每轮最多两人，优先分开制作与核验。"
-        : "Prefer a maker and a reviewer, with at most two workers per round.",
+        ? "尽量由一个子对话完成并自查，每轮最多两个。"
+        : "One worker usually completes and checks the work. Use at most two per round.",
     },
     {
       value: "normal",
-      label: zh ? "正常" : "Normal",
+      label: zh ? "按需并行" : "As needed",
       hint: zh
-        ? "优先并行处理独立工作，每轮最多四人。"
-        : "Run independent work in parallel, with up to four workers per round.",
+        ? "小任务交给一个子对话。互不依赖的工作可以并行，每轮最多四个。"
+        : "One worker for small tasks. Run independent work in parallel with up to four workers per round.",
     },
     {
       value: "detailed",
-      label: zh ? "仔细" : "Detailed",
+      label: zh ? "分阶段" : "Staged",
       hint: zh
-        ? "复杂任务按阶段验收，逐项说明产物、依赖和检查方法。"
-        : "Plan complex work in stages with outputs, dependencies and checks for each.",
+        ? "复杂任务分阶段验收。有风险时再安排独立复核。"
+        : "Check complex work in stages. Add independent review when the risk warrants it.",
     },
   ] as const;
   const defaultDetail = settings.coreDispatchDetail ?? "normal";
   const defaultPolicy = settings.coreDefaultWorkerPolicy ?? "mixed";
-  const defaultSeconds = settings.coreConfirmationSeconds ?? 10;
+  const defaultSeconds = coreConfirmationDelay(settings);
   const defaultPolicyLabel = policies.find((item) => item.value === defaultPolicy)!.label;
   const inherited = detailOptions.find(({ value }) => value === defaultDetail)!;
   const detail = projectId === null ? defaultDetail : (project?.dispatchDetail ?? "default");
@@ -319,8 +332,8 @@ function TaskAssignment({ target, disabled, save, forProject }: CoordinationEdit
               ? "优先沿用主对话的模型。"
               : "Prefer the model used by the main chat."
             : zh
-              ? "优先让不同模型分工协作，选人时参考你的备注和剩余额度。"
-              : "Prefer different models for complementary work, using your notes and remaining quota."
+              ? "按工作难度、模型备注和剩余额度选择合适的模型。"
+              : "Consider task difficulty, model notes, and remaining quota."
         }
         control={
           <Choice
@@ -350,9 +363,13 @@ function TaskAssignment({ target, disabled, save, forProject }: CoordinationEdit
         id="core-confirmation"
         title={gt("Model confirmation time")}
         description={
-          zh
-            ? "倒计时结束后自动开始。等待期间可以换模型、取消或立即开始。"
-            : gt("Before the timer ends, you can change the model, cancel or start immediately.")
+          coreConfirmationDelay(settings, project) === 0
+            ? zh
+              ? "直接用推荐模型开始，操作权限保持不变。"
+              : "Start with the recommended model. Action permissions stay the same."
+            : zh
+              ? "倒计时内可以换模型、取消或立即开始。到时自动开始。"
+              : gt("Before the timer ends, you can change the model, cancel or start immediately.")
         }
         control={
           <Choice
@@ -365,7 +382,7 @@ function TaskAssignment({ target, disabled, save, forProject }: CoordinationEdit
                     {
                       value: "default",
                       label: gt("Default ({value})", {
-                        value: gt("{seconds} seconds", { seconds: defaultSeconds }),
+                        value: delayLabel(defaultSeconds),
                       }),
                     },
                     ...durations,
@@ -374,12 +391,18 @@ function TaskAssignment({ target, disabled, save, forProject }: CoordinationEdit
             value={
               projectId === null
                 ? String(defaultSeconds)
-                : String(project?.confirmationSeconds ?? "default")
+                : String(projectConfirmationOverride(project) ?? "default")
             }
             onChange={(value) => {
+              if (projectId !== null)
+                return void forProject(projectConfirmationPatch(value, project));
+              if (value === "0") return void save({ coreImmediateDispatch: true });
               const seconds = CORE_CONFIRMATION_SECONDS.find((item) => String(item) === value);
-              if (projectId !== null) void forProject({ confirmationSeconds: seconds ?? null });
-              else if (seconds) void save({ coreConfirmationSeconds: seconds });
+              if (seconds)
+                void save({
+                  coreConfirmationSeconds: seconds,
+                  ...(settings.coreImmediateDispatch ? { coreImmediateDispatch: false } : {}),
+                });
             }}
           />
         }
@@ -424,80 +447,73 @@ function ModelDirectory({
     const own = project?.modelUsageNotes?.[instanceId]?.[model]?.trim() ?? "";
     return { shared, own, effective: own || shared };
   }
-  const accounts = providers
-    .filter(
-      (provider) =>
-        provider.installed || Object.hasOwn(settings.providerInstances, provider.instanceId),
-    )
-    .map((provider) => ({
-      provider,
-      instanceId: provider.instanceId,
-      displayName: provider.displayName ?? provider.instanceId,
-    }));
-  // Filtering a note or model must not remove the identity hint from a surviving row.
-  const accountMarkers = duplicateAccountMarkers(accounts);
-  const matches = accounts
-    .flatMap(({ provider, displayName }) => {
-      const marker = accountMarkers.get(provider.instanceId);
-      const name = marker ? `${displayName} ${marker}` : displayName;
-      const displayModel = (model: (typeof provider.models)[number]) =>
-        projectModelName(model.slug, model.name);
-      const hidden = settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? [];
-      const excluded = projectExcludedModels(settings, projectId, provider.instanceId);
-      const allowed = isManagedDriverAllowed(managedPolicy, provider.driver);
-      const enabled =
-        allowed && resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
-      const checked = (model: (typeof provider.models)[number]) =>
-        coreModelVisible(model, hidden) && !excluded.includes(model.slug);
-      const id = provider.instanceId;
-      const override = projectId ? settings.projectSettingsOverrides[projectId] : undefined;
-      const preferred = projectId
-        ? override?.defaultModelSelection
-        : settings.defaultModelSelection;
-      const models = provider.models.filter((model) => {
-        if (filter === "enabled" && (!enabled || !checked(model))) return false;
-        if (filter === "customized") {
-          const presetChanged = projectId
-            ? project?.modelUsageNotes?.[id]?.[model.slug] ||
-              project?.modelReasoning?.[id]?.[model.slug] ||
-              excluded.includes(model.slug) ||
-              override?.providerInstances?.[id]?.enabled !== undefined
-            : settings.coreModelUsageNotes?.[id]?.[model.slug] ||
-              settings.coreModelReasoning?.[id]?.[model.slug] ||
-              hidden.includes(model.slug) ||
-              model.isCustom;
-          if (!presetChanged && !(preferred?.instanceId === id && preferred.model === model.slug))
-            return false;
+  const accounts = configuredProviderAccounts(settings, providers);
+  const selectedAccount = accounts.find((account) => account.instanceId === initialProvider);
+  const visibleAccounts = selectedAccount ? [selectedAccount] : accounts;
+  const specialties = new Set<string>();
+  const matches = visibleAccounts.flatMap(({ provider, displayName, marker, name }) => {
+    const displayModel = (model: (typeof provider.models)[number]) =>
+      projectModelName(model.slug, model.name);
+    const hidden = settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? [];
+    const excluded = projectExcludedModels(settings, projectId, provider.instanceId);
+    const allowed = isManagedDriverAllowed(managedPolicy, provider.driver);
+    const enabled =
+      allowed && resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
+    const checked = (model: (typeof provider.models)[number]) =>
+      coreModelVisible(model, hidden) && !excluded.includes(model.slug);
+    const id = provider.instanceId;
+    const override = projectId ? settings.projectSettingsOverrides[projectId] : undefined;
+    const preferred = projectId ? override?.defaultModelSelection : settings.defaultModelSelection;
+    const models = provider.models.filter((model) => {
+      if (filter === "enabled" && (!enabled || !checked(model))) return false;
+      if (filter === "customized") {
+        const presetChanged = projectId
+          ? project?.modelUsageNotes?.[id]?.[model.slug] ||
+            project?.modelReasoning?.[id]?.[model.slug] ||
+            excluded.includes(model.slug) ||
+            override?.providerInstances?.[id]?.enabled !== undefined
+          : settings.coreModelUsageNotes?.[id]?.[model.slug] ||
+            settings.coreModelReasoning?.[id]?.[model.slug] ||
+            hidden.includes(model.slug) ||
+            model.isCustom;
+        if (!presetChanged && !(preferred?.instanceId === id && preferred.model === model.slug))
+          return false;
+      }
+      if (editingProjectNotes && !coreModelVisible(model, hidden)) return false;
+      const note = showNotes ? routingNote(id, model.slug).effective : "";
+      if (note) {
+        for (const group of coreAssignmentTopics(coreNoteSpecialties(note))) {
+          for (const term of group) specialties.add(term);
         }
-        if (editingProjectNotes && !coreModelVisible(model, hidden)) return false;
-        if ([name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle))
-          return true;
-        if (!showNotes) return false;
-        const note = routingNote(provider.instanceId, model.slug);
-        return coreGuidanceMatches(note.effective, needle);
-      });
-      return models.length || (filter === "all" && name.toLowerCase().includes(needle))
-        ? [
-            {
-              provider,
-              name,
-              displayName,
-              marker,
-              displayModel,
-              models,
-              checked,
-              enabled,
-              excluded,
-              allowed,
-            },
-          ]
-        : [];
-    })
-    .sort(
-      (a, b) =>
-        Number(b.provider.instanceId === initialProvider) -
-        Number(a.provider.instanceId === initialProvider),
-    );
+      }
+      return (
+        [name, displayModel(model), model.slug].join(" ").toLowerCase().includes(needle) ||
+        (!!note && coreGuidanceMatches(note, needle))
+      );
+    });
+    return models.length || (filter === "all" && name.toLowerCase().includes(needle))
+      ? [
+          {
+            provider,
+            name,
+            displayName,
+            marker,
+            displayModel,
+            models,
+            checked,
+            enabled,
+            excluded,
+            allowed,
+          },
+        ]
+      : [];
+  });
+  const specialtyFilters = (
+    zh
+      ? ["前端", "后端", "表格", "论文", "PPT", "3D", "调试"]
+      : ["Frontend", "Backend", "Spreadsheets", "Research", "Slides", "3D", "Debug"]
+  ).filter((term) => specialties.has(term.toLowerCase()));
+
   function updateAgent(
     instanceId: ProviderInstanceId,
     value: boolean | undefined | readonly string[],
@@ -573,12 +589,42 @@ function ModelDirectory({
                 />
               </label>
             </SettingsSearchTarget>
-            <RefreshModelList key={environmentId} environmentId={environmentId} />
+            <RefreshModelList
+              key={environmentId}
+              environmentId={environmentId}
+              instanceId={selectedAccount?.instanceId}
+            />
           </div>
         )
       }
     >
-      <div className="space-y-3 pt-3">
+      <div className="space-y-3 px-3 py-3 sm:px-4">
+        {initialProvider && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              render={
+                <Link
+                  to="/settings/models"
+                  search={(previous) => ({
+                    machine: environmentId,
+                    project: previous.project,
+                    checkout: previous.checkout,
+                  })}
+                />
+              }
+            >
+              <ArrowLeftIcon />
+              {zh ? "全部模型" : "All models"}
+            </Button>
+            {!selectedAccount && (
+              <span className="text-sm text-muted-foreground" role="status">
+                {zh ? "该账号不可用，已显示全部模型" : "Account unavailable. Showing all models."}
+              </span>
+            )}
+          </div>
+        )}
         {editingProjectNotes ? (
           <p className="text-sm leading-relaxed text-muted-foreground">
             {zh
@@ -610,7 +656,7 @@ function ModelDirectory({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-        {accounts.some(({ provider }) => provider.models.length > 0) && (
+        {visibleAccounts.some(({ provider }) => provider.models.length > 0) && (
           <div className="flex flex-wrap items-center gap-1">
             {(
               [
@@ -628,25 +674,21 @@ function ModelDirectory({
                 {label}
               </Button>
             ))}
-            {showNotes && <span className="mx-1 h-3 border-l" />}
-            {showNotes &&
-              (zh
-                ? ["前端", "后端", "表格", "论文", "PPT", "3D", "调试"]
-                : ["Frontend", "Backend", "Spreadsheets", "Research", "Slides", "3D", "Debug"]
-              ).map((s) => {
-                const selected = needle === s.toLowerCase();
-                return (
-                  <Button
-                    key={s}
-                    size="xs"
-                    variant={selected ? "secondary" : "ghost-muted"}
-                    aria-pressed={selected}
-                    onClick={() => setSearch(selected ? "" : s)}
-                  >
-                    {s}
-                  </Button>
-                );
-              })}
+            {specialtyFilters.length > 0 && <span className="mx-1 h-3 border-l" />}
+            {specialtyFilters.map((s) => {
+              const selected = needle === s.toLowerCase();
+              return (
+                <Button
+                  key={s}
+                  size="xs"
+                  variant={selected ? "secondary" : "ghost-muted"}
+                  aria-pressed={selected}
+                  onClick={() => setSearch(selected ? "" : s)}
+                >
+                  {s}
+                </Button>
+              );
+            })}
           </div>
         )}
         {!matches.length && (
@@ -835,7 +877,7 @@ function ModelDirectory({
               aria-label={name}
               className="border-b border-border/60"
             >
-              <div className="flex min-h-11 items-center gap-2.5 rounded-lg bg-muted/50 px-3">
+              <div className="flex min-h-11 flex-wrap items-center gap-x-1.5 rounded-lg bg-muted/50 px-2 py-1.5 sm:px-3">
                 <ProviderInstanceIcon
                   driverKind={provider.driver}
                   instanceId={id}
@@ -847,7 +889,7 @@ function ModelDirectory({
                 />
                 <h3
                   aria-label={name}
-                  className="flex min-w-0 flex-1 items-baseline gap-1.5 text-sm font-medium"
+                  className="flex min-w-20 flex-1 items-baseline gap-1.5 text-sm font-medium"
                 >
                   <span className="truncate">{displayName}</span>
                   {!enabled && allowed && (
@@ -883,9 +925,29 @@ function ModelDirectory({
                     />
                   </>
                 ) : (
-                  <Button size="xs" variant="ghost-muted" onClick={() => setCatalog(id)}>
-                    {zh ? "自定义与排序" : "Customize and sort"}
-                  </Button>
+                  <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      aria-label={zh ? name + " 账号与连接" : name + " account and connection"}
+                      render={
+                        <Link
+                          to="/settings/providers"
+                          search={(previous) => ({
+                            machine: environmentId,
+                            project: previous.project,
+                            checkout: previous.checkout,
+                            instanceId: id,
+                          })}
+                        />
+                      }
+                    >
+                      {zh ? "账号与连接" : "Connection"}
+                    </Button>
+                    <Button size="xs" variant="ghost-muted" onClick={() => setCatalog(id)}>
+                      {zh ? "自定义与排序" : "Customize and sort"}
+                    </Button>
+                  </div>
                 )}
               </div>
               {!allowed && (

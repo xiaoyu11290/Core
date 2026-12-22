@@ -17,6 +17,7 @@ import {
   ArrowUpIcon,
   CheckIcon,
   CopyIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   ClockIcon,
   InfoIcon,
@@ -72,6 +73,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -193,6 +195,7 @@ function ProviderAccountRow({
                 <Input
                   size="sm"
                   className="h-7 min-w-0 flex-1"
+                  autoFocus
                   value={draftLabel}
                   aria-label={zh ? "账号名称" : "Account label"}
                   onChange={(event) => setDraftLabel(event.target.value)}
@@ -307,7 +310,7 @@ function ProviderAccountRow({
 
         {/* Action controls */}
         {!readOnly && !isExternalOpaque && !editing ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-1">
+          <div className="flex max-w-full flex-wrap items-center gap-1">
             {onReconnect &&
             health === "needs-reauth" &&
             !entry.account.isDefaultMigrated &&
@@ -395,126 +398,70 @@ function ProviderAccountRow({
               </Tooltip>
             ) : null}
 
-            <Tooltip>
-              <TooltipTrigger
+            <Menu>
+              <MenuTrigger
                 render={
                   <Button
                     type="button"
-                    size="icon-xs"
+                    size="icon-sm"
                     variant="ghost-muted"
                     aria-label={
-                      entry.isPaused
-                        ? zh
-                          ? `恢复 ${entry.account.label}`
-                          : `Resume ${entry.account.label}`
-                        : zh
-                          ? `暂停 ${entry.account.label}`
-                          : `Pause ${entry.account.label}`
+                      zh
+                        ? `${entry.account.label} 的更多操作`
+                        : `More actions for ${entry.account.label}`
                     }
                     disabled={busyKey !== null}
-                    onClick={() => onTogglePause(entry)}
-                  >
-                    {entry.isPaused ? (
-                      <PlayIcon className="size-3.5" />
-                    ) : (
-                      <PauseIcon className="size-3.5" />
-                    )}
-                  </Button>
+                  />
                 }
-              />
-              <TooltipPopup side="top">
-                {entry.isPaused
-                  ? zh
-                    ? "恢复账号"
-                    : "Resume account"
-                  : zh
-                    ? "暂停账号"
-                    : "Pause account"}
-              </TooltipPopup>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={
-                      zh ? `上移 ${entry.account.label}` : `Move ${entry.account.label} up`
-                    }
-                    disabled={busyKey !== null || index === 0}
-                    onClick={() => onMove(entry.account.id, -1)}
-                  >
-                    <ArrowUpIcon className="size-3.5" />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">{zh ? "提高备用顺序" : "Move priority up"}</TooltipPopup>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={
-                      zh ? `下移 ${entry.account.label}` : `Move ${entry.account.label} down`
-                    }
-                    disabled={busyKey !== null || index >= total - 1}
-                    onClick={() => onMove(entry.account.id, 1)}
-                  >
-                    <ArrowDownIcon className="size-3.5" />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">{zh ? "降低备用顺序" : "Move priority down"}</TooltipPopup>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={
-                      zh ? `重命名 ${entry.account.label}` : `Rename ${entry.account.label}`
-                    }
-                    disabled={busyKey !== null}
-                    onClick={() => {
-                      setDraftLabel(entry.account.label);
-                      setEditing(true);
-                    }}
-                  >
-                    <PencilIcon className="size-3.5" />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">{zh ? "重命名" : "Rename"}</TooltipPopup>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost-destructive"
-                    aria-label={
-                      zh ? `删除 ${entry.account.label}` : `Remove ${entry.account.label}`
-                    }
-                    disabled={busyKey !== null}
-                    onClick={() => onRequestRemove(entry)}
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">{zh ? "删除账号" : "Remove account"}</TooltipPopup>
-            </Tooltip>
+              >
+                <EllipsisIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem disabled={busyKey !== null} onClick={() => onTogglePause(entry)}>
+                  {entry.isPaused ? <PlayIcon /> : <PauseIcon />}
+                  {entry.isPaused
+                    ? zh
+                      ? "恢复账号"
+                      : "Resume account"
+                    : zh
+                      ? "暂停账号"
+                      : "Pause account"}
+                </MenuItem>
+                <MenuItem
+                  disabled={busyKey !== null || index === 0}
+                  onClick={() => onMove(entry.account.id, -1)}
+                >
+                  <ArrowUpIcon />
+                  {zh ? "提高备用顺序" : "Move priority up"}
+                </MenuItem>
+                <MenuItem
+                  disabled={busyKey !== null || index >= total - 1}
+                  onClick={() => onMove(entry.account.id, 1)}
+                >
+                  <ArrowDownIcon />
+                  {zh ? "降低备用顺序" : "Move priority down"}
+                </MenuItem>
+                <MenuItem
+                  disabled={busyKey !== null}
+                  onClick={() => {
+                    setDraftLabel(entry.account.label);
+                    setEditing(true);
+                  }}
+                >
+                  <PencilIcon />
+                  {zh ? "重命名" : "Rename"}
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  variant="destructive"
+                  disabled={busyKey !== null}
+                  onClick={() => onRequestRemove(entry)}
+                >
+                  <Trash2Icon />
+                  {zh ? "删除账号" : "Remove account"}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
           </div>
         ) : null}
       </div>

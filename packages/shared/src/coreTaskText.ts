@@ -173,14 +173,50 @@ export function projectDeliveryDetails(result: string | null | undefined) {
     .join("\n");
 }
 
+export function projectResultHighlights(result: string | null | undefined, zh: boolean) {
+  const text = result?.trim().replace(/^Requested model [^\n]+\n\n/u, "");
+  if (!text || isTaskReceipt(text)) return { outcome: "", pending: "" };
+  const excerpt = text.length > 4096 ? text.slice(0, 2048) + "\n" + text.slice(-2048) : text;
+  const lines = excerpt
+    .replace(/^[ \t]*(?:#{1,6}|\d+[.)、]|[-*•])[ \t]+/gmu, "")
+    .split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s/u);
+  let outcome = "",
+    pending = "";
+  for (const value of lines) {
+    const line = value.trim().replace(/\*\*|(?<!\w)__|__(?!\w)/gu, "");
+    if (!line || /^(?:结果|结论|报告|交付物|summary|results?)[：:]?$/iu.test(line)) continue;
+    const issue =
+      /^(?:待确认|待处理|待核实|尚未|仍需|未能|无法|需要你|阻塞|限制[：:]|风险[：:]|pending\b|blocked\b|still needs?\b|unverified\b|not yet\b)/iu.test(
+        line,
+      ) ||
+      /(?:测试|验证|校验|检查|构建|编译|验收|部署)(?:仍|尚)?(?:未通过|失败|不通过)|\b(?:tests?|checks?|build|verification) (?:failed|did not pass)\b/iu.test(
+        line,
+      );
+    if (!issue && outcome) continue;
+    const summary = reportExcerpt(line);
+    if (!summary) continue;
+    const sentence = /[。！？.!?…]$/u.test(summary) ? summary : summary + (zh ? "。" : ".");
+    if (issue) {
+      pending = sentence;
+      break;
+    }
+    outcome = sentence;
+  }
+  return { outcome, pending };
+}
+
 export function projectReceiptSummary(
   task: { status: string; result?: string | null | undefined; progress?: string | undefined },
   worker: string,
   card: string | undefined,
   zh: boolean,
-  stageOnly = false,
 ) {
-  const result = reportExcerpt(task.result);
+  const result =
+    task.status === "completed"
+      ? Object.values(projectResultHighlights(task.result, zh))
+          .filter(Boolean)
+          .join(zh ? "" : " ")
+      : reportExcerpt(task.result);
   const progress = reportExcerpt(task.progress);
   const evidence = result || progress;
   const detail =
@@ -211,14 +247,6 @@ export function projectReceiptSummary(
         ? `${subject} 正在等待确认。${detail}请打开子对话核对待处理事项后继续。`
         : `${subject} is waiting for input. ${detail} Check the pending request in the chat to continue.`;
     case "completed": {
-      if (!stageOnly) {
-        const details = projectDeliveryDetails(task.result);
-        if (details)
-          return (
-            (zh ? `${subject} 已提交以下结果。\n\n` : `${subject} reported these results.\n\n`) +
-            details
-          );
-      }
       return zh
         ? `${subject} 已结束。${result ? detail : "未收到最终结论。" + detail + "请核对交付物后再验收。"}`
         : `${subject} finished. ${result ? "Reported result: " + detail : "No final result was supplied. " + detail + " Verify the deliverable before acceptance."}`;

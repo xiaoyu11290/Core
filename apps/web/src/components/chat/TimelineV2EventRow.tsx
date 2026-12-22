@@ -1,6 +1,6 @@
 import { coreTaskCardId } from "@t3tools/contracts";
 import { useI18n } from "~/i18n/WebI18nContext";
-import { CoreProjectTimeline, ProjectTaskHistoryContext } from "./coreProjectTimeline";
+import { ProjectMainContext, ProjectTaskHistoryContext } from "./projectTimelineContext";
 import { ProjectTaskLink } from "./ProjectTaskLink";
 import { WorkLogBlock } from "./WorkLog";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -22,10 +22,10 @@ import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
-  const brief = use(CoreProjectTimeline) === "brief";
+  const isProjectMain = use(ProjectMainContext);
   const { locale } = useI18n();
   const { item, visibility } = row.projectedItem;
-  if (item.type === "subagent" && brief && item.origin === "app_owned") {
+  if (item.type === "subagent" && isProjectMain && item.origin === "app_owned") {
     const assignments = row.subagents ?? [row.projectedItem];
     const history = use(ProjectTaskHistoryContext);
     const grouped = new Map<string | undefined, (typeof assignments)[number][]>();

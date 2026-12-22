@@ -6,7 +6,7 @@ export interface ConnectDeviceApprovalPrompt {
   readonly message: string;
 }
 
-export function describeConnectDevice(device: AuthClientMetadata | undefined): string {
+function describeConnectDevice(device: AuthClientMetadata | undefined): string {
   const { label, browser, os } = device ?? {};
   if (label) return label;
   if (browser && os) return `${browser} on ${os}`;

@@ -454,17 +454,18 @@ export const layer: Layer.Layer<
               ? (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null)))
                   ?.projectCoordinators
               : undefined;
-          const routingBrief =
+          const projectMain =
             coordinator &&
             Object.values(coordinator).some(
               (project) => project.enabled && project.rootThreadId === input.threadId,
-            )
-              ? coreTaskRoutingBrief(
-                  yield* projections
-                    .getCoreTaskRouting(input.threadId, run.id)
-                    .pipe(Effect.orElseSucceed(() => null)),
-                )
-              : "";
+            );
+          const routingBrief = projectMain
+            ? coreTaskRoutingBrief(
+                yield* projections
+                  .getCoreTaskRouting(input.threadId, run.id, message.text)
+                  .pipe(Effect.orElseSucceed(() => null)),
+              )
+            : "";
           const text = projectComposerContextForProvider({
             text: message.text,
             records: message.context?.records ?? [],

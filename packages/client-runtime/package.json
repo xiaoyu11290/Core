@@ -3,6 +3,18 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./coreProjectTimeline": {
+      "types": "./src/coreProjectTimeline.ts",
+      "default": "./src/coreProjectTimeline.ts"
+    },
+    "./projectReply": {
+      "types": "./src/projectReply.ts",
+      "default": "./src/projectReply.ts"
+    },
+    "./projectTaskHref": {
+      "types": "./src/projectTaskHref.ts",
+      "default": "./src/projectTaskHref.ts"
+    },
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"

@@ -217,6 +217,7 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  readonly coreMain?: boolean;
   readonly projectTaskThreadId?: ThreadId | undefined;
   /** Forks the thread into a side chat that gets `prompt`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -294,6 +295,13 @@ export function useThreadComposerState(input: {
   // detail is usually present but empty during a worktree checkout, so this
   // cannot be an either/or with the loaded messages.
   const pendingCreationMessage = selectedThreadCreation?.message ?? null;
+  const selectedThreadRuntime = selectedThreadProjection
+    ? deriveThreadRuntime(selectedThreadProjection.projection)
+    : (selectedThreadShell?.runtime ?? null);
+  const activeRunId =
+    selectedThreadRuntime?.activeRunId && threadRuntimeIsActive(selectedThreadRuntime)
+      ? selectedThreadRuntime.activeRunId
+      : null;
   const [feedCache] = useState(createThreadFeedCache);
   const selectedThreadFeed = (() => {
     const pendingCreation =
@@ -302,6 +310,14 @@ export function useThreadComposerState(input: {
         ? [pendingThreadCreationMessage(pendingCreationMessage)]
         : [];
     const feed = buildThreadFeed(selectedThreadVisibleTurnItems, {
+      projectMain:
+        input.coreMain && selectedThreadShell && selectedThreadProjection
+          ? {
+              environmentId: selectedThreadShell.environmentId,
+              activeRunId,
+              projection: selectedThreadProjection.projection,
+            }
+          : undefined,
       anchoredMessages: pendingCreation,
       attempts: selectedThreadAttempts,
       nodes: selectedThreadNodes,
@@ -355,9 +371,6 @@ export function useThreadComposerState(input: {
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
   });
-  const selectedThreadRuntime = selectedThreadProjection
-    ? deriveThreadRuntime(selectedThreadProjection.projection)
-    : (selectedThreadShell?.runtime ?? null);
   const selectedThreadActivityRun = selectedThreadProjection
     ? deriveThreadActivityRun(selectedThreadProjection.projection)
     : (selectedThreadShell?.latestRun ?? null);
@@ -370,10 +383,6 @@ export function useThreadComposerState(input: {
     selectedThreadShell?.latestRun ?? null,
   );
 
-  const activeRunId =
-    selectedThreadRuntime?.activeRunId && threadRuntimeIsActive(selectedThreadRuntime)
-      ? selectedThreadRuntime.activeRunId
-      : null;
   const compactCommandIsActive = (() => {
     const queuedCompact = selectedThreadQueuedMessages.some(
       (message) =>

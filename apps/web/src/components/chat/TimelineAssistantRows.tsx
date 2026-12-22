@@ -1,11 +1,13 @@
 import {
-  CoreProjectTimeline,
+  ProjectMainContext,
   ProjectTaskHistoryContext,
   ProjectReportTargets,
   ProjectWorkerTargets,
+} from "./projectTimelineContext";
+import {
   projectReportFooter,
   type ProjectReportTarget,
-} from "./coreProjectTimeline";
+} from "@t3tools/client-runtime/coreProjectTimeline";
 import { resolveDiffPathForWorkspace } from "../../diffFileActions";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -48,7 +50,7 @@ import { type ModelVendorAvatar } from "@t3tools/client-runtime/model-vendor-ava
 import { VendorAvatar } from "./VendorAvatar";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
 import { ProjectTaskLink } from "./ProjectTaskLink";
-import { linkedTaskIds } from "./projectReply";
+import { linkedTaskIds } from "@t3tools/client-runtime/projectReply";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -109,7 +111,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const { locale, t: controlsT } = useI18n();
   const ctx = use(TimelineRowCtx);
   // The timeline holds a streaming message's row while only its text grows.
-  const brief = use(CoreProjectTimeline) === "brief";
+  const isProjectMain = use(ProjectMainContext);
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
@@ -131,12 +133,15 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     readResponseSubagents(threadRef, itemId).length > 0;
   const { reports } = use(ProjectTaskHistoryContext);
   const report =
-    brief && row.message.runId && (!interim || phase === "partial_answer") && !row.message.streaming
+    isProjectMain &&
+    row.message.runId &&
+    (!interim || phase === "partial_answer") &&
+    !row.message.streaming
       ? reports.get(row.message.runId)
       : undefined;
   const environmentId = ctx.activeThreadEnvironmentId;
   const footer =
-    brief && !interim && !row.message.streaming
+    isProjectMain && !interim && !row.message.streaming
       ? projectReportFooter(messageText, environmentId)
       : null;
   const taskCards = interim ? [] : (report?.taskCards ?? []);
@@ -187,11 +192,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         data-assistant-stage={stage}
         className={cn(
           "relative min-w-0",
-          brief ? "py-0.5" : "px-1 py-1",
+          isProjectMain ? "py-0.5" : "px-1 py-1",
           showStage && "border-s border-border/80 ps-3",
         )}
       >
-        {!brief && !ctx.mainChatAvatars && <AssistantAuthor avatar={undefined} />}
+        {!isProjectMain && !ctx.mainChatAvatars && <AssistantAuthor avatar={undefined} />}
         {row.projectElapsedLabel && (
           <p className="mb-2 text-xs font-normal text-muted-foreground tabular-nums">
             {row.projectElapsedLabel}
@@ -214,9 +219,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <ProjectReportTargets value={reportTargets}>
               <ChatMarkdown
                 text={body}
-                renderDeliverables={!brief && stage === "reply"}
+                renderDeliverables={!isProjectMain && stage === "reply"}
                 assistantReply={stage === "reply" || stage === "partial"}
-                className={showStage && !brief ? "text-muted-foreground" : "leading-chat-reply"}
+                className={
+                  showStage && !isProjectMain ? "text-muted-foreground" : "leading-chat-reply"
+                }
                 renderInsights
                 cwd={ctx.markdownCwd}
                 agentDirectories={() =>
@@ -297,11 +304,11 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
-  const brief = use(CoreProjectTimeline) === "brief";
+  const isProjectMain = use(ProjectMainContext);
 
   return (
-    <div className={cn("min-w-0 py-0.5", !brief && "px-1")}>
-      {!brief && !ctx.mainChatAvatars && <AssistantAuthor avatar={undefined} />}
+    <div className={cn("min-w-0 py-0.5", !isProjectMain && "px-1")}>
+      {!isProjectMain && !ctx.mainChatAvatars && <AssistantAuthor avatar={undefined} />}
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
         messageId={MessageId.make(row.id)}
@@ -312,7 +319,7 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
-          renderDeliverables={!brief}
+          renderDeliverables={!isProjectMain}
           assistantReply
           className="leading-chat-reply"
           cwd={ctx.markdownCwd}

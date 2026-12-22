@@ -12,6 +12,7 @@ export function FoldedSettingsSection({
   summary,
   control,
   headerPlacement = "inside",
+  defaultOpen = true,
   collapsedContent,
   revealTargets,
   children,
@@ -21,12 +22,13 @@ export function FoldedSettingsSection({
   readonly summary?: string | null;
   readonly control?: ReactNode;
   readonly headerPlacement?: "inside" | "outside";
+  readonly defaultOpen?: boolean;
   /** Shown under the header only while folded. */
   readonly collapsedContent?: ReactNode;
   readonly children: ReactNode;
   readonly revealTargets?: readonly string[];
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen);
   const searchTargetId = useSettingsSearchTargetId();
   const targetRef = useSettingsSearchTarget<HTMLElement>(id);
   // A search jump lands inside the fold, so open it before the scroll runs.

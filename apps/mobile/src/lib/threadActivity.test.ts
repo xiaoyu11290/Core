@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   MessageId,
   CheckpointId,
   CheckpointRef,
@@ -474,6 +475,25 @@ describe("buildThreadFeed", () => {
       activities: [{ workEntry: { questionAnswer: question.questionAnswer } }],
     });
     expect(buildThreadFeed([projected(reply, 0)])[0]?.type).toBe("message");
+    const rows = [
+      projected(question, 0),
+      projected(reply, 1),
+      projected({ ...assistantMessage(), text: "[[core:acknowledged]]" }, 2),
+    ];
+    const cache = createThreadFeedCache();
+    const projectMain = {
+      environmentId: EnvironmentId.make("home"),
+      activeRunId: null,
+      projection: { subagents: [], messages: [], runs: [] },
+    };
+    expect(buildThreadFeed(rows, { cache })).toHaveLength(2);
+    const brief = buildThreadFeed(rows, { cache, projectMain });
+    expect(brief).toHaveLength(1);
+    expect(brief[0]).toMatchObject({
+      type: "activity-group",
+      activities: [{ workEntry: { questionAnswer: question.questionAnswer } }],
+    });
+    expect(buildThreadFeed(rows, { cache })).toHaveLength(2);
   });
 
   it.each([false, true])(

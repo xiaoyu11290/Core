@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - stable content-derived card IDs use SHA-256.
+import { coreTodoLine } from "@t3tools/shared/coreProjectRole";
 import { isTaskReceipt, taskInputText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { projectReportId } from "@t3tools/shared/coreProjectMemory";
 import type { ProjectCoordinator, CoreFileReview } from "@t3tools/contracts";
@@ -1143,16 +1144,16 @@ export const projectAction = Effect.fnUntraced(function* (
     const excerpt = input.excerpt?.trim();
     if (!excerpt) return yield* invalid("请提供当前用户消息中的任务片段。");
     if (!input.title?.trim()) return yield* invalid("请填写任务名称。");
-    const [anchor] = yield* sql<{ text: string; todo: number }>`WITH source AS (
+    const [anchor] = yield* sql<{ text: string }>`WITH source AS (
       SELECT json_extract(m.payload_json,'$.text') AS body FROM orchestration_v2_projection_messages m
       WHERE m.thread_id=${scope.rootThreadId} AND m.message_id=${message} AND m.run_id=${run} AND ${sql.literal(userInput)}
-    ) SELECT substr(body,1,240) AS text,(
-      instr(char(10)||body||char(10),char(10)||'待办：'||${excerpt}||char(10))>0 OR
-      instr(char(10)||body||char(10),char(10)||'/todo '||${excerpt}||char(10))>0
-    ) AS todo FROM source WHERE instr(body,${excerpt})>0`;
+    ) SELECT ${input.registerTodo ? sql`body` : sql`substr(body,1,240)`} AS text FROM source WHERE instr(body,${excerpt})>0`;
     if (!anchor || isTaskReceipt(anchor.text))
       return yield* invalid("任务片段与当前用户消息不一致。");
-    if (input.registerTodo && (!anchor.todo || excerpt.includes("\n")))
+    if (
+      input.registerTodo &&
+      !anchor.text.split(/\r?\n/u).some((line) => coreTodoLine(line) === excerpt)
+    )
       return yield* invalid(
         "登记待办需要用户明确输入「待办：内容」或「/todo 内容」，excerpt 只填内容。",
       );

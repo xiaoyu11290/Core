@@ -1,5 +1,8 @@
 import {
   CORE_CONFIRMATION_SECONDS,
+  coreConfirmationDelay,
+  projectConfirmationOverride,
+  projectConfirmationPatch,
   type ProjectCoordinator,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -32,12 +35,12 @@ type EditorProps = {
   writer: ReturnType<typeof useCoreSettingsWriter>;
 };
 type SectionKey = "rules" | "models";
-const details = { simple: "简单", normal: "正常", detailed: "仔细" };
+const details = { simple: "单人优先", normal: "按需并行", detailed: "分阶段" };
 const policy = { inherit: "沿用主模型", mixed: "按任务选模型" };
 const explanations = {
-  simple: "每轮最多两人，优先分开制作与核验。",
-  normal: "每轮最多四人，优先并行处理独立工作。",
-  detailed: "按阶段验收复杂任务，拆清交付物、依赖和检查方法。",
+  simple: "尽量由一个子对话完成并自查，每轮最多两个。",
+  normal: "小任务交给一个子对话。互不依赖的工作可以并行，每轮最多四个。",
+  detailed: "复杂任务分阶段验收。有风险时再安排独立复核。",
 };
 
 export function CoreProjectSettings({
@@ -86,7 +89,8 @@ function Rules({ project, config, writer }: EditorProps) {
   const own = settings.projectCoordinators[project.id];
   const detail = settings.coreDispatchDetail ?? "normal";
   const worker = settings.coreDefaultWorkerPolicy ?? "mixed";
-  const seconds = settings.coreConfirmationSeconds ?? 10;
+  const seconds = coreConfirmationDelay(settings);
+  const label = (s: number) => (s === 0 ? "立即开始" : s + " 秒");
   const disabled = writer.pending || !writer.writable;
   function set(patch: ProjectCoordinator) {
     writer.save({ projectCoordinators: { [project.id]: patch } });
@@ -98,9 +102,9 @@ function Rules({ project, config, writer }: EditorProps) {
         <Filter
           options={[
             ["default", "默认 · " + details[detail]],
-            ["simple", "简单"],
-            ["normal", "正常"],
-            ["detailed", "仔细"],
+            ["simple", details.simple],
+            ["normal", details.normal],
+            ["detailed", details.detailed],
           ]}
           selected={own?.dispatchDetail ?? "default"}
           disabled={disabled}
@@ -115,8 +119,8 @@ function Rules({ project, config, writer }: EditorProps) {
         <Filter
           options={[
             ["default", "默认"],
-            ["mixed", "按任务选模型"],
-            ["inherit", "沿用主模型"],
+            ["mixed", policy.mixed],
+            ["inherit", policy.inherit],
           ]}
           selected={own?.workerPolicy ?? "default"}
           disabled={disabled}
@@ -130,23 +134,23 @@ function Rules({ project, config, writer }: EditorProps) {
         </Text>
       </Group>
       <Group style={ui.inset}>
-        <Text style={[ui.name, { color: c.text }]}>派单确认时间</Text>
+        <Text style={[ui.name, { color: c.text }]}>模型确认时间</Text>
         <Filter
           options={[
-            ["default", "默认 · " + seconds + " 秒"],
-            ...CORE_CONFIRMATION_SECONDS.map((s) => [String(s), s + " 秒"] as const),
+            ["default", "默认 · " + label(seconds)],
+            ...(config.environment.capabilities.coreImmediateDispatch
+              ? [["0", label(0)] as const]
+              : []),
+            ...CORE_CONFIRMATION_SECONDS.map((s) => [String(s), label(s)] as const),
           ]}
-          selected={String(own?.confirmationSeconds ?? "default")}
+          selected={String(projectConfirmationOverride(own) ?? "default")}
           disabled={disabled}
-          onSelect={(value) =>
-            set({
-              confirmationSeconds:
-                CORE_CONFIRMATION_SECONDS.find((s) => String(s) === value) ?? null,
-            })
-          }
+          onSelect={(value) => set(projectConfirmationPatch(value, own))}
         />
         <Text style={[ui.meta, { color: c.muted }]}>
-          在倒计时内可换模型或取消。到时电脑将按原推荐执行。
+          {coreConfirmationDelay(settings, own) === 0
+            ? "直接用推荐模型开始，操作权限保持不变。"
+            : "倒计时内可以换模型、取消或立即开始。"}
         </Text>
       </Group>
       {config.environment.capabilities.coreProjectMemoryControls ? (

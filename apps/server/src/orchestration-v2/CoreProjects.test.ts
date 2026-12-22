@@ -38,7 +38,12 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService, layerTest as settingsLayer } from "../serverSettings.ts";
 import { goalDeliveriesAccepted } from "./CoreProjectTaskBoard.ts";
 import { CoreProjects, layer } from "./CoreProjects.ts";
-import { coreTaskSendIssue, newCoreTaskIssue } from "./CoreTaskRouting.ts";
+import {
+  coreTaskRoutingBrief,
+  coreTaskSendIssue,
+  newCoreTaskIssue,
+  readCoreTaskRouting,
+} from "./CoreTaskRouting.ts";
 import { ThreadLaunchService } from "./ThreadLaunchService.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 
@@ -82,7 +87,7 @@ function command(key: string) {
     interactionMode: "default",
   } as const;
 }
-const choices = [recommendation, alternate];
+const catalog = [provider];
 function testLayer(
   dispatched: ModelSelection[],
   defaultSeconds: 10 | 20 | 30 = 10,
@@ -181,7 +186,7 @@ it.effect("dispatches two projects independently while neither is open", () => {
         [otherProject]: { enabled: true, rootThreadId: otherRoot, confirmationSeconds: 20 },
       },
     });
-    const first = yield* gate.request(projectId, command("first"), choices).pipe(Effect.forkScoped);
+    const first = yield* gate.request(projectId, command("first"), catalog).pipe(Effect.forkScoped);
     const second = yield* gate
       .request(
         otherProject,
@@ -191,7 +196,7 @@ it.effect("dispatches two projects independently while neither is open", () => {
           parentRunId: RunId.make("run:two"),
           modelSelection: alternate,
         },
-        choices,
+        catalog,
       )
       .pipe(Effect.forkScoped);
     yield* waiting(gate);
@@ -220,7 +225,7 @@ it.effect("does not reread a waiting dispatch when other cards change in either 
       traced.queries.filter(({ query }) => query.includes("SELECT * FROM core_dispatch WHERE id="))
         .length;
     const first = yield* gate
-      .request(projectId, target, choices)
+      .request(projectId, target, catalog)
       .pipe(traced.trace, Effect.forkScoped);
     yield* waiting(gate);
     yield* TestClock.adjust(0);
@@ -232,7 +237,7 @@ it.effect("does not reread a waiting dispatch when other cards change in either 
       const root = local ? threadId : otherRoot;
       const cmd = { ...command("sibling-" + i), parentThreadId: root };
       const sibling = yield* gate
-        .request(local ? projectId : otherProject, cmd, choices)
+        .request(local ? projectId : otherProject, cmd, catalog)
         .pipe(Effect.result, Effect.forkScoped);
       yield* gate.watch(root).pipe(
         Stream.filter((cards) => cards.some((card) => card.id === cmd.commandId)),
@@ -257,10 +262,7 @@ it.effect.each(["cancel", "choose", "deadline"] as const)(
       const gate = yield* CoreProjects;
       const first = command("batch");
       const second = { ...command("partner"), title: "Review entry point" };
-      const request = gate.requestBatch(projectId, [
-        { cmd: first, choices },
-        { cmd: second, choices },
-      ]);
+      const request = gate.requestBatch(projectId, [{ cmd: first }, { cmd: second }], catalog);
       const work = yield* request.pipe(Effect.result, Effect.forkScoped);
       const items = Option.getOrThrow(yield* waiting(gate));
       assert.lengthOf(items, 2);
@@ -413,7 +415,7 @@ it.effect("reports only measured, current-project outcomes to the worker picker"
       },
     });
     const pending = yield* gate
-      .request(projectId, command("with-history"), choices)
+      .request(projectId, command("with-history"), catalog)
       .pipe(Effect.forkScoped);
     const proposal = Option.getOrThrow(yield* waiting(gate))[0]!;
     assert.deepEqual(proposal.history, [
@@ -463,10 +465,7 @@ it.effect("recovers an interrupted group and does not create an owner for a fail
     const sql = yield* SqlClient.SqlClient;
     const first = command("failed-card");
     const second = { ...command("waiting-partner"), title: "Check evidence" };
-    const request = gate.requestBatch(projectId, [
-      { cmd: first, choices },
-      { cmd: second, choices },
-    ]);
+    const request = gate.requestBatch(projectId, [{ cmd: first }, { cmd: second }], catalog);
     const work = yield* request.pipe(Effect.result, Effect.forkScoped);
     yield* waiting(gate);
     yield* sql`UPDATE core_dispatch SET state='accepted',picked_json=${JSON.stringify(recommendation)} WHERE batch_id=${first.commandId}`;
@@ -491,7 +490,7 @@ it.effect("shares a durable result across retries when another waiter disconnect
   return Effect.gen(function* () {
     const gate = yield* CoreProjects;
     const cmd = command("same-request");
-    const request = gate.request(projectId, cmd, choices);
+    const request = gate.request(projectId, cmd, catalog);
     const active = yield* request.pipe(Effect.forkScoped);
     yield* waiting(gate);
     const disconnected = yield* request.pipe(Effect.forkScoped);
@@ -506,6 +505,64 @@ it.effect("shares a durable result across retries when another waiter disconnect
   }).pipe(Effect.provide(testLayer(dispatched)));
 });
 
+it.effect(
+  "starts one immediate job once, honoring model availability and a project delay override",
+  () => {
+    const dispatched: ModelSelection[] = [];
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects;
+      const settings = yield* ServerSettingsService;
+      yield* settings.updateSettings({ coreImmediateDispatch: true });
+      const start = gate.request(projectId, command("start"), catalog);
+      assert.equal(yield* start, taskId);
+      assert.equal(yield* start, taskId);
+      const invalid = { ...command("stale"), modelSelection: { instanceId, model: "removed" } };
+      const failure = yield* Effect.flip(gate.request(projectId, invalid, catalog));
+      assert.include(failure.message, "模型");
+      assert.deepStrictEqual(dispatched, [recommendation]);
+      yield* settings.updateSettings({
+        projectCoordinators: { [projectId]: { confirmationSeconds: 20 } },
+      });
+      const delayed = yield* gate
+        .request(projectId, command("delayed"), catalog)
+        .pipe(Effect.forkScoped);
+      yield* waiting(gate);
+      yield* TestClock.adjust(19_999);
+      assert.lengthOf(dispatched, 1);
+      yield* TestClock.adjust(1);
+      assert.equal(yield* Fiber.join(delayed), taskId);
+      assert.deepStrictEqual(dispatched, [recommendation, recommendation]);
+    }).pipe(Effect.provide(testLayer(dispatched)));
+  },
+);
+
+it.effect.each(["project", "environment"] as const)(
+  "starts a batch once without a confirmation card when immediate dispatch is enabled for the %s",
+  (scope) => {
+    const dispatched: ModelSelection[] = [];
+    return Effect.gen(function* () {
+      const gate = yield* CoreProjects;
+      yield* (yield* ServerSettingsService).updateSettings(
+        scope === "project"
+          ? { projectCoordinators: { [projectId]: { immediateDispatch: true } } }
+          : { coreImmediateDispatch: true },
+      );
+      const batch = [
+        { cmd: command("fast") },
+        { cmd: command("second"), routing: { independent: true } },
+      ];
+      const pending = yield* gate.requestBatch(projectId, batch, catalog).pipe(Effect.forkScoped);
+      yield* TestClock.adjust(0);
+      assert.deepStrictEqual(dispatched, [recommendation, recommendation]);
+      const completed = yield* Fiber.join(pending);
+      assert.equal(completed.taskId, taskId);
+      assert.deepStrictEqual(yield* gate.requestBatch(projectId, batch, catalog), completed);
+      assert.lengthOf(dispatched, 2);
+      assert.deepStrictEqual(yield* gate.watch(threadId).pipe(Stream.runHead), Option.some([]));
+    }).pipe(Effect.provide(testLayer(dispatched)));
+  },
+);
+
 it.effect.each([
   { defaultSeconds: 10, projectSeconds: undefined },
   { defaultSeconds: 20, projectSeconds: undefined },
@@ -517,7 +574,7 @@ it.effect.each([
     return Effect.gen(function* () {
       const gate = yield* CoreProjects,
         cmd = command("timeout");
-      const result = yield* gate.request(projectId, cmd, choices).pipe(Effect.forkScoped);
+      const result = yield* gate.request(projectId, cmd, catalog).pipe(Effect.forkScoped);
       yield* waiting(gate);
       assert.equal(dispatched.length, 0);
       const shown = { threadId, id: cmd.commandId, action: "shown" } as const;
@@ -526,7 +583,7 @@ it.effect.each([
       yield* TestClock.adjust(1);
       assert.equal(yield* Fiber.join(result), taskId);
       yield* gate.decide({ ...shown, action: "choose", selection: alternate });
-      assert.equal(yield* gate.request(projectId, cmd, choices), taskId);
+      assert.equal(yield* gate.request(projectId, cmd, catalog), taskId);
       assert.deepStrictEqual(dispatched, [recommendation]);
     }).pipe(Effect.provide(testLayer(dispatched, defaultSeconds, projectSeconds)));
   },
@@ -538,7 +595,7 @@ it.effect(
     return Effect.gen(function* () {
       const gate = yield* CoreProjects,
         cmd = command("choose");
-      const response = yield* gate.request(projectId, cmd, choices).pipe(Effect.forkScoped);
+      const response = yield* gate.request(projectId, cmd, catalog).pipe(Effect.forkScoped);
       yield* waiting(gate);
       const target = { threadId, id: cmd.commandId };
       assert.equal(
@@ -561,14 +618,14 @@ it.effect("retains a cancellation across retries and never launches a cancelled 
     const gate = yield* CoreProjects,
       cmd = command("cancel");
     const response = yield* gate
-      .request(projectId, cmd, choices)
+      .request(projectId, cmd, catalog)
       .pipe(Effect.result, Effect.forkScoped);
     yield* waiting(gate);
     yield* gate.decide({ threadId, id: cmd.commandId, action: "shown" });
     yield* gate.decide({ threadId, id: cmd.commandId, action: "cancel" });
     yield* TestClock.adjust(12_000);
     assert.equal((yield* Fiber.join(response))._tag, "Failure");
-    assert.equal((yield* Effect.result(gate.request(projectId, cmd, choices)))._tag, "Failure");
+    assert.equal((yield* Effect.result(gate.request(projectId, cmd, catalog)))._tag, "Failure");
     assert.deepStrictEqual(dispatched, []);
   }).pipe(Effect.provide(testLayer(dispatched)));
 });
@@ -582,9 +639,9 @@ it.effect(
       const a = command("cancel-before-timer-lock");
       const b = { ...command("sibling-timer-wins"), modelSelection: alternate };
       const aResult = yield* gate
-        .request(projectId, a, choices)
+        .request(projectId, a, catalog)
         .pipe(Effect.result, Effect.forkScoped);
-      const bResult = yield* gate.request(projectId, b, choices).pipe(Effect.forkScoped);
+      const bResult = yield* gate.request(projectId, b, catalog).pipe(Effect.forkScoped);
       yield* gate.watch(threadId).pipe(
         Stream.filter((cards) => cards.length === 2),
         Stream.runHead,
@@ -648,14 +705,14 @@ it.effect("restores a persisted accepted choice and releases a retried caller", 
     const invalid = command("invalid-choice");
     const pending = command("invalid-pending");
     yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,created) VALUES(${pending.commandId},${threadId},${projectId},${JSON.stringify(pending)},'{}','pending',0)`;
-    yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${invalid.commandId},${threadId},${projectId},${JSON.stringify(invalid)},${JSON.stringify(choices)},'accepted','{}',0)`;
-    yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${cmd.commandId},${threadId},${projectId},${JSON.stringify(cmd)},${JSON.stringify(choices)},'accepted',${JSON.stringify(alternate)},0)`;
+    yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${invalid.commandId},${threadId},${projectId},${JSON.stringify(invalid)},${JSON.stringify([recommendation, alternate])},'accepted','{}',0)`;
+    yield* sql`INSERT INTO core_dispatch(id,thread_id,project_id,command_json,choices_json,state,picked_json,created) VALUES(${cmd.commandId},${threadId},${projectId},${JSON.stringify(cmd)},${JSON.stringify([recommendation, alternate])},'accepted',${JSON.stringify(alternate)},0)`;
     yield* gate.restore;
     yield* gate.restore;
-    assert.equal(yield* gate.request(projectId, cmd, choices), taskId);
-    assert.isTrue(yield* Effect.isFailure(gate.request(projectId, invalid, choices)));
+    assert.equal(yield* gate.request(projectId, cmd, catalog), taskId);
+    assert.isTrue(yield* Effect.isFailure(gate.request(projectId, invalid, catalog)));
     assert.deepStrictEqual(yield* gate.watch(threadId).pipe(Stream.runHead), Option.some([]));
-    assert.isTrue(yield* Effect.isFailure(gate.request(projectId, pending, choices)));
+    assert.isTrue(yield* Effect.isFailure(gate.request(projectId, pending, catalog)));
     assert.deepStrictEqual(dispatched, [alternate]);
   }).pipe(Effect.provide(testLayer(dispatched)));
 });
@@ -2295,9 +2352,47 @@ it.effect(
 
       yield* sql`INSERT INTO orchestration_v2_projection_subagents
       (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,started_at,updated_at,payload_json)
-      VALUES ('task:comparison',${threadId},${previous},'node:original','codex',${owner},'app_owned','completed',${at},${at},'{}')`;
+      VALUES ('task:comparison',${threadId},${previous},'node:original','codex',${owner},'app_owned','completed',${at},${at},'{"projectTaskThreadId":"archive-10"}')`;
 
+      for (const seq of [1, 10, 11, 12]) {
+        yield* sql`INSERT INTO core_project_tasks(card_id,project_id,root_thread_id,seq_num,title,created_at,updated_at,status)
+          VALUES(${"task:archive-" + seq},${projectId},${threadId},${seq},${"Draft " + seq},${at},${at},${seq === 11 ? "deleted" : "completed"})`;
+      }
+      const archived = yield* readCoreTaskRouting(threadId, current, "对比 #10 和 #11");
+      assert.include(archived?.archiveIndex ?? "", "task:archive-10");
+      assert.notInclude(archived?.archiveIndex ?? "", "#1 ");
+      assert.notInclude(archived?.archiveIndex ?? "", "#11 ");
+      assert.notInclude(archived?.archiveIndex ?? "", "#12 ");
+      assert.deepEqual(archived?.referencedTaskIds, ["archive-10"]);
+      const references = yield* readCoreTaskRouting(
+        threadId,
+        current,
+        "对照 PR #10 和 issue #10，背景为 #10ffee，继续任务 12",
+      );
+      assert.deepEqual(references?.referencedTaskIds, ["archive-12"]);
+      assert.include(coreTaskRoutingBrief(archived), "projectTaskThreadId=archive-10");
+      const numbered = yield* readCoreTaskRouting(threadId, current, "继续第 12 号任务");
+      assert.deepEqual(numbered?.referencedTaskIds, ["archive-12"]);
+      assert.notInclude(coreTaskRoutingBrief(numbered), owner);
+      assert.include(
+        coreTaskRoutingBrief(yield* readCoreTaskRouting(threadId, current, "继续")),
+        "projectTaskThreadId=archive-10",
+      );
       const proposed = yield* gate.taskRouting(threadId, current);
+      assert.isUndefined(proposed?.archiveIndex);
+      assert.isUndefined(
+        newCoreTaskIssue(proposed, {
+          independent: false,
+          projectTaskThreadId: ThreadId.make("archive-12"),
+        }),
+      );
+      assert.isString(
+        newCoreTaskIssue(proposed, {
+          independent: false,
+          projectTaskThreadId: ThreadId.make("archive-10"),
+        }),
+      );
+      assert.isString(newCoreTaskIssue(proposed, { independent: false }));
       assert.isFalse(proposed?.steering);
       assert.deepEqual(
         proposed?.owners.map((candidate) => candidate.threadId),
@@ -2310,13 +2405,13 @@ it.effect(
       );
       yield* sql`UPDATE orchestration_v2_projection_threads SET interaction_mode = 'default' WHERE thread_id = ${owner}`;
       const missingIntent = yield* Effect.flip(
-        gate.request(projectId, command("no-intent"), choices),
+        gate.request(projectId, command("no-intent"), catalog),
       );
       assert.include(missingIntent.message, "t3_thread_send");
 
       const independent = command("independent-accepted");
       const first = yield* gate
-        .request(projectId, independent, choices, { independent: true })
+        .request(projectId, independent, catalog, { independent: true })
         .pipe(Effect.forkScoped);
       yield* waiting(gate);
       yield* gate.decide({ id: independent.commandId, threadId, action: "accept" });
@@ -2354,7 +2449,7 @@ it.effect(
 
       const obsolete = command("awaiting-confirmation");
       const pending = yield* gate
-        .request(projectId, obsolete, choices, { independent: true })
+        .request(projectId, obsolete, catalog, { independent: true })
         .pipe(Effect.result, Effect.forkScoped);
       yield* waiting(gate);
       yield* addMessage("refinement-steer", current, "user", "2026-10-03T10:00:02.000Z");
@@ -2383,7 +2478,7 @@ it.effect(
       );
       assert.include(coreTaskSendIssue(route, other) ?? "", owner);
       const duplicate = yield* Effect.flip(
-        gate.request(projectId, command("steering-is-not-new"), choices, { independent: true }),
+        gate.request(projectId, command("steering-is-not-new"), catalog, { independent: true }),
       );
       assert.include(duplicate.message, owner);
       assert.lengthOf(dispatched, 1);
@@ -3120,7 +3215,7 @@ it.effect(
         parentRunId: RunId.make("run:manager-1"),
         title: "Build header component",
       };
-      const pending = yield* gate.request(projectId, workerCmd, choices).pipe(Effect.forkScoped);
+      const pending = yield* gate.request(projectId, workerCmd, catalog).pipe(Effect.forkScoped);
       const proposals = Option.getOrThrow(yield* waiting(gate, threadId));
       assert.equal(proposals.length, 1);
       assert.equal(proposals[0]!.threadId, threadId);
@@ -3144,7 +3239,7 @@ it.effect(
         title: "Cancelled worker",
       };
       const cancelledPending = yield* gate
-        .request(projectId, cancelledCmd, choices)
+        .request(projectId, cancelledCmd, catalog)
         .pipe(Effect.result, Effect.forkScoped);
       const cancelProposals = Option.getOrThrow(yield* waiting(gate, threadId));
       assert.equal(cancelProposals[0]!.dispatcherRole, "manager");
@@ -3160,7 +3255,7 @@ it.effect(
         title: "Recovered worker",
       };
       const recoveredPending = yield* gate
-        .request(projectId, recoveredCmd, choices)
+        .request(projectId, recoveredCmd, catalog)
         .pipe(Effect.forkScoped);
       const recoverProposals = Option.getOrThrow(yield* waiting(gate, threadId));
       yield* gate.decide({ id: recoverProposals[0]!.id, threadId, action: "accept" });
@@ -3240,9 +3335,9 @@ it.effect.each(["confirm", "timeout"] as const)(
           Stream.runHead,
         );
       const pending = yield* gate
-        .request(projectId, old, choices)
+        .request(projectId, old, catalog)
         .pipe(Effect.result, Effect.forkScoped);
-      const unrelated = yield* gate.request(projectId, sibling, choices).pipe(Effect.forkScoped);
+      const unrelated = yield* gate.request(projectId, sibling, catalog).pipe(Effect.forkScoped);
       yield* waitForCard(old.commandId);
       yield* waitForCard(sibling.commandId);
       yield* sql`INSERT INTO orchestration_v2_projection_messages
@@ -3300,7 +3395,7 @@ it.effect.each(["confirm", "timeout"] as const)(
         gate.request(
           projectId,
           { ...old, commandId: CommandId.make("retry-while-queued") },
-          choices,
+          catalog,
         ),
       );
       assert.include(blocked.message, "正在排队");
@@ -3308,7 +3403,7 @@ it.effect.each(["confirm", "timeout"] as const)(
       yield* sql`UPDATE orchestration_v2_projection_runs SET status='cancelled' WHERE run_id=${queuedId}`;
       assert.isUndefined((yield* route())?.pendingTaskInput);
 
-      const next = yield* gate.request(projectId, revised, choices).pipe(Effect.forkScoped);
+      const next = yield* gate.request(projectId, revised, catalog).pipe(Effect.forkScoped);
       const cards = Option.getOrThrow(yield* waitForCard(revised.commandId));
       assert.deepEqual(
         cards.map((card) => card.id),
@@ -3316,7 +3411,7 @@ it.effect.each(["confirm", "timeout"] as const)(
       );
       yield* gate.decide({ id: revised.commandId, threadId, action: "accept" });
       assert.equal(yield* Fiber.join(next), taskId);
-      assert.equal(yield* gate.request(projectId, revised, choices), taskId);
+      assert.equal(yield* gate.request(projectId, revised, catalog), taskId);
       assert.deepEqual(dispatched, [alternate, recommendation]);
     }).pipe(
       Effect.provide(
@@ -3344,7 +3439,7 @@ it.effect(
         assert.lengthOf(discussion.tasks ?? discussion.open, 0);
         assert.lengthOf(discussion.closed, 0);
       }
-      const long = "待办：write report\n" + "x".repeat(512 * 1024) + "\n待办：draw graph";
+      const long = "待办: write report\r\n" + "x".repeat(512 * 1024) + "\n/todo draw graph";
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES('question',${threadId},'turn','user',0,'1','1',json_object('text',${long}))`;
       const create = (title: string) =>
         core.projectTask(
@@ -3353,6 +3448,7 @@ it.effect(
           "turn",
           "question",
         );
+      assert.include((yield* Effect.flip(create("write"))).message, "登记待办");
       const [report] = yield* create("write report");
       const [graph] = yield* create("draw graph");
       assert.notEqual(report!.cardId, graph!.cardId);

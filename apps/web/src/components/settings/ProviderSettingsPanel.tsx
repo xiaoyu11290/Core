@@ -1094,30 +1094,30 @@ export function EnvironmentProviderSettings({
                 <ArrowLeftIcon />
                 {zh ? "全部 Agent" : "All agents"}
               </Button>
+              {!readOnly && canWriteSettings && rows.length > 1 && (
+                <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+                  <span>{translateWebSource(translationLocale, "List order")}</span>
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={translateWebSource(translationLocale, "Move up")}
+                    disabled={selectedRow === rows[0]}
+                    onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
+                  >
+                    <ArrowUpIcon />
+                  </Button>
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={translateWebSource(translationLocale, "Move down")}
+                    disabled={selectedRow === rows.at(-1)}
+                    onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
+                  >
+                    <ArrowDownIcon />
+                  </Button>
+                </div>
+              )}
             </div>
-            {selectedRow && !readOnly && canWriteSettings && rows.length > 1 && (
-              <div className="flex items-center justify-end gap-2 border-t border-border/50 px-3 py-1 text-xs text-muted-foreground">
-                <span>{translateWebSource(translationLocale, "List order")}</span>
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  aria-label={translateWebSource(translationLocale, "Move up")}
-                  disabled={selectedRow === rows[0]}
-                  onClick={() => moveInstance(rows.indexOf(selectedRow), -1)}
-                >
-                  <ArrowUpIcon />
-                </Button>
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  aria-label={translateWebSource(translationLocale, "Move down")}
-                  disabled={selectedRow === rows.at(-1)}
-                  onClick={() => moveInstance(rows.indexOf(selectedRow), 1)}
-                >
-                  <ArrowDownIcon />
-                </Button>
-              </div>
-            )}
             {renderProviderInstance(selectedRow, "editor")}
           </div>
         ) : (
@@ -1234,89 +1234,92 @@ export function EnvironmentProviderSettings({
         )}
       </SettingsSection>
 
-      <FoldedSettingsSection
-        id="provider-environment-options"
-        title={zh ? "更新与后台检测" : "Updates and background checks"}
-        headerPlacement="outside"
-        revealTargets={environmentOptionTargets}
-      >
-        <div className="space-y-5 px-3 py-4 sm:px-4">
-          <ProviderUpdatesAction />
-          <SettingsSection title="Advanced">
-            <SettingsRow
-              id={searchableSetting("provider-health-check-interval").id}
-              title={
-                <span className="inline-flex items-center gap-1.5">
-                  {translateWebSource(
-                    translationLocale,
-                    searchableSetting("provider-health-check-interval").title,
-                  )}
-                  <PolicyTooltip>
+      {!selectedRow && (
+        <FoldedSettingsSection
+          id="provider-environment-options"
+          defaultOpen={false}
+          title={zh ? "更新与后台检测" : "Updates and background checks"}
+          headerPlacement="outside"
+          revealTargets={environmentOptionTargets}
+        >
+          <div className="space-y-5 px-3 py-4 sm:px-4">
+            <ProviderUpdatesAction />
+            <SettingsSection title="Advanced">
+              <SettingsRow
+                id={searchableSetting("provider-health-check-interval").id}
+                title={
+                  <span className="inline-flex items-center gap-1.5">
                     {translateWebSource(
                       translationLocale,
-                      "This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.",
+                      searchableSetting("provider-health-check-interval").title,
                     )}
-                  </PolicyTooltip>
-                </span>
-              }
-              description="Refresh provider status, versions, and models in the background. Set to 0 to disable."
-              resetAction={
-                providerHealthRefreshIntervalSeconds !==
-                defaultProviderHealthRefreshIntervalSeconds ? (
-                  <span
+                    <PolicyTooltip>
+                      {translateWebSource(
+                        translationLocale,
+                        "This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.",
+                      )}
+                    </PolicyTooltip>
+                  </span>
+                }
+                description="Refresh provider status, versions, and models in the background. Set to 0 to disable."
+                resetAction={
+                  providerHealthRefreshIntervalSeconds !==
+                  defaultProviderHealthRefreshIntervalSeconds ? (
+                    <span
+                      inert={!canWriteSettings}
+                      className={!canWriteSettings ? "opacity-50" : undefined}
+                    >
+                      <SettingResetButton
+                        label="provider health check interval"
+                        onClick={() =>
+                          updateSettings(
+                            backgroundActivityOverrideSettings(
+                              settings.backgroundActivity,
+                              resolvedBackgroundActivity,
+                              { providerHealthRefreshInterval: undefined },
+                            ),
+                          )
+                        }
+                      />
+                    </span>
+                  ) : null
+                }
+                control={
+                  <div
                     inert={!canWriteSettings}
-                    className={!canWriteSettings ? "opacity-50" : undefined}
+                    aria-disabled={!canWriteSettings || undefined}
+                    className={cn(
+                      "flex shrink-0 items-center gap-2",
+                      !canWriteSettings && "opacity-50 select-none",
+                    )}
                   >
-                    <SettingResetButton
+                    <IntervalSecondsField
                       label="provider health check interval"
-                      onClick={() =>
+                      value={providerHealthRefreshIntervalSeconds}
+                      min={0}
+                      step={PROVIDER_HEALTH_INTERVAL_STEP_SECONDS}
+                      onCommit={(seconds, options) =>
                         updateSettings(
                           backgroundActivityOverrideSettings(
                             settings.backgroundActivity,
                             resolvedBackgroundActivity,
-                            { providerHealthRefreshInterval: undefined },
+                            { providerHealthRefreshInterval: Duration.seconds(seconds) },
                           ),
+                          options,
                         )
                       }
                     />
-                  </span>
-                ) : null
-              }
-              control={
-                <div
-                  inert={!canWriteSettings}
-                  aria-disabled={!canWriteSettings || undefined}
-                  className={cn(
-                    "flex shrink-0 items-center gap-2",
-                    !canWriteSettings && "opacity-50 select-none",
-                  )}
-                >
-                  <IntervalSecondsField
-                    label="provider health check interval"
-                    value={providerHealthRefreshIntervalSeconds}
-                    min={0}
-                    step={PROVIDER_HEALTH_INTERVAL_STEP_SECONDS}
-                    onCommit={(seconds, options) =>
-                      updateSettings(
-                        backgroundActivityOverrideSettings(
-                          settings.backgroundActivity,
-                          resolvedBackgroundActivity,
-                          { providerHealthRefreshInterval: Duration.seconds(seconds) },
-                        ),
-                        options,
-                      )
-                    }
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    {t("providers.healthCheck.seconds")}
-                  </span>
-                </div>
-              }
-            />
-            <CompactIdleThreadsRow />
-          </SettingsSection>
-        </div>
-      </FoldedSettingsSection>
+                    <span className="text-xs text-muted-foreground">
+                      {t("providers.healthCheck.seconds")}
+                    </span>
+                  </div>
+                }
+              />
+              <CompactIdleThreadsRow />
+            </SettingsSection>
+          </div>
+        </FoldedSettingsSection>
+      )}
 
       {addingCodexAccount && canAddCodexAccount && (
         <AddManagedCodexAccountDialog

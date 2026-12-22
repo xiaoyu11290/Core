@@ -1,4 +1,7 @@
-import { delegatedCompletionWakeDetail } from "./delegatedCompletionWakeDetail.ts";
+import {
+  delegatedCompletionWakeDetail,
+  waitForProjectSiblings,
+} from "./delegatedCompletionWakeDetail.ts";
 import {
   childReportParticipation,
   resolveProjectCardReference,
@@ -1582,18 +1585,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const mainCoordinator = Effect.fn("Orchestrator.mainCoordinator")(function* (
+    thread: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    const coordinator = settings?.projectCoordinators[thread.projectId];
+    return coordinator?.enabled && coordinator.rootThreadId === thread.id ? coordinator : undefined;
+  });
   const completionWakeText = Effect.fn("Orchestrator.completionWakeText")(function* (
     thread: Pick<OrchestrationV2AppThread, "id" | "projectId">,
     ids: ReadonlyArray<string>,
     tasks: ReadonlyArray<OrchestrationV2Subagent>,
   ) {
-    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
-    const coordinator = settings?.projectCoordinators[thread.projectId];
-    return delegatedCompletionWakeDetail(
-      ids,
-      tasks,
-      coordinator?.enabled && coordinator.rootThreadId === thread.id ? coordinator : undefined,
-    );
+    return delegatedCompletionWakeDetail(ids, tasks, yield* mainCoordinator(thread));
   });
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
@@ -2127,6 +2131,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       if (providerThread === undefined) {
         return;
+      }
+      if (
+        message === undefined &&
+        controls.thread.managedGoal?.status !== "active" &&
+        providerThread.goal?.status !== "active" &&
+        (yield* mainCoordinator(controls.thread))
+      ) {
+        const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+          subagentRunIds: [parentRunId],
+        });
+        // Leave the reservation durable. Later siblings join it before a provider turn starts.
+        if (waitForProjectSiblings(delivery.taskIds, subagents)) return;
       }
       yield* continuationRequests.offer({
         threadId,
@@ -9909,6 +9925,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 detail: binding?.dispatchDetail ?? settings.coreDispatchDetail,
                 independent: command.coreRouting?.independent ?? false,
                 specialistHandoff: command.coreRouting?.specialistHandoff,
+                projectTaskThreadId: command.projectTaskThreadId,
                 title: command.title,
                 ...(command.coreRouting ? { revision: command.coreRouting.revision } : {}),
               })
@@ -15380,6 +15397,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 },
               ]),
         ]);
+        if (
+          task.status === "running" &&
+          status !== "running" &&
+          task.runId &&
+          task.projectTaskThreadId
+        ) {
+          yield* offerDelegatedCompletionDelivery(parent.thread.id, task.runId);
+        }
         return;
       }
       // A follow-up ends with the work it awaits, as the original task does. A cancelled task
@@ -15596,6 +15621,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
+      } else if (
+        completionPlan.task.completionDelivery?.state === "disposed" &&
+        parentRun?.delegatedCompletion?.delivery &&
+        task.projectTaskThreadId
+      ) {
+        // A cancelled or quota-blocked sibling has no wake of its own.
+        yield* offerDelegatedCompletionDelivery(parentThreadId, parentRun.id);
       }
     },
   );
@@ -16889,6 +16921,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
+    } else if (command.type === "delegated_task.completion-delivery.dispose") {
+      const disposed = committed.storedEvents.find(
+        ({ event }) => event.type === "subagent.updated",
+      )?.event;
+      if (
+        disposed?.type === "subagent.updated" &&
+        disposed.payload.projectTaskThreadId &&
+        (disposed.payload.status === "running" || disposed.payload.status === "pending") &&
+        disposed.runId
+      ) {
+        yield* mapDispatchError(command)(
+          offerDelegatedCompletionDelivery(command.parentThreadId, disposed.runId),
+        );
+      }
     }
 
     return {

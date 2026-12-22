@@ -248,6 +248,7 @@ import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import {
   settingsForThisPlatform,
+  settingsSearchDestination,
   SETTINGS_SECTION_LABELS,
   translateSettingsSearchTitle,
 } from "./settings/settingsSearch";
@@ -1686,8 +1687,7 @@ function OpenCommandPaletteDialog(props: {
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({
-        to: item.to,
-        hash: item.targetId ?? item.id,
+        ...settingsSearchDestination(item),
         replace: pathname === item.to,
         hashScrollIntoView: false,
       });

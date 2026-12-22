@@ -92,7 +92,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const ProjectTaskTool = Tool.make("t3_project_task", {
   description:
-    "Never register chat, preferences, discussions or tentative plans. Dispatch via delegate_task or t3_thread_send with newProjectTaskTitle (new output) or projectTaskThreadId (existing card). Hidden create/split drafts expire unless dispatched this turn. Only explicit user to-dos allow registerTodo:true with the exact excerpt. continue only validates executed cards. No reopen. A new dispatch starts a revision. Read via lookup_archive, merge into targetCardId, complete after delivery.",
+    "Never register chat, preferences, discussions or tentative plans. Dispatch via delegate_task or t3_thread_send with newProjectTaskTitle (new output) or projectTaskThreadId (existing card). Hidden create/split drafts expire unless dispatched this turn. Use registerTodo:true only for explicit 待办： or /todo lines. Copy the exact text after the marker to excerpt. continue only validates executed cards. No reopen. A new dispatch starts a revision. Read via lookup_archive, merge into targetCardId, complete after delivery.",
   parameters: CoreProjectTaskAction.mapFields((fields) => ({
     ...fields,
     action: fields.action.pick([
@@ -144,7 +144,7 @@ const ProjectChildStateTool = Tool.make("t3_project_child_state", {
 
 const ProjectReviewTool = Tool.make("t3_project_review", {
   description:
-    "Director: verify, then record entryId, revision and outcome. Refresh missing/stale reports via t3_project_memory. Final reply: results, files, checks and limits.",
+    "Verify, then record entryId, revision and outcome. Refresh missing or stale evidence and file revisions via t3_project_memory. Lead with the outcome, a usable link and material gaps. Expand on request.",
   parameters: Schema.Struct({
     entryId: TrimmedNonEmptyString,
     revision: TrimmedNonEmptyString,
@@ -187,7 +187,7 @@ const ProjectMemoryTool = Tool.make("t3_project_memory", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start a child without parent history. Only `task` is required for single calls. No secrets in `task`. Core main: use newProjectTaskTitle for new outputs, projectTaskThreadId for existing cards, even on first survey. sourceCardId only cites a source. Batch ready work per card in `parallel` for one confirmation. Managers dispatch all independent parts now, even for one artifact. In mixed mode prefer distinct eligible models for complementary roles. Use a fresh clientRequestId per call and continueDispatch:true until the last (false). Add independentWork for separate outputs. Send amendments and live steering to the existing owner with t3_thread_send. Pass a completed stage's summary and paths via afterTaskId. Use isolation:'worktree' for separate checkouts or PRs. Keep taskId for task_status/task_cancel.",
+    "Start a child without parent history. Give it only the scoped task, constraints and completion check. No secrets. Core main: one owner for a small job including its checks. Use newProjectTaskTitle for a new deliverable or projectTaskThreadId for an existing one. sourceCardId only cites a source. Amend via t3_thread_send. Batch independently useful, ready work on the same card in parallel. Use afterTaskId for a completed dependency. Reuse clientRequestId on retry. End on the last dispatch. Outside Core, isolation:'worktree' creates a separate checkout. Keep taskId for task_status/task_cancel.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -382,7 +382,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message within your modes. auto starts, steers or queues; queue adds a turn, steer updates, restart interrupts. Core: continue via projectTaskThreadId (even closed). For handoff to another card or newProjectTaskTitle, give reuseReason. Only set freshContext:false if history is essential. Cite exact link; keep taskId.",
+    "Message within your modes. auto starts, steers or queues; queue adds a turn, steer updates, restart interrupts. Core: continue via projectTaskThreadId (even closed). For handoff to another card or newProjectTaskTitle, give reuseReason. Only set freshContext:false if history is essential. Keep taskId. Use the returned link when needed.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,

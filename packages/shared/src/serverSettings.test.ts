@@ -955,13 +955,19 @@ describe("synchronized model preferences", () => {
   it("reloads a work profile independently of manual model and project notes", () => {
     const instance = ProviderInstanceId.make("codex");
     const settings = decodeServerSettings({
+      coreTimelineMode: "detailed",
       coreModelUsageNotes: {
         [instance]: { "gpt-6.2-sol": null, "gpt-6.2-astra": "Security review" },
       },
       projectCoordinators: {
-        demo: { modelUsageNotes: { [instance]: { "gpt-6.2-sol": "Project owner" } } },
+        demo: {
+          timelineMode: "brief",
+          modelUsageNotes: { [instance]: { "gpt-6.2-sol": "Project owner" } },
+        },
       },
     });
+    expect(settings).not.toHaveProperty("coreTimelineMode");
+    expect(settings.projectCoordinators[ProjectId.make("demo")]).not.toHaveProperty("timelineMode");
     expect(settings.coreWorkProfile).toBeUndefined();
     for (const profile of CORE_WORK_PROFILES) {
       const saved = applyServerSettingsPatch(

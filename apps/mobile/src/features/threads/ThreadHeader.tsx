@@ -18,6 +18,7 @@ import {
 
 export function ThreadHeader(props: {
   readonly corePanel?: CorePanelProps | undefined;
+  readonly requestedTask?: { card: string; dismiss: () => void } | undefined;
   readonly title: string;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
@@ -82,12 +83,16 @@ export function ThreadHeader(props: {
         menus={props.corePanel ? [] : menus}
         hideBottomBorder
       />
-      {open && props.corePanel ? (
+      {props.corePanel && (open || props.requestedTask) ? (
         <CoreThreadTools
           key={JSON.stringify([props.corePanel.thread.environmentId, props.corePanel.thread.id])}
           {...props.corePanel}
           menus={menus}
-          dismiss={() => setOpen(false)}
+          initialCard={props.requestedTask?.card}
+          dismiss={() => {
+            setOpen(false);
+            props.requestedTask?.dismiss();
+          }}
         />
       ) : null}
     </>

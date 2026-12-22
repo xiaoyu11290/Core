@@ -172,7 +172,7 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 const continueDispatch = Schema.optional(
   Schema.Boolean.annotate({
     description:
-      "Core managers: true for more, false on last. Omitting on a new mixed-model card's first dispatch may keep the turn open for another model's separate output or review.",
+      "Core: true only if another ready dispatch follows this call. Default false ends this turn and waits for results.",
   }),
 );
 
@@ -196,12 +196,6 @@ const parallelAssignment = Schema.Struct({
   target: OrchestratorMcpTarget,
   role: Schema.optional(OrchestratorMcpTaskRole),
   stageTitle,
-  lightweightUse: Schema.optional(
-    Schema.Literals(["bounded_task", "user_requested", "required_capability"]).annotate({
-      description:
-        "Core mixed mode, bounded models only. bounded_task: small edit, extraction or reference check. user_requested: user chose this model for this job. required_capability: only route with a needed tool. Omit for specialist production (e.g. final 3D model).",
-    }),
-  ),
   independentWork: Schema.Struct({
     deliverable: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
     reason: Schema.Literals(["separate_deliverable", "independent_review", "different_capability"]),
@@ -222,7 +216,6 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   sourceCardId: Schema.optional(TrimmedNonEmptyString),
   sourceNodeId: Schema.optional(TrimmedNonEmptyString),
   newProjectTaskTitle,
-  lightweightUse: parallelAssignment.fields.lightweightUse,
   independentWork: Schema.optional(parallelAssignment.fields.independentWork),
   projectTaskThreadId: Schema.optional(
     ThreadId.annotate({

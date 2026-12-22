@@ -1,14 +1,16 @@
 import { modelVendorAvatar } from "@t3tools/client-runtime/model-vendor-avatars";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
-  CoreProjectTimeline,
+  ProjectMainContext,
   WorkerCardBoundaries,
   workerCardBoundaries,
   ProjectTaskHistoryContext,
+} from "./projectTimelineContext";
+import {
   projectBriefItems,
   projectTaskHistory,
   indexProjectAssignments,
-} from "./coreProjectTimeline";
+} from "@t3tools/client-runtime/coreProjectTimeline";
 import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
 import { WebI18nContext } from "~/i18n/WebI18nContext";
 import { translateWebMessage } from "~/i18n/messages";
@@ -78,7 +80,7 @@ import {
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { projectTaskHref } from "./projectTaskHref";
+import { projectTaskHref } from "@t3tools/client-runtime/projectTaskHref";
 import { useRightPanelStore } from "../../rightPanelStore";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -267,7 +269,7 @@ it("shows parallel project reports as individually linked tasks in the main conv
   );
   entries.push(message("The references are ready.", { role: "assistant", runId }, "references"));
   await using screen = await renderElement(
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <ProjectTaskHistoryContext
         value={{
           reports: new Map(),
@@ -289,7 +291,7 @@ it("shows parallel project reports as individually linked tasks in the main conv
           timelineEntries={entries}
         />
       </ProjectTaskHistoryContext>
-    </CoreProjectTimeline>,
+    </ProjectMainContext>,
   );
   await expect
     .element(screen.getByRole("link", { name: "Prepare figures" }))
@@ -337,13 +339,13 @@ it("pairs answers by question id in the main chat and preserves multiline text",
     id,
   );
   await using screen = await renderElement(
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <ProjectTaskHistoryContext
         value={{ reports: new Map(), assignments: new Map(), answers: new Map([[id, answer]]) }}
       >
         <MessagesTimeline {...baseProps()} timelineEntries={[reply]} />
       </ProjectTaskHistoryContext>
-    </CoreProjectTimeline>,
+    </ProjectMainContext>,
   );
   await expect.element(screen.getByText("Design team")).toBeVisible();
   const answers = screen.container.querySelectorAll("dd");
@@ -360,9 +362,9 @@ it("shows the end of a long main-chat reply without a disclosure", async () => {
     },
   );
   await using screen = await renderElement(
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <MessagesTimeline {...baseProps()} timelineEntries={[report]} />
-    </CoreProjectTimeline>,
+    </ProjectMainContext>,
   );
   const lastParagraph = screen.getByText("Delivery link follows.", { exact: true });
   await expect.element(lastParagraph).toBeVisible();
@@ -401,11 +403,11 @@ it("keeps the full main report with a compact direct execution chat link", async
   const container = document.createElement("div");
   container.style.cssText = "height: 800px; width: 390px; display: flex; flex-direction: column;";
   await using screen = await render(
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <ProjectTaskHistoryContext value={history}>
         <MessagesTimeline {...baseProps()} timelineEntries={[report]} />
       </ProjectTaskHistoryContext>
-    </CoreProjectTimeline>,
+    </ProjectMainContext>,
     { container },
   );
   await expect.element(screen.getByText(lead, { exact: true })).toBeVisible();
@@ -443,7 +445,7 @@ it("keeps one execution link and no automatic file cards in the main report", as
     { role: "assistant", runId },
   );
   await using screen = await renderElement(
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <ProjectTaskHistoryContext
         value={{
           reports: new Map([
@@ -465,7 +467,7 @@ it("keeps one execution link and no automatic file cards in the main report", as
           timelineEntries={[reply]}
         />
       </ProjectTaskHistoryContext>
-    </CoreProjectTimeline>,
+    </ProjectMainContext>,
   );
   await expect.element(screen.getByText("Verified the implementation.")).toBeVisible();
   await expect.element(screen.getByText(/Acceptance pending/)).toBeVisible();
@@ -488,7 +490,7 @@ it("opens an explicitly referenced task separately from the execution chat", asy
     { role: "assistant", runId },
   );
   await using screen = await renderElement(
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <ProjectTaskHistoryContext
         value={{
           reports: new Map([
@@ -511,7 +513,7 @@ it("opens an explicitly referenced task separately from the execution chat", asy
           timelineEntries={[reply]}
         />
       </ProjectTaskHistoryContext>
-    </CoreProjectTimeline>,
+    </ProjectMainContext>,
   );
   const task = screen.getByRole("link", { name: "course audit" });
   await expect.element(task).toHaveAttribute("href", href);
@@ -727,7 +729,7 @@ it("shows a private working indicator until the project main thread answers or a
   setup();
   const entries = [message("Draw a house")];
   const ui = (overrides: Partial<TimelineProps>) => (
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <MessagesTimeline
         {...baseProps()}
         timelineEntries={entries}
@@ -735,7 +737,7 @@ it("shows a private working indicator until the project main thread answers or a
         providerStartingLabel="Private work plan"
         {...overrides}
       />
-    </CoreProjectTimeline>
+    </ProjectMainContext>
   );
   await using screen = await renderElement(ui({}));
   await expect.element(screen.getByRole("status").filter({ hasText: "Thinking" })).toBeVisible();
@@ -840,7 +842,7 @@ it("shows one interactive report and the public answer in the main chat", async 
   const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
   using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
   await using screen = await renderElement(
-    <CoreProjectTimeline value="brief">
+    <ProjectMainContext value>
       <MessagesTimeline
         {...baseProps()}
         runningRunId={fixture.runId}
@@ -849,7 +851,7 @@ it("shows one interactive report and the public answer in the main chat", async 
           <HtmlRenderDocument src={src} title={report.title} />
         )}
       />
-    </CoreProjectTimeline>,
+    </ProjectMainContext>,
   );
   await expect.element(screen.getByTitle("Comparison")).toBeVisible();
   const iframe = screen.getByTitle("Comparison").element() as HTMLIFrameElement;
@@ -3319,7 +3321,7 @@ it.each([
           t: (key, values) => translateWebMessage(locale, key, values),
         }}
       >
-        <CoreProjectTimeline value="brief">
+        <ProjectMainContext value>
           <ProjectTaskHistoryContext value={history}>
             <MessagesTimeline
               {...baseProps()}
@@ -3327,7 +3329,7 @@ it.each([
               timelineEntries={entries}
             />
           </ProjectTaskHistoryContext>
-        </CoreProjectTimeline>
+        </ProjectMainContext>
       </WebI18nContext>,
       { container },
     );

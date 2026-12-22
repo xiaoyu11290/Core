@@ -25,12 +25,12 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   childReportParticipation,
   prepareProjectIndex,
-  projectDispatchIssue,
-  editorialWorker,
+  projectDispatchTarget,
   WORKER_DIRECTORY_BYTES,
   workerNoteDirectory,
   workerReportInScope,
   projectTaskBrief,
+  projectWorkerRoster,
   projectTurnText,
   requestsProjectPlanExecution,
 } from "./projectCoordinator.ts";
@@ -166,23 +166,15 @@ describe("native project coordination", () => {
       projectTaskBrief({ ...settings, memoryAutoRecall: false }, run.projectTaskThreadId),
     ).toBe("");
   });
-  it("recognizes the writing assignment on existing slides using only the user's effective notes", () => {
-    const shared = {
-      a: { layout: "Slide layout and rendering", writer: "学术润色、初稿逻辑重组" },
-    };
-    const request = "请用已交付的幻灯片另外写一份逐页演讲稿，语言口语化，术语准确。";
-    expect(editorialWorker("还需要一份逐页演讲稿。已有的幻灯片作为素材。", shared)?.model).toBe(
-      "writer",
-    );
-    expect(editorialWorker("不需要讲稿，只想改版式", shared)).toBeUndefined();
-    expect(editorialWorker(request, shared)).toEqual({ instanceId: "a", model: "writer" });
+  it("ranks a writing preference without forcing a provider on revisions", () => {
+    const request = "润色演讲稿";
+    const notes = { a: { layout: "Slide layout", writer: "润色演讲稿" } };
+    expect(workerNoteDirectory(notes, undefined, request).split("\n")[0]).toContain("writer");
     expect(
-      editorialWorker(request, shared, { a: { writer: "只做排版", layout: "负责文稿润色" } }),
-    ).toEqual({ instanceId: "a", model: "layout" });
-    expect(editorialWorker(request, shared, { a: { layout: "文稿润色" } })).toBeUndefined();
-    expect(editorialWorker("只调整演讲稿的版式，保留文字", shared)).toBeUndefined();
-    expect(editorialWorker("检查演讲稿里的数字", shared)).toBeUndefined();
-    expect(editorialWorker(request, { a: { layout: "不负责学术润色" } })).toBeUndefined();
+      workerNoteDirectory(notes, { a: { writer: "排版", layout: "演讲稿润色" } }, request).split(
+        "\n",
+      )[0],
+    ).toContain("layout");
   });
   it("supplies project context to the main chat, delegated tasks and adopted conversations", () => {
     const notes = {
@@ -218,10 +210,8 @@ describe("native project coordination", () => {
     );
     expect(returned).toContain("t3_project_review");
     expect(returned).toContain("worker result");
-    expect(main).toContain("派单和阶段进展只用一两句");
-    expect(returned).toContain("最终交付");
-    expect(returned).toContain("如何访问或复验");
-    expect(returned).toContain("不能只报文件数量");
+    expect(returned).not.toContain("orchestrator_capabilities");
+    expect(returned).toContain("[[core:acknowledged]]");
     expect(returned).not.toContain("Polish speaker notes");
     expect(returned).not.toContain("independentWork.reason");
     expect(main).not.toContain("[[core:acknowledged]]");
@@ -235,8 +225,8 @@ describe("native project coordination", () => {
       { ...childThread, lineage: { ...childThread.lineage, coreTaskRole: "manager" } },
       "更新网页",
     );
-    expect(manager).toContain("派发需要生成文件的任务时");
-    expect(worker).toContain("需要生成文件且当前权限允许写入时");
+    expect(manager).toContain("Core delegate_task");
+    expect(worker).not.toContain("delegate_task");
     const existing = { ...rootThread, id: child };
     const adopted = projectTurnText(config, existing, "接着核对");
     const branch = projectTurnText(
@@ -271,6 +261,15 @@ describe("native project coordination", () => {
       expect(projectTurnText(config, excluded, "普通对话")).toBe("普通对话");
     expect(projectTurnText({ ...config, enabled: false }, childThread, "普通")).toBe("普通");
     expect(projectTurnText(config, rootThread, "/compact")).toBe("/compact");
+    for (const todo of ["/todo 画图", "待办: 输出文件", "待办：写报告\n/todo 画图"]) {
+      const brief = projectTurnText(config, rootThread, todo);
+      expect(brief).toContain("registerTodo");
+      expect(brief).not.toContain("delegate_task");
+      expect(brief.endsWith(todo)).toBe(true);
+    }
+    expect(projectTurnText(config, rootThread, "/todo 画图\n另外现在修改标题")).toContain(
+      "delegate_task",
+    );
     expect(projectTurnText(config, rootThread, "/repo/docs/guide.md 帮我核查")).toContain(
       "你是项目负责人",
     );
@@ -306,18 +305,19 @@ describe("native project coordination", () => {
   ] as const)("selects inline guidance for a presentation request: %s", (request, expected) => {
     expect(requestsInlineVisual(request)).toBe(expected);
   });
-  it("delegates new plans even when the project's evidence is already available", () => {
+  it("keeps the full request after the brief and separates planning from execution", () => {
     const request = "基于现有核验结果，制定接下来的计划";
-    const brief = projectTurnText(config, rootThread, request);
-    expect(brief).toContain("讲解已有交付物");
+    const brief = projectTurnText(
+      config,
+      { ...rootThread, interactionMode: "plan", projectPlanDirection: "只读核验" },
+      request,
+    );
+    expect(brief).toContain("只读核验");
     expect(brief).toContain("interactionMode=default");
-    expect(brief).toContain("不同模型");
     expect(brief).toContain("independent_review");
-    expect(brief).toContain("只读范围");
-    expect(brief).not.toContain("只调研或出方案用 plan");
-    expect(projectTurnText(config, childThread, request)).not.toContain("主会话直接工作的范围");
-    expect(brief).not.toContain("已有可靠结论直接回答");
-    expect(brief).toMatch(new RegExp(request + "$"));
+    expect(brief).not.toContain("artifacts/");
+    expect(brief.endsWith(request)).toBe(true);
+    expect(projectTurnText(config, childThread, request)).not.toContain("只读核验");
   });
 
   it("merges decisions from concurrent writers by key and retains provenance across restarts", () => {
@@ -599,13 +599,12 @@ describe("native project coordination", () => {
       },
       new Set([child, busy]),
     );
-    expect(brief).toContain(
-      "参与2卡 最近=Slides Render Printed proof talk.docx talk.pdf 上下文=未知",
-    );
+    expect(brief).toContain("参与2卡");
+    expect(brief).not.toMatch(/Slides|Printed proof|talk.docx/);
     expect(brief).toContain("活动卡=" + key + " 上下文=275/1000 @2026-01-01T00:00:00Z");
     expect(brief).toContain("reuseReason");
-    expect(brief).toContain("同一成果的修订和追问交回原负责人");
-    expect(brief).toContain("用 orchestrator_capabilities 核对接入和型号");
+    expect(brief).toContain("t3_thread_send");
+    expect(brief).toContain("orchestrator_capabilities");
     expect(brief).toContain("算法优势对比 · child");
     expect(brief).toContain("taskId=comparison-task");
     expect(brief).toContain("进行中的续办 · busy");
@@ -631,7 +630,33 @@ describe("native project coordination", () => {
       eligible,
     );
     expect(roster).toContain("算法优势对比 · child");
-    expect(roster.match(/taskId=/g)).toHaveLength(8);
+    expect(roster.match(/taskId=/g)).toHaveLength(1);
+    expect(roster).not.toContain("预算核对");
+    const unrelated = projectTurnText(
+      config,
+      rootThread,
+      "给我讲讲微积分",
+      history,
+      "mixed",
+      false,
+      true,
+      undefined,
+      eligible,
+    );
+    expect(unrelated).not.toContain("taskId=");
+    const followup = projectTurnText(
+      config,
+      rootThread,
+      "继续",
+      history,
+      "mixed",
+      false,
+      true,
+      undefined,
+      eligible,
+    );
+    expect(followup).toContain("预算核对 13");
+    expect(followup.match(/taskId=/g)).toHaveLength(2);
     const old = {
       ...work,
       id: NodeId.make("old"),
@@ -645,6 +670,28 @@ describe("native project coordination", () => {
       projectTaskThreadId: ThreadId.make("other-deck"),
       projectTaskTitle: "校准图表设计",
     };
+    const named = projectWorkerRoster(
+      config,
+      [old, another],
+      "继续第 12 号任务",
+      eligible,
+      undefined,
+      [key],
+    );
+    expect(named.completed.map(({ task }) => task.id)).toEqual(["old"]);
+    const activeCard = projectWorkerRoster(
+      config,
+      [
+        { ...old, status: "running" },
+        ...recent.map((entry) => ({ ...entry, status: "waiting" as const })),
+      ],
+      "第 12 号任务做完了吗",
+      eligible,
+      undefined,
+      [key],
+    );
+    expect(activeCard.active.map((task) => task.id)).toEqual(["old"]);
+    expect(activeCard.activeCount).toBe(1);
     const deleted = {
       ...old,
       id: NodeId.make("removed"),
@@ -670,11 +717,11 @@ describe("native project coordination", () => {
     expect(matches).toContain("已结项");
     expect(matches).toContain("projectTaskThreadId=other-deck");
     expect(matches).not.toMatch(/deleted-card|Private transcript/);
-    const report = { ...completed, result: "交付见 `C:\\artifacts\\comparison.pdf#L12-L16`" };
+    const report = { ...work, result: "交付见 `C:\\artifacts\\comparison.pdf#L12-L16`" };
     expect(
       prepareProjectIndex(config, [...recent, report], "修改 comparison.pdf", undefined, eligible)
-        .referencedOwner,
-    ).toBe(child);
+        .referencedReports,
+    ).toEqual(new Set([projectReportId(report.id)]));
     expect(
       prepareProjectIndex(
         config,
@@ -682,8 +729,87 @@ describe("native project coordination", () => {
         "修改 comparison.pdf",
         undefined,
         eligible,
-      ).referencedOwner,
-    ).toBeUndefined();
+      ).referencedReports.size,
+    ).toBe(2);
+    const withPath = prepareProjectIndex(
+      config,
+      [
+        { ...old, result: "见 `/work/first/comparison.pdf`" },
+        { ...another, result: "见 `/work/second/comparison.pdf`" },
+      ],
+      "修改 /work/first/comparison.pdf",
+      undefined,
+      eligible,
+    );
+    expect(withPath.referencedReports).toEqual(new Set([projectReportId(old.id)]));
+    const otherReport = { ...another, result: "见 `/work/second/comparison.pdf`" };
+    const appendix = { ...recent[0]!, result: "交付见 `/docs/appendix.md`" };
+    const comparison = prepareProjectIndex(
+      config,
+      [{ ...old, result: "见 `/work/first/comparison.pdf`" }, otherReport, appendix],
+      "把/work/first/comparison.pdf里的数据和appendix.md对比",
+      undefined,
+      eligible,
+    );
+    expect(comparison.referencedReports).toEqual(
+      new Set([projectReportId(old.id), projectReportId(appendix.id)]),
+    );
+    expect(comparison.text).toContain(projectReportId(appendix.id));
+    expect(comparison.text).not.toContain(projectReportId(otherReport.id));
+    expect(
+      prepareProjectIndex(config, [appendix], "请改appendix.md的标题", undefined, eligible).text,
+    ).toContain(projectReportId(appendix.id));
+    const scoped = prepareProjectIndex(
+      config,
+      [otherReport],
+      "继续第 12 号任务",
+      withPath.receipt,
+      eligible,
+      [another.projectTaskThreadId],
+    );
+    expect(scoped.text).not.toContain(projectReportId(old.id));
+    expect(scoped.receipt.has(projectReportId(old.id))).toBe(true);
+    const removed = prepareProjectIndex(config, [], "继续第 12 号任务", scoped.receipt, eligible, [
+      another.projectTaskThreadId,
+    ]);
+    expect(removed.text).toContain(projectReportId(otherReport.id));
+    expect(removed.text).not.toContain(projectReportId(old.id));
+    expect(prepareProjectIndex(config, [], "继续", removed.receipt, eligible).text).toContain(
+      projectReportId(old.id),
+    );
+    const byFile = projectTurnText(
+      config,
+      rootThread,
+      "修改 comparison.pdf",
+      [
+        ...Array.from({ length: 10 }, (_, i) => ({
+          ...another,
+          projectTaskThreadId: ThreadId.make("wrong-card-" + i),
+          updatedAt: DateTime.makeUnsafe(30 + i),
+        })),
+        report,
+      ],
+      "mixed",
+      false,
+      true,
+      undefined,
+      eligible,
+    );
+    expect(byFile).toContain("projectTaskThreadId=" + key);
+    expect(byFile).not.toContain("wrong-card");
+    const busyElsewhere = projectTurnText(
+      config,
+      rootThread,
+      "继续修改算法优势对比",
+      [report, { ...another, status: "running" as const }],
+      "mixed",
+      false,
+      true,
+      undefined,
+      eligible,
+    );
+    expect(busyElsewhere).toContain("projectTaskThreadId=" + key);
+    expect(busyElsewhere).toContain("projectTaskThreadId=other-deck");
     for (const query of ["按新的预算继续核对", "开始新的任务"]) {
       expect(
         projectTurnText(
@@ -861,9 +987,8 @@ describe("native project coordination", () => {
     expect(older.text).not.toContain("最新条目");
     expect(prepareProjectIndex(cfg, [], "谢谢", older.receipt).text).toBe("");
   });
-  it("reserves lightweight models for bounded work when a production model is available", () => {
+  it("allows any enabled model chosen for a delivery without requiring an exception flag", () => {
     const studio = { ...gpt, models: [model("gpt-6.2-sol")] };
-    const task = "制作可旋转的三维人物模型，完成网格、材质和灯光。";
     for (const slug of [
       "hy4std",
       "opencode-go/hy4",
@@ -874,80 +999,23 @@ describe("native project coordination", () => {
     ]) {
       const light = { ...google, models: [model(slug)] };
       const target = { providerInstanceId: light.instanceId, model: slug };
-      expect(projectDispatchIssue({ task, target }, [light, studio], 0)).toContain("gpt-6.2-sol");
-      expect(
-        projectDispatchIssue(
-          { task: "列出参考图文件名与尺寸", target, lightweightUse: "bounded_task" },
-          [light, studio],
-          0,
-        ),
-      ).toBeUndefined();
-      expect(
-        projectDispatchIssue(
-          { task, target, lightweightUse: "user_requested" },
-          [light, studio],
-          0,
-        ),
-      ).toBeUndefined();
-      expect(projectDispatchIssue({ task, target }, [light], 0)).toBeUndefined();
+      expect(projectDispatchTarget(target, [light, studio])).toEqual(target);
     }
-    const light = { ...google, models: [model("hy4std")] };
-    const checkedAt = "2026-11-28T12:00:00.000Z";
-    const unavailable = {
-      ...studio,
-      usageLimits: {
-        checkedAt,
-        windows: [{ id: "weekly", label: "Weekly", kind: "weekly" as const, usedPercent: 100 }],
-      },
-    };
-    expect(
-      projectDispatchIssue(
-        { task, target: { providerInstanceId: light.instanceId, model: "hy4std" } },
-        [light, unavailable],
-        Date.parse(checkedAt),
-      ),
-    ).toBeUndefined();
-    expect(
-      projectDispatchIssue(
-        { task, target: { providerInstanceId: studio.instanceId, model: "gpt-6.2-sol" } },
-        [studio],
-        0,
-      ),
-    ).toBeUndefined();
   });
 
-  it("requires a choice from the main conversation and preserves its model options", () => {
-    const task = "整理资料";
+  it("fills only unambiguous models and accounts without changing explicit reasoning", () => {
     const target = { providerInstanceId: google.instanceId, model: "gemini-flash" };
-    expect(projectDispatchIssue({ task }, [google], 0)).toBeDefined();
-    expect(projectDispatchIssue({ task, target }, [gpt], 0)).toBeDefined();
-    expect(projectDispatchIssue({ task, target }, [google], 0)).toBeUndefined();
-    const provider = {
-      ...google,
-      models: [
-        {
-          ...model("gemini-flash"),
-          capabilities: {
-            optionDescriptors: [
-              {
-                id: "effort",
-                label: "Effort",
-                type: "select" as const,
-                options: [{ id: "low", label: "Low" }],
-              },
-            ],
-          },
-        },
-      ],
-    };
-    expect(projectDispatchIssue({ task, target }, [provider], 0)).toBeUndefined();
-    expect(
-      projectDispatchIssue(
-        { task, target: { ...target, options: [{ id: "effort", value: "low" }] } },
-        [provider],
-        0,
-      ),
-    ).toBeUndefined();
+    expect(projectDispatchTarget(undefined, [google])).toEqual(target);
+    expect(projectDispatchTarget(undefined, [gpt, google])).toBeUndefined();
+    const options = [{ id: "effort", value: "low" }];
+    expect(projectDispatchTarget({ model: target.model, options }, [gpt, google])).toEqual({
+      ...target,
+      options,
+    });
+    expect(projectDispatchTarget(target, [gpt])).toBeUndefined();
+    const other = { ...google, instanceId: ProviderInstanceId.make("second") };
+    expect(projectDispatchTarget({ model: target.model }, [google, other])).toBeUndefined();
+    expect(projectDispatchTarget(target, [google, other])).toEqual(target);
   });
 });
 

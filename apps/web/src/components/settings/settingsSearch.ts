@@ -3,7 +3,7 @@ import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron, isSecretsFeatureEnabled } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   sourceControlClients,
@@ -18,7 +18,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { translateWebSource } from "../../i18n/messages";
 import { translateWebExtraSource } from "../../i18n/webExtraMessages";
 import { commandLabel } from "./KeybindingsSettings.logic";
-import type { ResolvedSettingsScope } from "./settingsScope";
+import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";
 
 export type SettingsPath =
   | "/settings/import"
@@ -62,6 +62,7 @@ export interface SettingsSearchItem {
   readonly title: string;
   readonly to: SettingsPath;
   readonly targetId?: string;
+  readonly provider?: { readonly machine: EnvironmentId; readonly instanceId: ProviderInstanceId };
   readonly searchTerms?: ReadonlyArray<string>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
@@ -83,6 +84,23 @@ export interface SettingsSearchItem {
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
+}
+
+export function settingsSearchDestination(item: SettingsSearchItem) {
+  const { provider } = item;
+  return {
+    to: item.to,
+    hash: item.targetId ?? item.id,
+    ...(provider
+      ? {
+          search: ({ project, checkout }: SettingsScopeSearch) => ({
+            project,
+            checkout,
+            ...provider,
+          }),
+        }
+      : {}),
+  };
 }
 
 export interface SettingsSearchAvailability {
@@ -338,7 +356,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "core-dispatch-detail",
     title: "任务拆分",
     to: "/settings/core",
-    searchTerms: ["Main chat task breakdown delegation 主对话 分派 简单 正常 仔细"],
+    searchTerms: [
+      "Main chat task breakdown delegation solo staged 主对话 分派 单人优先 按需并行 分阶段",
+    ],
   },
   {
     id: "core-worker-policy",
@@ -350,7 +370,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "core-confirmation",
     title: "模型确认时间",
     to: "/settings/core",
-    searchTerms: ["Core 倒计时 10 秒 派单 等待 推荐模型"],
+    searchTerms: ["Core 倒计时 10 秒 派单 等待 推荐模型 立即开始 Start immediately"],
   },
   {
     id: "core-default-model-notes",

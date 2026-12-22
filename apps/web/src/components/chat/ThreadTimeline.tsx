@@ -5,25 +5,23 @@ import {
 } from "./WorkerQuotaRecovery";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
-  CoreProjectTimeline,
+  ProjectMainContext,
   workerCardBoundaries,
   WorkerCardBoundaries,
   ProjectWorkerTargets,
   ProjectTaskHistoryContext,
+} from "./projectTimelineContext";
+import {
   emptyProjectTaskHistory,
   projectTaskHistory,
   indexProjectAssignments,
   projectBriefItems,
   projectRunActivity,
   workerTarget,
-} from "./coreProjectTimeline";
+} from "@t3tools/client-runtime/coreProjectTimeline";
 import { useI18n } from "~/i18n/WebI18nContext";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type {
-  CoreTimelineMode,
-  OrchestrationV2ThreadProjection,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -46,7 +44,7 @@ export function ThreadTimeline({
   workerRuns,
   historyCardRuns,
   workerParent,
-  projectMode = null,
+  isProjectMain = false,
   projectProjection = null,
   quotaScope = null,
   ownQuota = null,
@@ -61,7 +59,7 @@ export function ThreadTimeline({
   historyCardRuns?: OrchestrationV2ThreadProjection["historyCardRuns"];
   workerRuns?: OrchestrationV2ThreadProjection["runs"] | undefined;
   workerParent?: ScopedThreadRef | null;
-  projectMode?: CoreTimelineMode | null;
+  isProjectMain?: boolean;
   projectProjection?: Pick<
     OrchestrationV2ThreadProjection,
     "messages" | "subagents" | "runs"
@@ -96,39 +94,36 @@ export function ThreadTimeline({
   const projectedAgents = projectProjection?.subagents;
   const projectedMessages = projectProjection?.messages;
   const index = indexProjectAssignments(projectedAgents);
-  const history =
-    projectMode === "brief"
-      ? projectTaskHistory(
-          visibleTurnItems,
-          projectedMessages,
-          index,
-          environmentId,
-          projectProjection?.runs,
-        )
-      : emptyProjectTaskHistory;
+  const history = isProjectMain
+    ? projectTaskHistory(
+        visibleTurnItems,
+        projectedMessages,
+        index,
+        environmentId,
+        projectProjection?.runs,
+      )
+    : emptyProjectTaskHistory;
   const { reports } = history;
-  const thoughtRuns =
-    projectMode === "brief"
-      ? new Set(
-          visibleTurnItems.flatMap(({ item }) =>
-            item.type === "reasoning" && item.runId ? [item.runId] : [],
-          ),
-        )
-      : undefined;
-  const displayItems =
-    projectMode === "brief"
-      ? projectBriefItems(
-          visibleTurnItems,
-          timelineProps.runningRunId,
-          environmentId,
-          locale,
-          reports,
-          index.discussions,
-          index.agents,
-        )
-      : visibleTurnItems;
+  const thoughtRuns = isProjectMain
+    ? new Set(
+        visibleTurnItems.flatMap(({ item }) =>
+          item.type === "reasoning" && item.runId ? [item.runId] : [],
+        ),
+      )
+    : undefined;
+  const displayItems = isProjectMain
+    ? projectBriefItems(
+        visibleTurnItems,
+        timelineProps.runningRunId,
+        environmentId,
+        locale,
+        reports,
+        index.discussions,
+        index.agents,
+      )
+    : visibleTurnItems;
   const workers = new Map(
-    projectMode !== "brief"
+    !isProjectMain
       ? []
       : visibleTurnItems.flatMap(({ item }) => {
           if (item.type !== "subagent" || item.origin !== "app_owned") return [];
@@ -150,7 +145,7 @@ export function ThreadTimeline({
   });
   const entries = draftEntries ?? serverEntries;
   const cacheKey =
-    activeThreadKey && projectMode ? `${activeThreadKey}\0${projectMode}` : activeThreadKey;
+    activeThreadKey && isProjectMain ? `${activeThreadKey}\0project` : activeThreadKey;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,
     activeThreadKey: cacheKey,
@@ -166,7 +161,7 @@ export function ThreadTimeline({
   }, [cacheKey, detailLoading, entries]);
   return (
     <WorkerCardBoundaries value={boundaries}>
-      <CoreProjectTimeline value={projectMode}>
+      <ProjectMainContext value={isProjectMain}>
         <ProjectTaskHistoryContext value={history}>
           <ProjectWorkerTargets value={workers}>
             <MessagesTimeline
@@ -187,7 +182,7 @@ export function ThreadTimeline({
                 )
               }
               projectActivityLabel={
-                projectMode === "brief"
+                isProjectMain
                   ? projectRunActivity(visibleTurnItems, timelineProps.runningRunId, locale)
                   : undefined
               }
@@ -195,7 +190,7 @@ export function ThreadTimeline({
             />
           </ProjectWorkerTargets>
         </ProjectTaskHistoryContext>
-      </CoreProjectTimeline>
+      </ProjectMainContext>
     </WorkerCardBoundaries>
   );
 }

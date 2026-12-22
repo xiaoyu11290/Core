@@ -1,4 +1,5 @@
 import {
+  coreTaskKeyFromCard,
   isOrchestrationV2WorkActive,
   MessageId,
   ThreadId,
@@ -16,12 +17,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 export interface CoreTaskOwner {
   readonly threadId: ThreadId;
   readonly title: string;
+  readonly projectTaskThreadId?: ThreadId;
   readonly waitingForQuotaChoice?: true;
 }
 
 export interface CoreTaskRouting {
   readonly revision: MessageId;
   readonly archiveIndex?: string;
+  readonly referencedTaskIds?: readonly ThreadId[];
   readonly steering: boolean;
   readonly ownsCurrentRun?: true;
   readonly continuingDispatch?: true;
@@ -136,6 +139,7 @@ export function resolveCoreChildFollowup(
 export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   threadId: ThreadId,
   runId: RunId,
+  request = "",
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
@@ -146,6 +150,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
     readonly continuing_dispatch: number | null;
     readonly pending_task_input: number;
     readonly child_thread_id: string | null;
+    readonly card_key: string | null;
     readonly title: string | null;
   }>`
     WITH current_request AS (
@@ -187,31 +192,33 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
       ORDER BY r.ordinal DESC
       LIMIT 1
     ), assignments AS NOT MATERIALIZED (
-      SELECT subagent_id, run_id, child_thread_id, updated_at
+      SELECT subagent_id, run_id, child_thread_id, updated_at,
+        coalesce(json_extract(payload_json, '$.projectTaskThreadId'), child_thread_id) AS card_key
       FROM orchestration_v2_projection_subagents
       WHERE thread_id = ${threadId} AND origin = 'app_owned' AND status != 'cancelled'
     ), candidates AS (
       -- Drive the child lookups from assignments and report IDs even in a large project.
-      SELECT child_thread_id, updated_at, 2 AS priority FROM assignments WHERE run_id = ${runId}
+      SELECT child_thread_id, updated_at, card_key, 2 AS priority FROM assignments WHERE run_id = ${runId}
       UNION ALL
-      SELECT child_thread_id, updated_at, 1 FROM reported_tasks
+      SELECT child_thread_id, updated_at, card_key, 1 FROM reported_tasks
       CROSS JOIN assignments ON subagent_id = task_id
       UNION ALL
-      SELECT child_thread_id, updated_at, 0 FROM assignments
+      SELECT child_thread_id, updated_at, card_key, 0 FROM assignments
       WHERE run_id = (SELECT run_id FROM previous_user_request)
         AND NOT EXISTS (SELECT 1 FROM reported_tasks) AND EXISTS (SELECT 1 FROM direct_inputs)
     ), owners AS (
-      SELECT child.thread_id, child.title, MAX(task.priority) AS priority, MAX(task.updated_at) AS updated_at
+      SELECT child.thread_id, child.title, task.priority, MAX(task.updated_at) AS updated_at,
+        CASE WHEN min(task.card_key) = max(task.card_key) THEN min(task.card_key) END AS card_key
       FROM candidates task
       CROSS JOIN orchestration_v2_projection_threads child ON child.thread_id = task.child_thread_id
       JOIN orchestration_v2_projection_threads parent ON parent.thread_id = ${threadId}
       WHERE child.project_id = parent.project_id AND child.archived_at IS NULL AND child.deleted_at IS NULL
         AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
         AND json_extract(child.payload_json, '$.lineage.parentThreadId') = ${threadId}
-      GROUP BY child.thread_id, child.title
+      GROUP BY child.thread_id, child.title, task.priority
     )
     SELECT (SELECT COUNT(*) FROM direct_inputs) + EXISTS (SELECT 1 FROM reported_tasks) > 1 AS steering,
-      latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title,
+      latest_input.message_id AS revision, owners.thread_id AS child_thread_id, owners.title, owners.card_key,
       CASE WHEN current_request.task_id IS NULL THEN 0 ELSE EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs q
         JOIN orchestration_v2_projection_messages m ON m.message_id = json_extract(q.payload_json, '$.userMessageId')
@@ -254,16 +261,32 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
   `;
   const current = rows[0];
   if (!current) return null;
-  const index = yield* sql<{
-    line: string;
-  }>`SELECT '#'||seq_num||' '||substr(title,1,48)||' ['||status||'] '||substr(coalesce(archive_summary,''),1,64) AS line FROM core_project_tasks WHERE project_id=(SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id=${threadId}) AND root_thread_id=${threadId} AND status!='deleted' ORDER BY updated_at DESC,card_id LIMIT 40`;
+  const numbers = new Set<number>();
+  for (const match of request.matchAll(
+    /(?:[#＃]|任务\s*第?\s*)(\d{1,9})(?!\w)|第\s*(\d{1,9})\s*(?:号|个)任务/gu,
+  )) {
+    if (
+      /^[#＃]/u.test(match[0]) &&
+      /(?:[\w/]|\b(?:issue|pr|pull request)\s*)$/iu.test(
+        request.slice(Math.max(0, match.index - 32), match.index),
+      )
+    )
+      continue;
+    numbers.add(Number(match[1] ?? match[2]));
+    if (numbers.size === 8) break;
+  }
+  const index = numbers.size
+    ? yield* sql<{ line: string; card: string }>`
+        SELECT card_id AS card, '#'||seq_num||' '||substr(title,1,60)||' ['||status||'] '||card_id AS line
+        FROM core_project_tasks WHERE project_id=(SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id=${threadId})
+          AND root_thread_id=${threadId} AND status!='deleted' AND ${sql.in("seq_num", [...numbers])}
+        ORDER BY seq_num LIMIT 8`
+    : [];
   return {
     ...(index.length
       ? {
-          archiveIndex: index
-            .map((row) => row.line)
-            .join("\n")
-            .slice(0, 3000),
+          archiveIndex: index.map((row) => row.line).join("\n"),
+          referencedTaskIds: index.flatMap((row) => coreTaskKeyFromCard(row.card) ?? []),
         }
       : {}),
     revision: MessageId.make(current.revision),
@@ -277,6 +300,7 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
             {
               threadId: ThreadId.make(row.child_thread_id),
               title: row.title,
+              ...(row.card_key ? { projectTaskThreadId: ThreadId.make(row.card_key) } : {}),
               ...(row.quota_choice === 1 ? { waitingForQuotaChoice: true as const } : {}),
             },
           ]
@@ -288,18 +312,29 @@ export const readCoreTaskRouting = Effect.fn("CoreTaskRouting.read")(function* (
 function describeOwners(owners: ReadonlyArray<CoreTaskOwner>): string {
   return owners
     .slice(0, 5)
-    .map(({ title, threadId }) => `${title.replace(/\s+/g, " ").slice(0, 100)} (${threadId})`)
+    .map(
+      ({ title, threadId, projectTaskThreadId }) =>
+        `${title.replace(/\s+/g, " ").slice(0, 100)} (threadId=${threadId}${projectTaskThreadId ? " projectTaskThreadId=" + projectTaskThreadId : ""})`,
+    )
     .join("、");
 }
 
 export function coreTaskRoutingBrief(context: CoreTaskRouting | null): string {
   if (!context?.owners.length) return context?.archiveIndex ?? "";
-  const owners = describeOwners(context.owners);
+  const targets = context.referencedTaskIds;
+  const owners = describeOwners(
+    targets?.length && !context.steering
+      ? context.owners.filter(
+          (owner) => owner.projectTaskThreadId && targets.includes(owner.projectTaskThreadId),
+        )
+      : context.owners,
+  );
+  if (!owners) return context.archiveIndex ?? "";
   return [
     context.archiveIndex,
     context.steering
       ? `这是用户对当前工作的引导。把更新交回 ${owners}，用 t3_thread_send 保留原上下文。`
-      : `本轮或上轮的负责人：${owners}。已核实的答案由主对话直接回复。需要查证或修订时，找到对应任务和负责人，用 t3_thread_send 续办。使用旧成果制作另一份成品时，按用户的模型备注选负责人，附上原文件。新成品或同一成品中可分别制作的组件可用 separate_deliverable 另派给有对应专长的成员，写清独立的文件和接口，再由原负责人集成；需要独立验收时可另派复核者（independentWork.reason=independent_review），注明其可核查的产出。`,
+      : `本轮或上轮的负责人：${owners}。只在续办同一成果时沿用。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -329,12 +364,16 @@ export function managerProposalIssue(context: CoreTaskRouting | null, revision?:
   return coreProposalRevisionIssue(context, revision);
 }
 
+export function dispatchWorkerLimit(detail?: CoreDispatchDetail | null) {
+  return detail === "simple" ? 2 : detail === "detailed" ? Infinity : 4;
+}
+
 export function dispatchLimitIssue(
   context: CoreTaskRouting | null,
   detail: CoreDispatchDetail | null | undefined,
   target?: ThreadId,
 ) {
-  const limit = detail === "simple" ? 2 : detail === "detailed" ? Infinity : 4;
+  const limit = dispatchWorkerLimit(detail);
   if (
     context?.ownsCurrentRun &&
     context.owners.length >= limit &&
@@ -349,6 +388,7 @@ export function newCoreTaskIssue(
     readonly independent: boolean;
     readonly detail?: CoreDispatchDetail | null | undefined;
     readonly specialistHandoff?: boolean | undefined;
+    readonly projectTaskThreadId?: ThreadId | undefined;
     readonly title?: string | undefined;
     readonly revision?: MessageId;
   },
@@ -362,6 +402,16 @@ export function newCoreTaskIssue(
     return "子任务已达到额度上限，正在等待用户选择恢复方式。";
   if (context.steering && !(options.independent && options.specialistHandoff))
     return `这是当前工作的引导更新。请把新要求用 t3_thread_send 发给对应负责人：${describeOwners(context.owners)}。需要另起一项工作时，请让用户从主会话发送新任务。`;
+  if (
+    options.projectTaskThreadId &&
+    !context.steering &&
+    !context.ownsCurrentRun &&
+    context.owners.every(
+      (owner) =>
+        owner.projectTaskThreadId && owner.projectTaskThreadId !== options.projectTaskThreadId,
+    )
+  )
+    return;
   const title = options.title?.trim();
   if (context.continuingDispatch && title && context.owners.every((owner) => owner.title !== title))
     return;

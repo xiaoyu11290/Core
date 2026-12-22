@@ -219,13 +219,15 @@ Returns:
 Unavailable providers include model-visible constraints such as missing V2
 adapter support, disabled state, missing executable, or missing authentication.
 
-The model list is short on purpose: catalogs such as OpenCode can hold hundreds
-of models, and every call lands in the agent's context. Each provider lists
-custom, favorite, and the caller's own models, plus all current (non-legacy)
-models for Codex, Claude, Muse, and Grok, or the first 8 current models in the
-user's model order for other providers. `omittedModels` counts the rest, and the
-`search` input finds them, legacy models included. `delegate_task` still accepts
-any catalog model.
+Every returned model consumes context. Core project coordinators receive at most
+eight models per provider, prioritizing saved model notes, favorites and the
+inherited model in the user's model order. Other callers get custom models,
+favorites and their own model, plus all current models for Codex, Claude, Muse
+and Grok, or the first eight current models for other providers.
+
+`omittedModels` counts eligible models left out of the result. Use `search` with
+a model ID or specialty to narrow the list, including legacy models. A model
+doesn't have to appear on the short list to be eligible for `delegate_task`.
 
 ### `delegate_task`
 

@@ -14,16 +14,16 @@ import { makeStreamingTimelineFixture } from "../../test-fixtures";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
 import { taskBodyText, taskNodeTitle } from "@t3tools/shared/coreTaskText";
 import { expect, it } from "vite-plus/test";
-import { linkedTaskIds, projectReply } from "./projectReply";
+import { linkedTaskIds, projectReply } from "@t3tools/client-runtime/projectReply";
 import {
   foldedDispatchSummary,
-  workerCardBoundaries,
-  dispatchSummary,
   indexProjectAssignments,
   projectTaskHistory,
   projectBriefItems,
   publicDispatchCopy,
-} from "./coreProjectTimeline";
+} from "@t3tools/client-runtime/coreProjectTimeline";
+import { workerCardBoundaries } from "./projectTimelineContext";
+import { dispatchSummary } from "@t3tools/shared/coreTaskText";
 
 it("summarizes dispatch goals without exposing templates or losing distinct follow-ups", () => {
   expect(publicDispatchCopy("派单说明：请 [[gemini-4-hydrogen]] 调研矩阵论。")).toEqual({
@@ -407,7 +407,7 @@ it("replaces only the matching dispatch when the final sentence already names it
   });
 });
 
-it("keeps dispatches short, preserves the complete final and recovers evidence from silent completions", () => {
+it("keeps short and detailed answers intact and recovers a concise linked result when silent", () => {
   const root = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("main") };
   const result = [
     "已核对 48 份文件。",
@@ -426,17 +426,53 @@ it("keeps dispatches short, preserves the complete final and recovers evidence f
     projectTaskTitle: "资料迁移",
   };
   const short = "[执行](#core-worker-1) 已核对 48 份文件，详见 [记录](#core-task-1)。";
-  for (const options of [{ dispatch: true }, { stageOnly: true }, { partial: true }]) {
+  for (const options of [{ dispatch: true }, { partial: true }]) {
     expect(projectReply(short, root, [task], true, options)).not.toContain("inventory.csv");
   }
   for (const text of ["", quietChildReceipt, short]) {
     const final = projectReply(text, root, [task], true);
-    expect(final).toContain("/data/archive/inventory.csv");
-    expect(final).toContain("sha256sum -c SHA256SUMS");
-    expect(final).toContain("待确认是否清理源文件");
+    expect(final).toContain("48 份文件");
+    expect(final).not.toContain("sha256sum -c SHA256SUMS");
+    expect(final).not.toContain("核验细节");
+    if (text === short) {
+      expect(final).not.toContain("\n");
+      expect(final).not.toContain("是否清理");
+    } else expect(final).toContain("待确认是否清理源文件");
     expect(final.match(/t3-thread:/gu)).toHaveLength(1);
     expect(final.match(/projectTask=/gu)).toHaveLength(1);
   }
+  const fallback = projectReply(
+    "",
+    root,
+    [{ ...task, result: "已完成。\n## 结果\n共更新了 7 份简报。\n过程日志" }],
+    true,
+  );
+  expect(fallback).toContain("7 份简报");
+  expect(fallback).not.toContain("过程日志");
+  const sameCard = projectReply(
+    "",
+    root,
+    [
+      task,
+      { ...task, result: "抽检通过。", childThreadId: ThreadId.make("second") },
+      { ...task, result: "**尚未验证**移动端。\n流程记录", childThreadId: ThreadId.make("third") },
+      {
+        ...task,
+        result: "图标已更新。回归测试未通过，无法在安卓端打开。",
+        childThreadId: ThreadId.make("fourth"),
+      },
+    ],
+    true,
+  );
+  expect(sameCard.match(/projectTask=/gu)).toHaveLength(1);
+  expect(sameCard).toContain("待确认是否清理");
+  expect(sameCard).toContain("尚未验证移动端");
+  expect(sameCard).toContain("回归测试未通过");
+  expect(sameCard).not.toContain("流程记录");
+  expect(
+    projectReply("", root, [{ ...task, result: "## 更新了 7 份简报\n待核实附件" }], true),
+  ).toContain("更新了 7 份简报。待核实附件。");
+  expect(sameCard.split("\n\n")).toHaveLength(1);
   const long = [
     "**交付物**",
     "- [清单](/data/archive/inventory.csv)",
@@ -477,9 +513,7 @@ it("does not expand a stage into the final report while another required assignm
     indexProjectAssignments([first, second]),
     env,
   );
-  const item = projectBriefItems(rows, null, env, "en", history.reports)[0]?.item;
-  expect(item?.type === "assistant_message" && item.text).not.toContain("Review pending.");
-  expect(item?.type === "assistant_message" && item.text).toContain("Verified the archive.");
+  expect(projectBriefItems(rows, null, env, "en", history.reports)).toHaveLength(0);
   const continuation = { ...second, runId: RunId.make("later") };
   const later = projectTaskHistory(
     rows,
@@ -488,6 +522,33 @@ it("does not expand a stage into the final report while another required assignm
     env,
   );
   expect(later.reports.get(f.runId)?.stageOnly).toBe(false);
+  const final = projectBriefItems(rows, null, env, "en", later.reports)[0]?.item;
+  expect(final?.type === "assistant_message" && final.text).toContain("Verified the archive.");
+  expect(final?.type === "assistant_message" && final.text).not.toContain("Review pending.");
+  for (const text of ["Verified the archive.", "Verified the [archive](#core-task-1)."]) {
+    const reply: OrchestrationV2TurnItem = {
+      ...f.base("reply", f.runId, 2),
+      type: "assistant_message",
+      phase: "final_answer",
+      streaming: false,
+      messageId: MessageId.make("reply"),
+      text,
+    };
+    const [inline] = projectBriefItems(
+      [...rows, { item: reply }],
+      null,
+      env,
+      "en",
+      later.reports,
+      undefined,
+      undefined,
+      "inline",
+    );
+    expect(
+      inline?.item.type === "assistant_message" &&
+        inline.item.text.match(/projectTask=task%3Acard/gu),
+    ).toHaveLength(1);
+  }
 });
 
 it("recovers old card transitions from assignments without inventing the history mode", () => {

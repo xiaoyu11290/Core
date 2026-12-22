@@ -124,6 +124,7 @@ function FileMenu({ menu, leave }: { menu: AppBarMenu; leave: (run: () => void) 
 }
 
 export function CoreThreadTools({
+  initialCard,
   thread,
   project,
   cwd,
@@ -133,14 +134,18 @@ export function CoreThreadTools({
   menus,
   link,
   dismiss,
-}: CorePanelProps & { menus: readonly AppBarMenu[]; dismiss: () => void }) {
+}: CorePanelProps & {
+  initialCard?: string | undefined;
+  menus: readonly AppBarMenu[];
+  dismiss: () => void;
+}) {
   const c = useCoreTheme();
   const insets = useSafeAreaInsets();
   const [shown, setShown] = useState(true);
   const [page, setPage] = useState<Page>("tasks");
   const [subpage, setSubpage] = useState<
     "quick" | "defaults" | { card: string } | { path: string } | null
-  >(null);
+  >(initialCard ? { card: initialCard } : null);
   const after = useRef<(() => void) | { file: string } | null>(null);
   const [resumeSearch, setResumeSearch] = useState<FilePaneSearch | null>(null);
   const inPreview = useRef(false);

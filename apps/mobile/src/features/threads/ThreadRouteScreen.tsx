@@ -32,6 +32,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Keyboard } from "react-native";
 import * as Option from "effect/Option";
 import {
   AuthOrchestrationOperateScope,
@@ -410,16 +411,22 @@ function ThreadRouteContent(
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
+  const root =
+    corePhone && selectedThread
+      ? conversationRoot(selectedThread, selectedEnvironmentRuntime?.serverConfig ?? null)
+      : undefined;
+  const coreMain =
+    !!selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.coreProjectTasks &&
+    !!selectedThread &&
+    selectedThread.id === root;
+  const [requestedTask, setRequestedTask] = useState<{ key: string; card: string } | null>(null);
   const taskLink = useCurrentTaskLink(
     corePhone && selectedThread
-      ? taskForConversation(
-          props.route.params?.coreTask,
-          selectedThread,
-          conversationRoot(selectedThread, selectedEnvironmentRuntime?.serverConfig ?? null),
-        )
+      ? taskForConversation(props.route.params?.coreTask, selectedThread, root)
       : undefined,
   );
   const composer = useThreadComposerState({
+    coreMain,
     startSideChat,
     projectTaskThreadId: taskLink?.taskKey,
   });
@@ -1026,8 +1033,11 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
-  const coreMain =
-    corePhone && selectedThread.id === conversationRoot(selectedThread, serverConfig);
+  const panelKey = scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+  const openTask = (card: string) => {
+    Keyboard.dismiss();
+    setRequestedTask({ key: panelKey, card });
+  };
   const renderThreadRouteBody = () => (
     <>
       <GitActionProgressOverlay
@@ -1038,9 +1048,17 @@ function ThreadRouteContent(
 
       <>
         <ThreadScreenBinding
+          onOpenProjectTask={
+            coreMain && selectedThreadProject && !props.inspectorPresentation ? openTask : undefined
+          }
           header={
             props.inspectorPresentation ? null : (
               <ThreadHeader
+                requestedTask={
+                  requestedTask?.key === panelKey && coreMain
+                    ? { card: requestedTask.card, dismiss: () => setRequestedTask(null) }
+                    : undefined
+                }
                 corePanel={
                   corePhone && selectedThreadProject
                     ? {

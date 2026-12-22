@@ -2755,10 +2755,8 @@ html:root[data-interface-accent] {
 .messages-timeline-row-frame[data-project-turn-start] {
   padding-block-start: 0.75rem;
 }
-[data-project-timeline="brief"] [data-message-role="user"] {
-  padding-block-end: 0.5rem;
-}
-[data-project-timeline="brief"] [data-message-role="assistant"] {
+[data-project-timeline] [data-message-role="user"],
+[data-project-timeline] [data-message-role="assistant"] {
   padding-block-end: 0.5rem;
 }
 .project-response-body .chat-markdown,

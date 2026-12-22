@@ -2,16 +2,14 @@ import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { isDirectProjectDiscussion } from "@t3tools/shared/coreProjectMemory";
 import { stripDispatchRole } from "@t3tools/shared/coreTaskText";
 import { quietChildReceipt } from "@t3tools/shared/coreProjectRole";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { projectReply } from "./projectReply";
+import { scopedThreadKey } from "./environment/scoped.ts";
+import { linkedTaskIds, projectReply, projectTaskMarkdown } from "./projectReply.ts";
 import { coreTaskCardId, MessageId } from "@t3tools/contracts";
 import type {
-  CoreTimelineMode,
   UserInputAttachmentAnswerPayload,
   EnvironmentId,
   NodeId,
   OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   RunId,
@@ -24,75 +22,14 @@ import {
   mcpAppFromToolItem,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
-import { createContext } from "react";
 import type { Nodes } from "mdast";
-import { fromMarkdown } from "mdast-util-from-markdown";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
 
-export type CardBoundary = Pick<
-  NonNullable<OrchestrationV2Run["projectDispatch"]>,
-  "previousTitle" | "title" | "reuseReason"
-> & {
-  historyMode: "fresh" | "continued" | "unknown";
-};
-export const WorkerCardBoundaries = createContext<ReadonlyMap<MessageId, CardBoundary>>(new Map());
+const markdown = unified().use(remarkParse);
 
-export function workerCardBoundaries(
-  runs: readonly OrchestrationV2Run[] | undefined,
-  assignments: readonly OrchestrationV2Subagent[] | undefined,
-  history?: OrchestrationV2ThreadProjection["historyCardRuns"],
-) {
-  const boundaries = new Map<MessageId, CardBoundary>();
-  if (!runs?.length && !history?.length) return boundaries;
-  const titles = new Map<string, string>();
-  const keys = new Map<NodeId, string>();
-  for (const task of assignments ?? []) {
-    if (task.childThreadId !== runs?.[0]?.threadId) continue;
-    const key = task.projectTaskThreadId ?? task.childThreadId;
-    if (!key) continue;
-    keys.set(task.id, key);
-    if (task.projectTaskTitle) titles.set(key, task.projectTaskTitle);
-    else if (task.title && key === task.childThreadId) titles.set(key, task.title);
-  }
-  const live = new Set(runs?.map((run) => run.id));
-  const archived = history?.filter((run) => {
-    if (run.title) titles.set(run.projectTaskThreadId, run.title);
-    return !live.has(run.id);
-  });
-  const ordered = archived?.length
-    ? [...archived, ...(runs ?? [])].sort((a, b) => a.ordinal - b.ordinal)
-    : (runs ?? []);
-  let previous: string | undefined;
-  for (const run of ordered) {
-    if (
-      "status" in run &&
-      (run.status === "queued" ||
-        run.status === "rolled_back" ||
-        (run.status === "cancelled" && !run.startedAt))
-    )
-      continue;
-    const key =
-      run.projectTaskThreadId ??
-      ("delegatedTaskId" in run && run.delegatedTaskId && keys.get(run.delegatedTaskId));
-    if (!key) continue;
-    const dispatch = "projectDispatch" in run ? run.projectDispatch : undefined;
-    if (dispatch?.title) titles.set(key, dispatch.title);
-    const from = dispatch ? dispatch.previousTaskId : previous;
-    if (from && key !== from && run.userMessageId)
-      boundaries.set(run.userMessageId, {
-        previousTitle: dispatch?.previousTitle ?? titles.get(from),
-        title: dispatch?.title ?? titles.get(key),
-        reuseReason: dispatch?.reuseReason,
-        historyMode: dispatch?.historyMode ?? "unknown",
-      });
-    previous = key;
-  }
-  return boundaries;
-}
-
-export const CoreProjectTimeline = createContext<CoreTimelineMode | null>(null);
 type Item = OrchestrationV2ProjectedTurnItem["item"];
 type Task = Extract<Item, { type: "subagent" }>;
-export const ProjectWorkerTargets = createContext<ReadonlyMap<string, Task>>(new Map());
 
 type ReportSource = Extract<
   Extract<Item, { type: "notification" }>["source"],
@@ -107,9 +44,6 @@ export type ProjectReportTarget = {
   providerInstanceId?: OrchestrationV2Subagent["providerInstanceId"] | undefined;
   model?: string | undefined;
 };
-export const ProjectReportTargets = createContext<ReadonlyMap<string, ProjectReportTarget> | null>(
-  null,
-);
 export type ProjectReportTask = { id: string; title: string };
 type ProjectReport = {
   source: ReportSource;
@@ -131,7 +65,6 @@ export const emptyProjectTaskHistory: ProjectTaskHistory = {
   reports: new Map(),
   assignments: new Map(),
 };
-export const ProjectTaskHistoryContext = createContext(emptyProjectTaskHistory);
 
 // A later continuation of the same card must not turn a past final reply into a stage update.
 function dispatchGroup(task: OrchestrationV2Subagent) {
@@ -405,8 +338,6 @@ function hasVisibleToolResult(item: ToolItem) {
   return visible;
 }
 
-export { dispatchSummary, stripDispatchRole } from "@t3tools/shared/coreTaskText";
-
 export function publicDispatchCopy(prompt: string) {
   const first = stripDispatchRole(prompt).split(/\r?\n/u, 1)[0] ?? "";
   const sentence = /^(?:派单说明[：:]|Dispatch:)\s*(.{1,240})$/u.exec(first)?.[1];
@@ -461,7 +392,7 @@ function withoutWorkerPreviews(item: Reply) {
       node.children.forEach(visit);
     }
   };
-  visit(fromMarkdown(text));
+  visit(markdown.parse(text));
   const result = cursor ? pieces.join("") + text.slice(cursor) : text;
   previewFreeText.set(item, result);
   return result;
@@ -496,6 +427,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
     NodeId,
     Pick<OrchestrationV2Subagent, "projectTaskThreadId" | "stageTitle" | "projectTaskTitle">
   >,
+  presentation: "separate" | "inline" = "separate",
 ) {
   const tasks = new Map<NodeId, Task>();
   type Dispatch = { first: number; latest: Task };
@@ -715,6 +647,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           !item.attachments?.length &&
           receipt.taskIds.length &&
           (report?.userCommentOnly ||
+            (report?.stageOnly && evidence.every((task) => task?.status === "completed")) ||
             (report?.taskCards?.length &&
               report.taskCards.every((card) => {
                 const last = latestReport.get(card.id);
@@ -762,11 +695,20 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
                 { environmentId, threadId: item.threadId },
                 evidence,
                 locale === "zh-CN",
-                { source: item, stageOnly: report?.stageOnly },
+                { source: item },
               );
-        const text = report?.taskCards?.length
+        const cards = report?.taskCards;
+        let text = cards?.length
           ? summary
           : completionReply(summary, targets, environmentId, locale);
+        if (presentation === "inline" && cards?.length && !item.streaming) {
+          const root = { environmentId, threadId: item.threadId };
+          const linked = linkedTaskIds(summary, root);
+          const missing = cards
+            .filter((card) => !linked.has(card.id))
+            .map((card) => projectTaskMarkdown(root, card.id, card.title, locale === "zh-CN"));
+          if (missing.length) text += "\n\n" + missing.join(locale === "zh-CN" ? "、" : ", ");
+        }
         return text === item.text && !attachedPreview
           ? [row]
           : [
@@ -820,6 +762,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
           if (
             answered.has(item.runId) ||
             report.userCommentOnly ||
+            (report.stageOnly && report.evidence.every((task) => task?.status === "completed")) ||
             (report.question && !report.evidence.some((task) => task?.status === "waiting"))
           )
             return [];
@@ -836,7 +779,6 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
                 { environmentId, threadId: item.threadId },
                 report.evidence,
                 locale === "zh-CN",
-                { stageOnly: report.stageOnly },
               ),
             };
             return [{ ...row, item: reply }];
@@ -853,7 +795,7 @@ export function projectBriefItems<T extends Pick<OrchestrationV2ProjectedTurnIte
         return item.outcome === "failed" || item.source.kind === "delegated_task" ? [row] : [];
       }
       case "user_input_request":
-        return [];
+        return presentation === "inline" ? [row] : [];
       case "approval_request":
         return item.status === "waiting" || item.status === "pending" || item.status === "running"
           ? [row]

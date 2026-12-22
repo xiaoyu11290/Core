@@ -30,6 +30,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import "~/components/ChatView";
 import { AppRoot } from "~/AppRoot";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { setAppearanceMode, setTheme } from "~/hooks/useTheme";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
@@ -96,9 +97,9 @@ it("edits conversations and notifications directly and retains the environment a
     expect(screen.container.querySelector("main header a")).toBeNull();
   });
   await screen.getByRole("button", { name: "主对话与任务", exact: true }).click();
-  const normal = screen.getByRole("radio", { name: "正常", exact: true });
+  const normal = screen.getByRole("radio", { name: "按需并行", exact: true });
   await expect.element(normal).toBeChecked();
-  await expect.element(screen.getByRole("radio", { name: "仔细", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("radio", { name: "分阶段", exact: true })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "发送账号", exact: true }))
     .not.toBeInTheDocument();
@@ -122,6 +123,44 @@ it("edits conversations and notifications directly and retains the environment a
     instanceId: "codex",
   });
   await expect.element(screen.getByRole("heading", { name: "多账号管理" })).toBeVisible();
+  await screen.getByRole("link", { name: "模型与分工", exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/models");
+  expect(router.state.location.search).toMatchObject({
+    machine: ENVIRONMENT_ID,
+    instanceId: "codex",
+  });
+  await expect.element(screen.getByRole("heading", { name: "Codex", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Cursor" })).not.toBeInTheDocument();
+  await screen.getByRole("link", { name: "全部模型", exact: true }).click();
+  await expect.element(screen.getByRole("heading", { name: "Cursor" })).toBeVisible();
+  await screen.getByRole("link", { name: "Codex 账号与连接", exact: true }).click();
+  await expect.poll(() => router.state.location.pathname).toBe("/settings/providers");
+  expect(router.state.location.search).toMatchObject({
+    machine: ENVIRONMENT_ID,
+    instanceId: "codex",
+  });
+  await expect.element(screen.getByRole("switch", { name: "启用 Codex" })).toBeVisible();
+  const search = screen.getByRole("combobox", { name: "搜索设置" });
+  await search.fill("Codex 分工");
+  await screen.getByRole("option", { name: /Codex 模型与分工/ }).click();
+  await expect.element(screen.getByRole("heading", { name: "Codex", exact: true })).toBeVisible();
+  expect(router.state.location.search).toMatchObject({
+    machine: ENVIRONMENT_ID,
+    instanceId: "codex",
+  });
+  openCommandPalette({ query: "Cursor 模型" });
+  await page.getByRole("option", { name: /Cursor 模型与分工/ }).click();
+  await expect.element(screen.getByRole("heading", { name: "Cursor", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { name: "Codex", exact: true }))
+    .not.toBeInTheDocument();
+  await search.fill("codex 账号");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("heading", { name: "多账号管理" })).toBeVisible();
+  expect(router.state.location.search).toMatchObject({
+    machine: ENVIRONMENT_ID,
+    instanceId: "codex",
+  });
   await screen.getByRole("button", { name: "通知", exact: true }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/attention");
   const alertSwitch = screen.getByRole("switch", { name: "应用内通知" });

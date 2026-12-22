@@ -2207,6 +2207,27 @@ describe("OrchestratorMcpService provider resolution", () => {
 
     it.effect("returns project-specific model notes to its lead and searches those notes", () =>
       Effect.gen(function* () {
+        const many = [
+          {
+            ...catalog[0]!,
+            models: [
+              ...Array.from({ length: 50 }, (_, i) => model("custom-" + i, { isCustom: true })),
+              model("gpt-6.2-sol"),
+            ],
+          },
+        ];
+        const compact = yield* capabilitiesWith(undefined, true, many);
+        assert.lengthOf(compact.providers[0]!.models, 8);
+        assert.equal(compact.providers[0]!.omittedModels, 43);
+        assert.include(
+          compact.providers[0]!.models.map((m) => m.id),
+          "gpt-6.2-sol",
+        );
+        const precise = yield* capabilitiesWith("custom-49", true, many);
+        assert.deepEqual(
+          precise.providers[0]!.models.map((m) => m.id),
+          ["custom-49"],
+        );
         const result = yield* capabilitiesWith("复核论文", true);
         assert.deepEqual(
           result.providers.flatMap((p) => p.models),
@@ -2370,8 +2391,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           ].map((id) => "openai/" + id);
           const relay = [{ ...catalog[1]!, models: [...ids, "oc/m11"].map((id) => model(id)) }];
           const director = listing(yield* capabilitiesWith(undefined, true, relay))[0]!;
-          assert.deepEqual(director.models, [...ids.slice(0, 8), "oc/m11"]);
-          assert.equal(director.omitted, 1);
+          assert.deepEqual(director.models, [...ids.slice(0, 7), "oc/m11"]);
+          assert.equal(director.omitted, 2);
           const searched = yield* capabilitiesWith("gpt-6-luna", true, relay);
           assert.equal(searched.providers[0]?.models[0]?.id, "openai/gpt-6-luna");
           assert.isUndefined(searched.providers[0]?.models[0]?.usageNote);
@@ -5764,7 +5785,7 @@ describe("OrchestratorMcpService thread stop", () => {
                 {
                   title: "Review docs",
                   task: "Review the documentation independently.",
-                  target: { providerInstanceId: instanceId, model: developerModel },
+                  target: { model: developerModel },
                   independentWork: {
                     deliverable: "Checklist",
                     reason: "independent_review" as const,
@@ -5921,7 +5942,7 @@ describe("OrchestratorMcpService thread stop", () => {
                     : !projectTaskThreadId && {
                         newProjectTaskTitle: more ? "Release evidence" : "Release outline",
                       }),
-                  ...(scenario === "parallel" && more ? {} : { continueDispatch: more }),
+                  continueDispatch: more,
                   independentWork: {
                     deliverable: id,
                     reason:
@@ -5942,9 +5963,7 @@ describe("OrchestratorMcpService thread stop", () => {
             const first = yield* assign(firstOutput, true);
             yield* accept();
             const firstAck = yield* Fiber.join(first);
-            if (scenario === "parallel") {
-              assert.include(firstAck.next ?? "", "projectTaskThreadId");
-            }
+            assert.isDefined(firstAck.projectTaskThreadId);
             yield* worker.drain();
             assert.equal((yield* engine.getThreadProjection(threadId)).runs[0]?.status, "running");
             assert.equal(
@@ -6986,7 +7005,12 @@ describe("OrchestratorMcpService thread stop", () => {
             assert.deepEqual(deliveredIds.toSorted(), [firstAck.taskId, lastAck.taskId].toSorted());
             return;
           }
-          const request = yield* mcp.delegateTask(scope, args).pipe(Effect.forkScoped);
+          const request = yield* mcp
+            .delegateTask(scope, {
+              ...args,
+              ...(scenario === false ? { newProjectTaskTitle: "Locate the entry point" } : {}),
+            })
+            .pipe(Effect.forkScoped);
           const proposals = yield* gate.watch(threadId).pipe(
             Stream.filter((rows) => rows.length > 0),
             Stream.runHead,
@@ -7075,27 +7099,6 @@ describe("OrchestratorMcpService thread stop", () => {
             1,
           );
           if (scenario === "stages") {
-            const task = "请基于现有幻灯片另写一份口语化演讲稿";
-            const wrongOwner = yield* Effect.flip(
-              mcp.sendToThread(
-                { ...scope, coreProjectMain: true },
-                {
-                  threadId: child.thread.id,
-                  message: task,
-                  clientRequestId: "wrong-writer",
-                },
-              ),
-            );
-            assert.include(wrongOwner.message, "editor");
-            const wrongAssignment = yield* Effect.flip(
-              mcp.delegateTask(scope, {
-                ...args,
-                task,
-                clientRequestId: "wrong-writing-model",
-                afterTaskId: ack.taskId,
-              }),
-            );
-            assert.include(wrongAssignment.message, "editor");
             const sourceCardId = `task:${ack.projectTaskThreadId}`;
             const timeline = { projectId, rootThreadId: threadId, closedOffset: 0, timeline: true };
             const delivered = yield* gate.taskBoard({ ...timeline, activityTaskId: sourceCardId });
@@ -7108,14 +7111,14 @@ describe("OrchestratorMcpService thread stop", () => {
                   sourceCardId,
                   mode: "async",
                   clientRequestId: "core-edit",
-                  target: { providerInstanceId: instanceId, model: "editor" },
+                  target: { providerInstanceId: instanceId, model: modelSelection.model },
                   task: "润色文档",
                   afterTaskId: ack.taskId,
                 },
               )
               .pipe(Effect.forkScoped);
             const editProposal = yield* gate.watch(threadId).pipe(
-              Stream.map((rows) => rows.find((row) => row.recommendation.model === "editor")),
+              Stream.map((rows) => rows.find((row) => row.id !== siblingProposal.id)),
               Stream.filter((row) => row !== undefined),
               Stream.runHead,
             );
@@ -7137,7 +7140,7 @@ describe("OrchestratorMcpService thread stop", () => {
               sourceCardId,
             );
             const next = yield* engine.getThreadProjection(second.childThreadId!);
-            assert.equal(next.thread.modelSelection.model, "editor");
+            assert.equal(next.thread.modelSelection.model, modelSelection.model);
             assert.notEqual(next.thread.id, child.thread.id);
             const detail = yield* gate.taskBoard({
               projectId,

@@ -26,6 +26,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
+import { dispatchWorkerLimit } from "./CoreTaskRouting.ts";
 import { projectWorkerCatalog } from "./projectWorkerCatalog.ts";
 import { makeWorkflowStore } from "./CoreWorkflowsStore.ts";
 import {
@@ -91,7 +92,7 @@ export const makeCoreWorkflows = Effect.gen(function* () {
       root,
       workspaceRoot: root.worktreePath ?? project.workspaceRoot,
       runtimeMode: root.runtimeMode,
-      maxParallel: detail === "simple" ? 2 : detail === "detailed" ? 6 : 4,
+      maxParallel: Math.min(6, dispatchWorkerLimit(detail)),
     };
   });
   type Access = Effect.Success<ReturnType<typeof binding>>;
@@ -415,7 +416,7 @@ export const makeCoreWorkflows = Effect.gen(function* () {
     const current = yield* settings.getSettings;
     const detail =
       current.projectCoordinators[projectId]?.dispatchDetail ?? current.coreDispatchDetail;
-    const limit = detail === "simple" ? 2 : detail === "detailed" ? 6 : 4;
+    const limit = Math.min(6, dispatchWorkerLimit(detail));
     for (let run of queue) {
       while (occupied < limit && active(run) < run.maxParallel && run.state === "running") {
         const step = readyStep(run.steps);

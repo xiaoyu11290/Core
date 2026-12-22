@@ -1,6 +1,7 @@
 "use client";
 
 import { useGT } from "gt-react";
+import { Link } from "@tanstack/react-router";
 
 import { turnedOnInstance, welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { configuredProviderIcon } from "../../providerInstances";
@@ -1369,7 +1370,32 @@ export function ProviderInstanceCard({
         icon={titleIconNode}
         headerAction={editorHeaderAction}
       >
-        <SettingsRow title={gt("Status")} status={statusContent} />
+        <SettingsRow
+          title={connectionMethod}
+          status={statusContent}
+          control={
+            environmentId && liveProvider?.installed ? (
+              <Button
+                variant="outline"
+                size="sm"
+                render={
+                  <Link
+                    to="/settings/models"
+                    search={(previous) => ({
+                      machine: environmentId,
+                      project: previous.project,
+                      checkout: previous.checkout,
+                      instanceId,
+                    })}
+                  />
+                }
+              >
+                {locale === "zh-CN" ? "模型与分工" : "Models and roles"}
+                <ChevronRightIcon aria-hidden />
+              </Button>
+            ) : undefined
+          }
+        />
         <SettingsRow
           title={t("providers.action.enable", { provider: displayName })}
           control={
@@ -1385,54 +1411,48 @@ export function ProviderInstanceCard({
             </span>
           }
         />
+        {harnessAccounts &&
+        liveProvider?.installed &&
+        !liveProvider.setup?.canAuthenticate &&
+        liveProvider.status === "ready" ? (
+          <SettingsRow
+            title={locale === "zh-CN" ? "账号" : "Account"}
+            description={
+              locale === "zh-CN"
+                ? "默认使用这台机器上 DeepSeek Harness 已登录的账号。切换登录后，点击「刷新额度」更新余额。"
+                : "Uses this machine’s DeepSeek Harness login by default. Refresh quota after switching accounts in Harness."
+            }
+          />
+        ) : (
+          setup
+        )}
+        {environmentFields.length > 0 ? (
+          <div
+            inert={readOnly}
+            aria-disabled={readOnly || undefined}
+            className={readOnly ? "opacity-50 select-none" : undefined}
+          >
+            {environmentFields.map((field) => (
+              <ProviderEnvironmentFieldRow
+                key={field.name}
+                field={field}
+                variable={readProviderEnvironmentVariable(instance.environment, field.name)}
+                idPrefix={`provider-instance-${instanceId}`}
+                onCommit={updateEnvironmentField}
+                onSecretChange={updateEnvironmentFieldSecret}
+                onRemove={removeEnvironmentField}
+                managedReason={
+                  instanceLocks?.wholeEnvironment || instanceLocks?.environmentNames.has(field.name)
+                    ? instanceLocks.reason
+                    : undefined
+                }
+                secretSources={secretSources}
+                environmentId={environmentId}
+              />
+            ))}
+          </div>
+        ) : null}
       </SettingsSection>
-
-      {setup || environmentFields.length > 0 ? (
-        <SettingsSection title={gt("Account and connection")}>
-          {harnessAccounts &&
-          liveProvider?.installed &&
-          !liveProvider.setup?.canAuthenticate &&
-          liveProvider.status === "ready" ? (
-            <SettingsRow
-              title={locale === "zh-CN" ? "账号" : "Account"}
-              description={
-                locale === "zh-CN"
-                  ? "默认使用这台机器上 DeepSeek Harness 已登录的账号。切换登录后，点击「刷新额度」更新余额。"
-                  : "Uses this machine’s DeepSeek Harness login by default. Refresh quota after switching accounts in Harness."
-              }
-            />
-          ) : (
-            setup
-          )}
-          {environmentFields.length > 0 ? (
-            <div
-              inert={readOnly}
-              aria-disabled={readOnly || undefined}
-              className={readOnly ? "opacity-50 select-none" : undefined}
-            >
-              {environmentFields.map((field) => (
-                <ProviderEnvironmentFieldRow
-                  key={field.name}
-                  field={field}
-                  variable={readProviderEnvironmentVariable(instance.environment, field.name)}
-                  idPrefix={`provider-instance-${instanceId}`}
-                  onCommit={updateEnvironmentField}
-                  onSecretChange={updateEnvironmentFieldSecret}
-                  onRemove={removeEnvironmentField}
-                  managedReason={
-                    instanceLocks?.wholeEnvironment ||
-                    instanceLocks?.environmentNames.has(field.name)
-                      ? instanceLocks.reason
-                      : undefined
-                  }
-                  secretSources={secretSources}
-                  environmentId={environmentId}
-                />
-              ))}
-            </div>
-          ) : null}
-        </SettingsSection>
-      ) : null}
 
       {driverKind === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
         <SettingsRow
@@ -1512,13 +1532,29 @@ export function ProviderInstanceCard({
         />
       ) : null}
 
+      {(instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed") ||
+      !driverOption ||
+      deriveProviderSettingsFields(driverOption).length > 0 ? (
+        <SettingsSection
+          title={locale === "zh-CN" ? "运行配置" : "Runtime"}
+          inert={readOnly}
+          aria-disabled={readOnly || undefined}
+          className={readOnly ? "opacity-50 select-none" : undefined}
+        >
+          {runtime ?? runtimeFields}
+        </SettingsSection>
+      ) : null}
+
       <FoldedSettingsSection
         key={instanceId}
         id={`provider-instance-${instanceId}-runtime`}
-        title={translateWebSource(locale, "Advanced provider settings")}
+        defaultOpen={false}
+        title={locale === "zh-CN" ? "高级设置" : "Advanced settings"}
+        summary={
+          locale === "zh-CN" ? "名称、颜色与环境变量" : "Name, color and environment variables"
+        }
       >
         <div className="space-y-4 p-3 sm:p-4">
-          <SettingsRow title={gt("Connection method")} description={connectionMethod} />
           <SettingsSection title={translateWebSource(locale, "Provider appearance")}>
             <SettingsRow
               title={translateWebSource(locale, "Display name")}
@@ -1550,18 +1586,6 @@ export function ProviderInstanceCard({
               }
             />
           </SettingsSection>
-          {(instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed") ||
-          !driverOption ||
-          deriveProviderSettingsFields(driverOption).length > 0 ? (
-            <SettingsSection
-              title={translateWebSource(locale, "Runtime")}
-              inert={readOnly}
-              aria-disabled={readOnly || undefined}
-              className={readOnly ? "opacity-50 select-none" : undefined}
-            >
-              {runtime ?? runtimeFields}
-            </SettingsSection>
-          ) : null}
           <SettingsSection
             title={translateWebSource(locale, "Environment")}
             inert={readOnly || instanceLocks?.wholeEnvironment}

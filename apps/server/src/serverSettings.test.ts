@@ -307,25 +307,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           .pipe(Effect.flatMap(decodeServerSettingsJson));
         yield* service.updateSettings({
           coreQuickActions: buttons,
-          coreTimelineMode: "detailed",
-          projectCoordinators: { [id]: { quickActions: [], timelineMode: "brief", enabled: true } },
+          coreImmediateDispatch: true,
+          projectCoordinators: {
+            [id]: { quickActions: [], confirmationSeconds: 20, enabled: true },
+          },
         });
         const empty = yield* readSaved;
         assert.deepEqual(empty.coreQuickActions, buttons);
         assert.deepEqual(empty.projectCoordinators[id]?.quickActions, []);
-        assert.equal(empty.projectCoordinators[id]?.timelineMode, "brief");
+        assert.equal(empty.projectCoordinators[id]?.confirmationSeconds, 20);
         yield* service.updateSettings({
-          projectCoordinators: { [id]: { quickActions: null, timelineMode: null } },
+          projectCoordinators: { [id]: { quickActions: null, confirmationSeconds: null } },
         });
         const restored = yield* readSaved;
         assert.deepEqual(
           restored.projectCoordinators[id]?.quickActions ?? restored.coreQuickActions,
           buttons,
         );
-        assert.equal(
-          restored.projectCoordinators[id]?.timelineMode ?? restored.coreTimelineMode,
-          "detailed",
-        );
+        assert.isTrue(restored.coreImmediateDispatch);
+        assert.isNull(restored.projectCoordinators[id]?.confirmationSeconds ?? null);
         assert.isTrue(restored.projectCoordinators[id]?.enabled);
       }).pipe(Effect.provide(layerServerSettings())),
   );

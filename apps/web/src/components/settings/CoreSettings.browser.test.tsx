@@ -26,10 +26,16 @@ vi.mock("../../state/server", async (original) => {
   const actual = await original<typeof import("../../state/server")>();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
+  const config = Atom.make({
+    environment: {
+      capabilities: { coreImmediateDispatch: true, projectProviderInstanceOverrides: true },
+    },
+  });
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      configValueAtom: () => config,
       refreshProviders: {
         ...actual.serverEnvironment.refreshProviders,
         permissionAtom: () => allowed,
@@ -128,8 +134,10 @@ it("saves the worker confirmation time for the selected project", async () => {
   update.mockReset().mockResolvedValue({ _tag: "Success" });
   projectScope.mockReturnValue(true);
   await using screen = await render(<CoreSettings />);
-  await expect.element(screen.getByRole("radio", { name: /Environment · Normal/ })).toBeChecked();
-  await screen.getByRole("radio", { name: "Simple", exact: true }).click();
+  await expect
+    .element(screen.getByRole("radio", { name: /Environment · As needed/ }))
+    .toBeChecked();
+  await screen.getByRole("radio", { name: "Solo first", exact: true }).click();
   expect(update).toHaveBeenCalledWith({
     environmentId: "local",
     input: { patch: { projectCoordinators: { research: { dispatchDetail: "simple" } } } },
@@ -140,6 +148,16 @@ it("saves the worker confirmation time for the selected project", async () => {
   expect(update).toHaveBeenCalledWith({
     environmentId: "local",
     input: { patch: { projectCoordinators: { research: { confirmationSeconds: 20 } } } },
+  });
+  await screen.getByLabelText("Model confirmation time").click();
+  await screen.getByRole("option", { name: "Start immediately", exact: true }).click();
+  expect(update).toHaveBeenCalledWith({
+    environmentId: "local",
+    input: {
+      patch: {
+        projectCoordinators: { research: { immediateDispatch: true, confirmationSeconds: null } },
+      },
+    },
   });
 });
 
@@ -240,7 +258,9 @@ function routingFixture() {
   return applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
     coreModelUsageNotes: {
       codex: { "gpt-6.2-sol": "Reconcile receipts for finance" },
-      "codex-studio": { "gpt-6.2-sol": "Check layout for print" },
+      "codex-studio": {
+        "gpt-6.2-sol": "Review React frontend layout for print. Avoid backend work.",
+      },
     },
     projectCoordinators: {
       [ProjectId.make("research")]: {
@@ -360,13 +380,22 @@ it("searches only environment notes in default notes and never exposes notes in 
     .toBeVisible();
   await search.fill("accessibility");
   await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Backend", exact: true }))
+    .not.toBeInTheDocument();
   const specialty = screen.getByRole("button", { name: "Frontend", exact: true });
   await specialty.click();
   await expect.element(search).toHaveValue("Frontend");
   await specialty.click();
   await expect.element(search).toHaveValue("");
   await search.fill("frontend");
-  await expect.element(screen.getByText("No matching models.", { exact: true })).toBeVisible();
+  await expect
+    .element(
+      screen.getByText("Review React frontend layout for print. Avoid backend work.", {
+        exact: true,
+      }),
+    )
+    .toBeVisible();
   await search.fill("receipts");
   await expect
     .element(screen.getByRole("button", { name: "Default note for Sol", exact: true }))

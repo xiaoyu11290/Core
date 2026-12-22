@@ -1525,8 +1525,6 @@ export type CoreWorkProfile = typeof CoreWorkProfile.Type;
 const CoreDispatchDetail = Schema.Literals(["simple", "normal", "detailed"]);
 export type CoreDispatchDetail = typeof CoreDispatchDetail.Type;
 const CoreWorkerPolicy = Schema.Literals(["inherit", "mixed"]);
-const CoreTimelineMode = Schema.Literals(["brief", "detailed"]);
-export type CoreTimelineMode = typeof CoreTimelineMode.Type;
 const CORE_QUICK_ACTION_LIMIT = 6;
 const CoreQuickActions = Schema.Array(
   Schema.Struct({
@@ -1582,7 +1580,6 @@ const ProjectCoordinator = Schema.Struct({
       ]),
     ),
   ),
-  timelineMode: Schema.optionalKey(Schema.NullOr(CoreTimelineMode)),
   quickActions: Schema.optionalKey(Schema.NullOr(CoreQuickActions)),
   modelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
   modelReasoning: Schema.optionalKey(CoreModelReasoning),
@@ -1591,6 +1588,7 @@ const ProjectCoordinator = Schema.Struct({
   instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
   dispatchDetail: Schema.optionalKey(Schema.NullOr(CoreDispatchDetail)),
   workerPolicy: Schema.optionalKey(Schema.NullOr(CoreWorkerPolicy)),
+  immediateDispatch: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   confirmationSeconds: Schema.optionalKey(Schema.NullOr(CoreConfirmationSeconds)),
   reportReviews: Schema.optionalKey(
     Schema.Record(
@@ -1633,9 +1631,6 @@ const ProjectCoordinator = Schema.Struct({
 export type ProjectCoordinator = typeof ProjectCoordinator.Type;
 
 export const ServerSettings = Schema.Struct({
-  coreTimelineMode: CoreTimelineMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("brief" as const)),
-  ),
   coreQuickActions: CoreQuickActions.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_CORE_QUICK_ACTIONS)),
   ),
@@ -1649,6 +1644,8 @@ export const ServerSettings = Schema.Struct({
   coreDefaultWorkerPolicy: CoreWorkerPolicy.pipe(
     Schema.withDecodingDefault(Effect.succeed("mixed" as const)),
   ),
+  // Older clients decode the timer as a closed set of positive durations.
+  coreImmediateDispatch: Schema.optionalKey(Schema.Boolean),
   coreConfirmationSeconds: CoreConfirmationSeconds.pipe(
     Schema.withDecodingDefault(Effect.succeed(10 as const)),
   ),
@@ -1895,6 +1892,31 @@ export const ServerSettings = Schema.Struct({
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
+export function projectConfirmationOverride(project?: ProjectCoordinator) {
+  return project?.immediateDispatch ? 0 : project?.confirmationSeconds;
+}
+
+export function coreConfirmationDelay(settings: ServerSettings, project?: ProjectCoordinator) {
+  return (
+    projectConfirmationOverride(project) ??
+    (settings.coreImmediateDispatch ? 0 : settings.coreConfirmationSeconds)
+  );
+}
+
+export function projectConfirmationPatch(
+  value: string,
+  project?: ProjectCoordinator,
+): ProjectCoordinator {
+  return {
+    ...(value === "0"
+      ? { immediateDispatch: true }
+      : project?.immediateDispatch
+        ? { immediateDispatch: null }
+        : {}),
+    confirmationSeconds: CORE_CONFIRMATION_SECONDS.find((s) => String(s) === value) ?? null,
+  };
+}
+
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
 
 export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | undefined => {
@@ -2117,7 +2139,6 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
-  coreTimelineMode: Schema.optionalKey(CoreTimelineMode),
   coreQuickActions: Schema.optionalKey(CoreQuickActions),
   providerInstanceOrder: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   coreDispatchDetail: Schema.optionalKey(CoreDispatchDetail),
@@ -2125,6 +2146,7 @@ export const ServerSettingsPatch = Schema.Struct({
   coreModelUsageNotes: Schema.optionalKey(CoreModelUsageNotes),
   coreModelReasoning: Schema.optionalKey(CoreModelReasoning),
   coreDefaultWorkerPolicy: Schema.optionalKey(CoreWorkerPolicy),
+  coreImmediateDispatch: Schema.optionalKey(Schema.Boolean),
   coreConfirmationSeconds: Schema.optionalKey(CoreConfirmationSeconds),
   projectCoordinators: Schema.optionalKey(Schema.Record(ProjectId, ProjectCoordinator)),
   setModelFavorites: Schema.optionalKey(

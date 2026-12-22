@@ -1,10 +1,10 @@
 import { useContext } from "react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
-  CoreProjectTimeline,
+  ProjectMainContext,
   ProjectReportTargets,
   ProjectWorkerTargets,
-} from "./coreProjectTimeline";
+} from "./projectTimelineContext";
 import { ProjectWorkerLink } from "./ProjectWorkerLink";
 import { translateChatSource } from "~/i18n/chatSourceMessages";
 import { useI18n } from "~/i18n/WebI18nContext";
@@ -35,7 +35,7 @@ export function MarkdownThreadLink(props: {
   const { locale } = useI18n();
   const workers = useContext(ProjectWorkerTargets);
   const reportTargets = useContext(ProjectReportTargets);
-  const projectConversation = useContext(CoreProjectTimeline) === "brief";
+  const projectConversation = useContext(ProjectMainContext);
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
   const written = useThreadShell(writtenRef);

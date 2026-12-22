@@ -23,12 +23,10 @@ import {
   reportRevision,
   type ProjectMemoryQuery,
 } from "@t3tools/shared/coreProjectMemory";
-import { CoreProjects, dispatchChoices } from "../orchestration-v2/CoreProjects.ts";
+import { CoreProjects } from "../orchestration-v2/CoreProjects.ts";
 import { reviewFilePaths, VerifiedFileRevisions } from "../orchestration-v2/CoreReviewFiles.ts";
 import {
-  editorialWorker,
-  isEditorialAssignment,
-  projectDispatchIssue,
+  projectDispatchTarget,
   resolveProjectCardReference,
 } from "../orchestration-v2/projectCoordinator.ts";
 import {
@@ -382,6 +380,8 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
  */
 const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse", "grok"]);
 const LISTED_MODEL_LIMIT = 8;
+const projectModelChoice =
+  "没有唯一匹配的可用模型。用 orchestrator_capabilities 查询后，在 target 指定 providerInstanceId 和 model。";
 
 /**
  * Lists visible models, keeping pinned models and limiting large catalogs by default.
@@ -394,6 +394,7 @@ function listCapabilityModels(input: {
     | undefined;
   readonly savedNote: (slug: string) => string | null | undefined;
   readonly isPinned: (model: ServerProviderModel) => boolean;
+  readonly compact: boolean;
   readonly searchTerms: ReadonlyArray<string>;
   readonly excluded: readonly string[];
 }) {
@@ -437,13 +438,24 @@ function listCapabilityModels(input: {
     const listed = matches.slice(0, LISTED_MODEL_LIMIT);
     return { listed, omitted: matches.length - listed.length };
   }
+  if (input.compact) {
+    const picked = new Set(visible.filter(input.isPinned).slice(0, LISTED_MODEL_LIMIT));
+    for (const model of visible) {
+      if (picked.size === LISTED_MODEL_LIMIT) break;
+      if (!model.isLegacy) picked.add(model);
+    }
+    const listed = visible.filter((model) => picked.has(model));
+    return { listed, omitted: visible.length - listed.length };
+  }
   const current = visible.filter((model) => !model.isLegacy);
   const shown = new Set(
     FULL_CATALOG_DRIVERS.has(input.provider.driver)
       ? current
       : current.slice(0, LISTED_MODEL_LIMIT),
   );
-  const listed = visible.filter((model) => input.isPinned(model) || shown.has(model));
+  const listed = visible.filter(
+    (model) => model.isCustom || input.isPinned(model) || shown.has(model),
+  );
   return { listed, omitted: visible.length - listed.length };
 }
 
@@ -1621,66 +1633,6 @@ const make = Effect.gen(function* () {
 
   const loadOrchestrationCapableInstanceIds = () =>
     providerAdapters.list().pipe(Effect.map((instanceIds) => new Set(instanceIds)));
-
-  const checkEditorialAssignment = Effect.fn("OrchestratorMcpService.checkEditorialAssignment")(
-    function* (
-      task: string,
-      parent: Pick<OrchestrationV2ThreadShell, "id" | "projectId">,
-      run: OrchestrationV2Run,
-      selected: ModelSelection,
-      settings: Settings,
-      providers: ReadonlyArray<ServerProvider>,
-    ) {
-      const coordinator = settings.projectCoordinators[parent.projectId];
-      if (
-        !coordinator?.enabled ||
-        coordinator.rootThreadId !== parent.id ||
-        (coordinator.workerPolicy ?? settings.coreDefaultWorkerPolicy) !== "mixed" ||
-        !isEditorialAssignment(task)
-      )
-        return false;
-      const writer = editorialWorker(
-        task,
-        settings.coreModelUsageNotes,
-        coordinator.modelUsageNotes,
-        (instance, slug) =>
-          providers.some((p) => p.instanceId === instance && p.models.some((m) => m.slug === slug)),
-      );
-      if (!writer) return false;
-      const messages = (yield* loadThreadRecords(parent.id, ["messages"], {
-        messageRunIds: [run.id],
-        messageRoles: ["user"],
-      })).messages.filter(
-        (m) => m.createdBy === "user" && !m.notification && !m.delegatedCompletion,
-      );
-      const selectedModel = selected.model.toLowerCase();
-      const shortName = selectedModel.split(/[-/]/u).at(-1);
-      if (writer.instanceId === selected.instanceId && writer.model === selected.model)
-        return messages.some((m) => isEditorialAssignment(m.text));
-      const names = [selectedModel, ...(shortName && shortName.length >= 3 ? [shortName] : [])]
-        .map((name) => RegExp.escape(name))
-        .join("|");
-      const explicit = new RegExp(
-        `(?:请让|交给|指定|用|让|由|assign (?:this )?to|use|have)\\s*(?:${names})(?![a-z0-9])`,
-        "iu",
-      );
-      if (
-        messages.some((m) =>
-          m.text
-            .split(/[，,。；;\n]/u)
-            .some(
-              (clause) =>
-                explicit.test(clause) && !/(?:不要|不用|别让|do not|don't)/iu.test(clause),
-            ),
-        )
-      )
-        return false;
-      return yield* failure(
-        "invalid_request",
-        `文稿工作匹配用户的模型备注。请用 delegate_task 交给 ${writer.instanceId} / ${writer.model}，附上原素材；单独的新成品可用 independentWork.reason=separate_deliverable。`,
-      );
-    },
-  );
 
   /** Background agents miss foreground-only health probes; re-probe once before refusing. */
   const assertTargetEnabledForProject = (
@@ -3173,9 +3125,9 @@ const make = Effect.gen(function* () {
               provider.instanceId,
             ),
             searchTerms,
+            compact: coordinatesTasks === true,
             isPinned: (model) =>
               Boolean(savedNote(model.slug)?.trim()) ||
-              model.isCustom ||
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               (settings.favorites ?? []).some(
                 (favorite) =>
@@ -3432,37 +3384,23 @@ const make = Effect.gen(function* () {
               yield* loadOrchestrationCapableInstanceIds(),
             )
           : providers;
-      if (
+      const chooseByTask =
         !isRetryOfAcceptedDelegation &&
-        coordinator?.enabled &&
-        (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed" &&
-        coordinator.rootThreadId === parent.thread.id
-      ) {
-        const issue = projectDispatchIssue(input, visibleProviders, yield* Clock.currentTimeMillis);
-        if (issue) return yield* failure("invalid_request", issue);
-      }
-
+        isProjectManager &&
+        (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed";
+      const selection = chooseByTask
+        ? projectDispatchTarget(input.target, visibleProviders)
+        : input.target;
+      if (chooseByTask && !selection) return yield* failure("invalid_request", projectModelChoice);
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: selection,
         providers,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         ...(coordinatesTasks && !isRetryOfAcceptedDelegation
           ? { projectWorkerSettings: coordinatorSettings }
           : {}),
       });
-      const writingHandoff =
-        isProjectManager &&
-        !isRetryOfAcceptedDelegation &&
-        input.lightweightUse !== "required_capability" &&
-        (yield* checkEditorialAssignment(
-          input.task,
-          parent.thread,
-          parentRun,
-          target.modelSelection,
-          coordinatorSettings,
-          visibleProviders,
-        ));
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3513,39 +3451,7 @@ const make = Effect.gen(function* () {
       const compatible = visibleProviders.filter(
         (p) => !p.supportedRuntimeModes?.length || p.supportedRuntimeModes.includes(runtimeMode),
       );
-      // On a new mixed-model card, let the lead split out another role before yielding.
-      let offerPartner = false;
-      if (
-        isProjectManager &&
-        !isRetryOfAcceptedDelegation &&
-        input.newProjectTaskTitle &&
-        !input.projectTaskThreadId &&
-        !input.afterTaskId &&
-        input.mode !== "wait" &&
-        input.continueDispatch === undefined &&
-        !input.parallel?.length &&
-        input.lightweightUse !== "user_requested" &&
-        (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed"
-      ) {
-        const now = yield* Clock.currentTimeMillis;
-        const alternative = compatible.some((provider) =>
-          provider.models.some(
-            (model) =>
-              !model.isLegacy &&
-              model.slug !== target.modelSelection.model &&
-              coreRoutingQuota(provider, model.slug, now)?.remainingPercent !== 0,
-          ),
-        );
-        if (alternative) {
-          const current = yield* loadThreadRecords(parent.thread.id, ["subagents"], {
-            subagentRunIds: [parentRun.id],
-          });
-          offerPartner = !current.subagents.some(
-            (task) => task.origin === "app_owned" && task.status !== "cancelled",
-          );
-        }
-      }
-      const continueDispatch = coordinatesTasks && (input.continueDispatch ?? offerPartner);
+      const continueDispatch = coordinatesTasks && input.continueDispatch === true;
       const dispatch = {
         type: "delegated_task.request",
         createdBy: "agent",
@@ -3575,11 +3481,21 @@ const make = Effect.gen(function* () {
         runtimeMode,
         interactionMode,
         ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-        // Async delegations wake the parent on every child terminal; wait
-        // delegations deliver through the blocking tool call until `awaitTask`
-        // gives up the wait (timeout, cancelled call) and upgrades the wake.
+        // Blocking waits deliver through the tool until awaitTask gives up and upgrades the wake.
         completionWake: input.mode === "wait" && !coordinatesTasks ? "settled_only" : "always",
       } as const;
+      const routing = isProjectManager
+        ? {
+            independent: !!(
+              input.newProjectTaskTitle ||
+              input.independentWork ||
+              input.afterTaskId
+            ),
+            ...(input.independentWork?.reason === "separate_deliverable"
+              ? { specialistHandoff: true as const }
+              : {}),
+          }
+        : undefined;
       if (input.parallel?.length && isProjectManager) {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))
@@ -3598,33 +3514,19 @@ const make = Effect.gen(function* () {
               (item.target.projectId && item.target.projectId !== parent.thread.projectId)
             )
               return yield* failure("invalid_request", "并行分工仅限本项目。");
-            if (
-              !isRetryOfAcceptedDelegation &&
-              (coordinator.workerPolicy ?? coordinatorSettings.coreDefaultWorkerPolicy) === "mixed"
-            ) {
-              const issue = projectDispatchIssue(item, compatible, yield* Clock.currentTimeMillis);
-              if (issue) return yield* failure("invalid_request", issue);
-            }
+            const partnerTarget = chooseByTask
+              ? projectDispatchTarget(item.target, compatible)
+              : item.target;
+            if (!partnerTarget) return yield* failure("invalid_request", projectModelChoice);
             const partner = yield* resolveTargetRechecking({
               parent,
-              target: item.target,
+              target: partnerTarget,
               providers,
               skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
               ...(!isRetryOfAcceptedDelegation
                 ? { projectWorkerSettings: coordinatorSettings }
                 : {}),
             });
-            const editorial =
-              !isRetryOfAcceptedDelegation &&
-              item.lightweightUse !== "required_capability" &&
-              (yield* checkEditorialAssignment(
-                item.task,
-                parent.thread,
-                parentRun,
-                partner.modelSelection,
-                coordinatorSettings,
-                visibleProviders,
-              ));
             yield* resolveRuntimeMode(parent.thread.runtimeMode, runtimeMode, partner);
             const {
               projectTaskTitle: _cardTitle,
@@ -3650,10 +3552,9 @@ const make = Effect.gen(function* () {
                   ? { continueDispatch: true as const }
                   : {}),
               },
-              choices: dispatchChoices(compatible, partner.modelSelection),
               routing: {
                 independent: true,
-                ...(editorial && item.independentWork.reason === "separate_deliverable"
+                ...(item.independentWork.reason === "separate_deliverable"
                   ? { specialistHandoff: true as const }
                   : {}),
               },
@@ -3661,19 +3562,17 @@ const make = Effect.gen(function* () {
           }),
         );
         const batch = yield* gate.value
-          .requestBatch(parent.thread.projectId, [
-            {
-              cmd: { ...dispatch, continueDispatch: true },
-              choices: dispatchChoices(compatible, target.modelSelection),
-              routing: {
-                independent: !!input.independentWork,
-                ...(writingHandoff && input.independentWork?.reason === "separate_deliverable"
-                  ? { specialistHandoff: true as const }
-                  : {}),
+          .requestBatch(
+            parent.thread.projectId,
+            [
+              {
+                cmd: { ...dispatch, continueDispatch: true },
+                routing,
               },
-            },
-            ...partners,
-          ])
+              ...partners,
+            ],
+            compatible,
+          )
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         const parallel = yield* Effect.forEach(batch.parallel, (result, i) =>
           Effect.gen(function* () {
@@ -3712,32 +3611,14 @@ const make = Effect.gen(function* () {
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isNone(gate))
           return yield* failure("orchestration_error", "Core 派单服务尚未就绪。");
-        const choices = dispatchChoices(compatible, target.modelSelection);
         const taskId = yield* gate.value
-          .request(
-            parent.thread.projectId,
-            dispatch,
-            choices,
-            isProjectManager
-              ? {
-                  independent:
-                    input.independentWork !== undefined || input.afterTaskId !== undefined,
-                  ...(writingHandoff && input.independentWork?.reason === "separate_deliverable"
-                    ? { specialistHandoff: true as const }
-                    : {}),
-                }
-              : undefined,
-          )
+          .request(parent.thread.projectId, dispatch, compatible, routing)
           .pipe(Effect.mapError((e) => failure("invalid_request", e.message)));
         // Returning a terminal result as observed here would swallow the wake if the child finished during handoff.
         if (!continueDispatch) yield* waitForManagerYield(parent.thread, parentRun.id);
         return {
           ...(yield* readTask(scope, taskId, false, false)),
-          next: offerPartner
-            ? "本单已受理，不要重派。优先用另一个合适的模型承担独立产物或只读复核。用返回的 projectTaskThreadId 同卡派单，明确 independentWork，最后一单设 continueDispatch:false。若用户限定单人、没有合适的第二模型或必须等待产物，结束本轮，完成后会自动唤醒。"
-            : continueDispatch
-              ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT
-              : CORE_MANAGER_HANDOFF_NEXT,
+          next: continueDispatch ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT : CORE_MANAGER_HANDOFF_NEXT,
         };
       }
       const result = yield* threadManagement
@@ -4454,7 +4335,15 @@ const make = Effect.gen(function* () {
       const assignments =
         parent && scope.coreProjectMain
           ? (yield* threadManagement
-              .getThreadRecords(parent.thread.id, ["subagents"])
+              .getThreadRecords(
+                parent.thread.id,
+                ["subagents"],
+                input.projectTaskThreadId
+                  ? undefined
+                  : {
+                      subagentChildThreadIds: [input.threadId],
+                    },
+              )
               .pipe(Effect.mapError(threadManagementFailure))).subagents
           : [];
       const projectAssignments = assignments.filter(
@@ -4553,25 +4442,13 @@ const make = Effect.gen(function* () {
           return yield* failure("invalid_request", "本轮目标已更换或清除。");
         if (parent.thread.managedGoal?.status === "paused")
           return yield* failure("invalid_request", "项目目标已暂停，请等待用户恢复或更换目标。");
-        const writingHandoff =
-          isEditorialAssignment(input.message) &&
-          (yield* checkEditorialAssignment(
-            input.message,
-            parent.thread,
-            ownerRun,
-            target.thread.modelSelection,
-            yield* serverSettings.getSettings.pipe(
-              Effect.mapError(() => failure("orchestration_error", "无法读取项目设置。")),
-            ),
-            yield* loadProviders,
-          ));
         const gate = yield* Effect.serviceOption(CoreProjects);
         if (Option.isSome(gate)) {
           const context = yield* gate.value
             .taskRouting(parent.thread.id, ownerRun.id)
             .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
           const issue = coreTaskSendIssue(context, input.threadId);
-          if (issue && !writingHandoff && !input.projectTaskThreadId && !input.newProjectTaskTitle)
+          if (issue && !input.projectTaskThreadId && !input.newProjectTaskTitle)
             return yield* failure("invalid_request", issue);
           steering = !!context?.steering && context.owners.length > 0;
           if (steering && input.freshContext)

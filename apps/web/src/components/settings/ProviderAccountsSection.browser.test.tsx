@@ -342,15 +342,25 @@ describe("ProviderAccountsSection", () => {
       unpauseIfPaused: true,
     });
 
+    const firstAccountMenu = screen.getByRole("button", { name: "Work Pro 的更多操作" });
+    await userEvent.click(firstAccountMenu);
+    await expect
+      .element(page.getByRole("menuitem", { name: "提高备用顺序" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(firstAccountMenu).toHaveFocus();
+
     // Move Personal Plus up in backup order
-    await userEvent.click(screen.getByRole("button", { name: "上移 Personal Plus" }));
+    await userEvent.click(screen.getByRole("button", { name: "Personal Plus 的更多操作" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "提高备用顺序" }));
     expect(mocks.updateAccount).toHaveBeenCalledWith({
       instanceId: "codex",
       orderAccountIds: ["codex-backup", "codex-work", "codex-paused"],
     });
 
     // Pause Personal Plus
-    await userEvent.click(screen.getByRole("button", { name: "暂停 Personal Plus" }));
+    await userEvent.click(screen.getByRole("button", { name: "Personal Plus 的更多操作" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "暂停账号" }));
     expect(mocks.updateAccount).toHaveBeenCalledWith({
       instanceId: "codex",
       accountId: "codex-backup",
@@ -678,8 +688,10 @@ describe("ProviderAccountsSection", () => {
       ),
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "重命名 Personal Plus" }));
+    await userEvent.click(screen.getByRole("button", { name: "Personal Plus 的更多操作" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "重命名" }));
     const labelInput = screen.getByLabelText("账号名称");
+    await expect.element(labelInput).toHaveFocus();
     await userEvent.clear(labelInput);
     await userEvent.fill(labelInput, "Personal Ultra");
     await userEvent.click(screen.getByRole("button", { name: "保存名称" }));
@@ -689,7 +701,8 @@ describe("ProviderAccountsSection", () => {
       label: "Personal Ultra",
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "删除 Team Reserve" }));
+    await userEvent.click(screen.getByRole("button", { name: "Team Reserve 的更多操作" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "删除账号" }));
     await expect.element(screen.getByText("删除账号？")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "确认删除" }));
     expect(mocks.removeAccount).toHaveBeenCalledWith({
