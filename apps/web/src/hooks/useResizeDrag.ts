@@ -1,4 +1,4 @@
-import { type PointerEvent, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useState } from "react";
 
 export interface ResizeBounds {
   readonly min: number;
@@ -29,7 +29,7 @@ interface ActiveDrag<T extends HTMLElement> {
   width: number;
   moved: boolean;
   frame: number | null;
-  onBlur: () => void;
+  listeners: AbortController;
 }
 
 function createResizeDrag<T extends HTMLElement>() {
@@ -50,7 +50,7 @@ function createResizeDrag<T extends HTMLElement>() {
     const active = drag;
     if (!active) return;
     if (active.frame !== null) cancelAnimationFrame(active.frame);
-    window.removeEventListener("blur", active.onBlur);
+    active.listeners.abort();
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
@@ -65,13 +65,28 @@ function createResizeDrag<T extends HTMLElement>() {
     if (commit) active.session.finish(active.width, active.moved);
   };
 
-  const end = (event: PointerEvent<T>, usePosition: boolean) => {
+  const onPointer = (event: PointerEvent) => {
     const active = drag;
     if (!active || active.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    if (usePosition)
-      active.pendingPosition = active.session.axis === "y" ? event.clientY : event.clientX;
-    finish(true);
+    if (event.cancelable) event.preventDefault();
+    if (
+      event.type === "pointercancel" ||
+      (event.type === "pointermove" && event.pointerType === "mouse" && event.buttons === 0)
+    ) {
+      finish(true);
+      return;
+    }
+    active.pendingPosition = active.session.axis === "y" ? event.clientY : event.clientX;
+    if (event.type === "pointerup") {
+      finish(true);
+      return;
+    }
+    if (Math.abs(active.pendingPosition - active.startPosition) > 2) active.moved = true;
+    if (active.frame !== null) return;
+    active.frame = requestAnimationFrame(() => {
+      active.frame = null;
+      flush();
+    });
   };
 
   return {
@@ -82,21 +97,25 @@ function createResizeDrag<T extends HTMLElement>() {
       if (bounds) drag.session.bounds = bounds;
       flush();
     },
-    begin(event: PointerEvent<T>, start: (event: PointerEvent<T>) => ResizeSession | null) {
+    begin(
+      event: ReactPointerEvent<T>,
+      start: (event: ReactPointerEvent<T>) => ResizeSession | null,
+    ) {
       if (event.button !== 0 || drag) return;
       const session = start(event);
       if (!session) return;
       try {
         event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        session.cleanup?.(false);
-        return;
-      }
+      } catch {}
       event.preventDefault();
       event.stopPropagation();
-      // Leaving the window mid-drag commits where the pointer was.
-      const onBlur = () => finish(true);
-      window.addEventListener("blur", onBlur);
+      // Capture can fail or be lost while the button is still down over another pane.
+      const listeners = new AbortController();
+      const options = { capture: true, signal: listeners.signal };
+      window.addEventListener("pointermove", onPointer, options);
+      window.addEventListener("pointerup", onPointer, options);
+      window.addEventListener("pointercancel", onPointer, options);
+      window.addEventListener("blur", () => finish(true), { signal: listeners.signal });
       drag = {
         session,
         target: event.currentTarget,
@@ -106,26 +125,11 @@ function createResizeDrag<T extends HTMLElement>() {
         width: session.width,
         moved: false,
         frame: null,
-        onBlur,
+        listeners,
       };
       document.body.style.cursor = session.axis === "y" ? "row-resize" : "col-resize";
       document.body.style.userSelect = "none";
     },
-    onPointerMove(event: PointerEvent<T>) {
-      const active = drag;
-      if (!active || active.pointerId !== event.pointerId) return;
-      event.preventDefault();
-      active.pendingPosition = active.session.axis === "y" ? event.clientY : event.clientX;
-      if (Math.abs(active.pendingPosition - active.startPosition) > 2) active.moved = true;
-      if (active.frame !== null) return;
-      active.frame = requestAnimationFrame(() => {
-        active.frame = null;
-        flush();
-      });
-    },
-    onPointerUp: (event: PointerEvent<T>) => end(event, true),
-    onPointerCancel: (event: PointerEvent<T>) => end(event, false),
-    onLostPointerCapture: (event: PointerEvent<T>) => end(event, false),
   };
 }
 
@@ -135,10 +139,10 @@ function createResizeDrag<T extends HTMLElement>() {
  * drag. Attach `ref` to the handle so unmounting it abandons the drag.
  */
 export function useResizeDrag<T extends HTMLElement>(
-  start: (event: PointerEvent<T>) => ResizeSession | null,
+  start: (event: ReactPointerEvent<T>) => ResizeSession | null,
 ) {
   // Created once: `ref` must keep its identity, or a re-render mid-drag would run its cleanup.
   const [drag] = useState(createResizeDrag<T>);
   const { begin, ...rest } = drag;
-  return { ...rest, onPointerDown: (event: PointerEvent<T>) => begin(event, start) };
+  return { ...rest, onPointerDown: (event: ReactPointerEvent<T>) => begin(event, start) };
 }

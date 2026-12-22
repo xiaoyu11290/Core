@@ -500,11 +500,7 @@ function SidebarRail({
   className,
   onClick,
   onKeyDown,
-  onPointerCancel,
-  onLostPointerCapture,
   onPointerDown,
-  onPointerMove,
-  onPointerUp,
   ...props
 }: React.ComponentProps<"button">) {
   const { t } = useI18n();
@@ -701,7 +697,7 @@ function SidebarRail({
               canResize &&
                 "outline-none before:pointer-events-none before:absolute before:top-1/2 before:left-1/2 before:h-9 before:w-[3px] before:-translate-1/2 before:rounded-full before:bg-sidebar-foreground/40 before:opacity-0 hover:before:opacity-100 focus-visible:before:bg-ring focus-visible:before:opacity-100 focus-visible:after:bg-ring/45 motion-safe:before:transition-opacity motion-safe:before:duration-150",
               canResize
-                ? "cursor-col-resize"
+                ? "cursor-col-resize [-webkit-app-region:no-drag]"
                 : "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize [[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
               "group-data-[collapsible=offcanvas]:translate-x-0 hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:after:left-full",
               "[[data-side=left][data-collapsible=offcanvas]_&]:-right-2",
@@ -712,25 +708,9 @@ function SidebarRail({
             data-slot="sidebar-rail"
             onClick={handleClick}
             onKeyDown={handleKeyDown}
-            onLostPointerCapture={(event) => {
-              onLostPointerCapture?.(event);
-              if (!event.defaultPrevented) resize.onLostPointerCapture(event);
-            }}
-            onPointerCancel={(event) => {
-              onPointerCancel?.(event);
-              if (!event.defaultPrevented) resize.onPointerCancel(event);
-            }}
             onPointerDown={(event) => {
               onPointerDown?.(event);
               if (!event.defaultPrevented) resize.onPointerDown(event);
-            }}
-            onPointerMove={(event) => {
-              onPointerMove?.(event);
-              if (!event.defaultPrevented) resize.onPointerMove(event);
-            }}
-            onPointerUp={(event) => {
-              onPointerUp?.(event);
-              if (!event.defaultPrevented) resize.onPointerUp(event);
             }}
             ref={accessibleRailRef}
             tabIndex={canResize ? 0 : -1}

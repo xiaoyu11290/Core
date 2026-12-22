@@ -561,14 +561,7 @@ function WorkspaceDivider({
 }) {
   const resetRatio = reset ?? (() => setRatio(50));
   const bounded = (value: number) => Math.min(max, Math.max(min, value));
-  const {
-    ref: dividerRef,
-    onPointerDown,
-    onPointerMove,
-    onPointerUp,
-    onPointerCancel,
-    onLostPointerCapture,
-  } = useResizeDrag<HTMLDivElement>((event) => {
+  const { ref: dividerRef, onPointerDown } = useResizeDrag<HTMLDivElement>((event) => {
     const handle = event.currentTarget;
     const grid = handle.parentElement;
     if (!axis || !grid) return null;
@@ -654,10 +647,6 @@ function WorkspaceDivider({
       }}
       ref={dividerRef}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onLostPointerCapture={onLostPointerCapture}
     />
   );
 }

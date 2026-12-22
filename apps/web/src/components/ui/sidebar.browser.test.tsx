@@ -1,10 +1,11 @@
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from "./sidebar";
 
 function CollapseFromInside() {
@@ -126,7 +127,14 @@ describe("Sidebar", () => {
     });
     const rail = screen.container.querySelector<HTMLElement>('[data-sidebar="rail"]')!;
     const { left, top } = rail.getBoundingClientRect();
-    const pointer = { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientY: top + 10 };
+    // The trigger click uses the real mouse (pointer 1), distinct from this held pointer.
+    const pointer = {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 42,
+      button: 0,
+      clientY: top + 10,
+    };
     const dragTo = (clientX: number) => {
       rail.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: left }));
       rail.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX }));
@@ -137,9 +145,11 @@ describe("Sidebar", () => {
     expect(onResize).toHaveBeenCalledTimes(1);
 
     dragTo(left + 80);
+    expect(document.body.style.cursor).toBe("col-resize");
     await userEvent.click(
       screen.container.querySelector<HTMLElement>('[data-slot="sidebar-trigger"]')!,
     );
+    expect(document.body.style.cursor).toBe("");
     rail.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: left + 80 }));
 
     expect(onResize).toHaveBeenCalledTimes(1);
@@ -260,5 +270,131 @@ it.each([0, 325])(
     expect(
       document.querySelector<HTMLElement>('[data-slot="sheet-viewport"]')?.checkVisibility(),
     ).toBe(false);
+  },
+);
+
+it.each([
+  ["classic", "light"],
+  ["classic", "dark"],
+  ["sakuga", "light"],
+  ["sakuga", "dark"],
+] as const)(
+  "drags both workspace dividers in %s %s even if capture is lost",
+  async (style, mode) => {
+    await page.viewport(1440, 900);
+    const root = document.documentElement;
+    const previousClass = root.className;
+    const previousStyle = root.dataset.interactionStyle;
+    const previousWorkspace = root.hasAttribute("data-sakuga-workspace");
+    const leftKey = "test:sidebar-drag";
+    const rightKey = "test:workspace-drag";
+    using _restore = {
+      [Symbol.dispose]() {
+        root.className = previousClass;
+        if (previousStyle === undefined) delete root.dataset.interactionStyle;
+        else root.dataset.interactionStyle = previousStyle;
+        root.toggleAttribute("data-sakuga-workspace", previousWorkspace);
+        localStorage.removeItem(leftKey);
+        localStorage.removeItem(rightKey);
+      },
+    };
+    root.classList.toggle("dark", mode === "dark");
+    root.dataset.interactionStyle = style;
+    root.toggleAttribute("data-sakuga-workspace", style === "sakuga");
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar
+          collapsible="offcanvas"
+          resizable={{ minWidth: 208, maxWidth: 416, storageKey: leftKey }}
+        >
+          <div className="drag-region h-12" />
+          <SidebarRail />
+        </Sidebar>
+        <div className="flex min-w-0 flex-1">
+          <div className="drag-region h-12 flex-1" />
+          <PreviewPanelShell mode="inline" open widthOptions={{ widthStorageKey: rightKey }}>
+            <div className="drag-region h-12" />
+          </PreviewPanelShell>
+        </div>
+      </SidebarProvider>,
+      { router: false /* Both dividers resize in place without navigation. */ },
+    );
+    for (const titlebar of screen.container.querySelectorAll(".drag-region")) {
+      expect(getComputedStyle(titlebar).getPropertyValue("-webkit-app-region")).toBe("drag");
+    }
+    const frame = window.frameElement?.getBoundingClientRect();
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: x + (frame?.left ?? 0),
+        y: y + (frame?.top ?? 0),
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+
+    for (const [name, sign, key] of [
+      ["Resize sidebar", 1, leftKey],
+      ["Resize workspace panel", -1, rightKey],
+    ] as const) {
+      const handle = screen.getByRole("separator", { name }).element() as HTMLElement;
+      const panel = handle.closest<HTMLElement>(
+        '[data-slot="sidebar-container"],[data-preview-panel-mode]',
+      )!;
+      const width = () => panel.getBoundingClientRect().width;
+      const initial = width();
+      const min = Number(handle.getAttribute("aria-valuemin"));
+      const max = Number(handle.getAttribute("aria-valuemax"));
+      const css = getComputedStyle(handle);
+      expect(css.getPropertyValue("-webkit-app-region")).toBe("no-drag");
+      expect(css.cursor).toBe("col-resize");
+      expect(css.touchAction).toBe("none");
+      const drag = async (to: number, loseCapture = false) => {
+        const box = handle.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const y = box.top + box.height / 2;
+        for (const row of [box.top + 20, y, box.bottom - 20])
+          expect(document.elementFromPoint(x, row)).toBe(handle);
+        const target = x + sign * (to - width());
+        const expected = Math.min(max, Math.max(min, to));
+        let pointerId = 0;
+        handle.addEventListener(
+          "pointerdown",
+          (event) => {
+            pointerId = event.pointerId;
+          },
+          { once: true },
+        );
+        await mouse("mousePressed", x, y);
+        try {
+          if (loseCapture) {
+            // Move once to activate capture before losing it over the adjacent pane.
+            await mouse("mouseMoved", x + sign * 12, y);
+            await vi.waitFor(() => expect(width()).toBe(initial + 12));
+            expect(localStorage.getItem(key)).toBeNull();
+            expect(handle.hasPointerCapture(pointerId)).toBe(true);
+            handle.releasePointerCapture(pointerId);
+            expect(document.elementFromPoint(target, y)).not.toBe(handle);
+          }
+          await mouse("mouseMoved", target, y);
+          await vi.waitFor(() => expect(width()).toBe(expected));
+          expect(document.body.style.cursor).toBe("col-resize");
+        } finally {
+          await mouse("mouseReleased", target, y);
+        }
+        await vi.waitFor(() => expect(localStorage.getItem(key)).toBe(String(expected)));
+        expect(document.body.style.cursor).toBe("");
+        expect(width()).toBe(expected);
+      };
+      await drag(initial + 48, true);
+      await drag(initial - 16);
+      await drag(max + 48);
+      await drag(min - 48);
+      using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {
+        throw new DOMException("Pointer unavailable", "NotFoundError");
+      });
+      await drag(initial);
+    }
   },
 );
