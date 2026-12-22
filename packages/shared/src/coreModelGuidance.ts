@@ -310,13 +310,33 @@ const terms = [
   [
     "写作",
     "文稿",
+    "作文",
+    "诗歌",
+    "文章",
     "润色",
+    "proofread",
+    "copyedit",
+    "撰写",
+    "起草",
+    "创作",
+    "故事",
+    "小说",
+    "诗词",
+    "邮件",
+    "story",
+    "lyrics",
+    "fiction",
+    "poetry",
+    "poem",
+    "essay",
+    "email",
+    "letter",
+    "draft",
+    "compose",
     "writing",
     "prose",
     "文案",
     "copywriting",
-    "proofread",
-    "copyedit",
     "讲稿",
     "manuscript",
   ],
@@ -333,13 +353,110 @@ const terms = [
     "bug",
     "debugger",
   ],
-  ["提取", "抽取", "extract", "extraction"],
-  ["分类", "classify", "classification"],
+  [
+    "编程",
+    "代码",
+    "程序开发",
+    "程序设计",
+    "coding",
+    "code",
+    "programming",
+    "python",
+    "typescript",
+    "javascript",
+    "c++",
+    "java",
+    "rust",
+    "golang",
+    "regex",
+    "bash",
+    "syntax",
+    "traceback",
+  ],
+  [
+    "搜索",
+    "搜集",
+    "收集资料",
+    "联网",
+    "查证",
+    "找资料",
+    "找出处",
+    "公开资料",
+    "原始出处",
+    "来源",
+    "事实问答",
+    "知识问答",
+    "核对来源",
+    "核实来源",
+    "资料整理",
+    "查找",
+    "查资料",
+    "检索",
+    "查询",
+    "找来源",
+    "search",
+    "web search",
+    "lookup",
+    "look up",
+    "fact checking",
+    "sources",
+    "fact check",
+  ],
+  ["翻译", "英译", "中译英", "英译中", "译成", "译为", "translate", "translation"],
+  [
+    "改写",
+    "润色",
+    "校对",
+    "编辑文字",
+    "rewrite",
+    "rephrase",
+    "editing",
+    "proofread",
+    "copyedit",
+    "revise",
+    "polish",
+    "grammar",
+  ],
+  ["摘要", "总结", "精简", "概括", "summarize", "summarise", "summary", "condense"],
+  ["逻辑", "推理", "证明", "推断", "推论", "reasoning", "logic", "logical", "proof", "prove"],
+  ["提取", "抽取", "抽出", "extract", "extraction"],
+  ["分类", "归类", "classify", "categorize", "classification"],
   ["格式转换", "转换格式", "convert formats", "文件转换"],
   ["训练脚本", "训练入口", "训练代码", "training scripts", "training script"],
   ["消融", "ablation", "ablations"],
   ["报错", "error", "errors"],
-  ["数学", "推导", "math", "公式", "等式", "equation", "formula", "formulas"],
+  [
+    "数学",
+    "推导",
+    "math",
+    "公式",
+    "等式",
+    "方程",
+    "求解",
+    "概率",
+    "几何",
+    "代数",
+    "体积",
+    "面积",
+    "三角形",
+    "函数值",
+    "不等式",
+    "求和",
+    "数列",
+    "矩阵",
+    "多项式",
+    "equation",
+    "equations",
+    "formula",
+    "formulas",
+    "probability",
+    "calculate",
+    "calculus",
+    "polynomial",
+    "theorem",
+    "algebra",
+    "geometry",
+  ],
   ["跨服务", "跨服务诊断", "跨服务故障", "cross-service", "cross service"],
   ["算法", "algorithm", "algorithms"],
   ["截图", "screenshot", "读图"],
@@ -375,10 +492,10 @@ const matchers = terms.map((group) => {
   const han = group.filter((word) => /\p{Script=Han}/u.test(word));
   const english = group
     .filter((word) => !han.includes(word))
-    .map((word) => word.replaceAll(".", "\\."));
+    .map((word) => word.replace(/[.+]/g, "\\$&"));
   return {
     group,
-    pattern: new RegExp(han.join("|") + "|\\b(?:" + english.join("|") + ")\\b", "i"),
+    pattern: new RegExp(han.join("|") + "|\\b(?:" + english.join("|") + ")(?![a-z0-9_])", "i"),
   };
 });
 const specialtyByName = new Map(
@@ -408,7 +525,7 @@ export function coreAssignmentTopics(text: string) {
 // Keep exclusions visible to the lead without promoting them as specialties.
 export function coreNoteSpecialties(note: string) {
   return note.replace(
-    /(?:不做|不负责|不适合|不擅长|不要用|不用于|不接|勿用|禁止|排除|\b(?:not for|do not|don't|except|avoid|never)\b)[^。！？；，,;\n.!?]*/giu,
+    /(?:不做|不负责|不适合|不擅长|不要|不用于|不接|不写|不处理|不含|勿用|禁止|排除|\b(?:not for|do not|don't|except|avoid|never)\b)[^。！？；，,;\n.!?]*/giu,
     "",
   );
 }
@@ -421,6 +538,86 @@ export function coreGuidanceMatches(note: string, term: string) {
     ? pattern.test(coreRoutingText(positive))
     : positive.toLowerCase().includes(term.toLowerCase()) ||
         coreRoutingText(positive).toLowerCase().includes(needle);
+}
+
+const requestedActions = [
+  [
+    "编程",
+    /(?:写|开发|实现|修改|重构|修复)[^，。！？\n]{0,24}(?:代码|程序|脚本|函数|组件|接口|算法|bug)|\b(?:implement|refactor|debug|(?:write|build|create|fix|rewrite)\b[^.!?\n]{0,40}\b(?:function|script|code|program|class|component|bug))\b/iu,
+  ],
+  ["翻译", /翻译|译[成为]|英译中|中译英|\btranslate\b/iu],
+  [
+    "润色",
+    /润色|改写|校对|优化措辞|\b(?:rewrite|rephrase|edit|revise|proofread|polish|correct the grammar)\b/iu,
+  ],
+  [
+    "摘要",
+    /总结|概括|写摘要|做摘要|精简|\b(?:summari[sz]e|condense|(?:give|write|provide) (?:a |me a )?summary)\b/iu,
+  ],
+  ["提取", /提取|抽取|抽出|\bextract\b/iu],
+  ["分类", /分类|归类|\b(?:classify|categorize)\b/iu],
+  [
+    "搜索",
+    /联网|查证|查找|检索|搜索|搜集|查(?:一下|资料)|公开资料|找出.{0,8}(?:来源|链接)|\b(?:search (?:for|the web)|look up|find sources|who (?:is|are|was|were|wrote)|when (?:was|did|were)|where (?:is|was|are|were))\b/iu,
+  ],
+  [
+    "写作",
+    /撰写|起草|创作|写(?:一|篇|个|封|份|段|首|出|下|文|稿)|\b(?:write|compose|draft|craft)\b/iu,
+  ],
+  ["数学", /求解|计算(?!机)|求.{0,8}(?:概率|面积|长度)|\b(?:calculate|solve|compute)\b/iu],
+] as const;
+
+// Rank the requested operation above the subject of quoted or attached material.
+export function coreRoutingRequest(text: string) {
+  const unfenced = text.replace(/(```|~~~)[\s\S]*?(?:\1|$)/gu, "\n");
+  const hasSnippet = unfenced !== text;
+  const positive = unfenced.replace(
+    /(?:不需要|不要(?!只)|无需|不必|不用|请勿|\b(?:do not|don't|without)\b)[^，。！？；,;\n.!?]*/giu,
+    " ",
+  );
+  const prose = positive.replace(/`[^`\n]+`/gu, " ");
+  const lead = prose
+    .slice(0, 320)
+    .replace(
+      /关于|介绍|描述|解释|\b(?:about|on|for|explaining|explanation|description|describing|regarding)\b/giu,
+      "\n",
+    );
+  let first = Infinity;
+  let action: string | undefined;
+  for (const [specialty, pattern] of requestedActions) {
+    const index = lead.search(pattern);
+    if (index >= 0 && index < first) {
+      first = index;
+      action = specialty;
+    }
+  }
+  if (
+    !action &&
+    (/\d\s*[+÷×*/^=]\s*\d|∫|[a-z]\(x\)\s*=/iu.test(lead) ||
+      (/\d/u.test(lead) &&
+        /有多少种|等于多少|一共多少|\bhow many (?:ways|different)\b/iu.test(lead)))
+  )
+    action = "数学";
+  const diagnostic =
+    /报错|故障|崩溃|复现步骤|\b(?:traceback|stack trace|regression|exception|[a-z]+error|crash(?:es|ed)?|fail(?:s|ed)? (?:when|with|to)|expected behavior|steps to reproduce)\b/iu.test(
+      prose,
+    );
+  if (!action && diagnostic) action = "调试";
+  const topics = coreAssignmentTopics(hasSnippet ? prose + " 代码" : prose);
+  if (
+    !action &&
+    !topics.length &&
+    /有哪些|是什么|在哪(?:里|儿)|\b(?:what (?:is|are|was|were)|where can|in what year)\b/iu.test(
+      lead,
+    )
+  )
+    action = "搜索";
+  return {
+    positive,
+    prose,
+    topics,
+    actionPattern: action ? specialtyByName.get(action) : undefined,
+  };
 }
 
 export function coreModelVisible(

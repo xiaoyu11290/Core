@@ -7,6 +7,7 @@ import {
 import {
   coreAssignmentTopics,
   coreNoteSpecialties,
+  coreRoutingRequest,
   coreRoutingText,
 } from "@t3tools/shared/coreModelGuidance";
 import {
@@ -285,9 +286,15 @@ export function workerNoteDirectory(
   request: string,
   canSearch = false,
 ) {
-  const needle = request.toLowerCase().slice(0, 4096);
+  if (!Object.keys(project ?? {}).length && !Object.keys(shared ?? {}).length) return "";
+  const {
+    positive: needle,
+    prose,
+    topics,
+    actionPattern,
+  } = coreRoutingRequest(request.slice(0, 4096).toLowerCase());
   const terms = new Set<string>();
-  for (const [word] of coreRoutingText(needle).matchAll(
+  for (const [word] of coreRoutingText(prose).matchAll(
     /[\p{Script=Han}]+|(?:(?!\p{Script=Han})[\p{L}\d_.-])+/gu,
   )) {
     if (terms.size >= 48) break;
@@ -295,7 +302,6 @@ export function workerNoteDirectory(
       for (let i = 0; i + 1 < word.length && terms.size < 48; i++) terms.add(word.slice(i, i + 2));
     } else if (word.length > 1) terms.add(word);
   }
-  const topics = coreAssignmentTopics(needle);
   const candidates: { score: number; row: string }[] = [];
   let total = 0;
   const mentions = (id: string) => {
@@ -331,6 +337,7 @@ export function workerNoteDirectory(
     const score =
       (mentions(model) ? 1000 + Math.min(90, model.length) : 0) +
       (mentions(instanceId) ? 200 : 0) +
+      (actionPattern?.test(body) ? 20 : 0) +
       4 * matched +
       2 * exact +
       (matched || exact ? 3 : 1);

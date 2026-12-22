@@ -104,6 +104,16 @@ describe("model assignment guidance", () => {
 
   it("recognizes specialties without treating excluded work as a positive match", () => {
     expect(coreGuidanceMatches("前后端联调", "frontend")).toBe(true);
+    expect(coreGuidanceMatches("查资料、核实来源", "web search")).toBe(true);
+    expect(coreGuidanceMatches("编程与调试", "coding")).toBe(true);
+    expect(coreGuidanceMatches("润色改写", "editing")).toBe(true);
+    expect(coreGuidanceMatches("中文润色", "writing")).toBe(true);
+    expect(coreGuidanceMatches("调试 C++", "coding")).toBe(true);
+    expect(coreGuidanceMatches("javascripture", "code")).toBe(false);
+    expect(coreGuidanceMatches("research notes", "search")).toBe(false);
+    expect(coreGuidanceMatches("摘要和翻译", "translate")).toBe(true);
+    expect(coreGuidanceMatches("文档润色，不要联网搜索", "搜索")).toBe(false);
+    expect(coreGuidanceMatches("只找来源，不写代码", "代码")).toBe(false);
     expect(coreGuidanceMatches("核对图表，不做版式设计", "design")).toBe(false);
     expect(coreGuidanceMatches("素材收集，不适合建模", "建模")).toBe(false);
     expect(coreGuidanceMatches("Review charts, not for layout", "设计")).toBe(false);

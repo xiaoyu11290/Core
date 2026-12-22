@@ -2383,7 +2383,7 @@ effectIt.effect(
       const notes: { codex: Record<string, string>; offline: Record<string, string> } = {
         codex: {
           ...Object.fromEntries(
-            Array.from({ length: 32 }, (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(235)]),
+            Array.from({ length: 32 }, (_, i) => [`专家${i}`, `方向${i}：` + "中".repeat(225)]),
           ),
           omitted: "用户排除的演讲稿写作者",
           removed: "已经从接入目录下线的模型",
@@ -2433,10 +2433,24 @@ effectIt.effect(
         yield* start();
         h.setProjection(initial);
         yield* start();
+        const reordered = "请让专家0核对方向31。";
+        h.setProjection({
+          ...initial,
+          messages: initial.messages.map((message) => ({ ...message, text: reordered })),
+        });
+        yield* start();
         h.setProjection(initial);
         nativeId = "fixture-B";
         yield* start();
         const settings = yield* ServerSettings.ServerSettingsService;
+        const changed = "改做装订检查";
+        yield* settings.updateSettings({
+          projectCoordinators: {
+            [initial.thread.projectId]: { modelUsageNotes: { codex: { 专家31: changed } } },
+          },
+        });
+        h.setProjection(initial);
+        yield* start();
         yield* settings.updateSettings({
           projectSettingsOverrides: {
             [initial.thread.projectId]: {
@@ -2447,27 +2461,32 @@ effectIt.effect(
         h.setProjection(initial);
         yield* start();
         const prompts = h.startTurn.mock.calls.map(([turn]) => turn.message.text);
-        expect(prompts).toHaveLength(5);
-        expect(prompts[0]).toBe(prompts[1]);
-        expect(prompts[1]).toContain(notes.codex["专家31"]);
-        expect(prompts[1]).not.toContain("gpt-6.2-sol");
-        expect(prompts[1]).not.toContain("内置建议");
-        expect(prompts[1]).not.toContain("gpt-6-luna");
-        expect(prompts[4]).not.toContain("gpt-6.2-sol");
-        expect(prompts[1]).not.toContain(notes.codex["专家28"]);
-        expect(prompts[2]).not.toContain(notes.codex["专家31"]);
-        expect(prompts[2]).toContain(request);
-        expect(prompts[3]).toBe(prompts[1]);
-        expect(prompts[4]).toContain("取代");
-        expect(prompts[4]).not.toContain(notes.codex["专家31"]);
+        expect(prompts).toHaveLength(7);
+        const [refused, accepted, repeated, ranked, fresh, updated, disabled] = prompts;
+        expect(refused).toBe(accepted);
+        expect(accepted).toContain(notes.codex["专家31"]);
+        expect(accepted).toContain(notes.codex["专家0"]);
+        expect(accepted).not.toContain(notes.codex["专家28"]);
+        expect(repeated).not.toContain(notes.codex["专家31"]);
+        expect(ranked).toContain(reordered);
+        expect(ranked).not.toContain(notes.codex["专家0"]);
+        expect(ranked).not.toContain(notes.codex["专家31"]);
+        expect(fresh).toBe(accepted);
+        expect(updated).toContain("取代");
+        expect(updated).toContain(changed);
+        expect(updated).not.toContain(notes.codex["专家31"]);
+        expect(disabled).toContain("取代");
+        expect(disabled).not.toContain(changed);
         for (const prompt of prompts) {
+          expect(prompt).toContain("你是项目负责人");
+          if (prompt !== ranked) expect(prompt).toContain(request);
           expect(prompt).not.toContain("omitted");
           expect(prompt).not.toContain("removed");
           expect(prompt).not.toContain("禁用接入的写作者");
+          expect(prompt).not.toContain("gpt-6.2-sol");
+          expect(prompt).not.toContain("内置建议");
+          expect(prompt).not.toContain("gpt-6-luna");
         }
-        expect(prompts.every((p) => p.includes("你是项目负责人") && p.includes(request))).toBe(
-          true,
-        );
       }).pipe(Effect.provide(h.layer));
     }),
 );

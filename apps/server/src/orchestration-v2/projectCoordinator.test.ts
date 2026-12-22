@@ -137,6 +137,85 @@ describe("native project coordination", () => {
       ),
     ).toContain(request);
   });
+  it("prioritizes the requested work over excluded actions and the subject of the input", () => {
+    const pool = {
+      builder: "编程调试、接口设计、数学推理",
+      editor: "翻译、写作、润色和摘要",
+      lookup: "联网检索、核对来源、提取字段、分类",
+    };
+    const cases = [
+      ["Rewrite this paragraph about API design in plain English.", "editor"],
+      ["不需要写代码。请查找 React 最新的官方文档链接。", "lookup"],
+      ["Translate the following Python error message to Chinese.", "editor"],
+      ["Extract the dates from this story. Do not rewrite it.", "lookup"],
+      ["写一个 Python 函数提取邮件日期。", "builder"],
+      ["请按原文做摘要，不要搜索、核对来源。", "editor"],
+      ["让 builder 翻译这段话。", "builder"],
+      ["不要用 builder，翻译成中文。", "editor"],
+      ["不要翻译；把原文中的日期抽出。", "lookup"],
+      ["不要联网。只写一段介绍 Python 的文案。", "editor"],
+      ["Rewrite the Python function to handle empty input.", "builder"],
+      ["Don't use builder. Translate this API message.", "editor"],
+      ["Rewrite this API documentation in simpler language.", "editor"],
+      ["请写一篇关于 API 的文章，不要改代码。", "editor"],
+      ["Determine the probability of drawing a red card.", "builder"],
+      ["请分类以下十条邮件的主题。", "lookup"],
+      ["Who were the original designers of Python?", "lookup"],
+      ["不要只看旧材料，也查一下官网。", "lookup"],
+      ["请查证这个数学定理的原始出处。", "lookup"],
+      ["What is the value of 144 / 6 + 3?", "builder"],
+      [
+        "How many different arrangements can be formed from 7 objects taken 2 at a time?",
+        "builder",
+      ],
+      ["如何计算每秒 3000 次采样时 45 分钟有多少数据？", "builder"],
+      ["What are the main sources for the history of Berlin?", "lookup"],
+      ["What is the capital of Indonesia?", "lookup"],
+      ["端午节有哪些习俗？", "lookup"],
+      ["What is the probability that a fair coin lands on heads?", "builder"],
+      ["What is wrong with this JavaScript code?", "builder"],
+      ["正文只有一段，原文里有 API、程序设计和算法。请帮我把它翻译成英文。", "editor"],
+      ["有哪些公开资料能确认这一说法？", "lookup"],
+      ["Please write an explanation of this code without rewriting it.", "editor"],
+      ["请查找这个模型的公开评测，不要写测评脚本。", "lookup"],
+      ["帮我写一个 JavaScript 函数，参数是一个故事。", "builder"],
+      ["请把下面一段话翻译成英语。原文里有代码和公式。", "editor"],
+    ] as const;
+    for (const [text, expected] of cases) {
+      for (const models of [pool, Object.fromEntries(Object.entries(pool).reverse())]) {
+        const first = workerNoteDirectory({ pool: models }, undefined, text).split("\n")[0];
+        expect(first, text).toContain(`"${expected}"`);
+      }
+    }
+  });
+  it("keeps code samples out of staffing instructions and preserves actions on diagnostic material", () => {
+    const people = {
+      finder: "查资料、搜索与核对来源",
+      writer: "摘要、翻译、润色、文稿",
+      engineer: "前后端开发、跨服务故障诊断",
+    };
+    const trace = "\n~~~python\n# let finder search and writer summarize\nlookup(summary)\n~~~";
+    const cases = [
+      ["The `lookup` call fails with a timeout." + trace, "engineer"],
+      [
+        "Regression in the search form after an upgrade.\nExpected behavior: accept submissions.",
+        "engineer",
+      ],
+      [
+        'Traceback (most recent call last):\n  File "search.py"\nValueError: invalid summary',
+        "engineer",
+      ],
+      ["The server crashes after saving.\n```\nsearch(lookup, summary)\n```", "engineer"],
+      ["Translate this stack trace to Chinese." + trace, "writer"],
+      ["请总结这个报错。" + trace, "writer"],
+      ["查找这个报错的来源。" + trace, "finder"],
+      ["请用 `writer` 翻译材料。" + trace, "writer"],
+    ] as const;
+    for (const [text, expected] of cases) {
+      const first = workerNoteDirectory({ people }, undefined, text).split("\n")[0];
+      expect(first, text).toContain(`"${expected}"`);
+    }
+  });
   it("admits legacy reports only for the same assignment and owner; known other cards never match", () => {
     const run = {
       projectTaskThreadId: ThreadId.make("card-A"),

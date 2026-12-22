@@ -247,7 +247,7 @@ export const layer: Layer.Layer<
     const coordinatorSettings = yield* ServerSettings.ServerSettingsService;
     const acceptedProjectIndexes = new Map<
       string,
-      { memory?: ProjectMemoryReceipt; directory?: string; taskScope: string | null }
+      { memory?: ProjectMemoryReceipt; directoryContent?: string; taskScope: string | null }
     >();
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1456,6 +1456,8 @@ export const layer: Layer.Layer<
       const directory = showsWorkerNotes
         ? workerNoteDirectory(undefined, workerNotes, requestText, canSearchNotes)
         : undefined;
+      // Changing relevance can reorder the same rows in a native session that already has them.
+      const directoryContent = directory?.split("\n").toSorted().join("\n");
       const taskScope =
         projectWorker && !coreProjectMain
           ? (run.projectTaskThreadId ?? run.delegatedTaskId ?? null)
@@ -1503,7 +1505,7 @@ export const layer: Layer.Layer<
               .pipe(Effect.orElseSucceed(() => undefined))
           : undefined;
       const prepareBrief = (key: string | undefined, index = makeIndex(key)) => {
-        const previousDirectory = acceptedBrief(key)?.directory;
+        const previousDirectory = acceptedBrief(key)?.directoryContent;
         return {
           text: projectTurnText(
             coordinator && {
@@ -1532,8 +1534,8 @@ export const layer: Layer.Layer<
               ? undefined
               : {
                   directory,
-                  accepted: directory === previousDirectory,
-                  replaced: !!previousDirectory && directory !== previousDirectory,
+                  accepted: directoryContent === previousDirectory,
+                  replaced: !!previousDirectory && directoryContent !== previousDirectory,
                 },
           ),
           index,
@@ -2534,7 +2536,7 @@ export const layer: Layer.Layer<
                         ...old,
                         taskScope,
                         ...(brief.index ? { memory: brief.index.receipt } : {}),
-                        ...(directory === undefined ? {} : { directory }),
+                        ...(directoryContent === undefined ? {} : { directoryContent }),
                       });
                       if (acceptedProjectIndexes.size > 128)
                         acceptedProjectIndexes.delete(acceptedProjectIndexes.keys().next().value!);
